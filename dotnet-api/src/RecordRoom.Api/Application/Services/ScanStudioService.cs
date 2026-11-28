@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using System.Data;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -22,6 +23,10 @@ public interface IScanStudioService
 {
     /// <summary>Persists the composition order: OrderIndex follows the given scan-id sequence.</summary>
     Task<Result<FileScanPageDto[]>> ReorderAsync(int fileId, ScanOrderInput input, CancellationToken ct = default);
+
+    /// <summary>Atomically replaces a workspace with validated, already-staged pages.</summary>
+    Task<Result<FileScanPageDto[]>> ReplaceWorkspaceAsync(
+        int fileId, long[] previousScanIds, long[] stagedScanIds, CancellationToken ct = default);
 
     /// <summary>Writes a rotated processed copy (quarter turns).</summary>
     Task<Result<FileScanPageDto>> RotateAsync(long scanId, ScanRotateInput input, CancellationToken ct = default);
@@ -147,6 +152,88 @@ public sealed class ScanStudioService(
             .ToListAsync(ct);
         return Result<FileScanPageDto[]>.Ok(
             await fileRefs.EnrichAsync(rows.Select(p => ToDto(p, file)).ToArray(), ct));
+    }
+
+    public async Task<Result<FileScanPageDto[]>> ReplaceWorkspaceAsync(
+        int fileId, long[] previousScanIds, long[] stagedScanIds, CancellationToken ct)
+    {
+        if (previousScanIds is null || stagedScanIds is null || stagedScanIds.Length == 0)
+            return Result<FileScanPageDto[]>.Fail("Give the current and staged scan ids; staged pages cannot be empty.", "scanIds");
+        if (previousScanIds.Distinct().Count() != previousScanIds.Length
+            || stagedScanIds.Distinct().Count() != stagedScanIds.Length)
+            return Result<FileScanPageDto[]>.Fail("Scan ids must not contain duplicates.", "scanIds");
+        if (previousScanIds.Intersect(stagedScanIds).Any())
+            return Result<FileScanPageDto[]>.Fail("Current and staged scan ids must be separate.", "scanIds");
+
+        var file = await FileByIdAsync(fileId, ct);
+        if (file is null) return Result<FileScanPageDto[]>.Fail("File not found.", "fileId");
+
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var allFilePages = await db.ScanPages
+            .Where(p => p.Barcode == file.Barcode)
+            .ToListAsync(ct);
+        var allIds = allFilePages.Select(p => p.Id).ToHashSet();
+        var previousIds = previousScanIds.ToHashSet();
+        var stagedIds = stagedScanIds.ToHashSet();
+        var requestedIds = previousIds.Concat(stagedIds).ToArray();
+        var foundRows = await db.ScanPages.AsNoTracking()
+            .Where(p => requestedIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.Barcode })
+            .ToListAsync(ct);
+        var foundIds = foundRows.Select(p => p.Id).ToHashSet();
+        var missing = requestedIds.Where(id => !foundIds.Contains(id)).ToArray();
+        if (missing.Length > 0)
+            return Result<FileScanPageDto[]>.Fail(
+                $"Scan id(s) {string.Join(", ", missing)} no longer exist.", "scanIds");
+        if (foundRows.Any(row => row.Barcode != file.Barcode))
+            return Result<FileScanPageDto[]>.Fail("Every scan id must belong to this file.", "scanIds");
+        if (!allIds.SetEquals(requestedIds))
+            return Result<FileScanPageDto[]>.Fail(
+                "The workspace changed after it was loaded. Refresh and review the current pages before replacing it.", "previousScanIds");
+
+        var oldPages = allFilePages.Where(page => previousIds.Contains(page.Id)).ToArray();
+        var stagedPages = allFilePages.Where(page => stagedIds.Contains(page.Id)).ToArray();
+        if (oldPages.Any(page => page.Status == PageStatus.Approved && !current.IsInRole(Role.Admin)))
+            return Result<FileScanPageDto[]>.Fail(
+                "Approved scans can only be removed by an admin.", "previousScanIds");
+        if (stagedPages.Any(page => string.IsNullOrWhiteSpace(page.StorageKey)))
+            return Result<FileScanPageDto[]>.Fail(
+                "Every staged page must have saved scan content before the workspace can be replaced.", "stagedScanIds");
+        foreach (var stagedPage in stagedPages)
+        {
+            await using var content = await documentStore.OpenReadAsync(stagedPage.StorageKey!, ct);
+            if (content is null || content.Length == 0)
+                return Result<FileScanPageDto[]>.Fail(
+                    "Every staged page must have saved scan content before the workspace can be replaced.", "stagedScanIds");
+        }
+
+        var oldKeys = oldPages.SelectMany(page => new[] { page.StorageKey, page.ProcessedStorageKey })
+            .Where(key => !string.IsNullOrWhiteSpace(key)).Cast<string>().Distinct().ToArray();
+        db.ScanPages.RemoveRange(oldPages);
+        await audit.LogAsync(db, AuditAction.Delete, "FileScanPage", file.Id.ToString(),
+            $"{oldPages.Length} existing page(s)", $"replaced with {stagedPages.Length} staged page(s)",
+            $"Studio workspace replaced for {file.Barcode}; removed {oldPages.Length} page(s), kept {stagedPages.Length} staged page(s)", ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+
+        foreach (var key in oldKeys) await TryDeleteAsync(key);
+        await audit.AnnounceAsync(RealtimeChannels.Digitization, "studio.workspace.replaced", file.Id.ToString(),
+            $"{file.Barcode}: workspace replaced with {stagedPages.Length} page(s)");
+
+        var currentPages = await db.ScanPages.AsNoTracking()
+            .Where(page => page.Barcode == file.Barcode)
+            .OrderBy(page => page.OrderIndex).ThenBy(page => page.PageNo).ThenBy(page => page.Version)
+            .ToListAsync(ct);
+        return Result<FileScanPageDto[]>.Ok(
+            await fileRefs.EnrichAsync(currentPages.Select(page => ToDto(page, file)).ToArray(), ct));
     }
 
     public async Task<Result<FileScanPageDto>> RotateAsync(long scanId, ScanRotateInput input, CancellationToken ct) =>

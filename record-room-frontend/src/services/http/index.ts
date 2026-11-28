@@ -889,6 +889,18 @@ export const httpDigitizationService: ScanApi = {
     return result.ok ? ok(result.value.map((dto) => toFileScan({ ...dto, fileId }))) : result;
   },
 
+  async replaceWorkspace(fileId, previousScanIds, stagedScanIds) {
+    const result = await attempt<Dto[]>(
+      'POST',
+      `/api/files/${toApiId(fileId, 'file')}/scans/replace-workspace`,
+      {
+        previousScanIds: previousScanIds.map((id) => toApiId(id, 'scan')),
+        stagedScanIds: stagedScanIds.map((id) => toApiId(id, 'scan')),
+      },
+    );
+    return result.ok ? ok(result.value.map((dto) => toFileScan({ ...dto, fileId }))) : result;
+  },
+
   async rotate(scanId, degrees) {
     const result = await attempt<Dto>('POST', `/api/scans/${toApiId(scanId, 'scan')}/rotate`, {
       degrees,

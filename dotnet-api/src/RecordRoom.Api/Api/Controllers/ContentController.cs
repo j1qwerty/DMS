@@ -76,6 +76,13 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
     [HttpPut("order")]
     public async Task<IResult> Order(int fileId, ScanOrderInput input, CancellationToken ct) =>
         ApiResults.FromResult(await studio.ReorderAsync(fileId, input, ct));
+
+    [Authorize(Policy = "perm:studio.use")]
+    [Authorize(Policy = "perm:digitization.review")]
+    [HttpPost("replace-workspace")]
+    public async Task<IResult> ReplaceWorkspace(int fileId, ScanWorkspaceReplaceInput input, CancellationToken ct) =>
+        ApiResults.FromResult(await studio.ReplaceWorkspaceAsync(
+            fileId, input.PreviousScanIds ?? [], input.StagedScanIds ?? [], ct));
 }
 
 [ApiController]

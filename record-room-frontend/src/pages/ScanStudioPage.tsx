@@ -163,7 +163,11 @@ export function ScanStudioPage() {
 
           if (blob.type === 'application/pdf' || page.filename.toLowerCase().endsWith('.pdf')) {
             try {
-              const [firstPage] = await extractPdfPagesToImages(blob, page.filename);
+              const [firstPage] = await extractPdfPagesToImages(
+                blob,
+                page.filename,
+                page.pageIndex ?? 1,
+              );
               if (firstPage) {
                 nextCache[page.id] = { signature, url: URL.createObjectURL(firstPage) };
                 return;
@@ -414,7 +418,6 @@ export function ScanStudioPage() {
     const stagedIds: string[] = [];
     let replacementStarted = false;
     let replacementCompleted = false;
-    let removedExisting = 0;
     try {
       const blob =
         version.source === 'document'
@@ -443,13 +446,14 @@ export function ScanStudioPage() {
 
       if (mode === 'replace') {
         replacementStarted = true;
-        for (const scan of scans) {
-          const removed = await service.digitization.remove(scan.id);
-          if (!removed.ok) {
-            throw new Error(`Page ${scan.pageNo}: ${removed.error}`);
-          }
-          removedExisting += 1;
-        }
+        const replaced = await service.digitization.replaceWorkspace(
+          fileId,
+          scans.map((scan) => scan.id),
+          stagedIds,
+        );
+        if (!replaced.ok)
+          throw new Error(replaced.error ?? 'The workspace replacement could not be confirmed.');
+        setScans(replaced.value);
       }
       replacementCompleted = true;
 
@@ -473,7 +477,7 @@ export function ScanStudioPage() {
       const reason =
         e instanceof Error ? e.message : 'Could not unpack pages from the selected document.';
       const cleanupFailures: string[] = [];
-      if (!replacementCompleted) {
+      if (!replacementStarted && !replacementCompleted) {
         for (const id of stagedIds) {
           try {
             const removed = await service.digitization.remove(id);
@@ -489,7 +493,7 @@ export function ScanStudioPage() {
           : replacementCompleted
             ? 'Pages were appended, but Studio could not refresh its list. Reload the page. '
             : replacementStarted && mode === 'replace'
-              ? `Workspace replacement stopped after ${removedExisting} of ${scans.length} existing page(s) were removed. Some original pages may already be gone. `
+              ? 'The replacement could not be confirmed. Refresh Studio to check which pages are present before retrying. '
               : '';
       const cleanupIssue =
         cleanupFailures.length > 0
@@ -498,7 +502,11 @@ export function ScanStudioPage() {
             ? ' The existing workspace was left intact.'
             : '';
       setError(`${replacementIssue}${reason}.${cleanupIssue}`);
-      await reload();
+      try {
+        await reload();
+      } catch {
+        setError((current) => `${current} Workspace list refresh also failed; reload the page.`);
+      }
     } finally {
       setBusy(false);
     }

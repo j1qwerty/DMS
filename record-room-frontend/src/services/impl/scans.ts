@@ -16,6 +16,7 @@ import type { FileScan } from '../../types';
 import { log } from './audit';
 import { filesService } from './files';
 import { session } from './session';
+import { can } from '../permissions';
 import {
   localDocumentBlob,
   localDerivativeBlob,
@@ -600,6 +601,73 @@ export const scansService: ScanApi = {
         before: 'composition order',
         after: `${scanIds.length} page(s) reordered`,
         summary: `${file.fileBarcode}: studio page order saved`,
+      });
+    });
+    return ok(await scansService.list(fileId));
+  },
+
+  async replaceWorkspace(fileId, previousScanIds, stagedScanIds) {
+    const role = session.role();
+    if (!can(role, 'studio.use') || !can(role, 'digitization.review')) {
+      return err('Studio workspace replacement requires studio and review access.', 'permission');
+    }
+    const file = await filesService.get(fileId);
+    if (!file) return err('File not found.', 'fileId');
+    if (stagedScanIds.length === 0) {
+      return err('Staged pages cannot be empty.', 'stagedScanIds');
+    }
+    if (
+      new Set(previousScanIds).size !== previousScanIds.length ||
+      new Set(stagedScanIds).size !== stagedScanIds.length
+    ) {
+      return err('Scan ids must not contain duplicates.', 'scanIds');
+    }
+    const previousIds = new Set(previousScanIds);
+    const stagedIds = new Set(stagedScanIds);
+    if (stagedScanIds.some((id) => previousIds.has(id))) {
+      return err('Current and staged scan ids must be separate.', 'scanIds');
+    }
+
+    const state = store.getState();
+    const requestedIds = new Set([...previousScanIds, ...stagedScanIds]);
+    const requestedRows = state.scanPages.filter((row) => requestedIds.has(row.id));
+    if (requestedRows.length !== requestedIds.size) {
+      return err('Some scan ids no longer exist.', 'scanIds');
+    }
+    if (requestedRows.some((row) => row.fileBarcode !== file.fileBarcode)) {
+      return err('Every scan id must belong to this file.', 'scanIds');
+    }
+    const existing = state.scanPages.filter((row) => row.fileBarcode === file.fileBarcode);
+    if (
+      existing.length !== requestedIds.size ||
+      existing.some((row) => !requestedIds.has(row.id))
+    ) {
+      return err(
+        'The workspace changed after it was loaded. Refresh and review the current pages before replacing it.',
+        'previousScanIds',
+      );
+    }
+    const oldRows = existing.filter((row) => previousIds.has(row.id));
+    const stagedRows = existing.filter((row) => stagedIds.has(row.id));
+    if (oldRows.some((row) => row.status === 'Approved' && role !== 'Admin')) {
+      return err('Approved scans can only be removed by an admin.', 'previousScanIds');
+    }
+    if (stagedRows.some((row) => !row.hasDocument)) {
+      return err(
+        'Every staged page must have saved scan content before the workspace can be replaced.',
+        'stagedScanIds',
+      );
+    }
+
+    store.update((draft) => {
+      draft.scanPages = draft.scanPages.filter((row) => !previousIds.has(row.id));
+      log(draft, {
+        action: 'Delete',
+        entity: 'FileScanPage',
+        entityId: file.id,
+        before: `${oldRows.length} existing page(s)`,
+        after: `replaced with ${stagedRows.length} staged page(s)`,
+        summary: `${file.fileBarcode}: studio workspace replaced atomically`,
       });
     });
     return ok(await scansService.list(fileId));

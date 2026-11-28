@@ -387,6 +387,12 @@ export interface ScanApi {
 
   /** Persists the composition order: OrderIndex follows the scan-id sequence. */
   reorder(fileId: string, scanIds: string[]): Promise<Result<FileScan[]>>;
+  /** Atomically replaces the current workspace with staged pages. */
+  replaceWorkspace(
+    fileId: string,
+    previousScanIds: string[],
+    stagedScanIds: string[],
+  ): Promise<Result<FileScan[]>>;
   /** Writes a rotated processed copy (quarter turns); the original is kept. */
   rotate(scanId: string, degrees: 90 | 180 | 270): Promise<Result<FileScan>>;
   /** Applies deskew / despeckle / binarize / crop / contrast as the processed copy. */

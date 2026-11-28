@@ -177,6 +177,7 @@ public sealed class Round4FlowTests
         public ICustodyService Custody { get; }
         public IFileScansService Scans { get; }
         public IScanStudioService Studio { get; }
+        public IPrivateDocumentStore DocumentStore { get; }
         public IFeatureSettingsService Settings { get; }
         public IRecordFileDocumentsService Documents { get; }
         public IOcrService ManualOcr { get; }
@@ -211,6 +212,7 @@ public sealed class Round4FlowTests
             var audit = new AuditWriter(User, new NoopRealtime(), new MemoryCacheService(new MemoryCache(
                 new MemoryCacheOptions())));
             var store = new PrivateDocumentStore(configuration, new TestEnvironment(StoreRoot));
+            DocumentStore = store;
             var flags = new FeatureFlags(configuration);
             var fileRefs = new FileRefs(Db, flags);
             var extractor = new OcrTextExtractor(engine ?? new TestEngine(), configuration,
@@ -915,6 +917,86 @@ public sealed class Round4FlowTests
         Assert.Equal(1, progress.ImportsPending);
         Assert.Equal(2, progress.Deliverables);
         Assert.Equal(1, progress.DeliverablesPending);
+    }
+
+    [Fact]
+    public async Task ReplaceWorkspace_RejectsStaleAndApprovedRemovalWithoutDeletingRows()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001045");
+        var old = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "old.png", PageNo = 1, Version = 1,
+            DocumentSize = "A4", Status = PageStatus.PendingReview,
+            UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+        };
+        var stagedContent = await h.DocumentStore.SaveBytesAsync(Png, "staged.png", "image/png");
+        Assert.True(stagedContent.IsSuccess);
+        var staged = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "staged.png", PageNo = 1, Version = 2,
+            DocumentSize = "A4", Status = PageStatus.PendingReview, StorageKey = stagedContent.Value.StorageKey,
+            UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+        };
+        h.Db.ScanPages.AddRange(old, staged);
+        await h.Db.SaveChangesAsync();
+
+        var stale = await h.Studio.ReplaceWorkspaceAsync(file.Id, [], [staged.Id]);
+        Assert.False(stale.IsSuccess);
+        Assert.Equal(2, await h.Db.ScanPages.CountAsync(p => p.Barcode == file.Barcode));
+
+        old.Status = PageStatus.Approved;
+        await h.Db.SaveChangesAsync();
+        var refused = await h.Studio.ReplaceWorkspaceAsync(file.Id, [old.Id], [staged.Id]);
+        Assert.False(refused.IsSuccess);
+        Assert.Contains("Approved scans", refused.Errors[0].Message);
+        Assert.Equal(2, await h.Db.ScanPages.CountAsync(p => p.Barcode == file.Barcode));
+    }
+
+    [Fact]
+    public async Task ReplaceWorkspace_CommitsTheReplacementAsOneOperation()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001046");
+        var oldOne = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "old-one.png", PageNo = 1, Version = 1,
+            DocumentSize = "A4", Status = PageStatus.PendingReview,
+            UploadedAt = DateTime.UtcNow.AddMinutes(-2), UploadedBy = ActorUserName,
+        };
+        var oldTwo = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "old-two.png", PageNo = 2, Version = 1,
+            DocumentSize = "A4", Status = PageStatus.Duplicate,
+            UploadedAt = DateTime.UtcNow.AddMinutes(-1), UploadedBy = ActorUserName,
+        };
+        var stagedOneContent = await h.DocumentStore.SaveBytesAsync(Png, "new-one.png", "image/png");
+        var stagedTwoContent = await h.DocumentStore.SaveBytesAsync(Png, "new-two.png", "image/png");
+        Assert.True(stagedOneContent.IsSuccess);
+        Assert.True(stagedTwoContent.IsSuccess);
+        var stagedOne = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "new-one.png", PageNo = 1, Version = 2,
+            DocumentSize = "A4", Status = PageStatus.Processing, StorageKey = stagedOneContent.Value.StorageKey,
+            UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+        };
+        var stagedTwo = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "new-two.png", PageNo = 2, Version = 2,
+            DocumentSize = "A4", Status = PageStatus.PendingReview, StorageKey = stagedTwoContent.Value.StorageKey,
+            UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+        };
+        h.Db.ScanPages.AddRange(oldOne, oldTwo, stagedOne, stagedTwo);
+        await h.Db.SaveChangesAsync();
+
+        var result = await h.Studio.ReplaceWorkspaceAsync(
+            file.Id, [oldOne.Id, oldTwo.Id], [stagedOne.Id, stagedTwo.Id]);
+
+        Assert.True(result.IsSuccess, string.Join("; ", result.Errors.Select(error => error.Message)));
+        Assert.Equal(new[] { stagedOne.Id, stagedTwo.Id }, result.Value.Select(page => page.Id).Order().ToArray());
+        Assert.Equal(2, await h.Db.ScanPages.CountAsync(page => page.Barcode == file.Barcode));
+        Assert.DoesNotContain(await h.Db.ScanPages.AsNoTracking().Where(page => page.Barcode == file.Barcode).ToListAsync(),
+            page => page.Id == oldOne.Id || page.Id == oldTwo.Id);
     }
 
     /// <summary>

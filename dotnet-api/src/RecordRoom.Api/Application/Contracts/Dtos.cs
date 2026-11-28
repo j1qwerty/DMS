@@ -318,6 +318,9 @@ public sealed record PageSetReviewInput(long[] ScanIds, string Decision, string 
 /// <summary>Body of PUT /api/files/{fileId}/scans/order: the studio's persisted page order.</summary>
 public sealed record ScanOrderInput(long[] ScanIds);
 
+/// <summary>Current workspace page ids and successfully staged replacement page ids.</summary>
+public sealed record ScanWorkspaceReplaceInput(long[] PreviousScanIds, long[] StagedScanIds);
+
 /// <summary>Body of POST /api/scans/{id}/rotate.</summary>
 public sealed record ScanRotateInput(int Degrees);
 
