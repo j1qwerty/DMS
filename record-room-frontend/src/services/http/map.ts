@@ -575,5 +575,8 @@ export function toDerivative(dto: Record<string, unknown>): DocumentDerivative {
     reviewedBy: str(dto.reviewedBy) || undefined,
     reviewedAt: str(dto.reviewedAt) || undefined,
     reviewNote: str(dto.reviewNote) || undefined,
+    compressedFrom: str(dto.compressedFrom) || undefined,
+    compressionLevel: str(dto.compressionLevel) || undefined,
+    savedPercent: dto.savedPercent == null ? undefined : num(dto.savedPercent),
   };
 }

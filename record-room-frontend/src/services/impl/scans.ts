@@ -412,6 +412,9 @@ export const scansService: ScanApi = {
   },
 
   async applyCompression(target: CompressionTarget, level, remarks) {
+    const note = remarks?.trim();
+    if (note && note.length > 500)
+      return err('Remarks must be 500 characters or fewer.', 'remarks');
     const { compressPdfBlob } = await import('../../lib/pdf-compress');
     const file = await filesService.get(target.fileId);
     if (!file) return err('File not found.', 'fileId');
@@ -445,7 +448,7 @@ export const scansService: ScanApi = {
       createdAt: timestamp(),
       createdBy: session.actorName(),
       status: 'Pending approval',
-      reviewNote: remarks?.trim() || undefined,
+      reviewNote: note || undefined,
       compressedFrom: sourceName,
       compressionLevel: level,
       savedPercent,

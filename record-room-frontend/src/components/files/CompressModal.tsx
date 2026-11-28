@@ -11,6 +11,7 @@ import type {
   CompressionTarget,
 } from '../../services/contracts';
 import { cn } from '../../lib/utils';
+import type { DocumentDerivative } from '../../types';
 
 /**
  * PDF compression dialog (round 5): measured, not guessed. Opening it probes
@@ -28,7 +29,7 @@ export function CompressModal({
   target: CompressionTarget;
   filename: string;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (version: DocumentDerivative) => void;
 }) {
   const service = useService();
   const { success, danger } = useFlash();
@@ -85,11 +86,15 @@ export function CompressModal({
         danger(result.error);
         return;
       }
+      const saved = result.value;
+      const detail = saved.savedPercent === undefined ? '' : ` · ${saved.savedPercent}% smaller`;
       success(
-        `${result.value.filename} saved — ${formatDocumentSize(result.value.sizeBytes ?? 0)} (−${result.value.savedPercent}%). Awaiting review.`,
+        `${saved.filename} saved for review. ${formatDocumentSize(saved.sizeBytes ?? 0)}${detail}`,
       );
-      onDone();
+      onDone(saved);
       onClose();
+    } catch (cause) {
+      danger(cause instanceof Error ? cause.message : 'Could not save the compressed PDF.');
     } finally {
       setBusy(false);
     }
@@ -98,7 +103,9 @@ export function CompressModal({
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       title={`Compress ${filename}`}
       description={
         estimate
@@ -178,6 +185,7 @@ export function CompressModal({
             value={remarks}
             onChange={(event) => setRemarks(event.target.value)}
             rows={2}
+            maxLength={500}
             placeholder="Remark (kept with the version history)"
             className="focus-ring w-full rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-sm outline-none"
           />

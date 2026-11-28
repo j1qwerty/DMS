@@ -66,12 +66,16 @@ export function buildLevelEstimates(
   perLevelBytes: Record<CompressionLevelKey, number>,
 ): CompressionLevelEstimate[] {
   const recommended = recommendLevel(currentBytes / Math.max(1, pageCount));
-  return COMPRESSION_LEVELS.map((def) => ({
-    level: def.key,
-    label: def.label,
-    estimatedBytes: perLevelBytes[def.key],
-    savedFraction: currentBytes > 0 ? 1 - perLevelBytes[def.key] / currentBytes : 0,
-    qualityNote: def.qualityNote,
-    recommended: def.key === recommended,
-  }));
+  return COMPRESSION_LEVELS.map((def) => {
+    const estimatedBytes = perLevelBytes[def.key] || currentBytes;
+    const savedFraction = currentBytes > 0 ? 1 - estimatedBytes / currentBytes : 0;
+    return {
+      level: def.key,
+      label: def.label,
+      estimatedBytes,
+      savedFraction,
+      qualityNote: def.qualityNote,
+      recommended: def.key === recommended && savedFraction > 0,
+    };
+  });
 }

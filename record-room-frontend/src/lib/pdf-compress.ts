@@ -1,4 +1,5 @@
 import { pdfjs } from 'react-pdf';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { CompressionLevelKey } from '../services/contracts';
 import { COMPRESSION_LEVELS, type CompressionLevelDef } from './compression-levels';
 
@@ -23,34 +24,55 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 const levelDef = (level: CompressionLevelKey): CompressionLevelDef =>
   COMPRESSION_LEVELS.find((def) => def.key === level) ?? COMPRESSION_LEVELS[1];
 
-async function loadPdf(blob: Blob) {
+async function openPdf(blob: Blob) {
   const arrayBuffer = await blob.arrayBuffer();
-  return pdfjs.getDocument({ data: arrayBuffer }).promise;
+  return pdfjs.getDocument({
+    data: arrayBuffer,
+    cMapUrl: '/cmaps/',
+    standardFontDataUrl: '/standard_fonts/',
+    wasmUrl: '/wasm/',
+  });
+}
+
+interface PageGeometry {
+  width: number;
+  height: number;
+  widthPoints: number;
+  heightPoints: number;
 }
 
 async function renderPageJpeg(
-  pdf: Awaited<ReturnType<typeof loadPdf>>,
+  pdf: PDFDocumentProxy,
   pageNo: number,
   def: CompressionLevelDef,
-): Promise<{ blob: Blob; width: number; height: number } | null> {
+): Promise<{ blob: Blob } & PageGeometry> {
   const page = await pdf.getPage(pageNo);
   const viewport = page.getViewport({ scale: def.scale });
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.floor(viewport.width));
   canvas.height = Math.max(1, Math.floor(viewport.height));
-  const context = canvas.getContext('2d');
-  if (!context) return null;
-
-  // JPEG has no alpha; fill white so transparent regions do not turn black.
-  context.fillStyle = '#ffffff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvasContext: context, viewport, canvas }).promise;
-
-  const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob((result) => resolve(result), 'image/jpeg', def.quality);
-  });
-  if (!blob) return null;
-  return { blob, width: canvas.width, height: canvas.height };
+  try {
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error(`Could not render page ${pageNo}.`);
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: context, viewport, canvas }).promise;
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((result) => resolve(result), 'image/jpeg', def.quality);
+    });
+    if (!blob) throw new Error(`Could not encode page ${pageNo}.`);
+    return {
+      blob,
+      width: canvas.width,
+      height: canvas.height,
+      widthPoints: viewport.width / def.scale,
+      heightPoints: viewport.height / def.scale,
+    };
+  } finally {
+    page.cleanup();
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 export interface ProbeResult {
@@ -72,20 +94,19 @@ export async function probeCompression(
   maxPages = 3,
 ): Promise<ProbeResult> {
   const def = levelDef(level);
-  const pdf = await loadPdf(source);
-  const count = Math.min(maxPages, pdf.numPages);
-  let total = 0;
-  let measured = 0;
-  for (let pageNo = 1; pageNo <= count; pageNo += 1) {
-    const rendered = await renderPageJpeg(pdf, pageNo, def);
-    if (!rendered) continue;
-    total += rendered.blob.size;
-    measured += 1;
+  const task = await openPdf(source);
+  try {
+    const pdf = await task.promise;
+    const count = Math.min(maxPages, pdf.numPages);
+    if (count < 1) throw new Error('This PDF has no pages to measure.');
+    let total = 0;
+    for (let pageNo = 1; pageNo <= count; pageNo += 1) {
+      total += (await renderPageJpeg(pdf, pageNo, def)).blob.size;
+    }
+    return { bytesPerPage: total / count, pageCount: pdf.numPages };
+  } finally {
+    await task.destroy();
   }
-  return {
-    bytesPerPage: measured > 0 ? total / measured : 0,
-    pageCount: pdf.numPages,
-  };
 }
 
 export interface CompressedPdf {
@@ -100,22 +121,26 @@ export async function compressPdfBlob(
   onProgress?: (done: number, total: number) => void,
 ): Promise<CompressedPdf> {
   const def = levelDef(level);
-  const pdf = await loadPdf(source);
-  const pages: Array<{ jpeg: Uint8Array; width: number; height: number }> = [];
-
-  for (let pageNo = 1; pageNo <= pdf.numPages; pageNo += 1) {
-    const rendered = await renderPageJpeg(pdf, pageNo, def);
-    if (rendered) {
+  const task = await openPdf(source);
+  try {
+    const pdf = await task.promise;
+    if (!pdf.numPages) throw new Error('This PDF has no pages to compress.');
+    const pages: Array<{ jpeg: Uint8Array } & PageGeometry> = [];
+    for (let pageNo = 1; pageNo <= pdf.numPages; pageNo += 1) {
+      const rendered = await renderPageJpeg(pdf, pageNo, def);
       pages.push({
         jpeg: new Uint8Array(await rendered.blob.arrayBuffer()),
         width: rendered.width,
         height: rendered.height,
+        widthPoints: rendered.widthPoints,
+        heightPoints: rendered.heightPoints,
       });
+      onProgress?.(pageNo, pdf.numPages);
     }
-    onProgress?.(pageNo, pdf.numPages);
+    return { bytes: composeJpegPdf(pages), pageCount: pages.length };
+  } finally {
+    await task.destroy();
   }
-
-  return { bytes: composeJpegPdf(pages), pageCount: pages.length };
 }
 
 /**
@@ -132,9 +157,7 @@ interface ImageObject {
   jpeg: Uint8Array;
 }
 
-function composeJpegPdf(
-  pages: Array<{ jpeg: Uint8Array; width: number; height: number }>,
-): Uint8Array {
+function composeJpegPdf(pages: Array<{ jpeg: Uint8Array } & PageGeometry>): Uint8Array {
   // Object 1: catalog. Object 2: page tree. Object 3: unused font kept for
   // numbering parity with the local text-PDF writer. Then 3 objects per page.
   const objects: Array<string | ImageObject> = [
@@ -145,8 +168,9 @@ function composeJpegPdf(
   pages.forEach((page, index) => {
     const imageObjNo = 4 + index * 3;
     const contentObjNo = 5 + index * 3;
+    const box = `${page.widthPoints.toFixed(3)} ${page.heightPoints.toFixed(3)}`;
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.width} ${page.height}] ` +
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${box}] ` +
         `/Resources << /XObject << /Im1 ${imageObjNo} 0 R >> >> /Contents ${contentObjNo} 0 R >>`,
     );
     objects.push({
@@ -155,7 +179,7 @@ function composeJpegPdf(
         `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpeg.byteLength} >>\nstream\n`,
       jpeg: page.jpeg,
     });
-    const content = `q ${page.width} 0 0 ${page.height} 0 0 cm /Im1 Do Q`;
+    const content = `q ${page.widthPoints.toFixed(3)} 0 0 ${page.heightPoints.toFixed(3)} 0 0 cm /Im1 Do Q`;
     objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
   });
 

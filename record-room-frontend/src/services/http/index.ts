@@ -845,7 +845,6 @@ export const httpDigitizationService: ScanApi = {
   },
 
   async applyCompression(target, level, remarks) {
-    // Server-side pipeline (QuestPDF); the endpoint ships with the API update.
     const dId = toApiId(target.id, 'derivative');
     const path =
       target.source === 'document'

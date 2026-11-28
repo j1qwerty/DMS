@@ -52,4 +52,15 @@ describe('compression levels', () => {
     });
     expect(estimates.every((row) => row.savedFraction < 0)).toBe(true);
   });
+
+  it('treats an unsuccessful measurement as no saving', () => {
+    const [light] = buildLevelEstimates(100_000, 1, {
+      light: 0,
+      balanced: 85_000,
+      strong: 70_000,
+    });
+    expect(light.estimatedBytes).toBe(100_000);
+    expect(light.savedFraction).toBe(0);
+    expect(light.recommended).toBe(false);
+  });
 });

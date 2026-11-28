@@ -1216,9 +1216,9 @@ function FileRecord({ fileId }: { fileId: string }) {
             )?.filename ?? 'document.pdf'
           }
           onClose={() => setCompressing(null)}
-          onDone={() => {
+          onDone={(version) => {
+            pick(documentVersionKey({ source: 'derivative', id: version.id }));
             reloadDeliverables();
-            reloadDocs();
           }}
         />
       )}
