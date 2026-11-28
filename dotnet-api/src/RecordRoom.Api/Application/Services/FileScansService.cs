@@ -25,6 +25,9 @@ public interface IFileScansService
     /// <summary>Attaches the scanned image/PDF as the next version of a page row.</summary>
     Task<Result<FileScanPageDto>> AddDocumentAsync(long scanId, Microsoft.AspNetCore.Http.IFormFile? document, CancellationToken ct = default);
 
+    /// <summary>Saves a human correction to a scan page's OCR text, including an intentional clear.</summary>
+    Task<Result<FileScanPageDto>> SaveOcrTextAsync(long scanId, string text, CancellationToken ct = default);
+
     Task<PrivateDocumentContent?> OpenDocumentAsync(long scanId, CancellationToken ct = default);
 
     Task<Result<bool>> RemoveAsync(long scanId, CancellationToken ct = default);
@@ -251,6 +254,25 @@ public sealed class FileScansService(
         if (page?.StorageKey is null || page.ContentType is null || page.Sha256 is null) return null;
         var stream = await documentStore.OpenReadAsync(page.StorageKey, ct);
         return stream is null ? null : new PrivateDocumentContent(page.FileName, page.ContentType, page.SizeBytes ?? 0, page.Sha256, stream);
+    }
+
+    public async Task<Result<FileScanPageDto>> SaveOcrTextAsync(long scanId, string text, CancellationToken ct = default)
+    {
+        var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
+        if (page is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+
+        var before = string.IsNullOrWhiteSpace(page.OcrText) ? "no text" : $"{page.OcrText.Length} characters";
+        page.OcrText = text ?? string.Empty;
+        var after = string.IsNullOrWhiteSpace(page.OcrText) ? "cleared" : $"{page.OcrText.Length} characters";
+        await audit.LogAsync(db, AuditAction.Update, "FileScanPage", page.Id.ToString(), before, after,
+            $"OCR text corrected by {current.User?.DisplayName ?? current.UserName} for page {page.PageNo} of {page.Barcode}", ct);
+        await db.SaveChangesAsync(ct);
+        await audit.AnnounceAsync(RealtimeChannels.Digitization, "page.ocr.updated", page.Id.ToString(),
+            $"OCR text updated for page {page.PageNo} of {page.Barcode}");
+
+        var fileId = await db.Files.AsNoTracking()
+            .Where(f => f.Barcode == page.Barcode).Select(f => (int?)f.Id).FirstOrDefaultAsync(ct) ?? 0;
+        return Result<FileScanPageDto>.Ok((await fileRefs.EnrichAsync(new[] { ToPage(page, fileId) }, ct))[0]);
     }
 
     private async Task TryDeleteAsync(string storageKey)

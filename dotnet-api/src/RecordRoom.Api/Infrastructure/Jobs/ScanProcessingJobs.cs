@@ -47,6 +47,7 @@ public class ScanProcessingJobs(
         // Gone, or already finished by another path (manual re-run): nothing to do.
         if (page is null || page.StorageKey is null || page.Status != PageStatus.Processing) return;
 
+        var originalOcrText = page.OcrText;
         var text = "";
         if (configuration.GetValue("Ocr:Enabled", true))
         {
@@ -66,7 +67,9 @@ public class ScanProcessingJobs(
 
         await db.Entry(page).ReloadAsync(ct);
         if (db.Entry(page).State == EntityState.Detached || page.Status != PageStatus.Processing) return;
-        if (!string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(page.OcrText)) page.OcrText = text;
+        if (!string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(page.OcrText)
+            && page.OcrText == originalOcrText)
+            page.OcrText = text;
 
         // Recheck after OCR and the page reload: a reviewer may have approved
         // or retired a sibling while recognition was running.

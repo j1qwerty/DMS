@@ -81,6 +81,11 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
 [Tags("Digitization")]
 public class ScansController(IFileScansService scans, IScanStudioService studio, IOcrService ocr) : ControllerBase
 {
+    [Authorize(Policy = "perm:digitization.upload")]
+    [HttpPut("{scanId:long}/ocr/text")]
+    public async Task<IResult> SaveOcrText(long scanId, [FromBody] ScanOcrTextInput input, CancellationToken ct) =>
+        ApiResults.FromResult(await scans.SaveOcrTextAsync(scanId, input.Text ?? string.Empty, ct));
+
     [Authorize(Policy = "perm:studio.use")]
     [HttpPost("{scanId:long}/document")]
     [Consumes("multipart/form-data")]
@@ -149,6 +154,8 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
     public async Task<IResult> RunOcr(long scanId, CancellationToken ct) =>
         ApiResults.FromResult(await ocr.RunAsync(scanId, ct));
 }
+
+public sealed record ScanOcrTextInput(string? Text);
 
 internal static class DocumentHttpHeaders
 {

@@ -801,6 +801,55 @@ public sealed class Round4FlowTests
         }
     }
 
+    [Fact]
+    public async Task SaveOcrText_PersistsCorrectionAndAllowsIntentionalClear()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001041");
+        var page = await h.Scans.AddAsync(file.Id, new ScanAddInput("scan.png", 1, "A4"));
+
+        var corrected = await h.Scans.SaveOcrTextAsync(page.Value.Id, "operator corrected text");
+        Assert.True(corrected.IsSuccess);
+        Assert.Equal("operator corrected text", corrected.Value.OcrText);
+        Assert.Equal("operator corrected text", (await h.Db.ScanPages.FindAsync(page.Value.Id))!.OcrText);
+
+        var cleared = await h.Scans.SaveOcrTextAsync(page.Value.Id, "");
+        Assert.True(cleared.IsSuccess);
+        Assert.Equal(string.Empty, cleared.Value.OcrText);
+        Assert.Contains(await h.Db.Audit.ToListAsync(), row =>
+            row.Entity == "FileScanPage" && row.EntityId == page.Value.Id.ToString()
+            && row.After == "cleared");
+    }
+
+    [Fact]
+    public async Task BackgroundOcr_DoesNotUndoAnIntentionalTextClear()
+    {
+        Harness? h = null;
+        long scanId = 0;
+        h = new Harness(new CallbackOcr(async () =>
+        {
+            var row = await h!.Db.ScanPages.FirstAsync(p => p.Id == scanId);
+            row.OcrText = string.Empty;
+            await h.Db.SaveChangesAsync();
+        }));
+        using (h)
+        {
+            var file = await h.CreateFileAsync("RF-00001042");
+            var page = await h.Scans.AddAsync(file.Id, new ScanAddInput("scan.png", 1, "A4"));
+            scanId = page.Value.Id;
+            Assert.True((await h.Scans.AddDocumentAsync(scanId, PngFile("scan.png"))).IsSuccess);
+            var row = await h.Db.ScanPages.FindAsync(scanId);
+            row!.OcrText = "text the operator chose to clear";
+            await h.Db.SaveChangesAsync();
+
+            await h.ProcessBackgroundScansAsync();
+
+            row = await h.Db.ScanPages.AsNoTracking().FirstAsync(p => p.Id == scanId);
+            Assert.Equal(string.Empty, row.OcrText);
+            Assert.Equal(PageStatus.PendingReview, row.Status);
+        }
+    }
+
     /// <summary>
     /// A glyph gap in the invisible OCR text layer (Hindi text on a machine
     /// without Devanagari fonts) must never lose the deliverable: the build
