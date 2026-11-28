@@ -1169,6 +1169,12 @@ $rawScan = curl.exe -s -X POST "$BaseUrl/api/scans/$studioScanId/document" `
 $scanUpload = $rawScan | ConvertFrom-Json
 Assert-True ([bool]$scanUpload.success) 'the studio page image is attached'
 
+$worklistTerm = [uri]::EscapeDataString($scanUpload.data.fileNumber)
+$studioWorklist = Invoke-Api -Path "/api/digitization/progress?search=$worklistTerm" -Token $operatorToken
+Assert-Equal 200 $studioWorklist.Status 'the operator can load and search the worklist'
+$studioProgress = $studioWorklist.Data.data | Where-Object { $_.fileId -eq $newFileId } | Select-Object -First 1
+Assert-True ($null -ne $studioProgress -and $studioProgress.pagesTotal -gt 0) 'the worklist includes registered Studio pages'
+
 $order = Invoke-Api -Method PUT -Path "/api/files/$newFileId/scans/order" -Token $admin -Body @{
     scanIds = @($studioScanId)
 }
@@ -1192,6 +1198,19 @@ Assert-Equal 200 $revert.Status 'the page reverts to its original scan'
 
 $ocrRun = Invoke-Api -Method POST -Path "/api/scans/$studioScanId/ocr" -Token $admin
 Assert-Equal 200 $ocrRun.Status 're-running OCR on a scan page responds'
+
+$ocrCorrectionPath = "/api/scans/$studioScanId/ocr/text"
+$unauthorizedCorrection = Invoke-Api -Method PUT -Path $ocrCorrectionPath -Token $employeeToken -Body @{
+    text = 'Employee text attempt'
+}
+Assert-Equal 403 $unauthorizedCorrection.Status 'the OCR text editor enforces upload permission'
+$corrected = Invoke-Api -Method PUT -Path $ocrCorrectionPath -Token $admin -Body @{
+    text = 'Corrected Studio OCR text'
+}
+Assert-Equal 200 $corrected.Status 'Studio OCR correction saves through the API'
+$savedStudioRows = Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin
+$savedStudioPage = $savedStudioRows.Data.data | Where-Object { $_.id -eq $studioScanId } | Select-Object -First 1
+Assert-Equal 'Corrected Studio OCR text' $savedStudioPage.ocrText 'the saved correction is returned after reload'
 
 $approvePage = Invoke-Api -Method POST -Path "/api/scans/$studioScanId/review" -Token $admin -Body @{
     decision = 'Approved'; note = 'Studio smoke test page'
