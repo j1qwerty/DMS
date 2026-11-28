@@ -18,6 +18,7 @@ export function usePageKeys(step: (delta: number) => void, enabled = true) {
         event.metaKey ||
         event.shiftKey ||
         isTyping(event.target) ||
+        (event.target instanceof HTMLElement && event.target.closest('[role="menu"]')) ||
         document.querySelector('[aria-modal="true"]')
       ) {
         return;

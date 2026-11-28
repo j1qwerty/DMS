@@ -1,19 +1,10 @@
 import { useState, useEffect, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Link,
-  NavLink,
-  useLocation,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from 'react-router-dom';
-import {
-  ArrowsDownUp,
   ArrowsLeftRight,
   CheckCircle,
   ClockCounterClockwise,
   FileText,
-  FilePdf,
   Info as InfoIcon,
   MapPin,
   MapPinPlus,
@@ -36,6 +27,11 @@ import { BarcodeSymbol } from '../components/BarcodeSymbol';
 import { ShelfView } from '../components/ShelfView';
 import { DocumentViewer } from '../components/files/DocumentViewer';
 import { PageOcrViewer } from '../components/files/PageOcrViewer';
+import {
+  DocumentVersionActions,
+  DocumentVersionRail,
+} from '../components/files/DocumentVersionRail';
+import { RowMenu, menuItemClass } from '../components/files/RowMenu';
 import { OcrPanel } from '../components/files/OcrPanel';
 import { CompressModal } from '../components/files/CompressModal';
 import {
@@ -84,19 +80,23 @@ type PendingRemoval =
 
 export function FileDetailPage() {
   const { fileId = '' } = useParams();
+  return <FileRecord key={fileId} fileId={fileId} />;
+}
+
+function FileRecord({ fileId }: { fileId: string }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
   const service = useService();
   const { allowed } = useSession();
-  const { barcode } = useFeatures();
+  const { barcode, recordRoom, maps: mapsEnabled } = useFeatures();
   const { success, danger } = useFlash();
 
   const tab: TabKey = pathname.endsWith('/preview')
     ? 'preview'
     : pathname.endsWith('/studio')
       ? 'studio'
-      : pathname.endsWith('/map')
+      : mapsEnabled && pathname.endsWith('/map')
         ? 'map'
         : pathname.endsWith('/details')
           ? 'details'
@@ -106,6 +106,7 @@ export function FileDetailPage() {
 
   const canEdit = allowed('files.edit');
   const canStudio = allowed('studio.use');
+  const canRelocate = canEdit && recordRoom;
   const canUploadDocument = allowed('digitization.upload');
   const canUploadMap = canEdit || allowed('digitization.upload');
   const canCompress = allowed('digitization.upload');
@@ -123,34 +124,61 @@ export function FileDetailPage() {
   const [eOfficeDraft, setEOfficeDraft] = useState<string | null>(null);
   const [savingEOffice, setSavingEOffice] = useState(false);
   const [compressing, setCompressing] = useState<CompressionTarget | null>(null);
-  /** OCR opened from the preview; mirrors PageOcrViewer's own open/close state. */
-  const [ocrOpen, setOcrOpen] = useState(false);
+  const ocrOpen = params.get('text') === '1';
+  const reading = tab === 'scan' || tab === 'ocr' || tab === 'preview';
+  const detailing = tab === 'details';
+
+  const setOcrOpen = (open: boolean) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (open) next.set('text', '1');
+        else next.delete('text');
+        return next;
+      },
+      { replace: true },
+    );
 
   const {
     data: file,
     loading: loadingFile,
+    error: fileError,
     reload: reloadFile,
   } = useQuery(() => service.files.get(fileId), [fileId], null as RecordFile | null, ['files']);
 
-  const { data: rooms } = useQuery(() => service.locations.listRooms(), [], EMPTY_ROOMS);
+  const { data: rooms } = useQuery(
+    () => (recordRoom && detailing ? service.locations.listRooms() : Promise.resolve(EMPTY_ROOMS)),
+    [recordRoom, detailing],
+    EMPTY_ROOMS,
+  );
 
-  const { data: docs, reload: reloadDocs } = useQuery(
-    () => service.files.listDocuments(fileId),
-    [fileId],
+  const {
+    data: docs,
+    loading: docsLoading,
+    error: docError,
+    reload: reloadDocs,
+  } = useQuery(
+    () => (reading ? service.files.listDocuments(fileId) : Promise.resolve(EMPTY_DOCS)),
+    [fileId, reading],
     EMPTY_DOCS,
     ['files'],
   );
 
-  const { data: deliverables, reload: reloadDeliverables } = useQuery(
-    () => (fileId ? service.digitization.listPdfs(fileId) : Promise.resolve([])),
-    [fileId],
+  const {
+    data: deliverables,
+    loading: buildsLoading,
+    error: buildError,
+    reload: reloadDeliverables,
+  } = useQuery(
+    () => (reading ? service.digitization.listPdfs(fileId) : Promise.resolve([])),
+    [fileId, reading],
     [] as DocumentDerivative[],
     ['digitization'],
   );
 
-  const { data: scanPages } = useQuery(
-    () => (fileId ? service.digitization.list(fileId) : Promise.resolve([])),
-    [fileId],
+  const { data: scanPages, reload: reloadScanPages } = useQuery(
+    () => (tab === 'ocr' ? service.digitization.list(fileId) : Promise.resolve([])),
+    [fileId, tab === 'ocr'],
     [] as Awaited<ReturnType<typeof service.digitization.list>>,
     ['digitization'],
   );
@@ -158,24 +186,28 @@ export function FileDetailPage() {
   const fileBarcode = file?.fileBarcode ?? '';
   const { data: maps, reload: reloadMaps } = useQuery(
     async () =>
-      fileBarcode
+      mapsEnabled && tab === 'map' && fileBarcode
         ? [...(await service.uploads.maps({ fileBarcode }))].sort(
             (a, b) => a.pageNo - b.pageNo || b.version - a.version,
           )
         : EMPTY_MAPS,
-    [fileBarcode],
+    [fileBarcode, mapsEnabled, tab === 'map'],
     EMPTY_MAPS,
   );
 
   const { data: movements, reload: reloadMovements } = useQuery(
-    () => service.movements.list({ fileId, limit: 50 }),
-    [fileId],
+    () =>
+      detailing ? service.movements.list({ fileId, limit: 50 }) : Promise.resolve(EMPTY_MOVEMENTS),
+    [fileId, detailing],
     EMPTY_MOVEMENTS,
   );
 
   const { data: openIssues } = useQuery(
-    () => service.issues.list({ open: true, pageSize: 500 }),
-    [],
+    () =>
+      detailing && file?.holder
+        ? service.issues.list({ open: true, pageSize: 500 })
+        : Promise.resolve(EMPTY_ISSUE_PAGE),
+    [fileId, detailing, file?.holder],
     EMPTY_ISSUE_PAGE,
   );
 
@@ -192,9 +224,17 @@ export function FileDetailPage() {
   if (!file) {
     return (
       <EmptyState
-        title={loadingFile ? 'Opening document…' : 'File not found'}
+        title={
+          loadingFile
+            ? 'Opening document…'
+            : fileError
+              ? 'Could not open this document'
+              : 'File not found'
+        }
         description={
-          loadingFile ? 'Loading registry record.' : 'That file is not in the registry any more.'
+          loadingFile
+            ? 'Loading registry record.'
+            : fileError || 'That file is not in the registry any more.'
         }
         action={
           loadingFile ? undefined : (
@@ -239,10 +279,16 @@ export function FileDetailPage() {
   ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
   const picked = params.get('v');
+  const explicitVersion =
+    allVersions.find((version) => documentVersionKey(version) === picked) ??
+    allVersions.find((version) => version.id === picked);
+  const versionsLoading = docsLoading || buildsLoading;
+  const versionsError = docError || buildError;
   const selectedVersion =
-    allVersions.find((v) => documentVersionKey(v) === picked) ??
-    allVersions.find((v) => v.id === picked) ??
-    allVersions[0];
+    explicitVersion ??
+    (picked && picked !== 'workspace' && versionsLoading
+      ? undefined
+      : (allVersions.find((version) => version.status === 'Approved') ?? allVersions[0]));
   const selectedMap =
     maps.find((row) => row.id === picked) ?? maps.find((row) => row.hasDocument) ?? maps[0];
 
@@ -251,6 +297,20 @@ export function FileDetailPage() {
       (previous) => {
         const next = new URLSearchParams(previous);
         next.set('v', id);
+        next.delete('p');
+        return next;
+      },
+      { replace: true },
+    );
+
+  const clearVersion = (key: string, oldId: string) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (next.get('v') === key || next.get('v') === oldId) {
+          next.delete('v');
+          next.delete('p');
+        }
         return next;
       },
       { replace: true },
@@ -276,7 +336,7 @@ export function FileDetailPage() {
         const result = await service.files.deleteDocument(fileId, removal.doc.id);
         if (result.ok) {
           success(`Deleted ${removal.doc.filename} v${removal.doc.version}.`);
-          if (params.get('v') === removal.doc.id) setParams({}, { replace: true });
+          clearVersion(`document:${removal.doc.id}`, removal.doc.id);
           setRemoval(null);
           reloadFile();
           reloadDocs();
@@ -287,7 +347,7 @@ export function FileDetailPage() {
         const result = await service.digitization.removePdf(removal.derivative.id, fileId);
         if (result.ok) {
           success(`Deleted build ${removal.derivative.filename}.`);
-          if (params.get('v') === removal.derivative.id) setParams({}, { replace: true });
+          clearVersion(`derivative:${removal.derivative.id}`, removal.derivative.id);
           setRemoval(null);
           reloadDeliverables();
         } else {
@@ -392,32 +452,66 @@ export function FileDetailPage() {
   };
 
   const base = `/files/${file.id}`;
-  const selectedQuery = selectedVersion
-    ? `?v=${encodeURIComponent(documentVersionKey(selectedVersion))}`
-    : '';
-  const versionSelect = (workspace = false) => (
+  const selectedKey = selectedVersion ? documentVersionKey(selectedVersion) : '';
+  const pageParam = Number(params.get('p'));
+  const pageNumber = Number.isSafeInteger(pageParam) && pageParam > 1 ? pageParam : 1;
+  const setPageNumber = (page: number) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (selectedKey) next.set('v', selectedKey);
+        if (page > 1) next.set('p', String(page));
+        else next.delete('p');
+        return next;
+      },
+      { replace: true },
+    );
+  const versionHref = (destination: string, withText = false) => {
+    const next = new URLSearchParams();
+    if (selectedKey) next.set('v', selectedKey);
+    if (pageNumber > 1) next.set('p', String(pageNumber));
+    if (withText) next.set('text', '1');
+    const query = next.toString();
+    return `${base}/${destination}${query ? `?${query}` : ''}`;
+  };
+  const canSeeWorkspace = tab === 'ocr' && scanPages.length > 0;
+  const workspaceSelected = canSeeWorkspace && (picked === 'workspace' || !selectedVersion);
+  const versionSelect = (
     <label className="flex min-w-0 items-center gap-2 text-xs font-semibold">
-      Version
+      <span className="muted shrink-0">Version</span>
       <select
-        value={
-          workspace && picked === 'workspace'
-            ? 'workspace'
-            : selectedVersion
-              ? documentVersionKey(selectedVersion)
-              : 'workspace'
-        }
+        aria-label="Document version"
+        value={workspaceSelected ? 'workspace' : selectedKey}
         onChange={(event) => pick(event.target.value)}
-        className="focus-ring h-9 min-w-0 max-w-full rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs outline-none sm:max-w-md"
+        className="focus-ring h-9 min-w-0 max-w-full rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs outline-none sm:max-w-64"
       >
         {allVersions.map((version) => (
           <option key={documentVersionKey(version)} value={documentVersionKey(version)}>
             {version.filename} · {version.versionLabel}
           </option>
         ))}
-        {workspace && scanPages.length > 0 && <option value="workspace">Studio workspace</option>}
+        {canSeeWorkspace && <option value="workspace">Studio workspace</option>}
       </select>
     </label>
   );
+
+  const actionsFor = (version: UnifiedDocumentVersion) => {
+    const { rawDoc, rawDeriv } = version;
+    return {
+      studioHref: canStudio
+        ? `${base}/studio?source=${encodeURIComponent(documentVersionKey(version))}`
+        : undefined,
+      onCompress: canCompress
+        ? () => setCompressing({ fileId: file.id, source: version.source, id: version.id })
+        : undefined,
+      onDelete:
+        rawDoc && canDeleteScan
+          ? () => setRemoval({ kind: 'document', doc: rawDoc })
+          : rawDeriv && canDeleteDeliverable
+            ? () => setRemoval({ kind: 'derivative', derivative: rawDeriv })
+            : undefined,
+    };
+  };
 
   const renderVersion = (version: UnifiedDocumentVersion) => (
     <PageOcrViewer
@@ -430,30 +524,86 @@ export function FileDetailPage() {
       }
       filename={version.filename}
       attachment={version.source === 'document' ? { fileId: file.id, id: version.id } : undefined}
+      pageNumber={pageNumber}
+      onNavigatePage={setPageNumber}
+      headerActions={
+        (ocrOpen || tab !== 'scan') && (
+          <div className="flex min-w-0 items-center gap-2">
+            {(allVersions.length > 1 || canSeeWorkspace) && versionSelect}
+            {tab !== 'preview' && (
+              <DocumentVersionActions filename={version.filename} {...actionsFor(version)} />
+            )}
+          </div>
+        )
+      }
       meta={
         <>
-          <Badge tone={version.source === 'document' ? 'info' : 'neutral'}>
-            {version.source === 'document' ? 'Scan PDF' : 'Built PDF'}
-          </Badge>
+          <span className="muted text-xs">
+            {[
+              version.source === 'document' ? 'Uploaded PDF' : 'Studio PDF',
+              version.versionLabel,
+              version.pageCount ? describePageCount(version.pageCount) : '',
+              version.sizeBytes ? formatDocumentSize(version.sizeBytes) : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
           {version.source === 'derivative' && version.status !== 'Approved' && (
             <Badge tone={version.status === 'Rejected' ? 'danger' : 'warning'}>
               {version.status}
             </Badge>
           )}
-          <span className="muted text-xs">
-            {version.versionLabel}
-            {version.sizeBytes ? ` · ${formatDocumentSize(version.sizeBytes)}` : ''}
-            {version.pageCount ? ` · ${describePageCount(version.pageCount)}` : ''}
-          </span>
         </>
       }
+      reviewNote={version.reviewNote}
       showOcr={ocrOpen || tab === 'ocr'}
       onToggleOcr={tab === 'ocr' ? undefined : setOcrOpen}
-      ocrWidth={tab === 'scan' ? 'lg:w-[340px]' : 'lg:w-[min(36%,420px)]'}
-      canEdit={allowed('digitization.upload')}
+      ocrWidth={tab === 'scan' ? 'lg:w-[316px]' : 'lg:w-[min(36%,420px)]'}
+      canEdit={canUploadDocument}
       editMode={tab === 'ocr'}
-      ocrTabHref={tab === 'ocr' ? undefined : `${base}/ocr${selectedQuery}`}
-      fullPreviewHref={tab === 'preview' ? undefined : `${base}/preview${selectedQuery}`}
+      ocrTabHref={tab === 'ocr' ? undefined : versionHref('ocr')}
+      fullPreviewHref={
+        tab === 'preview' ? undefined : versionHref('preview', ocrOpen || tab === 'ocr')
+      }
+    />
+  );
+
+  const draft = canStudio ? getStudioDraft(file.id) : null;
+  const uploadPdf = canUploadDocument && (
+    <Button size="sm" onClick={() => setDialog('upload')} icon={<UploadSimple size={16} />}>
+      Upload PDF
+    </Button>
+  );
+  const noVersion = (
+    <EmptyState
+      title={
+        versionsLoading
+          ? 'Loading PDF versions…'
+          : versionsError
+            ? 'Could not load PDF versions'
+            : 'No PDF attached'
+      }
+      description={
+        versionsLoading
+          ? 'Opening the document history.'
+          : versionsError || 'Upload a complete PDF, or add individual pages in Studio.'
+      }
+      action={
+        versionsError ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              reloadDocs();
+              reloadDeliverables();
+            }}
+          >
+            Retry
+          </Button>
+        ) : !versionsLoading && tab !== 'preview' ? (
+          uploadPdf
+        ) : undefined
+      }
     />
   );
 
@@ -464,36 +614,23 @@ export function FileDetailPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             className="focus-ring rounded text-sm font-semibold text-accent"
-            to={fromStudio ? `${base}/studio` : `${base}/scan${selectedQuery}`}
+            to={fromStudio ? `${base}/studio` : versionHref('scan', ocrOpen)}
           >
             {fromStudio ? '← Back to Studio' : '← Back to document'}
           </Link>
-          {selectedVersion && versionSelect()}
+          <span className="muted text-xs">{file.fileNumber}</span>
         </div>
-        {selectedVersion ? (
-          renderVersion(selectedVersion)
-        ) : (
-          <EmptyState
-            title="No document to preview"
-            description="Upload a PDF from the Document tab."
-          />
-        )}
+        {selectedVersion ? renderVersion(selectedVersion) : noVersion}
       </div>
     );
   }
 
   // Segmented tab control: one glanceable row, active tab filled, counts on
   // the tabs that have them.
-  const tabLink = (
-    to: string,
-    label: string,
-    count: number | undefined,
-    IconCmp: typeof FileText,
-    isActive: boolean,
-  ) => (
-    <NavLink
+  const tabLink = (to: string, label: string, IconCmp: typeof FileText, isActive: boolean) => (
+    <Link
       to={to}
-      end
+      aria-current={isActive ? 'page' : undefined}
       className={cn(
         'focus-ring inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold transition',
         isActive
@@ -503,363 +640,108 @@ export function FileDetailPage() {
     >
       <IconCmp size={15} weight={isActive ? 'fill' : 'regular'} />
       {label}
-      {count !== undefined && count > 0 && (
-        <span
-          className={cn(
-            'rounded-full px-1.5 text-[11px] font-bold',
-            isActive ? 'bg-white/25 text-white' : 'bg-[var(--rr-surface-2)] text-[var(--rr-muted)]',
-          )}
-        >
-          {count}
-        </span>
-      )}
-    </NavLink>
+    </Link>
   );
 
   return (
     <div className="space-y-5">
-      {/* Identity Bar — back lives on the top bar (round 5). */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="mono text-xl font-bold tracking-tight md:text-2xl">{file.fileNumber}</h1>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <span className="mono font-semibold text-accent">{file.fileNumber}</span>
+            {file.department && <span className="muted">{file.department}</span>}
             <StatusBadge status={file.status} />
           </div>
-          <p className="muted mt-1 max-w-3xl text-sm leading-5">{file.subject}</p>
+          <h1 className="max-w-4xl break-words text-xl font-semibold leading-tight tracking-tight sm:text-2xl">
+            {file.subject || file.fileNumber}
+          </h1>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {barcode && (
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<Printer size={16} />}
-              onClick={() => window.print()}
-            >
-              Print label
-            </Button>
-          )}
-          {canEdit && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setDialog('move')}
-              icon={<ArrowsLeftRight size={16} />}
-            >
-              Move
-            </Button>
-          )}
-          <Link
-            to="/issue"
-            className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)]"
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {tab === 'scan' && (selectedVersion || versionsLoading) && uploadPdf}
+          <RowMenu label="Record actions">
+            {(close) => (
+              <>
+                {barcode && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => {
+                      close();
+                      window.print();
+                    }}
+                  >
+                    <Printer size={16} /> Print label
+                  </button>
+                )}
+                {canRelocate && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => {
+                      close();
+                      setDialog('move');
+                    }}
+                  >
+                    <ArrowsLeftRight size={16} /> Move file
+                  </button>
+                )}
+                <Link role="menuitem" to="/issue" onClick={close} className={menuItemClass}>
+                  <ArrowsLeftRight size={16} /> Issue / return
+                </Link>
+                {canEdit && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={cn(menuItemClass, 'text-[var(--rr-danger)]')}
+                    onClick={() => {
+                      close();
+                      setDialog('deleteFile');
+                    }}
+                  >
+                    <Trash size={16} /> Delete record
+                  </button>
+                )}
+              </>
+            )}
+          </RowMenu>
+        </div>
+      </header>
+
+      <nav
+        aria-label="Document sections"
+        className="no-scrollbar flex gap-1 overflow-x-auto border-b border-base pb-2"
+      >
+        {tabLink(versionHref('scan', ocrOpen), 'Document', FileText, tab === 'scan')}
+        {tabLink(versionHref('ocr'), 'OCR', TextAaIcon, tab === 'ocr')}
+        {canStudio && tabLink(`${base}/studio`, 'Studio', PencilSimple, tab === 'studio')}
+        {tabLink(`${base}/details`, 'Details', InfoIcon, tab === 'details')}
+        {mapsEnabled && tabLink(`${base}/map`, 'Map', MapTrifold, tab === 'map')}
+      </nav>
+
+      {tab === 'scan' &&
+        (selectedVersion ? (
+          <div
+            className={cn(
+              'grid min-w-0 grid-cols-1 gap-4',
+              !ocrOpen && 'lg:grid-cols-[minmax(0,1fr)_300px]',
+            )}
           >
-            Issue / return
-          </Link>
-          {canEdit && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-[var(--rr-danger)] hover:text-[var(--rr-danger)]"
-              onClick={() => setDialog('deleteFile')}
-              icon={<Trash size={16} />}
-            >
-              Delete
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Unified Tab Row */}
-      <div className="no-scrollbar flex gap-1 overflow-x-auto rounded-xl border border-base bg-[var(--rr-bg)] p-1.5">
-        {tabLink(
-          `${base}/scan${selectedQuery}`,
-          'Document',
-          docs.length + deliverables.length,
-          FileText,
-          tab === 'scan',
-        )}
-        {tabLink(`/files/${file.id}/details`, 'Details', undefined, InfoIcon, tab === 'details')}
-        {tabLink(`${base}/ocr${selectedQuery}`, 'OCR', undefined, TextAaIcon, tab === 'ocr')}
-        {canStudio &&
-          tabLink(
-            `/files/${file.id}/studio`,
-            'Edit in studio',
-            undefined,
-            PencilSimple,
-            tab === 'studio',
-          )}
-        {tabLink(`/files/${file.id}/map`, 'Map', maps.length, MapTrifold, tab === 'map')}
-      </div>
-
-      {/* TAB 1: Document Preview */}
-      {tab === 'scan' && (
-        <div
-          className={cn(
-            'grid grid-cols-1 gap-5',
-            ocrOpen ? 'lg:grid-cols-[minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)_320px]',
-          )}
-        >
-          {ocrOpen && selectedVersion && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-base bg-[var(--rr-surface)] p-2.5">
-              {versionSelect()}
-              {canUploadDocument && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setDialog('upload')}
-                  icon={<UploadSimple size={14} />}
-                >
-                  Upload PDF
-                </Button>
-              )}
-            </div>
-          )}
-
-          <div className="min-w-0">
-            {selectedVersion ? (
-              renderVersion(selectedVersion)
-            ) : (
-              <Card>
-                <EmptyState
-                  title="No scan uploaded yet"
-                  description="Upload a full-PDF scan for this document, or open Edit in studio to scan pages and build a deliverable PDF."
-                  action={
-                    <div className="flex flex-wrap gap-2">
-                      {canUploadDocument && (
-                        <Button
-                          size="sm"
-                          onClick={() => setDialog('upload')}
-                          icon={<UploadSimple size={16} />}
-                        >
-                          Upload PDF
-                        </Button>
-                      )}
-                      {canStudio && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          icon={<PencilSimple size={16} />}
-                          onClick={() => navigate(`/files/${file.id}/studio`)}
-                        >
-                          Edit in studio
-                        </Button>
-                      )}
-                    </div>
-                  }
-                />
-              </Card>
+            <div className="min-w-0">{renderVersion(selectedVersion)}</div>
+            {!ocrOpen && (
+              <DocumentVersionRail
+                versions={allVersions}
+                selectedKey={selectedKey}
+                onSelect={pick}
+                actionsFor={actionsFor}
+                draftHref={draft ? `${base}/studio` : undefined}
+              />
             )}
           </div>
-
-          {/* Right Sidebar: Selectable Version History (only when OCR is closed) */}
-          {!ocrOpen && (
-            <div className="space-y-4">
-              <Card>
-                <div className="mb-3 flex items-center justify-between border-b border-base pb-3">
-                  <div>
-                    <p className="text-sm font-semibold">Document versions</p>
-                    <p className="muted text-xs">{allVersions.length} stored version(s)</p>
-                  </div>
-                  {canUploadDocument && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setDialog('upload')}
-                      icon={<UploadSimple size={15} />}
-                    >
-                      Upload PDF
-                    </Button>
-                  )}
-                </div>
-
-                {/* Active Studio Draft indicator if user edited pages in studio */}
-                {(() => {
-                  const draft = getStudioDraft(file.id);
-                  if (!draft) return null;
-                  return (
-                    <div className="mb-3 rounded-xl border-2 border-dashed border-amber-400 bg-amber-50/60 p-3 dark:border-amber-600/50 dark:bg-amber-950/20">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-xs font-semibold text-amber-900 dark:text-amber-200">
-                              {draft.draftFilename}
-                            </span>
-                            <Badge tone="warning">Unsaved draft</Badge>
-                          </div>
-                          <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
-                            Studio draft · {draft.pageCount} page(s) · Last updated{' '}
-                            {new Date(draft.updatedAt).toLocaleTimeString()}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mt-2.5 flex items-center justify-end border-t border-amber-200/60 pt-2 dark:border-amber-800/60">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="!h-7 !px-2 text-[11px]"
-                          onClick={() => navigate(`/files/${file.id}/studio`)}
-                          icon={<PencilSimple size={13} />}
-                        >
-                          Edit in studio
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {allVersions.length === 0 ? (
-                  <p className="muted py-4 text-center text-xs">No scan versions recorded yet.</p>
-                ) : (
-                  <ul className="divide-y divide-[var(--rr-border)]">
-                    {allVersions.map((version, index) => {
-                      const versionKey = documentVersionKey(version);
-                      const isSelected =
-                        selectedVersion && documentVersionKey(selectedVersion) === versionKey;
-                      const isCurrent = index === 0;
-
-                      return (
-                        <li
-                          key={versionKey}
-                          className={cn(
-                            'rounded-xl p-3 transition',
-                            isSelected
-                              ? 'border border-[var(--rr-accent)] bg-accent-soft/40'
-                              : 'hover:bg-[var(--rr-surface-2)]',
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => pick(versionKey)}
-                              className="min-w-0 flex-1 text-left focus:outline-none"
-                            >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge tone={version.source === 'document' ? 'info' : 'neutral'}>
-                                  {version.source === 'document' ? (
-                                    'Scan PDF'
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1">
-                                      <FilePdf size={11} /> Built PDF
-                                    </span>
-                                  )}
-                                </Badge>
-                                {isCurrent && <Badge tone="success">Current version</Badge>}
-                                {version.source === 'derivative' &&
-                                  version.status !== 'Approved' && (
-                                    <Badge
-                                      tone={version.status === 'Rejected' ? 'danger' : 'warning'}
-                                    >
-                                      {version.status}
-                                    </Badge>
-                                  )}
-                              </div>
-                              <p className="mt-1.5 truncate text-xs font-semibold">
-                                {version.filename}
-                              </p>
-                              <p className="muted mt-1 text-[11px]">
-                                {version.versionLabel} ·{' '}
-                                {new Date(version.updatedAt).toLocaleString()}
-                              </p>
-                              <p className="muted text-[11px]">
-                                {version.sizeBytes ? formatDocumentSize(version.sizeBytes) : ''}
-                                {version.pageCount
-                                  ? ` · ${describePageCount(version.pageCount)}`
-                                  : ''}
-                              </p>
-                              {version.rawDeriv?.compressedFrom && (
-                                <p className="mt-0.5 text-[11px] text-accent">
-                                  Compressed copy of {version.rawDeriv.compressedFrom}
-                                  {version.rawDeriv.savedPercent !== undefined
-                                    ? ` · −${version.rawDeriv.savedPercent}%`
-                                    : ''}
-                                </p>
-                              )}
-                              {version.rawDeriv?.includesOcrText && (
-                                <p className="mt-0.5 text-[11px] text-accent">
-                                  Includes searchable OCR text
-                                </p>
-                              )}
-                              {version.reviewNote && (
-                                <p className="mt-1 text-[11px] text-[var(--rr-warning)]">
-                                  Note: {version.reviewNote}
-                                </p>
-                              )}
-                            </button>
-                            <div className="flex items-center gap-1">
-                              {canCompress && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setCompressing({
-                                      fileId: file.id,
-                                      source: version.source,
-                                      id: version.id,
-                                    })
-                                  }
-                                  className="focus-ring rounded p-1 text-[var(--rr-muted)] hover:text-accent"
-                                  title="Compress a copy of this version"
-                                  aria-label="Compress a copy of this version"
-                                >
-                                  <ArrowsDownUp size={14} />
-                                </button>
-                              )}
-                              {canStudio && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="!h-7 !px-2 text-[11px]"
-                                  onClick={() =>
-                                    navigate(
-                                      `${base}/studio?source=${encodeURIComponent(versionKey)}`,
-                                    )
-                                  }
-                                  title="Open this file in studio"
-                                >
-                                  Edit in studio
-                                </Button>
-                              )}
-                              {version.source === 'document' && version.rawDoc && canDeleteScan && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setRemoval({ kind: 'document', doc: version.rawDoc! })
-                                  }
-                                  className="focus-ring rounded p-1 text-[var(--rr-muted)] hover:text-[var(--rr-danger)]"
-                                  title="Delete this scan version"
-                                  aria-label="Delete this scan version"
-                                >
-                                  <Trash size={14} />
-                                </button>
-                              )}
-                              {version.source === 'derivative' &&
-                                version.rawDeriv &&
-                                canDeleteDeliverable && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setRemoval({
-                                        kind: 'derivative',
-                                        derivative: version.rawDeriv!,
-                                      })
-                                    }
-                                    className="focus-ring rounded p-1 text-[var(--rr-muted)] hover:text-[var(--rr-danger)]"
-                                    title="Delete this deliverable build"
-                                    aria-label="Delete this deliverable build"
-                                  >
-                                    <Trash size={14} />
-                                  </button>
-                                )}
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </Card>
-            </div>
-          )}
-        </div>
-      )}
+        ) : (
+          noVersion
+        ))}
 
       {/* TAB 2: Details (Clean metadata & physical placement — NO redundant preview) */}
       {tab === 'details' && (
@@ -994,63 +876,67 @@ export function FileDetailPage() {
           </div>
 
           <div className="space-y-5">
-            <Card>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-semibold">Exact physical location</p>
-                  <p className="muted mt-1 text-xs">Room → section → almirah → shelf</p>
-                </div>
-                <MapPin className="text-accent" size={19} />
-              </div>
-              <div className="mt-4 rounded-xl bg-accent-soft p-4">
-                <p className="text-sm font-semibold">{file.location || 'Not placed'}</p>
-                {file.shelfId ? (
-                  <>
-                    <p className="muted mt-2 text-xs">
-                      Approximate shelf position · {file.position}% along shelf
-                    </p>
-                    <div className="mt-3 h-3 overflow-hidden rounded-full bg-[var(--rr-surface)]">
-                      <div
-                        className="h-full rounded-full bg-[var(--rr-accent)]"
-                        style={{ width: `${file.position}%` }}
-                      />
+            {recordRoom && (
+              <>
+                <Card>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-semibold">Exact physical location</p>
+                      <p className="muted mt-1 text-xs">Room → section → almirah → shelf</p>
                     </div>
-                  </>
-                ) : (
-                  <p className="muted mt-2 text-xs">
-                    Not on a shelf yet — pick a shelf below to place it.
-                  </p>
-                )}
-                {barcode && (
-                  <p className="muted mt-3 font-mono text-[11px]">
-                    shelf barcode {file.shelfBarcode || '—'}
-                  </p>
-                )}
-              </div>
-              <div className="mt-4 flex gap-2">
-                {file.roomId ? (
-                  <Link
-                    to={`/rooms/${file.roomId}`}
-                    className="focus-ring inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-base bg-[var(--rr-surface)] py-2 text-xs font-semibold hover:bg-[var(--rr-surface-2)]"
-                  >
-                    <MapPin size={16} /> Open room
-                  </Link>
-                ) : (
-                  <p className="muted flex-1 text-xs">No room assigned yet.</p>
-                )}
-              </div>
-              {section && (
-                <p className="muted mt-4 border-t border-base pt-4 text-xs leading-6">
-                  Section <span className="font-mono font-semibold">{section.name}</span> of room{' '}
-                  {room?.code}.
-                </p>
-              )}
-            </Card>
+                    <MapPin className="text-accent" size={19} />
+                  </div>
+                  <div className="mt-4 rounded-xl bg-accent-soft p-4">
+                    <p className="text-sm font-semibold">{file.location || 'Not placed'}</p>
+                    {file.shelfId ? (
+                      <>
+                        <p className="muted mt-2 text-xs">
+                          Approximate shelf position · {file.position}% along shelf
+                        </p>
+                        <div className="mt-3 h-3 overflow-hidden rounded-full bg-[var(--rr-surface)]">
+                          <div
+                            className="h-full rounded-full bg-[var(--rr-accent)]"
+                            style={{ width: `${file.position}%` }}
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <p className="muted mt-2 text-xs">
+                        Not on a shelf yet — pick a shelf below to place it.
+                      </p>
+                    )}
+                    {barcode && (
+                      <p className="muted mt-3 font-mono text-[11px]">
+                        shelf barcode {file.shelfBarcode || '—'}
+                      </p>
+                    )}
+                  </div>
+                  <div className="mt-4 flex gap-2">
+                    {file.roomId ? (
+                      <Link
+                        to={`/rooms/${file.roomId}`}
+                        className="focus-ring inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-base bg-[var(--rr-surface)] py-2 text-xs font-semibold hover:bg-[var(--rr-surface-2)]"
+                      >
+                        <MapPin size={16} /> Open room
+                      </Link>
+                    ) : (
+                      <p className="muted flex-1 text-xs">No room assigned yet.</p>
+                    )}
+                  </div>
+                  {section && (
+                    <p className="muted mt-4 border-t border-base pt-4 text-xs leading-6">
+                      Section <span className="font-mono font-semibold">{section.name}</span> of
+                      room {room?.code}.
+                    </p>
+                  )}
+                </Card>
 
-            {unit && (
-              <Card>
-                <ShelfView unit={unit} activeShelf={file.shelf} />
-              </Card>
+                {unit && (
+                  <Card>
+                    <ShelfView unit={unit} activeShelf={file.shelf} />
+                  </Card>
+                )}
+              </>
             )}
 
             <Card>
@@ -1079,7 +965,7 @@ export function FileDetailPage() {
               </div>
             </Card>
 
-            {allowed('files.edit') && (
+            {canRelocate && (
               <Card>
                 <p className="text-sm font-semibold">
                   {file.shelfId ? 'Relocate this file' : 'Place this file on a shelf'}
@@ -1127,21 +1013,17 @@ export function FileDetailPage() {
         </div>
       )}
 
-      {/* TAB 3: OCR text of the scanned pages */}
-      {tab === 'ocr' && (
-        <div className="space-y-3">
-          {(allVersions.length > 0 || scanPages.length > 0) && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-base bg-[var(--rr-surface)] p-2.5">
-              {versionSelect(true)}
-            </div>
-          )}
-          {selectedVersion && picked !== 'workspace' ? (
-            renderVersion(selectedVersion)
-          ) : (
-            <OcrPanel key={file.id} pages={scanPages} />
-          )}
-        </div>
-      )}
+      {tab === 'ocr' &&
+        (workspaceSelected ? (
+          <div className="space-y-3">
+            {allVersions.length > 0 && versionSelect}
+            <OcrPanel fileId={file.id} pages={scanPages} reload={reloadScanPages} />
+          </div>
+        ) : selectedVersion ? (
+          renderVersion(selectedVersion)
+        ) : (
+          noVersion
+        ))}
 
       {/* TAB 4: Edit in studio */}
       {tab === 'studio' && (
@@ -1282,7 +1164,11 @@ export function FileDetailPage() {
         <UploadFileModal
           file={file}
           onClose={() => setDialog(null)}
-          onDone={(msg) => doneAction(msg)}
+          onDone={(message, latestUpload) => {
+            success(message);
+            if (latestUpload) pick(documentVersionKey({ source: 'document', id: latestUpload.id }));
+            reloadDocs();
+          }}
         />
       )}
       {dialog === 'deleteFile' && (
@@ -1315,7 +1201,9 @@ export function FileDetailPage() {
         <CompressModal
           target={compressing}
           filename={
-            allVersions.find((version) => version.id === compressing.id)?.filename ?? 'document.pdf'
+            allVersions.find(
+              (version) => version.id === compressing.id && version.source === compressing.source,
+            )?.filename ?? 'document.pdf'
           }
           onClose={() => setCompressing(null)}
           onDone={() => {

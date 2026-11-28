@@ -27,6 +27,10 @@ export function RowMenu({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
+  const items = () =>
+    Array.from(
+      panel.current?.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)') ?? [],
+    );
 
   useLayoutEffect(() => {
     if (!open || !button.current) return;
@@ -41,12 +45,20 @@ export function RowMenu({
   }, [open]);
 
   useEffect(() => {
+    if (open && pos) items()[0]?.focus();
+  }, [open, pos]);
+
+  useEffect(() => {
     if (!open) return;
     const away = (event: MouseEvent) => {
       const target = event.target as Node;
       if (!panel.current?.contains(target) && !button.current?.contains(target)) close();
     };
-    const key = (event: KeyboardEvent) => event.key === 'Escape' && close();
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      close();
+      button.current?.focus();
+    };
     window.addEventListener('mousedown', away);
     window.addEventListener('keydown', key);
     window.addEventListener('scroll', close, true);
@@ -83,6 +95,20 @@ export function RowMenu({
           <div
             ref={panel}
             role="menu"
+            aria-label={label}
+            onKeyDown={(event) => {
+              const controls = items();
+              const current = controls.indexOf(document.activeElement as HTMLElement);
+              if (!controls.length) return;
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const delta = event.key === 'ArrowDown' ? 1 : -1;
+                controls[(current + delta + controls.length) % controls.length]?.focus();
+              } else if (event.key === 'Home' || event.key === 'End') {
+                event.preventDefault();
+                controls[event.key === 'Home' ? 0 : controls.length - 1]?.focus();
+              }
+            }}
             style={{
               position: 'fixed',
               top: pos.top,

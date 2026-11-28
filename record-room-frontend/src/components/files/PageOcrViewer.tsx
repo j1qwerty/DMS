@@ -14,11 +14,12 @@ import { pdfjs, Document, Page } from 'react-pdf';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { Badge } from '../ui/Badge';
 import { useFlash, useQuery, useService } from '../../hooks/useService';
 import { dataSource } from '../../services';
 import { usePageKeys } from '../../hooks/usePageKeys';
 import { Button } from '../ui/Button';
+import { PageStepper } from './PageStepper';
+import { useReaderWidth } from '../../hooks/useReaderWidth';
 import { cn } from '../../lib/utils';
 
 const EMPTY_OCR: Record<number, string> = {};
@@ -68,7 +69,10 @@ export function PageOcrViewer({
   fullPreviewHref,
   editMode = false,
   canEdit = false,
-  toolbarExtra,
+  headerActions,
+  reviewNote,
+  pageNumber,
+  onNavigatePage,
   showOcr,
   onToggleOcr,
   ocrWidth = 'lg:w-80',
@@ -82,7 +86,10 @@ export function PageOcrViewer({
   fullPreviewHref?: string;
   editMode?: boolean;
   canEdit?: boolean;
-  toolbarExtra?: ReactNode;
+  headerActions?: ReactNode;
+  reviewNote?: string;
+  pageNumber: number;
+  onNavigatePage: (page: number) => void;
   showOcr: boolean;
   onToggleOcr?: (open: boolean) => void;
   ocrWidth?: string;
@@ -92,17 +99,21 @@ export function PageOcrViewer({
 
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [loadRevision, setLoadRevision] = useState(0);
   const [numPages, setNumPages] = useState(0);
-  const [currentPage, setCurrentPage] = useState(1);
+  const currentPage = Math.min(pageNumber, Math.max(1, numPages));
   const [scale, setScale] = useState(1);
   const [isPdf, setIsPdf] = useState(true);
 
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
-  const [results, setResults] = useState<SearchHit[] | null>(null);
+  const [results, setResults] = useState<{ term: string; hits: SearchHit[] } | null>(null);
+  const searchRequest = useRef(0);
   const [editingText, setEditingText] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [queuing, setQueuing] = useState(false);
+  const needsOcr = !!attachment && (showOcr || searchOpen);
   const {
     data: docOcrMap,
     loading: ocrLoading,
@@ -110,25 +121,17 @@ export function PageOcrViewer({
     reload: reloadOcr,
   } = useQuery(
     () =>
-      attachment
+      attachment && needsOcr
         ? service.files.documentOcr(attachment.fileId, attachment.id)
         : Promise.resolve(EMPTY_OCR),
-    [attachment?.fileId, attachment?.id],
+    [attachment?.fileId, attachment?.id, needsOcr],
     EMPTY_OCR,
-    ['digitization'],
+    needsOcr ? ['digitization'] : [],
   );
 
   const canvasRef = useRef<HTMLDivElement>(null);
-  const [fitWidth, setFitWidth] = useState(0);
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const observer = new ResizeObserver(([entry]) => {
-      setFitWidth(Math.max(0, Math.min(960, Math.floor(entry.contentRect.width))));
-    });
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, [failed]);
+  const fitWidth = useReaderWidth(canvasRef, !failed);
+  useEffect(() => canvasRef.current?.scrollTo(0, 0), [currentPage]);
 
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
   const textCache = useRef(new Map<number, string>());
@@ -157,10 +160,11 @@ export function PageOcrViewer({
       });
     return () => {
       live = false;
+      searchRequest.current += 1;
       if (created) URL.revokeObjectURL(created);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docKey, filename]);
+  }, [docKey, filename, loadRevision]);
 
   const pdfTextOf = useCallback(async (pageNo: number): Promise<string> => {
     const cached = textCache.current.get(pageNo);
@@ -170,7 +174,10 @@ export function PageOcrViewer({
     try {
       const page = await pdf.getPage(pageNo);
       const content = await page.getTextContent();
-      const text = content.items.map((item) => ('str' in item ? item.str : '')).join(' ');
+      const text = content.items
+        .map((item) => ('str' in item ? `${item.str}${item.hasEOL ? '\n' : ' '}` : ''))
+        .join('')
+        .trim();
       textCache.current.set(pageNo, text);
       return text;
     } catch {
@@ -179,14 +186,17 @@ export function PageOcrViewer({
   }, []);
 
   const { data: embedded } = useQuery(
-    async () => ({ page: currentPage, text: (await pdfTextOf(currentPage)).trim() }),
-    [currentPage, numPages, pdfTextOf],
+    async () => ({ page: currentPage, text: showOcr ? await pdfTextOf(currentPage) : '' }),
+    [currentPage, numPages, showOcr, pdfTextOf],
     { page: 0, text: '' },
   );
   const savedText = docOcrMap[currentPage]?.trim();
   const pageText = savedText || (embedded.page === currentPage ? embedded.text : '');
-  const stepPage = (delta: number) =>
-    setCurrentPage((page) => Math.max(1, Math.min(numPages, page + delta)));
+  const goToPage = (page: number) => {
+    const next = Math.max(1, Math.min(numPages, page));
+    if (next !== currentPage) onNavigatePage(next);
+  };
+  const stepPage = (delta: number) => goToPage(currentPage + delta);
   usePageKeys(stepPage, numPages > 1 && editingText === null && !saving);
 
   const saveCorrection = async () => {
@@ -237,34 +247,37 @@ export function PageOcrViewer({
     }
   };
 
+  const resetSearch = () => {
+    searchRequest.current += 1;
+    setResults(null);
+    setSearching(false);
+  };
+
   const runSearch = async () => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return;
+    const term = query.trim();
+    const needle = term.normalize('NFC').toLowerCase();
+    if (!needle || numPages === 0 || ocrLoading) return;
+    const request = ++searchRequest.current;
+    setResults(null);
     setSearching(true);
-    try {
-      const total = numPages;
-      const hits: SearchHit[] = [];
-      for (let pageNo = 1; pageNo <= total; pageNo += 1) {
-        const pdfText = (await pdfTextOf(pageNo)).toLowerCase();
-        const ocrText = (docOcrMap[pageNo] ?? '').toLowerCase();
-        const inPdf = pdfText.includes(needle);
-        const inOcr = ocrText.includes(needle);
-        if (!inPdf && !inOcr) continue;
-        const source: SearchHit['source'] =
-          inPdf && inOcr ? 'PDF + OCR' : inPdf ? 'PDF text' : 'OCR text';
+    const hits: SearchHit[] = [];
+
+    for (let page = 1; page <= numPages; page += 1) {
+      const ocrText = (docOcrMap[page] ?? '').normalize('NFC');
+      const pdfText = (await pdfTextOf(page)).normalize('NFC');
+      if (searchRequest.current !== request) return;
+      const inOcr = ocrText.toLowerCase().includes(needle);
+      const inPdf = pdfText.toLowerCase().includes(needle);
+      if (inOcr || inPdf) {
         hits.push({
-          page: pageNo,
-          source,
-          snippet: snippetAround(
-            inPdf ? (textCache.current.get(pageNo) ?? '') : (docOcrMap[pageNo] ?? ''),
-            needle,
-          ),
+          page,
+          source: inOcr && inPdf ? 'PDF + OCR' : inOcr ? 'OCR text' : 'PDF text',
+          snippet: snippetAround(inOcr ? ocrText : pdfText, needle),
         });
       }
-      setResults(hits);
-    } finally {
-      setSearching(false);
     }
+    setResults({ term, hits });
+    setSearching(false);
   };
 
   const copyText = async (text: string) => {
@@ -279,246 +292,195 @@ export function PageOcrViewer({
   const zoom = (delta: number) =>
     setScale((current) => Math.min(2.5, Math.max(0.5, Math.round((current + delta) * 10) / 10)));
 
-  const pageLabel = numPages > 0 ? `${currentPage} / ${numPages}` : '—';
+  const actionClass =
+    'focus-ring inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold hover:bg-[var(--rr-surface-2)]';
+  const zoomClass =
+    'focus-ring grid size-9 place-items-center hover:bg-[var(--rr-surface-2)] disabled:opacity-40';
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-base bg-[var(--rr-surface)]">
-      {/* Toolbar */}
-      <div className="flex flex-col gap-3 border-b border-base p-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="truncate text-sm font-semibold">{filename}</p>
-            {meta}
-          </div>
+    <section
+      aria-label="Document reader"
+      className="min-w-0 overflow-hidden rounded-xl border border-base bg-[var(--rr-surface)]"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-semibold" title={filename}>
+            {filename}
+          </h2>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2">{meta}</div>
         </div>
+        {headerActions}
+      </header>
+      {reviewNote && (
+        <p className="border-t border-base px-4 py-2 text-xs leading-5">
+          <span className="font-semibold">Review note</span>{' '}
+          <span className="muted">{reviewNote}</span>
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-y border-base bg-[var(--rr-bg)] px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          {toolbarExtra}
-          <div className="flex items-center overflow-hidden rounded-lg border border-base">
+          <PageStepper
+            page={currentPage}
+            total={numPages}
+            disabled={editingText !== null}
+            onChange={goToPage}
+          />
+          <div
+            role="group"
+            aria-label="Zoom"
+            className="flex h-9 items-center rounded-lg border border-base bg-[var(--rr-surface)]"
+          >
             <button
               type="button"
-              className="focus-ring px-2 py-1.5 hover:bg-[var(--rr-surface-2)] disabled:opacity-40"
-              onClick={() => stepPage(-1)}
-              disabled={currentPage <= 1 || editingText !== null}
-              aria-label="Previous page"
-            >
-              <span className="text-xs font-semibold">‹</span>
-            </button>
-            {numPages > 1 ? (
-              <select
-                aria-label="Select page"
-                className="focus-ring border-x border-base bg-[var(--rr-bg)] px-1 py-1.5 text-xs font-semibold"
-                value={currentPage}
-                disabled={editingText !== null}
-                onChange={(event) => setCurrentPage(Number(event.target.value))}
-              >
-                {Array.from({ length: numPages }, (_, index) => (
-                  <option key={index + 1} value={index + 1}>
-                    {index + 1} / {numPages}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="min-w-14 border-x border-base px-2 py-1.5 text-center text-xs font-semibold">
-                {pageLabel}
-              </span>
-            )}
-            <button
-              type="button"
-              className="focus-ring px-2 py-1.5 hover:bg-[var(--rr-surface-2)] disabled:opacity-40"
-              onClick={() => stepPage(1)}
-              disabled={numPages === 0 || currentPage >= numPages || editingText !== null}
-              aria-label="Next page"
-            >
-              <span className="text-xs font-semibold">›</span>
-            </button>
-          </div>
-          <div className="flex items-center overflow-hidden rounded-lg border border-base">
-            <button
-              type="button"
-              className="focus-ring px-2 py-1.5 hover:bg-[var(--rr-surface-2)]"
+              className={zoomClass}
               onClick={() => zoom(-0.1)}
               aria-label="Zoom out"
+              disabled={!numPages || scale <= 0.5}
             >
-              <MagnifyingGlassMinus size={14} />
+              <MagnifyingGlassMinus size={16} />
             </button>
-            <span className="min-w-12 border-x border-base px-2 py-1.5 text-center text-xs font-semibold">
-              {Math.round(scale * 100)}%
-            </span>
             <button
               type="button"
-              className="focus-ring px-2 py-1.5 hover:bg-[var(--rr-surface-2)]"
+              className="focus-ring h-full min-w-11 border-x border-base px-1 text-xs font-semibold tabular-nums"
+              title="Reset to fit width"
+              aria-label="Reset zoom to fit width"
+              onClick={() => setScale(1)}
+            >
+              {scale === 1 ? 'Fit' : `${Math.round(scale * 100)}%`}
+            </button>
+            <button
+              type="button"
+              className={zoomClass}
               onClick={() => zoom(0.1)}
               aria-label="Zoom in"
+              disabled={!numPages || scale >= 2.5}
             >
-              <MagnifyingGlassPlus size={14} />
+              <MagnifyingGlassPlus size={16} />
             </button>
           </div>
+        </div>
 
-          {/* One search across the PDF text layer and the OCR text. */}
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            className={cn(actionClass, searchOpen && 'bg-accent-soft text-accent')}
+            aria-expanded={searchOpen}
+            aria-controls="reader-search"
+            onClick={() => {
+              setSearchOpen(!searchOpen);
+              if (searchOpen) resetSearch();
+            }}
+          >
+            <MagnifyingGlass size={16} /> Find
+          </button>
+          {onToggleOcr && (
+            <button
+              type="button"
+              className={cn(actionClass, showOcr && 'bg-accent-soft text-accent')}
+              aria-pressed={showOcr}
+              onClick={() => onToggleOcr(!showOcr)}
+            >
+              <TextAa size={16} /> Page text
+            </button>
+          )}
+          {fullPreviewHref && (
+            <Link to={fullPreviewHref} className={actionClass}>
+              <ArrowsOut size={16} /> Full page
+            </Link>
+          )}
+          {url && (
+            <a href={url} download={filename} className={actionClass}>
+              <DownloadSimple size={16} /> Download
+            </a>
+          )}
+        </div>
+      </div>
+
+      {searchOpen && (
+        <div id="reader-search" className="border-b border-base px-4 py-3">
           <form
-            className="flex items-center gap-1"
+            className="flex gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               void runSearch();
             }}
           >
-            <div className="relative">
-              <MagnifyingGlass
-                size={14}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--rr-muted)]"
-              />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search this document…"
-                aria-label="Search pages and OCR text"
-                className="focus-ring h-9 w-44 rounded-lg border border-base bg-[var(--rr-bg)] pl-8 pr-7 text-xs outline-none sm:w-56"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery('');
-                    setResults(null);
-                  }}
-                  className="focus-ring absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--rr-muted)] hover:text-[var(--rr-text)]"
-                  aria-label="Clear search"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
+            <input
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                resetSearch();
+              }}
+              type="search"
+              placeholder="Search this version…"
+              aria-label="Search PDF and OCR text"
+              className="focus-ring h-9 min-w-0 flex-1 rounded-lg border border-base bg-[var(--rr-bg)] px-3 text-sm outline-none"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="secondary"
+              disabled={!query.trim() || !numPages || ocrLoading || searching}
+            >
+              {searching ? 'Searching…' : 'Find'}
+            </Button>
           </form>
-
-          {onToggleOcr && (
-            <button
-              type="button"
-              onClick={() => onToggleOcr(!showOcr)}
-              className={cn(
-                'focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold',
-                showOcr
-                  ? 'border-[var(--rr-accent)] bg-accent-soft text-accent'
-                  : 'border-base bg-[var(--rr-bg)] hover:bg-[var(--rr-surface-2)]',
-              )}
-              aria-pressed={showOcr}
-            >
-              <TextAa size={14} /> OCR
-            </button>
-          )}
-          {editMode && (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<Copy size={14} />}
-              onClick={() => void copyAll()}
-            >
-              Copy all text
-            </Button>
-          )}
-          {editMode && canEdit && attachment && dataSource === 'api' && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={queuing}
-              onClick={() => void rerunOcr()}
-            >
-              Re-run OCR
-            </Button>
-          )}
-          {fullPreviewHref && (
-            <Link
-              to={fullPreviewHref}
-              className="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border border-base px-2.5 text-xs font-semibold"
-              aria-label="Open full-page preview"
-            >
-              <ArrowsOut size={15} /> Full page
-            </Link>
-          )}
-          {url && (
-            <>
-              <a
-                href={url}
-                download={filename}
-                className="focus-ring inline-flex h-9 items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs font-semibold hover:bg-[var(--rr-surface-2)]"
-              >
-                <DownloadSimple size={14} /> Download
-              </a>
-              <a
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-                className="focus-ring inline-flex h-9 items-center rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs font-semibold hover:bg-[var(--rr-surface-2)]"
-                title="Open in a new tab"
-              >
-                ↗
-              </a>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Search results — per page, with the source the hit came from. */}
-      {results !== null && (
-        <div className="max-h-56 space-y-1.5 overflow-y-auto border-b border-base bg-[var(--rr-bg)] p-3">
-          <p className="flex items-center justify-between text-xs font-semibold">
-            <span>
-              {searching ? 'Searching…' : `${results.length} page(s) match “${query.trim()}”`}
-            </span>
-            <button
-              type="button"
-              onClick={() => setResults(null)}
-              className="focus-ring muted rounded p-1 hover:text-[var(--rr-text)]"
-              aria-label="Close results"
-            >
-              <X size={13} />
-            </button>
-          </p>
-          {!searching && results.length === 0 && (
-            <p className="muted py-2 text-xs">
-              No page matches — neither in the PDF text layer nor in the OCR text.
+          {(searching || results) && (
+            <p role="status" className="muted mt-2 text-xs">
+              {searching
+                ? 'Searching pages…'
+                : results &&
+                  (results.hits.length === 0
+                    ? `No matches for “${results.term}”.`
+                    : `${results.hits.length} matching pages`)}
             </p>
           )}
-          {results.map((hit) => (
-            <button
-              key={`${hit.page}-${hit.source}`}
-              type="button"
-              onClick={() => setCurrentPage(hit.page)}
-              disabled={editingText !== null}
-              className="focus-ring block w-full rounded-lg border border-base bg-[var(--rr-surface)] p-2.5 text-left transition hover:border-[var(--rr-accent)]"
-            >
-              <span className="flex items-center gap-2 text-xs font-semibold">
-                Page {hit.page}
-                <Badge
-                  tone={
-                    hit.source === 'PDF text'
-                      ? 'info'
-                      : hit.source === 'OCR text'
-                        ? 'success'
-                        : 'neutral'
-                  }
-                >
-                  {hit.source}
-                </Badge>
-              </span>
-              {hit.snippet && (
-                <span className="muted mt-1 block truncate text-[11px] leading-5">
-                  {hit.snippet}
-                </span>
-              )}
-            </button>
-          ))}
+          {results && results.hits.length > 0 && (
+            <ul className="mt-2 max-h-44 divide-y divide-[var(--rr-border)] overflow-y-auto rounded-lg border border-base">
+              {results.hits.map((hit) => (
+                <li key={hit.page}>
+                  <button
+                    type="button"
+                    onClick={() => goToPage(hit.page)}
+                    disabled={editingText !== null}
+                    className={cn(
+                      'focus-ring block w-full px-3 py-2 text-left hover:bg-[var(--rr-surface-2)]',
+                      hit.page === currentPage && 'bg-accent-soft',
+                    )}
+                  >
+                    <span className="text-xs font-semibold">Page {hit.page}</span>
+                    <span className="muted ml-2 text-xs">{hit.source}</span>
+                    {hit.snippet && (
+                      <span className="muted mt-0.5 block truncate text-xs">{hit.snippet}</span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
       {failed ? (
-        <div className="grid h-[420px] place-items-center p-6 text-center">
+        <div className="grid min-h-64 place-items-center p-6 text-center">
           <div>
             <p className="text-sm font-semibold">This document cannot be previewed.</p>
-            <p className="muted mt-1 text-xs">
-              {url
-                ? 'Download it or open it in a new tab instead.'
-                : 'The stored file could not be loaded.'}
-            </p>
+            {url ? (
+              <p className="muted mt-1 text-xs">Download the original to open it on your device.</p>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="mt-3"
+                onClick={() => {
+                  setFailed(false);
+                  setLoadRevision((value) => value + 1);
+                }}
+              >
+                Retry preview
+              </Button>
+            )}
           </div>
         </div>
       ) : (
@@ -532,14 +494,13 @@ export function PageOcrViewer({
                 Loading document…
               </div>
             ) : !isPdf ? (
-              <div className="grid min-h-[400px] w-full place-items-center overflow-auto">
-                <img
-                  src={url}
-                  alt={filename}
-                  style={{ transform: `scale(${scale})`, transformOrigin: 'top center' }}
-                  className="max-h-[80vh] max-w-full rounded shadow-sm object-contain transition-transform"
-                />
-              </div>
+              <img
+                src={url}
+                alt={filename}
+                onError={() => setFailed(true)}
+                style={{ width: fitWidth ? fitWidth * scale : undefined }}
+                className="mx-auto block max-w-none rounded-sm shadow-sm"
+              />
             ) : (
               // react-pdf 11 suspends by default while it loads a document.
               // The boundary must be HERE, next to the reader: without it the
@@ -577,8 +538,7 @@ export function PageOcrViewer({
                   }
                 >
                   <Page
-                    key={`${docKey}-${currentPage}-${scale}`}
-                    pageNumber={Math.min(Math.max(1, currentPage), Math.max(1, numPages))}
+                    pageNumber={currentPage}
                     width={fitWidth || undefined}
                     scale={scale}
                     renderTextLayer={false}
@@ -640,6 +600,30 @@ export function PageOcrViewer({
                 </div>
               </div>
               <div className="flex-1 overflow-y-auto p-3">
+                {editMode && editingText === null && (
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={!numPages || ocrLoading}
+                      onClick={() => void copyAll()}
+                    >
+                      Copy all text
+                    </Button>
+                    {canEdit && attachment && dataSource === 'api' && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={queuing}
+                        onClick={() => void rerunOcr()}
+                      >
+                        {queuing ? 'Queuing…' : 'Re-run OCR'}
+                      </Button>
+                    )}
+                  </div>
+                )}
                 {editingText !== null ? (
                   <div className="space-y-2">
                     <textarea
@@ -689,6 +673,6 @@ export function PageOcrViewer({
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 }

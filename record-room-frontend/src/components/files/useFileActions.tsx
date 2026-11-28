@@ -29,7 +29,7 @@ export function useFileActions(onChanged: (message: string) => void): {
       file: active.file,
       onClose: () => setActive(null),
       onDone: (message) => {
-        setActive(null);
+        if (active.kind !== 'upload') setActive(null);
         onChanged(message);
       },
     };

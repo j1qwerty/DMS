@@ -16,7 +16,7 @@ import { DropZone } from './DropZone';
 import { useQuery, useService } from '../../hooks/useService';
 import { useFeatures } from '../../lib/features';
 import { pdfAcceptAttribute, validateDocumentFile, validatePdfFile } from '../../lib/document';
-import type { MapUpload, RecordFile, Room } from '../../types';
+import type { MapUpload, RecordFile, RecordFileDocument, Room } from '../../types';
 
 export type FileActionKind = 'upload' | 'move' | 'mapUpload';
 
@@ -24,7 +24,7 @@ export interface ActionContext {
   file: RecordFile;
   onClose: () => void;
   /** Called after a successful write so the caller refetches and shows a notice. */
-  onDone: (message: string) => void;
+  onDone: (message: string, latestUpload?: RecordFileDocument) => void;
 }
 
 const EMPTY_MAPS: MapUpload[] = [];
@@ -100,23 +100,26 @@ export function UploadFileModal({ file, onClose, onDone }: ActionContext) {
     setBusy(true);
     setResults([]);
     const done: { name: string; ok: boolean; message: string }[] = [];
-    const uploaded: File[] = [];
+    const failed: File[] = [];
+    const uploaded: RecordFileDocument[] = [];
     try {
       for (const scan of queue) {
         try {
           setStatusMsg(`Uploading ${scan.name}…`);
           const result = await service.files.uploadDocument(file.id, scan);
           if (result.ok) {
-            uploaded.push(scan);
+            uploaded.push(result.value);
             done.push({
               name: scan.name,
               ok: true,
-              message: 'stored — OCR is processing in the background',
+              message: 'PDF stored. OCR runs in the background.',
             });
           } else {
+            failed.push(scan);
             done.push({ name: scan.name, ok: false, message: result.error });
           }
         } catch (cause) {
+          failed.push(scan);
           done.push({
             name: scan.name,
             ok: false,
@@ -131,10 +134,11 @@ export function UploadFileModal({ file, onClose, onDone }: ActionContext) {
           count === 1
             ? `PDF uploaded to ${file.fileNumber}.`
             : `${count} PDFs uploaded to ${file.fileNumber}.`,
+          uploaded.at(-1),
         );
-        setQueue([]);
-        onClose();
       }
+      setQueue(failed);
+      if (failed.length === 0) onClose();
     } finally {
       setBusy(false);
       setStatusMsg('');
@@ -144,7 +148,9 @@ export function UploadFileModal({ file, onClose, onDone }: ActionContext) {
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       title="Upload PDF"
       description="Attach the scanned copy of this file as PDF. An existing scan is kept as an earlier version."
       footer={
