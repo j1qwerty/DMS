@@ -71,7 +71,7 @@ export function ScanStudioPage() {
   const { fileId } = useParams<{ fileId: string }>();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { allowed, user } = useSession();
+  const { allowed } = useSession();
   const { success, danger } = useFlash();
   const canUploadPages = allowed('digitization.upload');
   const canReview = allowed('digitization.review');
@@ -117,6 +117,7 @@ export function ScanStudioPage() {
 
   const [deleteTarget, setDeleteTarget] = useState<FileScan | null>(null);
   const [confirmUnpack, setConfirmUnpack] = useState<UnifiedDocumentVersion | null>(null);
+  const [unpackMode, setUnpackMode] = useState<'append' | 'replace'>('append');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [rejectingPdf, setRejectingPdf] = useState<DocumentDerivative | null>(null);
   const [buildingPdf, setBuildingPdf] = useState(false);
@@ -297,17 +298,26 @@ export function ScanStudioPage() {
   versionsRef.current = unifiedVersions;
 
   useEffect(() => {
-    if (!requestedSource || !requestedVersion || promptedSource.current === requestedSource) return;
+    if (
+      !canUploadPages ||
+      !requestedSource ||
+      !requestedVersion ||
+      promptedSource.current === requestedSource
+    )
+      return;
     promptedSource.current = requestedSource;
     const source = requestedSource;
     const timer = window.setTimeout(() => {
       const version = versionsRef.current.find(
         (candidate) => documentVersionKey(candidate) === source,
       );
-      if (version) setConfirmUnpack(version);
+      if (version) {
+        setUnpackMode(canReview ? 'replace' : 'append');
+        setConfirmUnpack(version);
+      }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [requestedSource, requestedVersion?.id]);
+  }, [canReview, canUploadPages, requestedSource, requestedVersion?.id]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -385,16 +395,20 @@ export function ScanStudioPage() {
   };
 
   /** Loads an existing PDF version into the studio grid by extracting its pages. */
-  const unpackVersionIntoStudio = async (version: UnifiedDocumentVersion) => {
+  const requestVersionImport = (version: UnifiedDocumentVersion, mode: 'append' | 'replace') => {
+    setUnpackMode(mode);
+    setConfirmUnpack(version);
+  };
+
+  const unpackVersionIntoStudio = async (
+    version: UnifiedDocumentVersion,
+    mode: 'append' | 'replace',
+  ) => {
     if (!fileId) return;
     setConfirmUnpack(null);
 
     if (draft?.sourceVersionId === documentVersionKey(version) && scans.length > 0) {
       success(`Pages from ${version.filename} are already open in the studio grid.`);
-      return;
-    }
-    if (user?.role !== 'Admin' && scans.some((scan) => scan.status === 'Approved')) {
-      setError('An administrator must replace this workspace because it contains approved pages.');
       return;
     }
 
@@ -415,9 +429,11 @@ export function ScanStudioPage() {
 
       // Stage every imported page first. Existing pages stay intact until the
       // complete source has been validated and attached successfully.
+      const firstPageNo =
+        mode === 'append' ? scans.reduce((max, row) => Math.max(max, row.pageNo), 0) + 1 : 1;
       for (const [index, pageFile] of extracted.entries()) {
         const meta = await service.digitization.add(fileId, {
-          pageNo: index + 1,
+          pageNo: firstPageNo + index,
           filename: pageFile.name,
           documentSize: 'A4',
           note: `Imported from ${version.filename}`,
@@ -428,13 +444,15 @@ export function ScanStudioPage() {
         if (!attached.ok) throw new Error(`Page ${index + 1}: ${attached.error}`);
       }
 
-      replacementStarted = true;
-      for (const scan of scans) {
-        const removed = await service.digitization.remove(scan.id);
-        if (!removed.ok) {
-          throw new Error(`Page ${scan.pageNo}: ${removed.error}`);
+      if (mode === 'replace') {
+        replacementStarted = true;
+        for (const scan of scans) {
+          const removed = await service.digitization.remove(scan.id);
+          if (!removed.ok) {
+            throw new Error(`Page ${scan.pageNo}: ${removed.error}`);
+          }
+          removedExisting += 1;
         }
-        removedExisting += 1;
       }
       replacementCompleted = true;
 
@@ -443,12 +461,16 @@ export function ScanStudioPage() {
         sourceVersionId: documentVersionKey(version),
         sourceFilename: version.filename,
         draftFilename: nextName,
-        pageCount: extracted.length,
+        pageCount: mode === 'append' ? scans.length + extracted.length : extracted.length,
         updatedAt: new Date().toISOString(),
       };
       setDraft(newDraft);
       setStudioDraft(fileId, newDraft);
-      success(`Loaded ${extracted.length} page(s) from ${version.filename} into the workspace.`);
+      success(
+        mode === 'append'
+          ? `Appended ${extracted.length} page(s) from ${version.filename} to the workspace.`
+          : `Loaded ${extracted.length} page(s) from ${version.filename} into the workspace.`,
+      );
       await reload();
     } catch (e) {
       const reason =
@@ -464,11 +486,14 @@ export function ScanStudioPage() {
           }
         }
       }
-      const replacementIssue = replacementCompleted
-        ? 'Pages were imported and the workspace was replaced, but Studio could not refresh its list. Reload the page. '
-        : replacementStarted
-          ? `Workspace replacement stopped after ${removedExisting} of ${scans.length} existing page(s) were removed. Some original pages may already be gone. `
-          : '';
+      const replacementIssue =
+        replacementCompleted && mode === 'replace'
+          ? 'Pages were imported and the workspace was replaced, but Studio could not refresh its list. Reload the page. '
+          : replacementCompleted
+            ? 'Pages were appended, but Studio could not refresh its list. Reload the page. '
+            : replacementStarted && mode === 'replace'
+              ? `Workspace replacement stopped after ${removedExisting} of ${scans.length} existing page(s) were removed. Some original pages may already be gone. `
+              : '';
       const cleanupIssue =
         cleanupFailures.length > 0
           ? ` Cleanup could not remove ${cleanupFailures.length} staged page(s); inspect the workspace before building.`
@@ -698,18 +723,35 @@ export function ScanStudioPage() {
           <div className="min-w-0">
             <p className="text-sm font-semibold">Selected document: {requestedVersion.filename}</p>
             <p className="muted mt-0.5 text-xs">
-              Load its pages into the workspace to edit them. The current workspace will be replaced
-              after the import succeeds.
+              Load its pages into this workspace, then choose whether to append or replace.
             </p>
           </div>
-          <Button
-            size="sm"
-            icon={<PencilSimple size={14} />}
-            disabled={busy}
-            onClick={() => setConfirmUnpack(requestedVersion)}
-          >
-            Load pages
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {canUploadPages && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<PencilSimple size={14} />}
+                disabled={busy}
+                onClick={() => requestVersionImport(requestedVersion, 'append')}
+              >
+                Append pages
+              </Button>
+            )}
+            {canUploadPages && canReview && (
+              <Button
+                size="sm"
+                icon={<PencilSimple size={14} />}
+                disabled={busy}
+                onClick={() => requestVersionImport(requestedVersion, 'replace')}
+              >
+                Replace workspace
+              </Button>
+            )}
+            {!canUploadPages && (
+              <span className="muted self-center text-xs">Upload access required</span>
+            )}
+          </div>
         </div>
       )}
 
@@ -1031,24 +1073,31 @@ export function ScanStudioPage() {
                           >
                             Preview
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            icon={<PencilSimple size={13} />}
-                            onClick={() => {
-                              if (
-                                scans.length > 0 &&
-                                draft?.sourceVersionId !== documentVersionKey(version)
-                              )
-                                setConfirmUnpack(version);
-                              else void unpackVersionIntoStudio(version);
-                            }}
-                            disabled={busy}
-                            className="!h-7 !px-2 text-[11px]"
-                            title="Load this PDF's pages into the studio grid"
-                          >
-                            Edit in studio
-                          </Button>
+                          {canUploadPages && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              icon={<PencilSimple size={13} />}
+                              onClick={() => requestVersionImport(version, 'append')}
+                              disabled={busy}
+                              className="!h-7 !px-2 text-[11px]"
+                              title="Append this PDF's pages to the studio workspace"
+                            >
+                              Append pages
+                            </Button>
+                          )}
+                          {canUploadPages && canReview && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => requestVersionImport(version, 'replace')}
+                              disabled={busy}
+                              className="!h-7 !px-2 text-[11px]"
+                              title="Replace the studio workspace with this PDF's pages"
+                            >
+                              Replace
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1424,12 +1473,16 @@ export function ScanStudioPage() {
 
       <ConfirmDialog
         open={confirmUnpack !== null}
-        title="Replace the workspace?"
-        description={`Studio will validate and stage every page from "${confirmUnpack?.filename ?? ''}" first. It will replace the ${scans.length} open working page(s) only after the import succeeds. Stored document versions are not changed.`}
-        confirmLabel="Load and replace workspace"
+        title={unpackMode === 'replace' ? 'Replace the workspace?' : 'Append pages to workspace?'}
+        description={
+          unpackMode === 'replace'
+            ? `Studio will validate and stage every page from "${confirmUnpack?.filename ?? ''}" first. It will replace the ${scans.length} open working page(s) only after the import succeeds. Stored document versions are not changed.`
+            : `Studio will append pages from "${confirmUnpack?.filename ?? ''}" after the ${scans.length} page(s) already in the workspace. Existing working pages and stored document versions stay in place.`
+        }
+        confirmLabel={unpackMode === 'replace' ? 'Load and replace workspace' : 'Append pages'}
         onCancel={() => setConfirmUnpack(null)}
         onConfirm={() => {
-          if (confirmUnpack) void unpackVersionIntoStudio(confirmUnpack);
+          if (confirmUnpack) void unpackVersionIntoStudio(confirmUnpack, unpackMode);
         }}
       />
 
