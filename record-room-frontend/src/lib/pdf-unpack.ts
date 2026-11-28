@@ -13,36 +13,46 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 export async function extractPdfPagesToImages(
   source: Blob | File,
   baseFilename: string,
+  pageNumber?: number,
 ): Promise<File[]> {
-  const arrayBuffer = await source.arrayBuffer();
-  const loadingTask = pdfjs.getDocument({ data: arrayBuffer });
-  const pdf = await loadingTask.promise;
-  const files: File[] = [];
+  const task = pdfjs.getDocument({
+    data: await source.arrayBuffer(),
+    cMapUrl: '/cmaps/',
+    standardFontDataUrl: '/standard_fonts/',
+    wasmUrl: '/wasm/',
+  });
+  try {
+    const pdf = await task.promise;
+    const files: File[] = [];
+    const cleanName = baseFilename.replace(/\.pdf$/i, '');
+    const first = pageNumber ?? 1;
+    const last = pageNumber ?? pdf.numPages;
 
-  const cleanName = baseFilename.replace(/\.pdf$/i, '');
+    for (let index = first; index <= last; index += 1) {
+      const page = await pdf.getPage(index);
+      const viewport = page.getViewport({ scale: 2 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      try {
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error(`Could not render page ${index}.`);
 
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const viewport = page.getViewport({ scale: 2 });
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    const context = canvas.getContext('2d');
-    if (!context) continue;
+        await page.render({ canvasContext: context, viewport, canvas }).promise;
+        const blob = await new Promise<Blob | null>((resolve) => {
+          canvas.toBlob(resolve, 'image/png');
+        });
+        if (!blob) throw new Error(`Could not extract page ${index}.`);
 
-    await page.render({ canvasContext: context, viewport, canvas }).promise;
-
-    const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((b) => resolve(b), 'image/png');
-    });
-
-    if (blob) {
-      const pageFile = new File([blob], `${cleanName}-page-${i}.png`, {
-        type: 'image/png',
-      });
-      files.push(pageFile);
+        files.push(new File([blob], `${cleanName}-page-${index}.png`, { type: 'image/png' }));
+      } finally {
+        page.cleanup();
+        canvas.width = 0;
+        canvas.height = 0;
+      }
     }
+    return files;
+  } finally {
+    await task.destroy();
   }
-
-  return files;
 }
