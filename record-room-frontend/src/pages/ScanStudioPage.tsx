@@ -8,7 +8,7 @@
  * as a background queue (the API OCRs in the background too), so the grid
  * stays usable while pages land.
  */
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowClockwise,
@@ -263,40 +263,41 @@ export function ScanStudioPage() {
     setStudioDraft(fileId, updated);
   };
 
-  const unifiedVersions: UnifiedDocumentVersion[] = [
-    ...documents.map((doc): UnifiedDocumentVersion => ({
-      id: doc.id,
-      source: 'document',
-      filename: doc.filename,
-      versionLabel: `v${doc.version}`,
-      updatedAt: doc.uploadedAt,
-      pageCount: doc.pageCount,
-      sizeBytes: doc.sizeBytes,
-      status: 'Approved',
-      rawDoc: doc,
-    })),
-    ...derivatives.map((deriv): UnifiedDocumentVersion => ({
-      id: deriv.id,
-      source: 'derivative',
-      filename: deriv.filename,
-      versionLabel: `Build #${deriv.id.replace(/\D/g, '') || deriv.id}`,
-      updatedAt: deriv.createdAt,
-      pageCount: deriv.pageCount,
-      sizeBytes: deriv.sizeBytes,
-      status: deriv.status,
-      reviewNote: deriv.reviewNote,
-      reviewedBy: deriv.reviewedBy,
-      rawDeriv: deriv,
-    })),
-  ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  const unifiedVersions = useMemo<UnifiedDocumentVersion[]>(
+    () =>
+      [
+        ...documents.map((doc): UnifiedDocumentVersion => ({
+          id: doc.id,
+          source: 'document',
+          filename: doc.filename,
+          versionLabel: `v${doc.version}`,
+          updatedAt: doc.uploadedAt,
+          pageCount: doc.pageCount,
+          sizeBytes: doc.sizeBytes,
+          status: 'Approved',
+          rawDoc: doc,
+        })),
+        ...derivatives.map((deriv): UnifiedDocumentVersion => ({
+          id: deriv.id,
+          source: 'derivative',
+          filename: deriv.filename,
+          versionLabel: `Build #${deriv.id.replace(/\D/g, '') || deriv.id}`,
+          updatedAt: deriv.createdAt,
+          pageCount: deriv.pageCount,
+          sizeBytes: deriv.sizeBytes,
+          status: deriv.status,
+          reviewNote: deriv.reviewNote,
+          reviewedBy: deriv.reviewedBy,
+          rawDeriv: deriv,
+        })),
+      ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
+    [documents, derivatives],
+  );
 
   const requestedSource = params.get('source');
   const requestedVersion = unifiedVersions.find(
     (version) => documentVersionKey(version) === requestedSource,
   );
-  const versionsRef = useRef(unifiedVersions);
-  versionsRef.current = unifiedVersions;
-
   useEffect(() => {
     if (
       !canUploadPages ||
@@ -305,19 +306,15 @@ export function ScanStudioPage() {
       promptedSource.current === requestedSource
     )
       return;
-    promptedSource.current = requestedSource;
-    const source = requestedSource;
     const timer = window.setTimeout(() => {
-      const version = versionsRef.current.find(
-        (candidate) => documentVersionKey(candidate) === source,
-      );
-      if (version) {
+      if (promptedSource.current !== requestedSource) {
+        promptedSource.current = requestedSource;
         setUnpackMode(canReview ? 'replace' : 'append');
-        setConfirmUnpack(version);
+        setConfirmUnpack(requestedVersion);
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [canReview, canUploadPages, requestedSource, requestedVersion?.id]);
+  }, [canReview, canUploadPages, requestedSource, requestedVersion]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
