@@ -7,15 +7,17 @@ namespace RecordRoom.Api.Infrastructure.Realtime;
 public class RecordRoomHub : Hub
 {
     /// <summary>Client joins the channels its current view depends on.</summary>
-    public Task Subscribe(IEnumerable<string> channels) =>
-        Groups.AddToGroupAsync(
-            Context.ConnectionId,
-            GroupNames.Of(channels));
+    public Task Subscribe(IEnumerable<string> channels) => Task.WhenAll(
+        channels
+            .Where(channel => !string.IsNullOrWhiteSpace(channel))
+            .Distinct()
+            .Select(channel => Groups.AddToGroupAsync(Context.ConnectionId, GroupNames.Of([channel]))));
 
-    public Task Unsubscribe(IEnumerable<string> channels) =>
-        Groups.RemoveFromGroupAsync(
-            Context.ConnectionId,
-            GroupNames.Of(channels));
+    public Task Unsubscribe(IEnumerable<string> channels) => Task.WhenAll(
+        channels
+            .Where(channel => !string.IsNullOrWhiteSpace(channel))
+            .Distinct()
+            .Select(channel => Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupNames.Of([channel]))));
 
     public override async Task OnConnectedAsync()
     {

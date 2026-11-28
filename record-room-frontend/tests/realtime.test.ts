@@ -51,7 +51,9 @@ suite('SignalR notifications', () => {
     await observer.start();
 
     try {
-      await observer.invoke('Subscribe', ['files']);
+      // The production client subscribes to several channels together. Each
+      // channel must still join the publisher's individual group.
+      await observer.invoke('Subscribe', ['files', 'issues']);
 
       const shelf = await firstActiveShelf();
       const barcode = `RF-RT-${Date.now().toString().slice(-8)}`;

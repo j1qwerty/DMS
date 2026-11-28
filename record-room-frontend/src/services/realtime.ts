@@ -64,6 +64,7 @@ class RealtimeClient {
           if (!this.connection || this.connection.state === 'Disconnected') {
             this.connection = null;
             this.starting = null;
+            this.joined.clear();
             void this.ensure();
           }
         }
@@ -152,6 +153,7 @@ class RealtimeClient {
       connection.onclose(() => {
         this.connection = null;
         this.starting = null;
+        this.joined.clear();
       });
 
       try {
