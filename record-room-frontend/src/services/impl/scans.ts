@@ -478,8 +478,10 @@ export const scansService: ScanApi = {
     type Accumulator = {
       pagesTotal: number;
       pagesApproved: number;
+      pagesProcessing: number;
       pagesPending: number;
       pagesRejected: number;
+      pagesDuplicate: number;
       lastActivityAt: string | null;
     };
     const pagesByBarcode = new Map<string, Accumulator>();
@@ -489,29 +491,42 @@ export const scansService: ScanApi = {
         ({
           pagesTotal: 0,
           pagesApproved: 0,
+          pagesProcessing: 0,
           pagesPending: 0,
           pagesRejected: 0,
+          pagesDuplicate: 0,
           lastActivityAt: null,
         } as Accumulator);
       acc.pagesTotal += 1;
-      if (row.status === 'Approved') acc.pagesApproved += 1;
+      if (row.status === 'Approved' || row.status === 'Active') acc.pagesApproved += 1;
+      else if (row.status === 'Processing') acc.pagesProcessing += 1;
       else if (row.status === 'Pending review') acc.pagesPending += 1;
       else if (row.status === 'Rejected') acc.pagesRejected += 1;
+      else if (row.status === 'Duplicate') acc.pagesDuplicate += 1;
       if (!acc.lastActivityAt || row.uploadedAt > acc.lastActivityAt) {
         acc.lastActivityAt = row.uploadedAt;
       }
       pagesByBarcode.set(row.fileBarcode, acc);
     }
-    const deliverablesByBarcode = new Map<string, { total: number; pending: number }>();
+    const deliverablesByBarcode = new Map<
+      string,
+      { total: number; pending: number; latest: string }
+    >();
     for (const row of state.derivatives) {
-      const acc = deliverablesByBarcode.get(row.fileBarcode) ?? { total: 0, pending: 0 };
+      const acc = deliverablesByBarcode.get(row.fileBarcode) ?? {
+        total: 0,
+        pending: 0,
+        latest: '',
+      };
       acc.total += 1;
       if (row.status === 'Pending approval') acc.pending += 1;
+      if (row.createdAt > acc.latest) acc.latest = row.createdAt;
       deliverablesByBarcode.set(row.fileBarcode, acc);
     }
 
     const barcodes = new Set<string>([
       ...pagesByBarcode.keys(),
+      ...deliverablesByBarcode.keys(),
       ...state.files
         .filter((file) => file.status === 'Under Digitization')
         .map((f) => f.fileBarcode),
@@ -532,11 +547,17 @@ export const scansService: ScanApi = {
           status: file.status,
           pagesTotal: pages?.pagesTotal ?? 0,
           pagesApproved: pages?.pagesApproved ?? 0,
+          pagesProcessing: pages?.pagesProcessing ?? 0,
           pagesPending: pages?.pagesPending ?? 0,
           pagesRejected: pages?.pagesRejected ?? 0,
+          pagesDuplicate: pages?.pagesDuplicate ?? 0,
+          importsPending: 0,
           deliverables: deliverables?.total ?? 0,
           deliverablesPending: deliverables?.pending ?? 0,
-          lastActivityAt: pages?.lastActivityAt ?? null,
+          lastActivityAt:
+            (pages?.lastActivityAt ?? '') > (deliverables?.latest ?? '')
+              ? (pages?.lastActivityAt ?? null)
+              : deliverables?.latest || null,
         };
       })
       .filter((row): row is NonNullable<typeof row> => row !== null)

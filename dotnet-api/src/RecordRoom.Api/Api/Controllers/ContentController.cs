@@ -15,6 +15,10 @@ namespace RecordRoom.Api.Api.Controllers;
 [Tags("Digitization")]
 public class DigitizationController(IFileScansService scans) : ControllerBase
 {
+    [HttpGet("progress")]
+    public async Task<IResult> Progress([FromQuery] string? search, CancellationToken ct) =>
+        Results.Ok(ApiResponse<DigitizationProgressDto[]>.Ok(await scans.ProgressAsync(search, ct)));
+
     /// <summary>How many scan pages are waiting for review (dashboard badge).</summary>
     [HttpGet("pending-review-count")]
     public async Task<IResult> Pending(CancellationToken ct) =>

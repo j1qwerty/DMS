@@ -413,6 +413,24 @@ public sealed record DepartmentInput(string Name, string Code, string Remarks = 
 
 // OCR ---------------------------------------------------------------------------
 
+public sealed record DigitizationProgressDto(
+    int FileId,
+    string FileBarcode,
+    string FileNumber,
+    string Subject,
+    string Department,
+    string Status,
+    int PagesTotal,
+    int PagesApproved,
+    int PagesProcessing,
+    int PagesPending,
+    int PagesRejected,
+    int PagesDuplicate,
+    int ImportsPending,
+    int Deliverables,
+    int DeliverablesPending,
+    DateTime? LastActivityAt);
+
 public sealed record ScanOcrDto(
     long ScanId,
     string Barcode,

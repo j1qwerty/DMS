@@ -850,6 +850,73 @@ public sealed class Round4FlowTests
         }
     }
 
+    [Fact]
+    public async Task DigitizationProgress_AggregatesScansImportsAndDeliverablesAndFiltersByFileText()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001043");
+        file.Subject = "Needle operations archive";
+        var other = await h.CreateFileAsync("RF-00001044");
+        other.Subject = "Unrelated registry record";
+        h.Db.ScanPages.AddRange(
+            new FileScanPage
+            {
+                Barcode = file.Barcode, FileName = "processing.png", PageNo = 1, Version = 1,
+                DocumentSize = "A4", Status = PageStatus.Processing,
+                UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+            },
+            new FileScanPage
+            {
+                Barcode = file.Barcode, FileName = "duplicate.png", PageNo = 2, Version = 1,
+                DocumentSize = "A4", Status = PageStatus.Duplicate,
+                UploadedAt = DateTime.UtcNow.AddMinutes(-2), UploadedBy = ActorUserName,
+            },
+            new FileScanPage
+            {
+                Barcode = file.Barcode, FileName = "approved.png", PageNo = 3, Version = 1,
+                DocumentSize = "A4", Status = PageStatus.Approved,
+                UploadedAt = DateTime.UtcNow.AddMinutes(-3), UploadedBy = ActorUserName,
+            },
+            new FileScanPage
+            {
+                Barcode = other.Barcode, FileName = "other.png", PageNo = 1, Version = 1,
+                DocumentSize = "A4", Status = PageStatus.PendingReview,
+                UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+            });
+        h.Db.FileDocuments.Add(new RecordFileDocument
+        {
+            RecordFileId = file.Id, Version = 1, OriginalFileName = "import.pdf",
+            StorageKey = "import.pdf", ContentType = "application/pdf", SizeBytes = 100,
+            Sha256 = "hash", UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+            ImportToStudio = true,
+        });
+        h.Db.Derivatives.AddRange(
+            new DocumentDerivative
+            {
+                Barcode = file.Barcode, FileName = "build-pending.pdf", PageCount = 3,
+                CreatedAt = DateTime.UtcNow, CreatedBy = ActorUserName, Status = "Pending approval",
+            },
+            new DocumentDerivative
+            {
+                Barcode = file.Barcode, FileName = "build-approved.pdf", PageCount = 3,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-1), CreatedBy = ActorUserName, Status = "Approved",
+            });
+        await h.Db.SaveChangesAsync();
+
+        var rows = await h.Scans.ProgressAsync("needle");
+
+        var progress = Assert.Single(rows);
+        Assert.Equal(file.Id, progress.FileId);
+        Assert.Equal(3, progress.PagesTotal);
+        Assert.Equal(1, progress.PagesApproved);
+        Assert.Equal(1, progress.PagesProcessing);
+        Assert.Equal(0, progress.PagesPending);
+        Assert.Equal(1, progress.PagesDuplicate);
+        Assert.Equal(1, progress.ImportsPending);
+        Assert.Equal(2, progress.Deliverables);
+        Assert.Equal(1, progress.DeliverablesPending);
+    }
+
     /// <summary>
     /// A glyph gap in the invisible OCR text layer (Hindi text on a machine
     /// without Devanagari fonts) must never lose the deliverable: the build

@@ -474,8 +474,11 @@ export interface FileDigitizationProgress {
   status?: string;
   pagesTotal: number;
   pagesApproved: number;
+  pagesProcessing: number;
   pagesPending: number;
   pagesRejected: number;
+  pagesDuplicate: number;
+  importsPending: number;
   deliverables: number;
   deliverablesPending: number;
   lastActivityAt: string | null;

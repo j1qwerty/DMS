@@ -304,6 +304,17 @@ describeIfLive('dashboard, reports and barcodes against the API', () => {
     expect(await httpDigitizationService.pendingReviewCount()).toBeGreaterThanOrEqual(0);
   });
 
+  it('maps the operator worklist and filters it by file number', async () => {
+    const [file] = await httpDigitizationService.progress();
+    expect(file?.fileNumber).toBeTruthy();
+    if (!file?.fileNumber) return;
+    const matches = await httpDigitizationService.progress({ search: file.fileNumber });
+    expect(matches.some((row) => row.fileId === file.fileId)).toBe(true);
+    expect(file.pagesProcessing).toBeGreaterThanOrEqual(0);
+    expect(file.pagesDuplicate).toBeGreaterThanOrEqual(0);
+    expect(file.importsPending).toBeGreaterThanOrEqual(0);
+  });
+
   it('exposes scan pages per file and in the pending queue', async () => {
     const files = await httpFilesService.list({ pageSize: 5 });
     expect(files.items.length).toBeGreaterThan(0);

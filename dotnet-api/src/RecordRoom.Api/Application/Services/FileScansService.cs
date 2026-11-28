@@ -47,6 +47,8 @@ public interface IFileScansService
     /// <summary>The pending-review queue across all files.</summary>
     Task<FileScanPageDto[]> PendingAsync(string? search, CancellationToken ct = default);
 
+    Task<DigitizationProgressDto[]> ProgressAsync(string? search, CancellationToken ct = default);
+
     Task<int> PendingReviewCountAsync(CancellationToken ct = default);
 }
 
@@ -84,6 +86,76 @@ public sealed class FileScansService(
             .OrderBy(p => p.OrderIndex).ThenBy(p => p.PageNo).ThenBy(p => p.Version)
             .ToListAsync(ct);
         return await fileRefs.EnrichAsync(rows.Select(p => ToPage(p, fileId)).ToArray(), ct);
+    }
+
+    public async Task<DigitizationProgressDto[]> ProgressAsync(string? search, CancellationToken ct = default)
+    {
+        var files = db.Files.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLowerInvariant();
+            files = files.Where(f => f.Barcode.ToLower().Contains(term) || f.FileNumber.ToLower().Contains(term)
+                || f.Subject.ToLower().Contains(term) || f.Department.ToLower().Contains(term));
+        }
+
+        var pageTotals = db.ScanPages.AsNoTracking().GroupBy(page => page.Barcode).Select(group => new
+        {
+            Barcode = group.Key,
+            Total = (int?)group.Count(),
+            Approved = (int?)group.Count(p => p.Status == PageStatus.Approved || p.Status == PageStatus.Active),
+            Processing = (int?)group.Count(p => p.Status == PageStatus.Processing),
+            Pending = (int?)group.Count(p => p.Status == PageStatus.PendingReview),
+            Rejected = (int?)group.Count(p => p.Status == PageStatus.Rejected),
+            Duplicate = (int?)group.Count(p => p.Status == PageStatus.Duplicate),
+            Latest = group.Max(p => (DateTime?)p.UploadedAt),
+        });
+        var pdfTotals = db.Derivatives.AsNoTracking().GroupBy(pdf => pdf.Barcode).Select(group => new
+        {
+            Barcode = group.Key,
+            Total = (int?)group.Count(),
+            Pending = (int?)group.Count(d => d.Status == "Pending approval"),
+            Latest = group.Max(d => (DateTime?)d.CreatedAt),
+        });
+        var imports = db.FileDocuments.AsNoTracking().Where(d => d.ImportToStudio)
+            .GroupBy(d => d.RecordFileId).Select(group => new
+            {
+                FileId = group.Key,
+                Total = (int?)group.Count(),
+                Latest = group.Max(d => (DateTime?)d.UploadedAt),
+            });
+
+        var rows = await (from file in files
+                          join pageTotal in pageTotals on file.Barcode equals pageTotal.Barcode into pageGroup
+                          from pages in pageGroup.DefaultIfEmpty()
+                          join pdfTotal in pdfTotals on file.Barcode equals pdfTotal.Barcode into pdfGroup
+                          from pdfs in pdfGroup.DefaultIfEmpty()
+                          join importTotal in imports on file.Id equals importTotal.FileId into importGroup
+                          from import in importGroup.DefaultIfEmpty()
+                          where pages.Total > 0 || pdfs.Total > 0 || import.Total > 0
+                              || file.Status == RecordStatus.UnderDigitization
+                          select new
+                          {
+                              file.Id, file.Barcode, file.FileNumber, file.Subject, file.Department, file.Status,
+                              PagesTotal = pages.Total ?? 0,
+                              Approved = pages.Approved ?? 0,
+                              Processing = pages.Processing ?? 0,
+                              Pending = pages.Pending ?? 0,
+                              Rejected = pages.Rejected ?? 0,
+                              Duplicate = pages.Duplicate ?? 0,
+                              ImportsPending = import.Total ?? 0,
+                              Pdfs = pdfs.Total ?? 0,
+                              PdfsPending = pdfs.Pending ?? 0,
+                              LastScan = pages.Latest,
+                              LastPdf = pdfs.Latest,
+                              LastImport = import.Latest,
+                          }).ToArrayAsync(ct);
+        return rows.Select(row => new DigitizationProgressDto(
+                row.Id, row.Barcode, row.FileNumber, row.Subject, row.Department, Display.Record(row.Status),
+                row.PagesTotal, row.Approved, row.Processing, row.Pending, row.Rejected, row.Duplicate,
+                row.ImportsPending, row.Pdfs, row.PdfsPending,
+                new[] { row.LastScan, row.LastPdf, row.LastImport }.Max()))
+            .OrderByDescending(row => row.LastActivityAt).ThenBy(row => row.FileNumber, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     public async Task<Result<FileScanPageDto>> AddAsync(int fileId, ScanAddInput input, CancellationToken ct)
