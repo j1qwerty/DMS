@@ -1,12 +1,7 @@
 import { hideFileIds, useFeatures } from '../lib/features';
 import { useFileLabels } from '../hooks/useFileLabels';
 import { useState, type ReactNode } from 'react';
-import {
-  ArrowsClockwise,
-  Clock,
-  MagnifyingGlass,
-  Scan,
-} from '@phosphor-icons/react';
+import { ArrowsClockwise, Clock, MagnifyingGlass, Scan } from '@phosphor-icons/react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -209,7 +204,6 @@ export function MovementPage() {
             .join(', ')}.`}
         />
       )}
-
     </div>
   );
 }

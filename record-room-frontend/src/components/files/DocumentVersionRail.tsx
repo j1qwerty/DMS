@@ -95,7 +95,11 @@ export function DocumentVersionRail({
         {versions.map((version) => {
           const key = documentVersionKey(version);
           const selected = key === selectedKey;
-          const source = version.source === 'document' ? 'Upload' : 'Studio PDF';
+          const source = version.rawDeriv?.compressedFrom
+            ? 'Compressed PDF'
+            : version.source === 'document'
+              ? 'Upload'
+              : 'Studio PDF';
           const pageCount = version.pageCount ? describePageCount(version.pageCount) : '';
           const meta = [source, version.versionLabel, pageCount].filter(Boolean).join(' · ');
           return (

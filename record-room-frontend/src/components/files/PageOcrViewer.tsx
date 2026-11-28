@@ -426,6 +426,11 @@ export function PageOcrViewer({
               {searching ? 'Searching…' : 'Find'}
             </Button>
           </form>
+          {ocrError && (
+            <p role="status" className="muted mt-2 text-xs">
+              Saved OCR could not be refreshed. Search still reads the PDF text layer.
+            </p>
+          )}
           {(searching || results) && (
             <p role="status" className="muted mt-2 text-xs">
               {searching

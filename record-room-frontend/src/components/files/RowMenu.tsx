@@ -96,6 +96,10 @@ export function RowMenu({
             ref={panel}
             role="menu"
             aria-label={label}
+            onBlur={(event) => {
+              const next = event.relatedTarget;
+              if (!event.currentTarget.contains(next) && !button.current?.contains(next)) close();
+            }}
             onKeyDown={(event) => {
               const controls = items();
               const current = controls.indexOf(document.activeElement as HTMLElement);

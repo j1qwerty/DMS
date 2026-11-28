@@ -471,6 +471,7 @@ function FileRecord({ fileId }: { fileId: string }) {
     if (selectedKey) next.set('v', selectedKey);
     if (pageNumber > 1) next.set('p', String(pageNumber));
     if (withText) next.set('text', '1');
+    if (destination === 'preview' && tab === 'ocr') next.set('from', 'ocr');
     const query = next.toString();
     return `${base}/${destination}${query ? `?${query}` : ''}`;
   };
@@ -553,6 +554,14 @@ function FileRecord({ fileId }: { fileId: string }) {
               {version.status}
             </Badge>
           )}
+          {version.rawDeriv?.compressedFrom && (
+            <span className="muted text-xs">
+              Compressed from {version.rawDeriv.compressedFrom}
+              {version.rawDeriv.savedPercent === undefined
+                ? ''
+                : ` · ${version.rawDeriv.savedPercent}% smaller`}
+            </span>
+          )}
         </>
       }
       reviewNote={version.reviewNote}
@@ -609,14 +618,15 @@ function FileRecord({ fileId }: { fileId: string }) {
 
   if (tab === 'preview') {
     const fromStudio = params.get('from') === 'studio' && canStudio;
+    const fromOcr = params.get('from') === 'ocr';
+    const backHref = fromStudio
+      ? `${base}/studio`
+      : versionHref(fromOcr ? 'ocr' : 'scan', !fromOcr && ocrOpen);
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link
-            className="focus-ring rounded text-sm font-semibold text-accent"
-            to={fromStudio ? `${base}/studio` : versionHref('scan', ocrOpen)}
-          >
-            {fromStudio ? '← Back to Studio' : '← Back to document'}
+          <Link className="focus-ring rounded text-sm font-semibold text-accent" to={backHref}>
+            {fromStudio ? '← Back to Studio' : fromOcr ? '← Back to OCR' : '← Back to document'}
           </Link>
           <span className="muted text-xs">{file.fileNumber}</span>
         </div>
