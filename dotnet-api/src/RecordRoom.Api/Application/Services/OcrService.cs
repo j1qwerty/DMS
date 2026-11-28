@@ -47,6 +47,8 @@ public sealed class OcrService(
             return Result<ScanOcrDto>.Fail("This page has no stored scan to read.", "document");
 
         var originalText = page.OcrText;
+        var originalStorageKey = page.StorageKey;
+        var originalVersion = page.Version;
         OcrExtraction extraction;
         string? failure = null;
         try
@@ -62,6 +64,8 @@ public sealed class OcrService(
         await db.Entry(page).ReloadAsync(ct);
         if (db.Entry(page).State == EntityState.Detached)
             return Result<ScanOcrDto>.Fail("Scan page not found.", "scanId");
+        if (page.StorageKey != originalStorageKey || page.Version != originalVersion)
+            return Result<ScanOcrDto>.Fail("The scan changed during recognition. The current scan was kept.", "scanId");
         if (extraction.Found && page.OcrText != originalText)
             return Result<ScanOcrDto>.Fail("OCR text changed during recognition. The current text was kept.", "scanId");
 

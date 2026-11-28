@@ -64,16 +64,15 @@ public class ScanProcessingJobs(
             }
         }
 
-        // Duplicate when an active version of the same page exists; pending
-        // review otherwise. Same rule the upload path applied when it marked
-        // the page Processing.
-        var hasActiveSibling = await db.ScanPages.AnyAsync(
-            p => p.Barcode == page.Barcode && p.PageNo == page.PageNo
-                && p.Status == PageStatus.Active && p.Id != page.Id, ct);
-
         await db.Entry(page).ReloadAsync(ct);
         if (db.Entry(page).State == EntityState.Detached || page.Status != PageStatus.Processing) return;
         if (!string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(page.OcrText)) page.OcrText = text;
+
+        // Recheck after OCR and the page reload: a reviewer may have approved
+        // or retired a sibling while recognition was running.
+        var hasActiveSibling = await db.ScanPages.AnyAsync(
+            p => p.Barcode == page.Barcode && p.PageNo == page.PageNo
+                && p.Status == PageStatus.Active && p.Id != page.Id, ct);
         page.Status = hasActiveSibling ? PageStatus.Duplicate : PageStatus.PendingReview;
         await db.SaveChangesAsync(ct);
 

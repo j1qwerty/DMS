@@ -99,6 +99,18 @@ public sealed class Round4FlowTests
             Task.FromResult(Result<ScanOcrDto>.Fail("not used in flow tests"));
     }
 
+    private sealed class CallbackOcr(Func<Task> callback) : IOcrService
+    {
+        public async Task<OcrExtraction> ExtractAsync(string storageKey, string contentType, CancellationToken ct = default)
+        {
+            await callback();
+            return new OcrExtraction(FakeOcr.Text, "fake-engine");
+        }
+
+        public Task<Result<ScanOcrDto>> RunAsync(long scanId, CancellationToken ct = default) =>
+            Task.FromResult(Result<ScanOcrDto>.Fail("not used in flow tests"));
+    }
+
     /// <summary>Hindi OCR text: exercises the glyph-fallback path on machines without Devanagari fonts.</summary>
     private sealed class HindiOcr : IOcrService
     {
@@ -697,6 +709,37 @@ public sealed class Round4FlowTests
         Assert.Equal(2, rows.Count);
         Assert.Equal(PageStatus.Approved, rows[0].Status);
         Assert.Equal(PageStatus.PendingReview, rows[1].Status);
+    }
+
+    [Fact]
+    public async Task BackgroundOcr_UsesSiblingStatusAfterRecognitionFinishes()
+    {
+        Harness? h = null;
+        h = new Harness(new CallbackOcr(async () =>
+        {
+            var sibling = await h!.Db.ScanPages.FirstAsync(p => p.Version == 0);
+            sibling.Status = PageStatus.Active;
+            await h.Db.SaveChangesAsync();
+        }));
+        using (h)
+        {
+            var file = await h.CreateFileAsync("RF-00001010");
+            var added = await h.Scans.AddAsync(file.Id, new ScanAddInput("page-1.png", 1, "A4"));
+            Assert.True(added.IsSuccess);
+            Assert.True((await h.Scans.AddDocumentAsync(added.Value.Id, PngFile("scan-1.png"))).IsSuccess);
+            h.Db.ScanPages.Add(new FileScanPage
+            {
+                Barcode = file.Barcode, FileName = "older.png", PageNo = 1, Version = 0,
+                DocumentSize = "A4", Status = PageStatus.PendingReview,
+                UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+            });
+            await h.Db.SaveChangesAsync();
+
+            await h.ProcessBackgroundScansAsync();
+
+            var processed = await h.Db.ScanPages.AsNoTracking().FirstAsync(p => p.Id == added.Value.Id);
+            Assert.Equal(PageStatus.Duplicate, processed.Status);
+        }
     }
 
     /// <summary>
