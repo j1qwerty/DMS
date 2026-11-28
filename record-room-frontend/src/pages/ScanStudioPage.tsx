@@ -80,6 +80,8 @@ export function ScanStudioPage() {
   const [derivatives, setDerivatives] = useState<DocumentDerivative[]>([]);
   const [documents, setDocuments] = useState<RecordFileDocument[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
+  const previewCache = useRef<Record<string, { signature: string; url: string }>>({});
+  const reloadSequence = useRef(0);
   const [fileNumber, setFileNumber] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -111,6 +113,7 @@ export function ScanStudioPage() {
   const [showOcr, setShowOcr] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [compareUrl, setCompareUrl] = useState<string | null>(null);
+  const [compareScanId, setCompareScanId] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<FileScan | null>(null);
   const [confirmUnpack, setConfirmUnpack] = useState<UnifiedDocumentVersion | null>(null);
@@ -127,58 +130,81 @@ export function ScanStudioPage() {
 
   const reload = useCallback(async () => {
     if (!fileId) return;
+    const sequence = ++reloadSequence.current;
     const [file, pages, pdfs, docs] = await Promise.all([
       service.files.get(fileId),
       service.digitization.list(fileId),
       service.digitization.listPdfs(fileId),
       service.files.listDocuments(fileId),
     ]);
+    const nextCache: Record<string, { signature: string; url: string }> = {};
+    const needsPreview = pages.filter((page) => page.hasDocument).slice(0, 240);
+    await Promise.all(
+      needsPreview.map(async (page) => {
+        const signature = `${page.version}:${page.hasProcessed}:${page.enhancement ?? ''}:${page.filename}`;
+        const cached = previewCache.current[page.id];
+        if (cached?.signature === signature) {
+          nextCache[page.id] = cached;
+          return;
+        }
+        try {
+          let blob: Blob;
+          if (page.hasProcessed) {
+            try {
+              blob = await service.digitization.scanBlob(page.id, 'processed');
+            } catch {
+              blob = await service.digitization.scanBlob(page.id, 'original');
+            }
+          } else {
+            blob = await service.digitization.scanBlob(page.id, 'original');
+          }
+
+          if (blob.type === 'application/pdf' || page.filename.toLowerCase().endsWith('.pdf')) {
+            try {
+              const [firstPage] = await extractPdfPagesToImages(blob, page.filename);
+              if (firstPage) {
+                nextCache[page.id] = { signature, url: URL.createObjectURL(firstPage) };
+                return;
+              }
+            } catch {
+              /* fall back to the raw blob url */
+            }
+          }
+          nextCache[page.id] = { signature, url: URL.createObjectURL(blob) };
+        } catch {
+          /* a missing blob keeps the card's placeholder */
+        }
+      }),
+    );
+
+    if (sequence !== reloadSequence.current) {
+      Object.values(nextCache).forEach((entry) => {
+        if (!Object.values(previewCache.current).includes(entry)) URL.revokeObjectURL(entry.url);
+      });
+      return;
+    }
     setFileNumber(file?.fileNumber ?? fileId);
     setScans(pages);
     setDerivatives(pdfs);
     setDocuments(docs);
     setOrderDirty(false);
 
-    const urls: Record<string, string> = {};
-    await Promise.all(
-      pages
-        .filter((page) => page.hasDocument)
-        .slice(0, 240)
-        .map(async (page) => {
-          try {
-            let blob: Blob;
-            if (page.hasProcessed) {
-              try {
-                blob = await service.digitization.scanBlob(page.id, 'processed');
-              } catch {
-                blob = await service.digitization.scanBlob(page.id, 'original');
-              }
-            } else {
-              blob = await service.digitization.scanBlob(page.id, 'original');
-            }
-
-            if (blob.type === 'application/pdf' || page.filename.toLowerCase().endsWith('.pdf')) {
-              try {
-                const [firstPage] = await extractPdfPagesToImages(blob, page.filename);
-                if (firstPage) {
-                  urls[page.id] = URL.createObjectURL(firstPage);
-                  return;
-                }
-              } catch {
-                /* fall back to the raw blob url */
-              }
-            }
-            urls[page.id] = URL.createObjectURL(blob);
-          } catch {
-            /* a missing blob keeps the card's placeholder */
-          }
-        }),
-    );
-    setPreviews((previous) => {
-      Object.values(previous).forEach((url) => URL.revokeObjectURL(url));
-      return urls;
+    Object.entries(previewCache.current).forEach(([id, entry]) => {
+      if (nextCache[id]?.url !== entry.url) URL.revokeObjectURL(entry.url);
     });
+    previewCache.current = nextCache;
+    setPreviews(
+      Object.fromEntries(Object.entries(nextCache).map(([id, entry]) => [id, entry.url])),
+    );
   }, [fileId]);
+
+  useEffect(
+    () => () => {
+      reloadSequence.current += 1;
+      Object.values(previewCache.current).forEach((entry) => URL.revokeObjectURL(entry.url));
+    },
+    [],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => void reload(), 0);
@@ -202,13 +228,16 @@ export function ScanStudioPage() {
     return () => window.clearInterval(timer);
   }, [hasProcessing, reload]);
 
-  // Revoke the compare blob url when the lightbox closes.
+  // Revoke the compare blob when its page changes or the lightbox closes.
   useEffect(() => {
-    if (compareUrl && lightboxId === null) {
+    if (compareUrl && (!lightboxId || lightboxId !== compareScanId)) {
       URL.revokeObjectURL(compareUrl);
-      queueMicrotask(() => setCompareUrl(null));
+      queueMicrotask(() => {
+        setCompareUrl(null);
+        setCompareScanId(null);
+      });
     }
-  }, [compareUrl, lightboxId]);
+  }, [compareUrl, compareScanId, lightboxId]);
 
   const baseSource =
     draft?.sourceFilename ||
@@ -507,13 +536,16 @@ export function ScanStudioPage() {
 
   const lightboxCompare = async () => {
     if (!lightboxScan) return;
-    if (compareUrl) {
+    if (compareUrl && compareScanId === lightboxScan.id) {
       URL.revokeObjectURL(compareUrl);
       setCompareUrl(null);
+      setCompareScanId(null);
+      return;
     }
     try {
       const blob = await service.digitization.scanBlob(lightboxScan.id, 'original');
       setCompareUrl(URL.createObjectURL(blob));
+      setCompareScanId(lightboxScan.id);
     } catch {
       danger('The original scan could not be loaded.');
     }
@@ -1125,7 +1157,7 @@ export function ScanStudioPage() {
             )}
 
             {/* original-vs-processed compare */}
-            {compareUrl && (
+            {compareUrl && compareScanId === lightboxScan.id && (
               <div className="hidden w-80 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--rr-surface)] xl:flex">
                 <div className="flex items-center justify-between border-b border-base px-3 py-2">
                   <p className="text-xs font-semibold">Compare</p>
