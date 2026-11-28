@@ -138,6 +138,33 @@ public sealed class OcrTextExtractorTests
     }
 
     [Fact]
+    public async Task A_pdf_scan_with_page_index_extracts_only_its_represented_page()
+    {
+        QuestPDF.Settings.License = LicenseType.Community;
+        var pdf = Document
+            .Create(container =>
+            {
+                container.Page(page =>
+                {
+                    page.Size(PageSizes.A5);
+                    page.Content().Text("Page one");
+                });
+                container.Page(page =>
+                {
+                    page.Size(PageSizes.A5);
+                    page.Content().Text("Page two");
+                });
+            })
+            .GeneratePdf();
+        var engine = new FakeEngine(true, "selected page text");
+
+        var extraction = await Extractor(engine).ExtractAsync(pdf, "application/pdf", pageIndex: 2);
+
+        Assert.Equal("selected page text", extraction.Text);
+        Assert.Equal(1, engine.Calls);
+    }
+
+    [Fact]
     public void TesseractOcrEngine_resolves_standard_installation_path()
     {
         var config = new ConfigurationBuilder()

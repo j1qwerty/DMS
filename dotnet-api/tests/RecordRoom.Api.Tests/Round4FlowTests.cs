@@ -74,17 +74,21 @@ public sealed class Round4FlowTests
     {
         public int Calls { get; private set; }
         public bool Fail { get; set; }
+        public byte[]? LastInput { get; private set; }
+        public Func<Task>? BeforeRun { get; set; }
         public string Name => OcrEngineNames.Paddle;
         public string Languages => "hin+eng";
         public bool IsAvailable => true;
         public OcrEngineStatus Describe() => new(true, true, null, [], "Test engine.");
         public Task<IOcrEngine> GetAsync(CancellationToken ct = default) => Task.FromResult<IOcrEngine>(this);
 
-        public Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default)
+        public async Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default)
         {
             Calls++;
+            LastInput = imageBytes;
+            if (BeforeRun is not null) await BeforeRun();
             if (Fail) throw new OcrEngineException("Test recognition failure.");
-            return Task.FromResult<string?>("भारत Audit Report");
+            return "भारत Audit Report";
         }
     }
 
@@ -133,6 +137,16 @@ public sealed class Round4FlowTests
             Task.FromResult(Result<(byte[], string)>.Ok((source, $"{operation} (test)")));
     }
 
+    private sealed class OutputEnhancer(byte[] output) : IScanEnhancer
+    {
+        public IReadOnlyCollection<string> Operations => ["deskew"];
+
+        public Task<Result<(byte[] Bytes, string Label)>> EnhanceAsync(
+            byte[] source, string contentType, string operation, int? pageIndex,
+            int degrees = 90, CancellationToken ct = default) =>
+            Task.FromResult(Result<(byte[], string)>.Ok((output, "processed test copy")));
+    }
+
     private sealed class TestEnvironment(string contentRoot) : IHostEnvironment
     {
         public string ApplicationName { get; set; } = "RecordRoom.Api.Tests";
@@ -174,7 +188,7 @@ public sealed class Round4FlowTests
         /// </summary>
         private readonly ServiceProvider _provider;
 
-        public Harness(IOcrService? ocr = null, TestEngine? engine = null)
+        public Harness(IOcrService? ocr = null, TestEngine? engine = null, IScanEnhancer? enhancer = null)
         {
             Connection.Open();
             var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -227,7 +241,7 @@ public sealed class Round4FlowTests
             Custody = new CustodyService(Db, audit, User);
             Scans = new FileScansService(Db, audit, User, store, fileRefs, configuration,
                 NullLogger<FileScansService>.Instance, backgroundJobs);
-            Studio = new ScanStudioService(Db, audit, User, store, new FakeEnhancer(), fileRefs,
+            Studio = new ScanStudioService(Db, audit, User, store, enhancer ?? new FakeEnhancer(), fileRefs,
                 new ConsoleLogger<ScanStudioService>());
         }
 
@@ -542,6 +556,51 @@ public sealed class Round4FlowTests
         Assert.True(successful.IsSuccess);
         Assert.Equal("paddleocr hin+eng", successful.Value.Method);
         Assert.Equal("भारत Audit Report", row.OcrText);
+    }
+
+    [Fact]
+    public async Task Manual_OCR_reads_the_processed_copy_used_by_the_studio_preview()
+    {
+        var engine = new TestEngine();
+        var processed = await File.ReadAllBytesAsync(
+            Path.Combine(AppContext.BaseDirectory, "Fixtures", "mixed-hindi-english.png"));
+        using var h = new Harness(engine: engine, enhancer: new OutputEnhancer(processed));
+        var file = await h.CreateFileAsync("RF-00001039");
+        var scan = await h.Scans.AddAsync(file.Id, new ScanAddInput("scan.png", 1, "A4"));
+        Assert.True((await h.Scans.AddDocumentAsync(scan.Value.Id, PngFile("scan.png"))).IsSuccess);
+        var transformed = await h.Studio.EnhanceAsync(scan.Value.Id, new ScanEnhanceInput("deskew"));
+        Assert.True(transformed.IsSuccess);
+
+        var result = await h.ManualOcr.RunAsync(scan.Value.Id);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(processed, engine.LastInput);
+    }
+
+    [Fact]
+    public async Task Manual_OCR_discards_result_when_processed_source_changes_during_inference()
+    {
+        var engine = new TestEngine();
+        var processed = await File.ReadAllBytesAsync(
+            Path.Combine(AppContext.BaseDirectory, "Fixtures", "mixed-hindi-english.png"));
+        using var h = new Harness(engine: engine, enhancer: new OutputEnhancer(processed));
+        var file = await h.CreateFileAsync("RF-00001040");
+        var scan = await h.Scans.AddAsync(file.Id, new ScanAddInput("scan.png", 1, "A4"));
+        Assert.True((await h.Scans.AddDocumentAsync(scan.Value.Id, PngFile("scan.png"))).IsSuccess);
+        Assert.True((await h.Studio.EnhanceAsync(scan.Value.Id, new ScanEnhanceInput("deskew"))).IsSuccess);
+        var row = await h.Db.ScanPages.FindAsync(scan.Value.Id);
+        row!.OcrText = "keep current text";
+        await h.Db.SaveChangesAsync();
+        engine.BeforeRun = async () =>
+        {
+            row.ProcessedStorageKey = "replacement-copy.png";
+            await h.Db.SaveChangesAsync();
+        };
+
+        var result = await h.ManualOcr.RunAsync(scan.Value.Id);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("keep current text", row.OcrText);
     }
 
     [Fact]

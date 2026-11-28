@@ -32,7 +32,8 @@ public sealed class OcrTextExtractor(
 
     private bool Enabled => configuration.GetValue("Ocr:Enabled", true);
 
-    public async Task<OcrExtraction> ExtractAsync(byte[] blob, string contentType, CancellationToken ct = default)
+    public async Task<OcrExtraction> ExtractAsync(
+        byte[] blob, string contentType, CancellationToken ct = default, int? pageIndex = null)
     {
         if (!Enabled || blob.Length == 0) return new OcrExtraction("", "none");
         if (contentType != "application/pdf" && !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
@@ -44,7 +45,7 @@ public sealed class OcrTextExtractor(
             if (!engine.IsAvailable && engine.Name == OcrEngineNames.Tesseract) return new OcrExtraction("", "none");
 
             var texts = new List<string>();
-            foreach (var png in RenderPdfPages(blob))
+            foreach (var png in RenderPdfPages(blob, pageIndex))
             {
                 ct.ThrowIfCancellationRequested();
                 var text = await engine.RunAsync(png, ct);
@@ -102,11 +103,13 @@ public sealed class OcrTextExtractor(
     }
 
     /// <summary>Each page as PNG bytes at the OCR render size; empty when PDFium cannot open the bytes.</summary>
-    private List<byte[]> RenderPdfPages(byte[] pdf)
+    private List<byte[]> RenderPdfPages(byte[] pdf, int? pageIndex = null)
     {
         try
         {
-            return RasterizePdf(pdf, MaxPdfPages).Select(page => page.Image).ToList();
+            var limit = pageIndex is null ? MaxPdfPages : int.MaxValue;
+            return RasterizePdf(pdf, limit, page => pageIndex is not null && page != pageIndex)
+                .Select(page => page.Image).ToList();
         }
         catch (Exception ex)
         {

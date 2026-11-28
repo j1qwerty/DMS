@@ -43,17 +43,31 @@ public sealed class OcrService(
     {
         var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
         if (page is null) return Result<ScanOcrDto>.Fail("Scan page not found.", "scanId");
-        if (string.IsNullOrWhiteSpace(page.StorageKey))
+        var sourceStorageKey = string.IsNullOrWhiteSpace(page.ProcessedStorageKey)
+            ? page.StorageKey
+            : page.ProcessedStorageKey;
+        if (string.IsNullOrWhiteSpace(sourceStorageKey))
             return Result<ScanOcrDto>.Fail("This page has no stored scan to read.", "document");
 
         var originalText = page.OcrText;
         var originalStorageKey = page.StorageKey;
+        var originalProcessedStorageKey = page.ProcessedStorageKey;
         var originalVersion = page.Version;
         OcrExtraction extraction;
         string? failure = null;
         try
         {
-            extraction = await ExtractAsync(page.StorageKey, page.ContentType ?? "application/octet-stream", ct);
+            await using var stream = await documentStore.OpenReadAsync(sourceStorageKey, ct);
+            if (stream is null)
+                return Result<ScanOcrDto>.Fail("The selected scan could not be opened.", "document");
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory, ct);
+            var sourceIsProcessed = sourceStorageKey == page.ProcessedStorageKey;
+            extraction = await extractor.ExtractAsync(
+                memory.ToArray(),
+                sourceIsProcessed ? "image/png" : page.ContentType ?? "application/octet-stream",
+                ct,
+                sourceIsProcessed ? null : page.PageIndex);
         }
         catch (OcrEngineException ex)
         {
@@ -64,7 +78,8 @@ public sealed class OcrService(
         await db.Entry(page).ReloadAsync(ct);
         if (db.Entry(page).State == EntityState.Detached)
             return Result<ScanOcrDto>.Fail("Scan page not found.", "scanId");
-        if (page.StorageKey != originalStorageKey || page.Version != originalVersion)
+        if (page.StorageKey != originalStorageKey || page.ProcessedStorageKey != originalProcessedStorageKey
+            || page.Version != originalVersion)
             return Result<ScanOcrDto>.Fail("The scan changed during recognition. The current scan was kept.", "scanId");
         if (extraction.Found && page.OcrText != originalText)
             return Result<ScanOcrDto>.Fail("OCR text changed during recognition. The current text was kept.", "scanId");
