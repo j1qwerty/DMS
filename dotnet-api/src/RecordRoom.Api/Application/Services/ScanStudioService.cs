@@ -431,10 +431,11 @@ public sealed class ScanStudioService(
         }).ToArray();
     }
 
-    private static DocumentDerivativeDto ToDto(DocumentDerivative d, RecordFile file) => new(
+    internal static DocumentDerivativeDto ToDto(DocumentDerivative d, RecordFile file) => new(
         d.Id, file.Id, d.Barcode, d.Kind, d.FileName, d.SizeBytes, d.Sha256,
         d.PageCount, d.SourceVersions, d.IncludesOcrText, d.CreatedAt, d.CreatedBy, file.FileNumber,
-        d.Status, d.ReviewedBy, d.ReviewedAt, d.ReviewNote);
+        d.Status, d.ReviewedBy, d.ReviewedAt, d.ReviewNote,
+        d.CompressedFrom, d.CompressionLevel, d.SavedPercent);
 
     public async Task<Result<DocumentDerivativeDto>> BuildPdfAsync(int fileId, DeliverablePdfInput input, CancellationToken ct)
     {

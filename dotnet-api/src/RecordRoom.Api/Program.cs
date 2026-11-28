@@ -176,6 +176,7 @@ builder.Services.AddScoped<IRecordFileDocumentsService, RecordFileDocumentsServi
 builder.Services.AddSingleton<IPrivateDocumentStore, PrivateDocumentStore>();
 builder.Services.AddScoped<IIssuesService, IssuesService>();
 builder.Services.AddScoped<IFileScansService, FileScansService>();
+builder.Services.AddScoped<IPdfCompressionService, PdfCompressionService>();
 builder.Services.AddSingleton<RecordRoom.Api.Infrastructure.Imaging.IScanEnhancer, RecordRoom.Api.Infrastructure.Imaging.ScanEnhancer>();
 builder.Services.AddScoped<IScanStudioService, ScanStudioService>();
 builder.Services.AddScoped<ICustodyService, CustodyService>();

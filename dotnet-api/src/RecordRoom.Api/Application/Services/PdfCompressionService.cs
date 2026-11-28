@@ -1,0 +1,176 @@
+using Microsoft.EntityFrameworkCore;
+using RecordRoom.Api.Application;
+using RecordRoom.Api.Application.Contracts;
+using RecordRoom.Api.Domain;
+using RecordRoom.Api.Infrastructure.Auth;
+using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Imaging;
+
+namespace RecordRoom.Api.Application.Services;
+
+public sealed record PdfCompressionInput(string Level, string? Remarks = null);
+
+public interface IPdfCompressionService
+{
+    Task<Result<DocumentDerivativeDto>> CompressDocumentAsync(
+        int fileId, long documentId, PdfCompressionInput input, CancellationToken ct = default);
+    Task<Result<DocumentDerivativeDto>> CompressDerivativeAsync(
+        long derivativeId, PdfCompressionInput input, CancellationToken ct = default);
+}
+
+public sealed class PdfCompressionService(
+    AppDbContext db,
+    IPrivateDocumentStore documentStore,
+    IAuditWriter audit,
+    ICurrentUserAccessor current,
+    ILogger<PdfCompressionService> logger) : IPdfCompressionService
+{
+    public async Task<Result<DocumentDerivativeDto>> CompressDocumentAsync(
+        int fileId, long documentId, PdfCompressionInput input, CancellationToken ct = default)
+    {
+        var source = await db.FileDocuments.AsNoTracking()
+            .FirstOrDefaultAsync(document => document.Id == documentId && document.RecordFileId == fileId, ct);
+        if (source is null)
+            return Result<DocumentDerivativeDto>.Fail("Document not found for this file.", "documentId");
+        if (source.ContentType != "application/pdf")
+            return Result<DocumentDerivativeDto>.Fail("Only stored PDF documents can be compressed.", "documentId");
+
+        var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(row => row.Id == fileId, ct);
+        if (file is null)
+            return Result<DocumentDerivativeDto>.Fail("File not found.", "fileId");
+
+        await using var stream = await documentStore.OpenReadAsync(source.StorageKey, ct);
+        if (stream is null)
+            return Result<DocumentDerivativeDto>.Fail("The source document could not be opened.", "documentId");
+        var bytes = await ReadBytesAsync(stream, ct);
+        var savedText = await RecordFileDocumentsService.ReadSavedOcrAsync(source, documentStore, logger, ct);
+        return await CompressAsync(file, source.OriginalFileName, bytes.LongLength, source.PageCount,
+            bytes, input, savedText, $"document {source.Id} v{source.Version}", ct);
+    }
+
+    public async Task<Result<DocumentDerivativeDto>> CompressDerivativeAsync(
+        long derivativeId, PdfCompressionInput input, CancellationToken ct = default)
+    {
+        var source = await db.Derivatives.AsNoTracking()
+            .FirstOrDefaultAsync(derivative => derivative.Id == derivativeId, ct);
+        if (source is null)
+            return Result<DocumentDerivativeDto>.Fail("Deliverable not found.", "derivativeId");
+        if (source.ContentType != "application/pdf")
+            return Result<DocumentDerivativeDto>.Fail("Only stored PDF documents can be compressed.", "derivativeId");
+
+        var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(row => row.Barcode == source.Barcode, ct);
+        if (file is null)
+            return Result<DocumentDerivativeDto>.Fail("The source file no longer exists.", "derivativeId");
+
+        if (string.IsNullOrWhiteSpace(source.StorageKey))
+            return Result<DocumentDerivativeDto>.Fail("The source document has no stored content.", "derivativeId");
+        await using var stream = await documentStore.OpenReadAsync(source.StorageKey, ct);
+        if (stream is null)
+            return Result<DocumentDerivativeDto>.Fail("The source document could not be opened.", "derivativeId");
+        var bytes = await ReadBytesAsync(stream, ct);
+        return await CompressAsync(file, source.FileName, bytes.LongLength,
+            source.PageCount, bytes, input, null, $"derivative {source.Id}", ct);
+    }
+
+    private async Task<Result<DocumentDerivativeDto>> CompressAsync(
+        RecordFile file,
+        string sourceName,
+        long sourceSize,
+        int? sourcePageCount,
+        byte[] sourceBytes,
+        PdfCompressionInput input,
+        IReadOnlyDictionary<int, string>? savedText,
+        string sourceVersion,
+        CancellationToken ct)
+    {
+        if (sourceSize <= 0)
+            return Result<DocumentDerivativeDto>.Fail("The source document is empty.", "document");
+        var level = input.Level?.Trim().ToLowerInvariant() ?? string.Empty;
+        var remarks = input.Remarks?.Trim() ?? string.Empty;
+        if (remarks.Length > 500)
+            return Result<DocumentDerivativeDto>.Fail("Remarks must be 500 characters or fewer.", "remarks");
+        var compressed = PdfCompressionPipeline.Compress(sourceBytes, level, savedText, ct);
+        if (!compressed.IsSuccess) return Result<DocumentDerivativeDto>.Fail(compressed.Errors);
+        if (sourcePageCount is > 0 && compressed.Value.PageCount != sourcePageCount)
+            return Result<DocumentDerivativeDto>.Fail(
+                "The compressed copy did not preserve the source page count.", "document");
+        if (compressed.Value.Bytes.LongLength >= sourceSize)
+            return Result<DocumentDerivativeDto>.Fail(
+                "Compression would not shrink this file; nothing was saved.", "level");
+
+        var savedPercent = (int)Math.Round((1d - (double)compressed.Value.Bytes.LongLength / sourceSize) * 100);
+        var existingNames = await db.Derivatives.AsNoTracking()
+            .Where(row => row.Barcode == file.Barcode)
+            .Select(row => row.FileName)
+            .ToListAsync(ct);
+        existingNames.AddRange(await db.FileDocuments.AsNoTracking()
+            .Where(row => row.RecordFileId == file.Id)
+            .Select(row => row.OriginalFileName)
+            .ToListAsync(ct));
+        var name = NextCompressionName(sourceName, existingNames);
+        var stored = await documentStore.SaveBytesAsync(compressed.Value.Bytes, name, "application/pdf", ct);
+        if (!stored.IsSuccess) return Result<DocumentDerivativeDto>.Fail(stored.Errors);
+
+        var derivative = new DocumentDerivative
+        {
+            Barcode = file.Barcode,
+            Kind = "Pdf",
+            FileName = stored.Value.OriginalFileName,
+            StorageKey = stored.Value.StorageKey,
+            ContentType = stored.Value.ContentType,
+            SizeBytes = stored.Value.SizeBytes,
+            Sha256 = stored.Value.Sha256,
+            PageCount = compressed.Value.PageCount,
+            SourceVersions = $"compressed from {sourceVersion} ({level})",
+            IncludesOcrText = compressed.Value.IncludesText,
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = current.User?.DisplayName ?? current.UserName,
+            CompressedFrom = sourceName,
+            CompressionLevel = level,
+            SavedPercent = savedPercent,
+            Status = "Pending approval",
+            ReviewNote = remarks.Length == 0 ? null : remarks,
+        };
+        db.Derivatives.Add(derivative);
+        var summary = $"Compressed {sourceName} into {derivative.FileName} at {level} ({savedPercent}% smaller)";
+        if (remarks.Length > 0) summary += $"; {remarks}";
+        if (summary.Length > 500) summary = summary[..497] + "...";
+        await audit.LogAsync(db, AuditAction.Create, "DocumentDerivative", "pending", "—",
+            $"{derivative.FileName}; {savedPercent}% smaller",
+            summary, ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            await documentStore.DeleteAsync(stored.Value.StorageKey, CancellationToken.None);
+            throw;
+        }
+
+        await audit.AnnounceAsync(RealtimeChannels.Digitization, "document.compressed", derivative.Id.ToString(),
+            $"{derivative.FileName}: {savedPercent}% smaller");
+        return Result<DocumentDerivativeDto>.Ok(ScanStudioService.ToDto(derivative, file));
+    }
+
+    private static async Task<byte[]> ReadBytesAsync(Stream stream, CancellationToken ct)
+    {
+        using var memory = new MemoryStream();
+        await stream.CopyToAsync(memory, ct);
+        return memory.ToArray();
+    }
+
+    private static string NextCompressionName(string sourceName, IReadOnlyCollection<string> existingNames)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(Path.GetFileName(sourceName));
+        baseName = System.Text.RegularExpressions.Regex.Replace(
+            baseName, @"_compressed(?:-\d+)?$", string.Empty,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var used = existingNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var candidate = $"{baseName}_compressed.pdf";
+        var suffix = 2;
+        while (used.Contains(candidate)) candidate = $"{baseName}_compressed-{suffix++}.pdf";
+        return candidate;
+    }
+
+}

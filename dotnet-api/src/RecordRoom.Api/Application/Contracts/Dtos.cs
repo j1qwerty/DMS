@@ -345,7 +345,10 @@ public sealed record DocumentDerivativeDto(
     string Status = "Pending approval",
     string? ReviewedBy = null,
     DateTime? ReviewedAt = null,
-    string? ReviewNote = null);
+    string? ReviewNote = null,
+    string? CompressedFrom = null,
+    string? CompressionLevel = null,
+    int? SavedPercent = null);
 
 /// <summary>Body of POST /api/files/{fileId}/pdf — builds the deliverable from approved pages.</summary>
 public sealed record DeliverablePdfInput(string? FileName = null, string? Remarks = null);

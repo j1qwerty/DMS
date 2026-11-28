@@ -212,6 +212,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Status).HasMaxLength(32);
             e.Property(x => x.ReviewedBy).HasMaxLength(64);
             e.Property(x => x.ReviewNote).HasMaxLength(500);
+            e.Property(x => x.CompressedFrom).HasMaxLength(255);
+            e.Property(x => x.CompressionLevel).HasMaxLength(16);
             e.HasIndex(x => x.Barcode);
             e.HasOne(x => x.RecordFile).WithMany().HasForeignKey(x => x.Barcode)
                 .HasPrincipalKey(x => x.Barcode).OnDelete(DeleteBehavior.Restrict);

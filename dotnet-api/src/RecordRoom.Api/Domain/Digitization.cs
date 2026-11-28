@@ -92,6 +92,11 @@ public class DocumentDerivative
     public DateTime? ReviewedAt { get; set; }
     public string? ReviewNote { get; set; }
 
+    // Compression metadata; the original version remains stored unchanged.
+    public string? CompressedFrom { get; set; }
+    public string? CompressionLevel { get; set; }
+    public int? SavedPercent { get; set; }
+
     public RecordFile? RecordFile { get; set; }
 }
 
