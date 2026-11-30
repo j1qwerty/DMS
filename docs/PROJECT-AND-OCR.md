@@ -22,6 +22,7 @@ The document register is the primary workspace. It manages records, versioned PD
 - **Re-run OCR** uses the engine selected when recognition starts. Studio reruns the current scan and reads its enhanced or rotated copy when present. The OCR tab queues a rerun for the selected attachment. A failed or blank rerun preserves saved text. Operators with upload access can also correct an individual Studio scan's OCR text.
 - **Compress a copy** measures sample pages at each quality level and saves a smaller PDF as a separate build awaiting review. The saved build records the source version and the actual size reduction. The original remains available in version history.
 - **Digitization → Worklist** combines scan and deliverable counts with pending PDF imports. Filter the worklist by processing, review, or items that need attention. The file title opens the record, and the row actions open Studio or Review according to access.
+- **Details** finds the open issue receipt for the current physical file. A receipt with a returned line can still be open for another file on the same receipt.
 
 ## Run locally
 
@@ -90,6 +91,8 @@ pnpm typecheck
 pnpm test
 pnpm build
 ```
+
+To run only the live adapter and realtime checks against a running API, use `pnpm vitest run tests/api-contract.test.ts tests/realtime.test.ts` from `record-room-frontend/`.
 
 Run these from `dotnet-api/`. The live contract tests and HTTP harness require an API backed by SQL Server on port 5199. Use a disposable demo database because the suites exercise write endpoints. Enable Barcode and Record Room in **Settings → Feature visibility** before running the frontend tests against that API. The PowerShell harness enables the feature groups for its own run and restores their starting values.
 

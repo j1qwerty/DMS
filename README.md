@@ -1,8 +1,24 @@
 # Document Management System (with an additional Record Room section)
-## start the app
-- run ` dotnet run --project dotnet-api\src\RecordRoom.Api --urls http://localhost:5199 ` in one terminal to start the server
-- new terminal ` cd record-room-frontend ` then run ` npm i ` then run ` npm dev `
 
+## Start the app
+
+With the .NET 10 SDK and SQL Server running, start the API from the repository root.
+
+```powershell
+dotnet run --project dotnet-api/src/RecordRoom.Api --urls http://localhost:5199
+```
+
+In a second terminal with Node.js 22+, start the frontend at [localhost:5173](http://localhost:5173).
+
+```powershell
+cd record-room-frontend
+corepack enable
+corepack prepare pnpm@10.15.0 --activate
+pnpm install
+pnpm dev
+```
+
+See the [project and OCR guide](docs/PROJECT-AND-OCR.md) for the document workflow, local configuration, verification commands, and PaddleOCR deployment.
 
 The product is a **Document Management System**: a document register with search
 (full-text, OCR-backed), scanned-document storage with versioning, reports and
@@ -48,11 +64,10 @@ Design system: `docs/skills/design.md`; workflow prefs: `docs/skills/react-pnpm-
 
 - Stack: React 19, TypeScript, Vite 7, Tailwind v4, Motion,
   `@chenglou/pretext`, TanStack Query (reserved for the API).
-- **No Firebase.** This project does not use it (`AGENTS.md`); the dependency
-  and the browser-side Firestore writer were removed. Inquiry and media pages
-  are local-only until `dotnet-api/` provides endpoints.
-- Data access goes through `src/services` — a typed service layer whose
-  interfaces mirror the future API. Pages never import the seed data directly.
+- Inquiry and media pages use the same HTTP service layer as the rest of the
+  API-backed app.
+- Data access goes through `src/services`, a typed contract shared by the HTTP
+  and in-memory adapters.
   The in-memory adapter persists to `localStorage` and publishes to React on
   every write, so a change on the issue desk appears on the movement log, the
   audit trail and the dashboard in the same tick.
@@ -101,7 +116,7 @@ only — a bare IP cannot get a normal TLS certificate):
   (systemd `recordroom-api`), env `/etc/recordroom/recordroom.env`,
   nginx site `recordroom`, SQL Server database `RecordRoom` + login `recordroom_app`
 - The API applies EF migrations and seeds the demo dataset on first boot.
-- **OCR & Fonts**: The OCR engine shells out to `tesseract` (`hin+eng`). The deployment script installs `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-hin`, plus `libfontconfig1`, `fonts-dejavu-core`, and `fonts-noto-devanagari` for QuestPDF Hindi deliverable PDF generation. The repo's `dotnet-api/tessdata/` models travel with the publish output. Full deployment guide in `dotnet-api/README.md`.
+- **OCR and fonts.** The deployment script installs Tesseract with English and Hindi models, plus Fontconfig, DejaVu, and Noto Devanagari for searchable PDFs. The [project and OCR guide](docs/PROJECT-AND-OCR.md#deploy-paddleocr-on-a-cpu-vps) covers the optional local PaddleOCR worker.
 
 ## Roadmap
 

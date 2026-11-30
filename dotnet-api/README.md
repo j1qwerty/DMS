@@ -261,10 +261,15 @@ refused while the room has sections, almirahs or files. All three are audited an
 
 ## Real-time
 
-Hub at `/hubs/recordroom`. A client calls `Subscribe(channels)` with the
+The hub at `/hubs/recordroom` requires a signed-in session. A client calls `Subscribe(channels)` with the
 channels its view depends on (`files`, `locations`, `issues`, `movements`,
 `digitization`, `audit`, `dashboard`, `uploads`). Every connection joins
 `dashboard` automatically, so the stat cards stay live on every screen.
+
+Browser WebSocket and EventSource handshakes can carry the bearer token in the
+transport URL. The deployment script disables the Nginx access log for
+`/hubs/` to keep those URLs out of logs. Apply the same rule when configuring
+another reverse proxy.
 
 A write publishes `notification` to its channel and to `dashboard`, after
 clearing the cached aggregates so a client that refetches on the notification
