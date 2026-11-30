@@ -11,7 +11,7 @@ namespace RecordRoom.Api.Tests;
 public sealed class PrivateDocumentStoreTests
 {
     [Fact]
-    public async Task SavesHashesReadsAndDeletesUploadedPdfBytes()
+    public async Task SavesHashesAndDeletesUploadedPdfWhileAnOpenReaderCanFinish()
     {
         var root = Path.Combine(Path.GetTempPath(), "recordroom-doc-tests", Guid.NewGuid().ToString("N"));
         var store = CreateStore(root);
@@ -29,17 +29,16 @@ public sealed class PrivateDocumentStoreTests
             Assert.Equal("application/pdf", saved.ContentType);
             Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)), saved.Sha256);
 
-            // Windows keeps a delete pending while a read handle is open, so close it first.
             var opened = await store.OpenReadAsync(saved.StorageKey);
             Assert.NotNull(opened);
-            using (opened!)
+            await using (opened)
             {
+                await store.DeleteAsync(saved.StorageKey);
                 using var copy = new MemoryStream();
                 await opened.CopyToAsync(copy);
                 Assert.Equal(bytes, copy.ToArray());
             }
 
-            await store.DeleteAsync(saved.StorageKey);
             Assert.Null(await store.OpenReadAsync(saved.StorageKey));
         }
         finally

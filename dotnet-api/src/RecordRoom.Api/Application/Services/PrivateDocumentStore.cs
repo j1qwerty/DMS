@@ -200,8 +200,9 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
     {
         ct.ThrowIfCancellationRequested();
         var path = GetPath(storageKey);
+        // Let an in-flight OCR job or download finish after the version is deleted.
         Stream? stream = File.Exists(path)
-            ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920,
+            ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 81920,
                 FileOptions.Asynchronous | FileOptions.SequentialScan)
             : null;
         return Task.FromResult(stream);
