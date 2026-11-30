@@ -533,6 +533,7 @@ export const httpIssuesService: IssueApi = {
       `/api/issues${qs({
         status: query.status,
         borrower: query.borrower,
+        fileId: query.fileId,
         open: query.open,
         page: query.page,
         pageSize: query.pageSize,

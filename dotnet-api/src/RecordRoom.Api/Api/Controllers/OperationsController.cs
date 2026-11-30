@@ -18,12 +18,13 @@ public class IssuesController(IIssuesService issues) : ControllerBase
     public async Task<IResult> List(
         [FromQuery] string? status,
         [FromQuery] string? borrower,
+        [FromQuery] int? fileId,
         [FromQuery] bool? open,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
         CancellationToken ct = default) =>
         Results.Ok(ApiResponse<PagedResult<IssueDto>>.Ok(
-            await issues.ListAsync(status, borrower, open, page, pageSize, ct)));
+            await issues.ListAsync(status, borrower, fileId, open, page, pageSize, ct)));
 
     [HttpGet("borrowers")]
     public async Task<IResult> Borrowers(CancellationToken ct) =>

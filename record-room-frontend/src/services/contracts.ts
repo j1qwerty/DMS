@@ -262,6 +262,8 @@ export interface IssueInput {
 export interface IssueQuery {
   status?: IssueRecord['status'] | 'All';
   borrower?: string;
+  /** Match receipts containing this file. With open, its line must still be out. */
+  fileId?: string;
   open?: boolean;
   page?: number;
   pageSize?: number;

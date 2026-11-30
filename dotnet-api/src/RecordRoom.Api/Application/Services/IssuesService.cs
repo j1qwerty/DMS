@@ -8,7 +8,7 @@ namespace RecordRoom.Api.Application.Services;
 
 public interface IIssuesService
 {
-    Task<PagedResult<IssueDto>> ListAsync(string? status, string? borrower, bool? open, int page, int pageSize, CancellationToken ct = default);
+    Task<PagedResult<IssueDto>> ListAsync(string? status, string? borrower, int? fileId, bool? open, int page, int pageSize, CancellationToken ct = default);
     Task<IssueDto?> GetAsync(long id, CancellationToken ct = default);
     Task<BorrowerDto[]> BorrowersAsync(CancellationToken ct = default);
     Task<string> NextReceiptNumberAsync(CancellationToken ct = default);
@@ -43,20 +43,18 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
     }
 
     public async Task<PagedResult<IssueDto>> ListAsync(
-        string? status, string? borrower, bool? open, int page, int pageSize, CancellationToken ct = default)
+        string? status, string? borrower, int? fileId, bool? open, int page, int pageSize, CancellationToken ct = default)
     {
         var query = db.Issues.AsNoTracking().Include(i => i.Lines).AsQueryable();
 
-        if (!string.IsNullOrWhiteSpace(status) && status != "All")
-        {
-            var parsed = Enum.TryParse<IssueStatus>(status, true, out var s) ? s : (IssueStatus?)null;
-            if (parsed is not null)
-            {
-                var target = parsed.Value;
-                query = query.Where(i => i.Status == target);
-            }
-        }
-        if (open == true) query = query.Where(i => i.Status != IssueStatus.Returned);
+        if (Display.ParseIssue(status) is { } target)
+            query = query.Where(i => i.Status == target);
+
+        var onlyOpen = open == true;
+        if (onlyOpen) query = query.Where(i => i.Status != IssueStatus.Returned);
+        if (fileId is { } id)
+            query = query.Where(i => i.Lines.Any(line =>
+                line.RecordFileId == id && (!onlyOpen || line.ReturnedAt == null)));
         if (!string.IsNullOrWhiteSpace(borrower))
         {
             // D1: no LOWER(column) in the predicate — see FilesService for the

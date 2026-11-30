@@ -250,6 +250,23 @@ describeIfLive('issues against the API', () => {
     expect((await httpFilesService.get(targets[0].id))?.status).toBe('Available');
     expect((await httpFilesService.get(targets[1].id))?.status).toBe('Issued');
 
+    expect(
+      (await httpIssuesService.list({ fileId: targets[0].id, open: true, pageSize: 1 })).items,
+    ).toEqual([]);
+    const stillOut = await httpIssuesService.list({
+      fileId: targets[1].id,
+      status: 'Partially returned',
+      open: true,
+      pageSize: 1,
+    });
+    expect(stillOut.items.map((receipt) => receipt.id)).toEqual([issued.value.id]);
+    const mismatchedStatus = await httpIssuesService.list({
+      fileId: targets[1].id,
+      status: 'Issued',
+      open: true,
+    });
+    expect(mismatchedStatus.items).toEqual([]);
+
     const rest = await httpIssuesService.returnFiles(issued.value.id, [targets[1].id], 'Good');
     expect(rest.ok).toBe(true);
     if (!rest.ok) return;

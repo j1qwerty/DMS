@@ -286,6 +286,17 @@ describe('issues.issueFiles', () => {
     expect((await service.files.get(targets[0].id))?.status).toBe('Available');
     expect((await service.files.get(targets[1].id))?.status).toBe('Issued');
 
+    expect(
+      (await service.issues.list({ fileId: targets[0].id, open: true, pageSize: 1 })).items,
+    ).toEqual([]);
+    const stillOut = await service.issues.list({
+      fileId: targets[1].id,
+      status: 'Partially returned',
+      open: true,
+      pageSize: 1,
+    });
+    expect(stillOut.items.map((receipt) => receipt.id)).toEqual([issued.value.id]);
+
     const rest = await service.issues.returnFiles(issued.value.id, [targets[1].id], 'Good');
     expect(rest.ok).toBe(true);
     if (!rest.ok) return;

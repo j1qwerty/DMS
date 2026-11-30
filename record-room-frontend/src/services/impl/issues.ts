@@ -44,6 +44,13 @@ export const issuesService: IssueApi = {
     const filtered = state.issues.filter((issue) => {
       if (query.status && query.status !== 'All' && issue.status !== query.status) return false;
       if (query.open && !isOpen(issue)) return false;
+      if (
+        query.fileId &&
+        !issue.lines.some(
+          (line) => line.fileId === query.fileId && (!query.open || line.returnedAt === null),
+        )
+      )
+        return false;
       if (search) {
         const haystack =
           `${issue.borrowerName} ${issue.borrowerEmployeeCode} ${issue.receiptNumber} ${issue.purpose} ${issue.department} ${issue.lines

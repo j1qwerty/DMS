@@ -67,7 +67,7 @@ const EMPTY_ROOMS: Room[] = [];
 const EMPTY_MOVEMENTS: MovementEvent[] = [];
 const EMPTY_DOCS: RecordFileDocument[] = [];
 const EMPTY_MAPS: MapUpload[] = [];
-const EMPTY_ISSUE_PAGE: Page<IssueRecord> = { items: [], total: 0, page: 1, pageSize: 500 };
+const EMPTY_ISSUE_PAGE: Page<IssueRecord> = { items: [], total: 0, page: 1, pageSize: 1 };
 
 type Dialog = 'upload' | 'mapUpload' | 'move' | 'deleteFile' | null;
 type TabKey = 'preview' | 'scan' | 'details' | 'ocr' | 'studio' | 'map';
@@ -205,11 +205,12 @@ function FileRecord({ fileId }: { fileId: string }) {
   const { data: openIssues } = useQuery(
     () =>
       detailing && file?.holder
-        ? service.issues.list({ open: true, pageSize: 500 })
+        ? service.issues.list({ fileId, open: true, pageSize: 1 })
         : Promise.resolve(EMPTY_ISSUE_PAGE),
     [fileId, detailing, file?.holder],
     EMPTY_ISSUE_PAGE,
   );
+  const openIssue = openIssues.items[0];
 
   useEffect(() => {
     if (!file) return;
@@ -393,9 +394,6 @@ function FileRecord({ fileId }: { fileId: string }) {
   const unit =
     room?.storageUnits.find((item) => item.id === file.almirahId) ?? room?.storageUnits[0];
   const section = room?.sections.find((item) => item.id === file.sectionId);
-  const openIssue = openIssues.items.find((issue) =>
-    issue.lines.some((line) => line.fileId === file.id),
-  );
 
   const shelfOptions = rooms.flatMap((item) =>
     item.sections.flatMap((sec) =>
