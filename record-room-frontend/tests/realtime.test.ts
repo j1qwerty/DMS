@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
-import { apiBase, setToken } from '../src/services/http/client';
+import { HttpTransportType, HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
+import { apiBase, getToken } from '../src/services/http/client';
 import { realtime, type Notification } from '../src/services/realtime';
 import { httpAuthService, httpFilesService, httpLocationsService } from '../src/services/http';
 
@@ -33,6 +33,19 @@ if (!reachable) console.warn(`[realtime] API not reachable at ${apiBase()}; skip
 const suite = reachable ? describe : describe.skip;
 
 suite('SignalR notifications', () => {
+  it('requires authentication and limits URL tokens to the hub transport', async () => {
+    const negotiate = await fetch(`${apiBase()}/hubs/recordroom/negotiate?negotiateVersion=1`, {
+      method: 'POST',
+    });
+    expect(negotiate.status).toBe(401);
+
+    const signIn = await httpAuthService.signIn('admin', PASSWORD);
+    expect(signIn.ok).toBe(true);
+    const token = new URLSearchParams({ access_token: getToken() ?? '' });
+    const response = await fetch(`${apiBase()}/api/auth/me?${token}`);
+    expect(response.status).toBe(401);
+  });
+
   it('pushes a notification to a subscriber when another client writes', async () => {
     const signIn = await httpAuthService.signIn('admin', PASSWORD);
     expect(signIn.ok).toBe(true);
@@ -41,8 +54,12 @@ suite('SignalR notifications', () => {
     // A second connection, standing in for another desk. The API stamps audit
     // and movement rows with the caller, so this proves the push is caused by
     // the write rather than by the subscriber's own connection.
+    const token = new URLSearchParams({ access_token: getToken() ?? '' });
     const observer = new HubConnectionBuilder()
-      .withUrl(`${apiBase()}/hubs/recordroom`)
+      .withUrl(`${apiBase()}/hubs/recordroom?${token}`, {
+        transport: HttpTransportType.WebSockets,
+        skipNegotiation: true,
+      })
       .configureLogging(LogLevel.None)
       .build();
 
@@ -76,7 +93,7 @@ suite('SignalR notifications', () => {
       expect(created.ok).toBe(true);
 
       // Give the hub a moment to fan the write out.
-      await waitFor(() => received.length > 0, 5000);
+      await waitFor(() => received.some((entry) => entry.channel === 'files'), 5000);
 
       const notice = received.find((entry) => entry.channel === 'files');
       expect(notice).toBeDefined();
@@ -97,10 +114,14 @@ suite('SignalR notifications', () => {
   });
 
   it('publishes to dashboard as well as the originating channel', async () => {
+    const signIn = await httpAuthService.signIn('admin', PASSWORD);
+    expect(signIn.ok).toBe(true);
+    if (!signIn.ok) return;
+
     // Every write also nudges dashboard, which is why the stat cards stay live
     // on a screen that never subscribed to the originating channel.
     const observer = new HubConnectionBuilder()
-      .withUrl(`${apiBase()}/hubs/recordroom`)
+      .withUrl(`${apiBase()}/hubs/recordroom`, { accessTokenFactory: () => getToken() ?? '' })
       .configureLogging(LogLevel.None)
       .build();
 
@@ -147,13 +168,6 @@ suite('SignalR notifications', () => {
     // opening sockets to an API the developer may not be running.
     await expect(realtime.join(['files'])).resolves.toBeUndefined();
     expect(realtime.connected).toBe(false);
-  });
-
-  it('setToken keeps the value the hub reads', async () => {
-    // Guards the accessTokenFactory path: the client reads 'rr-token'.
-    setToken('probe-token');
-    const signIn = await httpAuthService.signIn('admin', PASSWORD);
-    expect(signIn.ok).toBe(true);
   });
 });
 

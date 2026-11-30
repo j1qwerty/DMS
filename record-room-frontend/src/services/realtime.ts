@@ -51,6 +51,7 @@ const ALL: Channel[] = [
 ];
 
 class RealtimeClient {
+  private accessToken: string | null = null;
   private connection: HubConnection | null = null;
   private starting: Promise<void> | null = null;
   private readonly listeners = new Set<Listener>();
@@ -60,14 +61,7 @@ class RealtimeClient {
   constructor() {
     if (typeof window !== 'undefined') {
       const handleWake = () => {
-        if (document.visibilityState === 'visible' && isHttpMode()) {
-          if (!this.connection || this.connection.state === 'Disconnected') {
-            this.connection = null;
-            this.starting = null;
-            this.joined.clear();
-            void this.ensure();
-          }
-        }
+        if (document.visibilityState === 'visible') void this.ensure();
       };
 
       document.addEventListener('visibilitychange', handleWake);
@@ -78,6 +72,13 @@ class RealtimeClient {
 
   get connected(): boolean {
     return this.connection?.state === 'Connected';
+  }
+
+  setAccessToken(token: string | null): void {
+    if (this.accessToken === token) return;
+    this.accessToken = token;
+    void this.disconnect();
+    if (this.listeners.size > 0) void this.ensure();
   }
 
   subscribe(listener: Listener): () => void {
@@ -95,12 +96,20 @@ class RealtimeClient {
     if (!isHttpMode()) return;
     await this.ensure();
 
+    const connection = this.connection;
+    if (!connection) return;
+    await this.subscribeChannels(connection, channels);
+  }
+
+  private async subscribeChannels(connection: HubConnection, channels: Channel[]): Promise<void> {
     const wanted = channels.filter((channel) => !this.joined.has(channel));
     if (wanted.length === 0) return;
 
     try {
-      await this.connection?.invoke('Subscribe', wanted);
-      for (const channel of wanted) this.joined.add(channel);
+      await connection.invoke('Subscribe', wanted);
+      if (this.connection === connection) {
+        for (const channel of wanted) this.joined.add(channel);
+      }
     } catch {
       // A failed subscribe is recoverable: the next attempt re-runs on reload.
     }
@@ -118,68 +127,83 @@ class RealtimeClient {
   }
 
   private async ensure(): Promise<void> {
-    if (this.connection) return;
+    const token = this.accessToken;
+    if (!isHttpMode() || !token) return;
     // Concurrent callers must share one connection attempt.
     if (this.starting) return this.starting;
+    if (this.connection) return;
 
-    this.starting = (async () => {
-      const { HubConnectionBuilder, LogLevel } = await import('@microsoft/signalr');
+    const attempt: Promise<void> = Promise.resolve()
+      .then(async () => {
+        const { HubConnectionBuilder, LogLevel } = await import('@microsoft/signalr');
+        if (this.starting !== attempt) return;
 
-      const connection = new HubConnectionBuilder()
-        .withUrl(`${apiOrigin()}/hubs/recordroom`, {
-          // The SignalR websocket handshake cannot set headers, so the token is
-          // passed in the query string the same way the JS client requires.
-          accessTokenFactory: () => currentToken() ?? '',
-        })
-        .withAutomaticReconnect()
-        .configureLogging(LogLevel.Warning)
-        .build();
+        const connection = new HubConnectionBuilder()
+          .withUrl(`${apiOrigin()}/hubs/recordroom`, {
+            // The SignalR websocket handshake cannot set headers, so the token is
+            // passed in the query string the same way the JS client requires.
+            accessTokenFactory: () => token,
+          })
+          .withAutomaticReconnect()
+          .configureLogging(LogLevel.Warning)
+          .build();
 
-      connection.on('notification', (payload: Notification) => {
-        for (const listener of this.listeners) listener(payload);
-      });
+        connection.on('notification', (payload: Notification) => {
+          if (this.connection !== connection) return;
+          for (const listener of this.listeners) listener(payload);
+        });
 
-      connection.onreconnecting(() => {
-        // Expected during a network blip; automatic reconnect handles it.
-      });
+        connection.onreconnected(() => {
+          if (this.connection !== connection) return;
+          // The server forgets group membership on a new connection, so re-join.
+          const channels = [...this.joined];
+          this.joined.clear();
+          void this.join(channels.length > 0 ? channels : ALL);
+        });
 
-      connection.onreconnected(() => {
-        // The server forgets group membership on a new connection, so re-join.
-        const channels = [...this.joined];
-        this.joined.clear();
-        void this.join(channels.length > 0 ? channels : ALL);
-      });
+        connection.onclose(() => {
+          if (this.connection !== connection) return;
+          this.connection = null;
+          this.joined.clear();
+        });
 
-      connection.onclose(() => {
-        this.connection = null;
-        this.starting = null;
-        this.joined.clear();
-      });
-
-      try {
-        await connection.start();
         this.connection = connection;
-        await this.join([...ALL]);
-      } catch {
-        // No hub reachable: the app still works, it just stops updating itself.
-        this.starting = null;
-      }
-    })();
+        try {
+          await connection.start();
+          if (this.connection === connection) await this.subscribeChannels(connection, ALL);
+        } catch {
+          // No hub reachable: the app still works, it just stops updating itself.
+          if (this.connection === connection) this.connection = null;
+        }
+      })
+      .catch(() => {
+        // A missing SignalR chunk must not prevent the view from loading.
+      });
 
-    return this.starting;
+    this.starting = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (this.starting === attempt) this.starting = null;
+    }
   }
 
   /** Test seam: drops the connection so a suite can start from a clean slate. */
   async reset(): Promise<void> {
-    try {
-      await this.connection?.stop();
-    } catch {
-      /* already gone */
-    }
+    this.listeners.clear();
+    await this.disconnect();
+  }
+
+  private async disconnect(): Promise<void> {
+    const connection = this.connection;
     this.connection = null;
     this.starting = null;
     this.joined.clear();
-    this.listeners.clear();
+    try {
+      await connection?.stop();
+    } catch {
+      /* already gone */
+    }
   }
 }
 
@@ -189,18 +213,6 @@ function isHttpMode(): boolean {
 
 function apiOrigin(): string {
   return (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5199').replace(/\/+$/, '');
-}
-
-/**
- * The bearer token, read lazily from storage rather than imported, so this
- * module never captures a stale token at import time.
- */
-function currentToken(): string | null {
-  try {
-    return typeof localStorage === 'undefined' ? null : localStorage.getItem('rr-token');
-  } catch {
-    return null;
-  }
 }
 
 export const realtime = new RealtimeClient();

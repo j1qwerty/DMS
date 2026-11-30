@@ -20,6 +20,7 @@ using RecordRoom.Api.Infrastructure.Realtime;
 using StackExchange.Redis;
 using Microsoft.AspNetCore.Authorization;
 
+const string realtimeHubPath = "/hubs/recordroom";
 var builder = WebApplication.CreateBuilder(args);
 
 // ---------------------------------------------------------------- configuration
@@ -83,6 +84,22 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             NameClaimType = "preferred_username",
             // The API is the authorization boundary, so the role claim is trusted.
             RoleClaimType = System.Security.Claims.ClaimTypes.Role,
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                // Browser WebSockets and EventSource cannot set the bearer header.
+                // Only the hub transport endpoint can accept a token in the URL.
+                if (context.Request.Path == realtimeHubPath &&
+                    !context.Request.Headers.ContainsKey("Authorization"))
+                {
+                    var token = context.Request.Query["access_token"];
+                    if (token.Count == 1)
+                        context.Token = token[0];
+                }
+                return Task.CompletedTask;
+            },
         };
     });
 
@@ -352,7 +369,8 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapHub<RecordRoomHub>("/hubs/recordroom");
+app.MapHub<RecordRoomHub>(realtimeHubPath, options => options.CloseOnAuthenticationExpiration = true)
+    .RequireAuthorization();
 
 app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
     job => job.QueueUnprocessedDocumentsAsync(0, CancellationToken.None));

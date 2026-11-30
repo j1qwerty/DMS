@@ -14,6 +14,7 @@
  */
 
 import { err, ok, type FieldIssue, type Result } from '../contracts';
+import { realtime } from '../realtime';
 
 const BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5199').replace(/\/+$/, '');
 const TOKEN_KEY = 'rr-token';
@@ -77,10 +78,12 @@ const writeStored = (key: string, value: string | null): void => {
 };
 
 let token: string | null = readStored(TOKEN_KEY);
+realtime.setAccessToken(token);
 
 export function setToken(next: string | null): void {
   token = next;
   writeStored(TOKEN_KEY, next);
+  realtime.setAccessToken(next);
 }
 
 export function getToken(): string | null {

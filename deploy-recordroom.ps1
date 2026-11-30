@@ -560,6 +560,8 @@ server {
     }
 
     location /hubs/ {
+        # Browser SignalR transports can include an access token in the URL.
+        access_log off;
         proxy_pass http://127.0.0.1:$APIPORT;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
