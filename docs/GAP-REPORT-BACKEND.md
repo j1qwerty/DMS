@@ -47,13 +47,15 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 ## 3. OCR progress, persistence and corrections
 
-### [ ] BE-00 · P0 · Lock down the OCR rerun baseline
+### [x] BE-00 · P0 · Lock down the OCR rerun baseline
 
 **Observed.** `Round4FlowTests` already provides `TestEngine`, a file-backed test store, and SQLite integration tests for saved attachment corrections, failing reruns, processed scan selection, and document import. `OcrTextExtractorTests` has generated PDF fixtures. `test-api.ps1` exercises HTTP correction/readback and one synchronous scan rerun. These leave the running state, resume, and successful multi-page rerun uncovered. The HTTP helper also reports `200` for any successful response, so it cannot enforce `202` for a queued job without capturing the real status.
 
 **Change.** Extend the existing fixtures with a deterministic eight-page PDF and a fake engine that lets a test pause, fail one numbered page, change results on rerun, or simulate an engine failure. Use synthetic Hindi, English, embedded text and blank pages. Keep corrupt, encrypted and oversized inputs as separate fixtures. Capture the current attachment and scan payloads and agree on the new DTOs with FE-03/04. Correct `Invoke-Api` to assert actual status codes while migrating existing success assertions deliberately.
 
 **Pass when** another developer can reproduce progress and refresh failures without a production record or native engine. Run existing build/tests, targeted fixture tests and HTTP harness against a disposable database.
+
+**Implementation.** `OcrBaselineTests` generates eight challenging pages from synthetic text and the repository's mixed-script image. It exercises ordered results, blank recognition, a pause and resume, a numbered page failure, and changed rerun output. The HTTP harness captures actual statuses for JSON and multipart responses and checks the legacy rerun response and map. The isolated build passed, .NET passed 202 with one Paddle skip, and the disposable LocalDB HTTP harness passed 343 assertions with a temporary QA login limit override. Job-state and per-page persistence checks follow BE-01 to BE-04.
 
 ### [x] BE-00B · P0 · Composite rasterized PDF pages onto white
 

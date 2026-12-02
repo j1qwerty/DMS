@@ -86,11 +86,34 @@ function Invoke-Api {
         return [pscustomobject]@{ Status = $status; Body = $text }
     }
 
-    if ($Raw) { return [pscustomobject]@{ Status = 200; Body = $text } }
+    $status = [int]$response.StatusCode
+    if ($Raw) { return [pscustomobject]@{ Status = $status; Body = $text } }
 
     $data = $null
     if ($text.Length -gt 0) { try { $data = $text | ConvertFrom-Json } catch { $data = $text } }
-    return [pscustomobject]@{ Status = 200; Body = $text; Data = $data }
+    return [pscustomobject]@{ Status = $status; Body = $text; Data = $data }
+}
+
+function Invoke-MultipartApi {
+    param(
+        [string] $Uri,
+        [string] $Token,
+        [string] $FilePath,
+        [string] $ContentType
+    )
+
+    $lines = @(& curl.exe -s -w "`n%{http_code}" -X POST $Uri `
+        -H "Authorization: Bearer $Token" `
+        -F "document=@$FilePath;type=$ContentType")
+    if ($LASTEXITCODE -ne 0) { throw "curl.exe failed with exit code $LASTEXITCODE for $Uri" }
+    if ($lines.Count -eq 0 -or [string]$lines[-1] -notmatch '^\d{3}$') {
+        throw "curl.exe did not return an HTTP status for $Uri"
+    }
+
+    $text = if ($lines.Count -gt 1) { $lines[0..($lines.Count - 2)] -join "`n" } else { '' }
+    $data = $null
+    if ($text.Length -gt 0) { try { $data = $text | ConvertFrom-Json } catch { $data = $text } }
+    return [pscustomobject]@{ Status = [int]$lines[-1]; Body = $text; Data = $data }
 }
 
 function Get-Token {
@@ -667,10 +690,10 @@ if (-not $SkipDestructive) {
     [IO.File]::WriteAllBytes($scanPdf, [Text.Encoding]::ASCII.GetBytes(
         "%PDF-1.4`n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj`n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj`n" +
         "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj`ntrailer<</Size 4/Root 1 0 R>>`n%%EOF"))
-    $raw = curl.exe -s -X POST "$BaseUrl/api/scans/$($page1.Data.data.id)/document" `
-        -H "Authorization: Bearer $admin" `
-        -F "document=@$scanPdf;type=application/pdf"
-    $uploaded = $raw | ConvertFrom-Json
+    $uploaded = Invoke-MultipartApi -Uri "$BaseUrl/api/scans/$($page1.Data.data.id)/document" `
+        -Token $admin -FilePath $scanPdf -ContentType 'application/pdf'
+    Assert-Equal 200 $uploaded.Status 'the registered scan upload responds'
+    $uploaded = $uploaded.Data
     Assert-True ([bool]$uploaded.success) 'the scanned image is attached to the page row'
     $page3 = $uploaded.data
     Assert-Equal $page1.Data.data.id $page3.id 'attaching the scan fills the registration row in place'
@@ -878,14 +901,20 @@ if (-not $SkipDestructive) {
     [IO.File]::WriteAllBytes($scanPdf, [Text.Encoding]::ASCII.GetBytes(
         "%PDF-1.4`n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj`n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj`n" +
         "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj`ntrailer<</Size 4/Root 1 0 R>>`n%%EOF"))
-    $raw = curl.exe -s -X POST "$BaseUrl/api/files/$newFileId/documents" `
-        -H "Authorization: Bearer $admin" `
-        -F "document=@$scanPdf;type=application/pdf"
-    $uploaded = $raw | ConvertFrom-Json
+    $uploadedResponse = Invoke-MultipartApi -Uri "$BaseUrl/api/files/$newFileId/documents" `
+        -Token $admin -FilePath $scanPdf -ContentType 'application/pdf'
+    Assert-Equal 200 $uploadedResponse.Status 'a record file document upload responds'
+    $uploaded = $uploadedResponse.Data
     Assert-True ([bool]$uploaded.success) 'a scan version is uploaded'
     $scanId = $uploaded.data.id
     Assert-True ($scanId -gt 0) 'the upload returns the stored version id'
     $ocrPath = "/api/files/$newFileId/documents/$scanId/ocr"
+    $rerun = Invoke-Api -Method POST -Path $ocrPath -Token $admin
+    Assert-Equal 200 $rerun.Status 'the attachment OCR rerun is accepted'
+    Assert-True ($rerun.Data.success -and $rerun.Data.data -eq $true) 'the current rerun response reports acceptance'
+    $baselineOcr = Invoke-Api -Path $ocrPath -Token $admin
+    Assert-Equal 200 $baselineOcr.Status 'the attachment OCR baseline can be read after rerun'
+    Assert-True ($null -ne $baselineOcr.Data.data) 'the current attachment OCR payload is a page map'
     $pageCorrection = Invoke-Api -Method PUT -Path "$ocrPath/1" -Token $admin -Body @{ text = 'Saved OCR smoke text' }
     Assert-Equal 200 $pageCorrection.Status 'OCR corrections are saved against a stored version'
     $ocrMap = Invoke-Api -Path $ocrPath -Token $admin
@@ -1163,10 +1192,10 @@ $studioScanId = $studioPage.Data.data.id
 $studioPng = Join-Path $env:TEMP 'rr-smoke-studio.png'
 [IO.File]::WriteAllBytes($studioPng, [Convert]::FromBase64String(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='))
-$rawScan = curl.exe -s -X POST "$BaseUrl/api/scans/$studioScanId/document" `
-    -H "Authorization: Bearer $admin" `
-    -F "document=@$studioPng;type=image/png"
-$scanUpload = $rawScan | ConvertFrom-Json
+$scanUploadResponse = Invoke-MultipartApi -Uri "$BaseUrl/api/scans/$studioScanId/document" `
+    -Token $admin -FilePath $studioPng -ContentType 'image/png'
+Assert-Equal 200 $scanUploadResponse.Status 'the studio page upload responds'
+$scanUpload = $scanUploadResponse.Data
 Assert-True ([bool]$scanUpload.success) 'the studio page image is attached'
 
 $worklistTerm = [uri]::EscapeDataString($scanUpload.data.fileNumber)
