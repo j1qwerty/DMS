@@ -131,7 +131,9 @@ export function PageOcrViewer({
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const fitWidth = useReaderWidth(canvasRef, !failed);
-  useEffect(() => canvasRef.current?.scrollTo(0, 0), [currentPage]);
+  useEffect(() => {
+    canvasRef.current?.scrollTo(0, 0);
+  }, [currentPage]);
 
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
   const textCache = useRef(new Map<number, string>());

@@ -4,6 +4,8 @@ Reviewed 1–2 December 2026. Product baseline `0ef29d9` on `v2c`. The checkout 
 
 ## Owner decisions and where to start
 
+The approved implementation scope covers repairs to existing workflows and the reader and Studio redesign. The optional proposals N1–N11 are deferred by the owner.
+
 The first delivery covers the existing reader, Studio and OCR workflow. Make the active version or scan unmistakable, surface real recognition progress in place, and show new saved text without a reload. Preserve access rules, source bytes, corrected text and the accepted deliverable throughout. The items below extend the existing workflow and require a joint owner decision across both reports before implementation. Cost is relative and includes contract work where indicated.
 
 | ID | Proposed feature | Why it matters | Cost and dependency |
@@ -57,13 +59,15 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 ## Reader, OCR and Studio
 
-### [ ] FE-29 · P0 · Keep the routed reader mounted when opening and paging
+### [x] FE-29 · P0 · Keep the routed reader mounted when opening and paging
 
 **Reproduced in Chrome.** `PageOcrViewer.tsx:134` passes the return value of `canvasRef.current?.scrollTo(0, 0)` from a React effect. The tested Chrome returns a Promise, which React tries to call as cleanup. With a real three-page attachment, dev StrictMode drops the root on opening `/preview` and `/ocr` and reports `destroy is not a function`. The production build opens page 1 and drops the root on Next at desktop and narrow widths.
 
 **Change.** Keep scrolling in a block-bodied effect that returns no value. Leave the existing PDF-local Suspense boundary in place. Add a browser regression that renders a PDF, changes page and version, and navigates out. Exercise both dev StrictMode and the built app in a Promise-returning browser and other supported browsers.
 
 **Pass when** the routed reader keeps the canvas, toolbar and text mounted through page change, version change and unmount with zero cleanup errors. Verify a real stored PDF, Full page, and OCR at 1280×720 and 390×844. See browser evidence below.
+
+**Implementation.** The effect in `src/components/files/PageOcrViewer.tsx` now calls `scrollTo` without returning its value. On the disposable LocalDB-backed API, Chrome passed the development StrictMode and production preview workflows at 1280×720 and 390×844 using two real three-page PDFs. Preview and OCR rendered, Next and OCR version selection worked, and leaving the reader raised no cleanup error. Frontend format, lint, typecheck and build passed. Offline Vitest passed 187 and skipped 30, including the live suites.
 
 ### [ ] FE-01 · P0 · Reproduce the routed operator flow
 
