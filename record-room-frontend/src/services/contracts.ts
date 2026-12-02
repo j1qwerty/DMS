@@ -26,6 +26,7 @@ import type {
   CustodyEvent,
   DashboardStats,
   Department,
+  DocumentOcrJob,
   DocumentDerivative,
   Employee,
   FileCreateInput,
@@ -237,6 +238,9 @@ export interface FilesApi {
   documentBlob(fileId: string, documentId: string): Promise<Blob>;
   documentOcr(fileId: string, documentId: string): Promise<Record<number, string>>;
   rerunDocumentOcr(fileId: string, documentId: string): Promise<Result<true>>;
+  requestDocumentOcrJob(fileId: string, documentId: string): Promise<Result<DocumentOcrJob>>;
+  latestDocumentOcrJob(fileId: string, documentId: string): Promise<DocumentOcrJob | null>;
+  documentOcrJob(fileId: string, documentId: string, jobId: string): Promise<DocumentOcrJob | null>;
   saveDocumentOcr(
     fileId: string,
     documentId: string,

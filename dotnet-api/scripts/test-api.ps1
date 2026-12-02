@@ -909,6 +909,17 @@ if (-not $SkipDestructive) {
     $scanId = $uploaded.data.id
     Assert-True ($scanId -gt 0) 'the upload returns the stored version id'
     $ocrPath = "/api/files/$newFileId/documents/$scanId/ocr"
+    $jobAccepted = Invoke-Api -Method POST -Path "$ocrPath/jobs" -Token $admin
+    Assert-Equal 202 $jobAccepted.Status 'the versioned OCR job endpoint accepts a rerun'
+    Assert-True ($null -ne $jobAccepted.Data.data.id) 'the accepted OCR job returns a stable id'
+    Assert-Equal $scanId $jobAccepted.Data.data.documentId 'the OCR job is scoped to the selected attachment version'
+    $jobId = $jobAccepted.Data.data.id
+    $jobRead = Invoke-Api -Path "$ocrPath/jobs/$jobId" -Token $admin
+    Assert-Equal 200 $jobRead.Status 'an exact OCR job snapshot can be read'
+    Assert-Equal $jobId $jobRead.Data.data.id 'the exact OCR job route returns the requested job'
+    $latestJob = Invoke-Api -Path "$ocrPath/jobs/latest" -Token $admin
+    Assert-Equal 200 $latestJob.Status 'the latest OCR job snapshot can be read'
+    Assert-Equal $jobId $latestJob.Data.data.id 'the latest OCR job route is scoped to this attachment version'
     $rerun = Invoke-Api -Method POST -Path $ocrPath -Token $admin
     Assert-Equal 200 $rerun.Status 'the attachment OCR rerun is accepted'
     Assert-True ($rerun.Data.success -and $rerun.Data.data -eq $true) 'the current rerun response reports acceptance'

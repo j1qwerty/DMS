@@ -27,6 +27,9 @@ public class ScanProcessingJobs(
     IServiceProvider services,
     ILogger<ScanProcessingJobs> logger)
 {
+    private sealed record DocumentOcrPassOutcome(
+        int? TotalPages, int PagesCompleted, int ResultRevision, string? FailureCode);
+
     /// <summary>
     /// Extracts the text of one stored scan page. The status the page lands on
     /// follows the same rule as the upload path: a duplicate when an active
@@ -113,15 +116,73 @@ public class ScanProcessingJobs(
 
     [DisableConcurrentExecution("recordroom-document-ocr", 600)]
     [AutomaticRetry(Attempts = 2)]
-    public Task ExtractDocumentOcrAsync(long documentId, CancellationToken ct = default) =>
-        ProcessDocumentAsync(documentId, rerun: false, ct);
+    public async Task ExtractDocumentOcrAsync(long documentId, CancellationToken ct = default)
+    {
+        var outcome = await ProcessDocumentAsync(documentId, rerun: false, ct);
+        if (outcome.FailureCode is not null && outcome.FailureCode != "source_missing")
+            throw new InvalidOperationException($"Document OCR processing failed ({outcome.FailureCode}).");
+    }
 
     [DisableConcurrentExecution("recordroom-document-ocr", 600)]
     [AutomaticRetry(Attempts = 2)]
-    public Task ReextractDocumentOcrAsync(long documentId, CancellationToken ct = default) =>
-        ProcessDocumentAsync(documentId, rerun: true, ct);
+    public async Task ReextractDocumentOcrAsync(long documentId, CancellationToken ct = default)
+    {
+        var outcome = await ProcessDocumentAsync(documentId, rerun: true, ct);
+        if (outcome.FailureCode is not null && outcome.FailureCode != "source_missing")
+            throw new InvalidOperationException($"Document OCR processing failed ({outcome.FailureCode}).");
+    }
 
-    private async Task ProcessDocumentAsync(long documentId, bool rerun, CancellationToken ct)
+    [DisableConcurrentExecution("recordroom-document-ocr", 600)]
+    [AutomaticRetry(Attempts = 0)]
+    public async Task ReextractDocumentOcrJobAsync(
+        long documentId, Guid jobId, CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var job = await db.DocumentOcrJobs.FirstOrDefaultAsync(candidate =>
+            candidate.Id == jobId && candidate.DocumentId == documentId, ct);
+        if (job is null || job.Status != "Queued") return;
+
+        job.Status = "Running";
+        job.Stage = "Processing";
+        job.StartedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        DocumentOcrPassOutcome? outcome = null;
+        string? failureCode = null;
+        try
+        {
+            outcome = await ProcessDocumentAsync(
+                documentId, rerun: true, ct, job.RecordFileId, requireCompletePass: true);
+            failureCode = outcome.FailureCode;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "OCR job {JobId} failed for document {DocumentId}.", jobId, documentId);
+            failureCode = "processing_failed";
+        }
+        catch (OperationCanceledException ex)
+        {
+            logger.LogWarning(ex, "OCR job {JobId} was interrupted for document {DocumentId}.", jobId, documentId);
+            failureCode = "processing_interrupted";
+        }
+
+        job.Status = failureCode is null ? "Completed" : "Failed";
+        job.Stage = job.Status;
+        job.FailureCode = failureCode;
+        job.FinishedAt = DateTime.UtcNow;
+        if (outcome is not null)
+        {
+            job.TotalPages = outcome.TotalPages ?? job.TotalPages;
+            job.PagesCompleted = outcome.PagesCompleted;
+            job.ResultRevision = outcome.ResultRevision;
+        }
+        await db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    private async Task<DocumentOcrPassOutcome> ProcessDocumentAsync(
+        long documentId, bool rerun, CancellationToken ct, int? expectedFileId = null,
+        bool requireCompletePass = false)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -129,14 +190,17 @@ public class ScanProcessingJobs(
         var extractor = scope.ServiceProvider.GetRequiredService<OcrTextExtractor>();
         var audit = scope.ServiceProvider.GetRequiredService<IAuditWriter>();
         var doc = await db.FileDocuments.Include(d => d.RecordFile).FirstOrDefaultAsync(d => d.Id == documentId, ct);
-        if (doc?.RecordFile is not { } file || (!rerun && doc.OcrProcessedAt is not null && !doc.ImportToStudio)) return;
+        if (doc?.RecordFile is not { } file || expectedFileId is not null && doc.RecordFileId != expectedFileId)
+            return new(null, 0, 0, "source_missing");
+        if (!rerun && doc.OcrProcessedAt is not null && !doc.ImportToStudio)
+            return new(doc.PageCount, 0, doc.OcrRevision, null);
 
         var saved = await RecordFileDocumentsService.ReadSavedOcrAsync(doc, store, logger, ct);
         await using var stream = await store.OpenReadAsync(doc.StorageKey, ct);
         if (stream is null)
         {
             logger.LogWarning("Stored content is missing for document {DocumentId}.", documentId);
-            return;
+            return new(doc.PageCount, 0, doc.OcrRevision, "source_missing");
         }
         using var buffer = new MemoryStream();
         await stream.CopyToAsync(buffer, ct);
@@ -148,6 +212,11 @@ public class ScanProcessingJobs(
         {
             (extracted, extractionError) = await extractor.ExtractPagesAsync(
                 bytes, doc.ContentType, ct, rerun ? null : saved);
+            if (requireCompletePass && extractionError is null && extracted.Count == 0)
+                extractionError = new InvalidDataException("OCR did not process any pages.");
+            if (requireCompletePass && extractionError is null
+                && doc.PageCount is int pageCount && extracted.Count < pageCount)
+                extractionError = new InvalidDataException("OCR did not process every page in the attachment.");
             if (extractionError is not null)
                 logger.LogWarning(extractionError, "OCR failed for document {DocumentId}.", documentId);
         }
@@ -242,7 +311,8 @@ public class ScanProcessingJobs(
             }
         }
 
-        if (extractionError is not null)
-            throw new InvalidOperationException($"OCR failed for document {documentId}.", extractionError);
+        var failure = extractionError is null ? null : "ocr_failed";
+        if (!committed) failure ??= "source_missing";
+        return new(doc.PageCount, extracted?.Count ?? 0, doc.OcrRevision, failure);
     }
 }

@@ -475,6 +475,21 @@ public sealed record RecordFileDocumentDto(
     string ContentType, long SizeBytes, string Sha256, DateTime UploadedAt, string UploadedBy,
     int? PageCount = null, bool StudioImportPending = false);
 
+public sealed record DocumentOcrJobDto(
+    Guid Id,
+    int FileId,
+    long DocumentId,
+    int SourceVersion,
+    string Status,
+    string Stage,
+    DateTime RequestedAt,
+    DateTime? StartedAt,
+    DateTime? FinishedAt,
+    int? TotalPages,
+    int PagesCompleted,
+    int? ResultRevision,
+    string? FailureCode);
+
 // Bulk ------------------------------------------------------------------------
 
 public sealed record BulkRowDto(int RowNo, string FileBarcode, string Subject, string ShelfBarcode, string Result, string Detail);

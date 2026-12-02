@@ -1,0 +1,250 @@
+using Hangfire;
+using Hangfire.MemoryStorage;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using System.Text.Json;
+using QuestPDF.Fluent;
+using QuestPDF.Helpers;
+using QuestPDF.Infrastructure;
+using RecordRoom.Api.Application;
+using RecordRoom.Api.Application.Services;
+using RecordRoom.Api.Domain;
+using RecordRoom.Api.Infrastructure.Auth;
+using RecordRoom.Api.Infrastructure.Cache;
+using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Jobs;
+using RecordRoom.Api.Infrastructure.Ocr;
+using RecordRoom.Api.Infrastructure.Realtime;
+
+namespace RecordRoom.Api.Tests;
+
+public sealed class DocumentOcrJobTests
+{
+    private sealed class TestUser : ICurrentUserAccessor
+    {
+        public CurrentUser? User => new(1, "ocr.test", "OCR Test", "Admin", "EMP-001");
+        public string UserName => "ocr.test";
+        public string Role => "Admin";
+        public string Ip => "127.0.0.1";
+        public bool IsInRole(Role role) => role == Domain.Role.Admin;
+    }
+
+    private sealed class NoopRealtime : IRealtimePublisher
+    {
+        public Task PublishAsync(string channel, string action, string? entityId, string summary, string actor) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class FakeEngine(bool fail = false) : IOcrEngine, IOcrEngineSelector
+    {
+        public int Calls { get; private set; }
+        public string Name => OcrEngineNames.Paddle;
+        public string Languages => "hin+eng";
+        public bool IsAvailable => true;
+        public OcrEngineStatus Describe() => new(true, true, null, [], "Job test engine.");
+        public Task<IOcrEngine> GetAsync(CancellationToken ct = default) => Task.FromResult<IOcrEngine>(this);
+
+        public Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default)
+        {
+            Calls++;
+            if (fail) throw new OcrEngineException("Synthetic OCR provider failure.");
+            return Task.FromResult<string?>("Recognized attachment page");
+        }
+    }
+
+    private sealed class TestEnvironment(string contentRoot) : IHostEnvironment
+    {
+        public string ApplicationName { get; set; } = "RecordRoom.Api.Tests";
+        public string EnvironmentName { get; set; } = "Development";
+        public string ContentRootPath { get; set; } = contentRoot;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class Harness : IAsyncDisposable
+    {
+        private readonly SqliteConnection _connection = new("Data Source=:memory:");
+        private readonly ServiceProvider _provider;
+        public AppDbContext Db { get; }
+        public PrivateDocumentStore Store { get; }
+        public ScanProcessingJobs Worker { get; }
+        public RecordFileDocumentsService Documents { get; }
+        public int FileId { get; private set; }
+        public long DocumentId { get; private set; }
+        public string StorageKey { get; private set; } = string.Empty;
+        public FakeEngine Engine { get; }
+        private string Root { get; } = Path.Combine(Path.GetTempPath(), "rr-ocr-job-" + Guid.NewGuid().ToString("N"));
+
+        private Harness(bool fail)
+        {
+            _connection.Open();
+            Db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+            Db.Database.EnsureCreated();
+
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["FileStorage:RootPath"] = Root,
+                ["Ocr:Enabled"] = "true",
+                ["Search:UseFullText"] = "false",
+            }).Build();
+            Store = new PrivateDocumentStore(configuration, new TestEnvironment(Root));
+            var user = new TestUser();
+            var audit = new AuditWriter(user, new NoopRealtime(),
+                new MemoryCacheService(new Microsoft.Extensions.Caching.Memory.MemoryCache(
+                    new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions())));
+            Engine = new FakeEngine(fail);
+            var extractor = new OcrTextExtractor(Engine, configuration, NullLogger<OcrTextExtractor>.Instance);
+            _provider = new ServiceCollection()
+                .AddSingleton<AppDbContext>(Db)
+                .AddSingleton<IPrivateDocumentStore>(Store)
+                .AddSingleton<IAuditWriter>(audit)
+                .AddSingleton(extractor)
+                .AddSingleton<IConfiguration>(configuration)
+                .BuildServiceProvider();
+            Worker = new ScanProcessingJobs(_provider, NullLogger<ScanProcessingJobs>.Instance);
+            Documents = new RecordFileDocumentsService(Db, Store, audit, user,
+                NullLogger<RecordFileDocumentsService>.Instance, new BackgroundJobClient(new MemoryStorage()));
+        }
+
+        public static async Task<Harness> CreateAsync(bool fail = false)
+        {
+            QuestPDF.Settings.License = LicenseType.Community;
+            var harness = new Harness(fail);
+            var file = new RecordFile
+            {
+                Barcode = "OCR-JOB-0001",
+                FileNumber = "OCR-JOB-0001",
+                Subject = "OCR job fixture",
+                CreatedBy = "ocr.test",
+                UpdatedBy = "ocr.test",
+            };
+            harness.Db.Files.Add(file);
+            await harness.Db.SaveChangesAsync();
+            harness.FileId = file.Id;
+
+            var pdf = Document.Create(document => document.Page(page =>
+            {
+                page.Size(PageSizes.A5);
+                page.Content().Text("English OCR job fixture");
+            })).GeneratePdf();
+            var stored = await harness.Store.SaveBytesAsync(pdf, "ocr-job.pdf", "application/pdf");
+            Assert.True(stored.IsSuccess);
+            harness.StorageKey = stored.Value.StorageKey;
+            var row = new RecordFileDocument
+            {
+                RecordFileId = file.Id,
+                Version = 1,
+                OriginalFileName = stored.Value.OriginalFileName,
+                StorageKey = stored.Value.StorageKey,
+                ContentType = stored.Value.ContentType,
+                SizeBytes = stored.Value.SizeBytes,
+                Sha256 = stored.Value.Sha256,
+                PageCount = stored.Value.PageCount,
+                UploadedBy = "ocr.test",
+            };
+            harness.Db.FileDocuments.Add(row);
+            await harness.Db.SaveChangesAsync();
+            harness.DocumentId = row.Id;
+            return harness;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _provider.DisposeAsync();
+            await Db.DisposeAsync();
+            await _connection.DisposeAsync();
+            try { Directory.Delete(Root, recursive: true); } catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Attachment_job_deduplicates_while_active_and_persists_completed_lifecycle()
+    {
+        await using var h = await Harness.CreateAsync();
+        var first = await h.Documents.QueueOcrJobAsync(h.FileId, h.DocumentId);
+        var duplicate = await h.Documents.QueueOcrJobAsync(h.FileId, h.DocumentId);
+
+        Assert.True(first.IsSuccess);
+        Assert.True(duplicate.IsSuccess);
+        Assert.Equal(first.Value.Id, duplicate.Value.Id);
+        Assert.Equal("Queued", duplicate.Value.Status);
+        Assert.Equal(1, await h.Db.DocumentOcrJobs.CountAsync());
+        Assert.Equal(first.Value.Id,
+            (await h.Documents.GetLatestOcrJobAsync(h.FileId, h.DocumentId))?.Id);
+        Assert.Null(await h.Documents.GetOcrJobAsync(h.FileId + 1, h.DocumentId, first.Value.Id));
+
+        await h.Worker.ReextractDocumentOcrJobAsync(h.DocumentId, first.Value.Id);
+        h.Db.ChangeTracker.Clear();
+        var completed = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, first.Value.Id);
+
+        Assert.NotNull(completed);
+        Assert.Equal("Completed", completed.Status);
+        Assert.Equal("Completed", completed.Stage);
+        Assert.NotNull(completed.StartedAt);
+        Assert.NotNull(completed.FinishedAt);
+        Assert.Equal(1, completed.TotalPages);
+        Assert.Equal(1, completed.PagesCompleted);
+        Assert.Equal(1, completed.ResultRevision);
+        Assert.Null(completed.FailureCode);
+        Assert.Equal(1, h.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Attachment_job_reports_provider_failure_without_marking_it_completed()
+    {
+        await using var h = await Harness.CreateAsync(fail: true);
+        var queued = await h.Documents.QueueOcrJobAsync(h.FileId, h.DocumentId);
+        Assert.True(queued.IsSuccess);
+
+        await h.Worker.ReextractDocumentOcrJobAsync(h.DocumentId, queued.Value.Id);
+        h.Db.ChangeTracker.Clear();
+        var failed = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, queued.Value.Id);
+
+        Assert.NotNull(failed);
+        Assert.Equal("Failed", failed.Status);
+        Assert.Equal("ocr_failed", failed.FailureCode);
+        Assert.NotNull(failed.FinishedAt);
+        Assert.NotEqual("Completed", failed.Status);
+    }
+
+    [Fact]
+    public async Task Attachment_job_reports_missing_source_as_a_safe_terminal_failure()
+    {
+        await using var h = await Harness.CreateAsync();
+        var queued = await h.Documents.QueueOcrJobAsync(h.FileId, h.DocumentId);
+        Assert.True(queued.IsSuccess);
+        await h.Store.DeleteAsync(h.StorageKey);
+
+        await h.Worker.ReextractDocumentOcrJobAsync(h.DocumentId, queued.Value.Id);
+        h.Db.ChangeTracker.Clear();
+        var failed = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, queued.Value.Id);
+
+        Assert.NotNull(failed);
+        Assert.Equal("Failed", failed.Status);
+        Assert.Equal("source_missing", failed.FailureCode);
+    }
+
+    [Fact]
+    public async Task Legacy_initial_processing_accepts_pages_intentionally_skipped_from_saved_text()
+    {
+        await using var h = await Harness.CreateAsync();
+        var document = await h.Db.FileDocuments.SingleAsync(row => row.Id == h.DocumentId);
+        document.OcrPagesJson = JsonSerializer.Serialize(new Dictionary<int, string>
+        {
+            [1] = "Operator saved correction",
+        });
+        await h.Db.SaveChangesAsync();
+
+        await h.Worker.ExtractDocumentOcrAsync(h.DocumentId);
+
+        var saved = await h.Documents.GetOcrAsync(h.FileId, h.DocumentId);
+        Assert.Equal("Operator saved correction", saved![1]);
+        Assert.Equal(0, h.Engine.Calls);
+    }
+}

@@ -77,6 +77,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** duplicate requests share the active job, different attachment versions cannot share status or text, unauthorized readers cannot query another file's job, and reloading mid-run restores job and stage. Contract tests cover `202`, terminal snapshots and local mode. Depends on BE-00 and feeds FE-03/04.
 
+**BE-01.1.** Attachment reruns now expose a persisted, exact-source job with queued, running and terminal states. Nested start returns HTTP 202, and latest/exact reads recover the job ID and state. The existing boolean write shares the same queue and the local adapter reports its OCR limitation. The LocalDB upgrade applied the new migration. SQLite lifecycle checks and the 350-assertion HTTP harness passed. Scan-scoped jobs, interruption recovery, page checkpoints and provider details remain open.
+
 ### [ ] BE-02 · P0 · Recover queued and running OCR after interruption
 
 **Observed.** `Program.cs` defaults to `Hangfire:Storage=InMemory`, enables SQL Server storage by configuration, and enqueues `QueueUnprocessedDocumentsAsync` at startup. Its predicate sees only `OcrProcessedAt == null || ImportToStudio`. An explicit rerun of a previously processed attachment can therefore disappear on restart. The startup sweep does not recover `FileScanPage` rows left `Processing`. `UploadAsync` commits an attachment before enqueue and only logs dispatch failure. `ProcessDocumentAsync` logs a missing blob and returns successfully to Hangfire. `ExtractOcrAsync` catches extraction failures, then moves the scan to its review state with no persistent OCR failure.
@@ -134,6 +136,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Inventory registered permission grants against each list/read/download/search/review/delete route, including direct scan and derivative routes. Enforce parent/resource membership and the agreed read policy consistently. Decide any additional department restrictions separately with the owner. Keep already enforced policies, admin invariants and Record Room feature gates. Include job status and refreshed OCR pages in the same policy surface.
 
 **Pass when** direct allowed and denied requests for each configured role match the policy, a correct derivative ID under a different file returns `404`, revoking a grant applies on the next authorized read, and filtered queues/search never reveal a denied page. Add permission-matrix tests against the SQL HTTP lane. Coordinates BE-11 and FE-19.
+
+**BE-07.1.** Nested deliverable content reads now enforce the exact parent when one is present. The legacy generic read remains available through its authorized route. The flow test passed for valid, mismatched, missing and invalid numeric parents and the generic read. The broader role matrix and scoped resource policies remain open.
 
 ### [ ] BE-07B · P0 · Scope live notifications to authorized readers
 

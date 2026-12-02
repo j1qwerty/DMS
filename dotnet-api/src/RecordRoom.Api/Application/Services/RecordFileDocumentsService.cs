@@ -19,6 +19,9 @@ public interface IRecordFileDocumentsService
     Task<PrivateDocumentContent?> OpenAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Result<bool>> DeleteAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Dictionary<int, string>?> GetOcrAsync(int fileId, long documentId, CancellationToken ct = default);
+    Task<Result<DocumentOcrJobDto>> QueueOcrJobAsync(int fileId, long documentId, CancellationToken ct = default);
+    Task<DocumentOcrJobDto?> GetLatestOcrJobAsync(int fileId, long documentId, CancellationToken ct = default);
+    Task<DocumentOcrJobDto?> GetOcrJobAsync(int fileId, long documentId, Guid jobId, CancellationToken ct = default);
     Task<Result<bool>> QueueOcrAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Result<bool>> SaveOcrPageAsync(int fileId, long documentId, int pageNo, string text, CancellationToken ct = default);
 }
@@ -31,6 +34,11 @@ public sealed class RecordFileDocumentsService(
 {
     private static RecordFileDocumentDto ToDto(RecordFileDocument d, string barcode) =>
         new(d.Id, d.RecordFileId, barcode, d.Version, d.OriginalFileName, d.ContentType, d.SizeBytes, d.Sha256, d.UploadedAt, d.UploadedBy, d.PageCount, d.ImportToStudio);
+
+    private static DocumentOcrJobDto ToJobDto(DocumentOcrJob job) =>
+        new(job.Id, job.RecordFileId, job.DocumentId, job.SourceVersion, job.Status, job.Stage,
+            job.RequestedAt, job.StartedAt, job.FinishedAt, job.TotalPages, job.PagesCompleted,
+            job.ResultRevision, job.FailureCode);
 
     public async Task<RecordFileDocumentDto[]?> ListAsync(int fileId, CancellationToken ct = default)
     {
@@ -93,24 +101,102 @@ public sealed class RecordFileDocumentsService(
         return await ReadSavedOcrAsync(row, documentStore, logger, ct);
     }
 
-    public async Task<Result<bool>> QueueOcrAsync(int fileId, long documentId, CancellationToken ct = default)
+    public async Task<Result<DocumentOcrJobDto>> QueueOcrJobAsync(
+        int fileId, long documentId, CancellationToken ct = default)
     {
-        var row = await db.FileDocuments.AsNoTracking()
+        var document = await db.FileDocuments.AsNoTracking()
             .FirstOrDefaultAsync(d => d.Id == documentId && d.RecordFileId == fileId, ct);
-        if (row is null) return Result<bool>.Fail("Document not found.", "documentId");
+        if (document is null)
+            return Result<DocumentOcrJobDto>.Fail("Document not found.", "documentId");
+
+        var active = await db.DocumentOcrJobs
+            .Where(job => job.RecordFileId == fileId && job.DocumentId == documentId
+                && (job.Status == "Queued" || job.Status == "Running"))
+            .OrderByDescending(job => job.RequestedAt)
+            .FirstOrDefaultAsync(ct);
+        if (active is not null) return Result<DocumentOcrJobDto>.Ok(ToJobDto(active));
+
+        var now = DateTime.UtcNow;
+        var job = new DocumentOcrJob
+        {
+            Id = Guid.NewGuid(),
+            RecordFileId = fileId,
+            DocumentId = documentId,
+            SourceVersion = document.Version,
+            RequestedAt = now,
+            TotalPages = document.PageCount ?? (document.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ? 1 : null),
+        };
+        db.DocumentOcrJobs.Add(job);
         try
         {
-            backgroundJobs.Enqueue<ScanProcessingJobs>(job => job.ReextractDocumentOcrAsync(documentId, CancellationToken.None));
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            db.Entry(job).State = EntityState.Detached;
+            active = await db.DocumentOcrJobs
+                .AsNoTracking()
+                .Where(candidate => candidate.RecordFileId == fileId && candidate.DocumentId == documentId
+                    && (candidate.Status == "Queued" || candidate.Status == "Running"))
+                .OrderByDescending(candidate => candidate.RequestedAt)
+                .FirstOrDefaultAsync(ct);
+            if (active is not null) return Result<DocumentOcrJobDto>.Ok(ToJobDto(active));
+            return Result<DocumentOcrJobDto>.Fail("OCR could not be queued. Try again.", "ocr");
+        }
+
+        try
+        {
+            backgroundJobs.Enqueue<ScanProcessingJobs>(worker =>
+                worker.ReextractDocumentOcrJobAsync(documentId, job.Id, CancellationToken.None));
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Could not queue OCR re-run for document {DocumentId}.", documentId);
-            return Result<bool>.Fail("Could not queue OCR. Try again.", "ocr");
+            logger.LogError(ex, "Could not queue OCR job {JobId} for document {DocumentId}.", job.Id, documentId);
+            job.Status = "Failed";
+            job.Stage = "Failed";
+            job.FailureCode = "dispatch_failed";
+            job.FinishedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return Result<DocumentOcrJobDto>.Fail("Could not queue OCR. Try again.", "ocr");
         }
-        await audit.LogAsync(db, AuditAction.Update, "RecordFileDocument", row.Id.ToString(),
-            "-", "OCR re-run queued", $"Queued OCR re-run for {row.OriginalFileName}", ct);
+
+        await audit.LogAsync(db, AuditAction.Update, "RecordFileDocument", document.Id.ToString(),
+            "-", "OCR re-run queued", $"Queued OCR job {job.Id} for {document.OriginalFileName}", ct);
         await db.SaveChangesAsync(ct);
-        return Result<bool>.Ok(true);
+        return Result<DocumentOcrJobDto>.Ok(ToJobDto(job));
+    }
+
+    public async Task<DocumentOcrJobDto?> GetLatestOcrJobAsync(
+        int fileId, long documentId, CancellationToken ct = default)
+    {
+        var documentExists = await db.FileDocuments.AsNoTracking()
+            .AnyAsync(d => d.Id == documentId && d.RecordFileId == fileId, ct);
+        if (!documentExists) return null;
+        var job = await db.DocumentOcrJobs.AsNoTracking()
+            .Where(candidate => candidate.RecordFileId == fileId && candidate.DocumentId == documentId)
+            .OrderByDescending(candidate => candidate.RequestedAt)
+            .FirstOrDefaultAsync(ct);
+        return job is null ? null : ToJobDto(job);
+    }
+
+    public async Task<DocumentOcrJobDto?> GetOcrJobAsync(
+        int fileId, long documentId, Guid jobId, CancellationToken ct = default)
+    {
+        var documentExists = await db.FileDocuments.AsNoTracking()
+            .AnyAsync(d => d.Id == documentId && d.RecordFileId == fileId, ct);
+        if (!documentExists) return null;
+        var job = await db.DocumentOcrJobs.AsNoTracking()
+            .FirstOrDefaultAsync(candidate => candidate.Id == jobId && candidate.RecordFileId == fileId
+                && candidate.DocumentId == documentId, ct);
+        return job is null ? null : ToJobDto(job);
+    }
+
+    public async Task<Result<bool>> QueueOcrAsync(int fileId, long documentId, CancellationToken ct = default)
+    {
+        var result = await QueueOcrJobAsync(fileId, documentId, ct);
+        return result.IsSuccess
+            ? Result<bool>.Ok(true)
+            : Result<bool>.Fail(result.Errors);
     }
 
     public async Task<Result<bool>> SaveOcrPageAsync(int fileId, long documentId, int pageNo, string text, CancellationToken ct = default)

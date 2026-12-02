@@ -77,6 +77,24 @@ public class RecordFileDocument
     public RecordFile? RecordFile { get; set; }
 }
 
+/// <summary>Durable lifecycle snapshot for a manual OCR pass over one immutable attachment version.</summary>
+public class DocumentOcrJob
+{
+    public Guid Id { get; set; }
+    public int RecordFileId { get; set; }
+    public long DocumentId { get; set; }
+    public int SourceVersion { get; set; }
+    public string Status { get; set; } = "Queued";
+    public string Stage { get; set; } = "Queued";
+    public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+    public int? TotalPages { get; set; }
+    public int PagesCompleted { get; set; }
+    public int? ResultRevision { get; set; }
+    public string? FailureCode { get; set; }
+}
+
 /// <summary>
 /// One receipt can carry many files. Legacy <c>issue_file_tbl</c> was one row per
 /// file, which cannot express a part return; this shape can.

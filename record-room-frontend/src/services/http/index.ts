@@ -69,6 +69,7 @@ import {
   toPayload,
   toReportDefinition,
   toRecordFileDocument,
+  toDocumentOcrJob,
   toRoom,
   toScanResult,
   toStats,
@@ -492,6 +493,28 @@ export const httpFilesService: FilesApi = {
     return wrapTrue(
       await attempt<boolean>('POST', `/api/files/${fileId}/documents/${documentId}/ocr`),
     );
+  },
+
+  async requestDocumentOcrJob(fileId, documentId) {
+    const result = await attempt<Dto>(
+      'POST',
+      `/api/files/${fileId}/documents/${documentId}/ocr/jobs`,
+    );
+    return result.ok ? ok(toDocumentOcrJob(result.value)) : result;
+  },
+
+  async latestDocumentOcrJob(fileId, documentId) {
+    const result = await get<Dto | null>(
+      `/api/files/${fileId}/documents/${documentId}/ocr/jobs/latest`,
+    );
+    return result === null ? null : toDocumentOcrJob(result);
+  },
+
+  async documentOcrJob(fileId, documentId, jobId) {
+    const result = await get<Dto | null>(
+      `/api/files/${fileId}/documents/${documentId}/ocr/jobs/${jobId}`,
+    );
+    return result === null ? null : toDocumentOcrJob(result);
   },
 
   async saveDocumentOcr(fileId, documentId, pageNo, text) {

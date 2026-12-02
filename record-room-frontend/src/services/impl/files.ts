@@ -491,6 +491,18 @@ export const filesService: FilesApi = {
     return err('OCR recognition requires the API.', 'ocr');
   },
 
+  async requestDocumentOcrJob() {
+    return err('OCR job tracking requires the API.', 'ocr');
+  },
+
+  async latestDocumentOcrJob() {
+    throw new Error('OCR job tracking requires the API.');
+  },
+
+  async documentOcrJob() {
+    throw new Error('OCR job tracking requires the API.');
+  },
+
   async saveDocumentOcr(fileId, documentId, pageNo, text) {
     const doc = (await filesService.listDocuments(fileId)).find((row) => row.id === documentId);
     if (!doc) return err('Document not found.', 'documentId');

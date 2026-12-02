@@ -452,6 +452,25 @@ export interface RecordFileDocument {
   studioImportPending?: boolean;
 }
 
+export type DocumentOcrJobStatus = 'Queued' | 'Running' | 'Completed' | 'Failed';
+
+/** Persisted OCR rerun state for one exact, immutable attachment version. */
+export interface DocumentOcrJob {
+  id: string;
+  fileId: string;
+  documentId: string;
+  sourceVersion: number;
+  status: DocumentOcrJobStatus;
+  stage: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  totalPages: number | null;
+  pagesCompleted: number;
+  resultRevision: number | null;
+  failureCode: string | null;
+}
+
 // ------------------------------------------------------------------- barcodes
 
 export type BarcodeSubject = 'File' | 'Shelf' | 'Almirah' | 'Section' | 'Room' | 'Area';

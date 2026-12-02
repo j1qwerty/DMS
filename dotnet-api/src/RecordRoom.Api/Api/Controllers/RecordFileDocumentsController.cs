@@ -66,6 +66,36 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
         ApiResults.FromResult(await documents.QueueOcrAsync(fileId, documentId, ct));
 
     [Authorize(Policy = "perm:digitization.upload")]
+    [HttpPost("{documentId:long}/ocr/jobs")]
+    public async Task<IResult> QueueOcrJob(int fileId, long documentId, CancellationToken ct)
+    {
+        var result = await documents.QueueOcrJobAsync(fileId, documentId, ct);
+        return result.IsSuccess
+            ? Results.Accepted(
+                $"/api/files/{fileId}/documents/{documentId}/ocr/jobs/{result.Value.Id}",
+                ApiResponse<DocumentOcrJobDto>.Ok(result.Value))
+            : ApiResults.FromResult(result);
+    }
+
+    [HttpGet("{documentId:long}/ocr/jobs/latest")]
+    public async Task<IResult> LatestOcrJob(int fileId, long documentId, CancellationToken ct)
+    {
+        var job = await documents.GetLatestOcrJobAsync(fileId, documentId, ct);
+        return job is null
+            ? Results.Ok(ApiResponse<DocumentOcrJobDto?>.Ok(null))
+            : Results.Ok(ApiResponse<DocumentOcrJobDto?>.Ok(job));
+    }
+
+    [HttpGet("{documentId:long}/ocr/jobs/{jobId:guid}")]
+    public async Task<IResult> OcrJob(int fileId, long documentId, Guid jobId, CancellationToken ct)
+    {
+        var job = await documents.GetOcrJobAsync(fileId, documentId, jobId, ct);
+        return job is null
+            ? Results.Ok(ApiResponse<DocumentOcrJobDto?>.Ok(null))
+            : Results.Ok(ApiResponse<DocumentOcrJobDto?>.Ok(job));
+    }
+
+    [Authorize(Policy = "perm:digitization.upload")]
     [HttpPut("{documentId:long}/ocr/{pageNo:int}")]
     public async Task<IResult> SaveOcrPage(int fileId, long documentId, int pageNo, [FromBody] DocumentOcrUpdateInput input, CancellationToken ct) =>
         ApiResults.FromResult(await documents.SaveOcrPageAsync(fileId, documentId, pageNo, input.Text ?? "", ct));
