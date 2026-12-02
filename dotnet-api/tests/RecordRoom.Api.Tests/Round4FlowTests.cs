@@ -2,6 +2,7 @@ using Hangfire;
 using Hangfire.MemoryStorage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -14,6 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using RecordRoom.Api.Api.Controllers;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
@@ -710,6 +712,41 @@ public sealed class Round4FlowTests
             a.Entity == "DocumentDerivative" && a.Action == AuditAction.Approve));
         Assert.True(await h.Db.Audit.AnyAsync(a =>
             a.Entity == "DocumentDerivative" && a.Action == AuditAction.Reject));
+    }
+
+    [Fact]
+    public async Task NestedDeliverableContentRequiresExactParentAndKeepsGenericRoute()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001047");
+        var scan = await h.Scans.AddAsync(file.Id, new ScanAddInput("page.png", 1, "A4"));
+        Assert.True(scan.IsSuccess);
+        var uploaded = await h.Scans.AddDocumentAsync(scan.Value.Id, PngFile("page.png"));
+        Assert.True(uploaded.IsSuccess);
+        await h.ProcessBackgroundScansAsync();
+        var reviewed = await h.Scans.ReviewAsync(scan.Value.Id, new PageReviewInput("Approved"));
+        Assert.True(reviewed.IsSuccess);
+        var build = await h.Studio.BuildPdfAsync(file.Id, new DeliverablePdfInput(null));
+        Assert.True(build.IsSuccess, string.Join("; ", build.Errors.Select(e => e.Message)));
+
+        var otherFile = await h.CreateFileAsync("RF-00001048");
+        var controller = new DeliverablesController(h.Studio)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        var nested = Assert.IsType<FileStreamResult>(
+            await controller.Content(file.Id, build.Value.Id));
+        await nested.FileStream.DisposeAsync();
+
+        Assert.IsType<NotFoundResult>(await controller.Content(otherFile.Id, build.Value.Id));
+        Assert.IsType<NotFoundResult>(await controller.Content(int.MaxValue, build.Value.Id));
+        Assert.IsType<NotFoundResult>(await controller.Content(0, build.Value.Id));
+        Assert.IsType<NotFoundResult>(await controller.Content(-1, build.Value.Id));
+
+        // The authorized generic derivative route remains a supported reader.
+        var generic = Assert.IsType<FileStreamResult>(await controller.Content(null, build.Value.Id));
+        await generic.FileStream.DisposeAsync();
     }
 
     [Fact]

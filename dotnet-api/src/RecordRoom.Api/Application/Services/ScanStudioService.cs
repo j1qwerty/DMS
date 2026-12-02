@@ -58,6 +58,9 @@ public interface IScanStudioService
 
     Task<PrivateDocumentContent?> OpenPdfAsync(long derivativeId, CancellationToken ct = default);
 
+    /// <summary>Opens a deliverable only when it belongs to the requested file.</summary>
+    Task<PrivateDocumentContent?> OpenPdfAsync(int fileId, long derivativeId, CancellationToken ct = default);
+
     /// <summary>
     /// Removes one deliverable build — the row and its stored bytes. Rejected
     /// builds and superseded compressed copies are the usual targets; deleting
@@ -612,6 +615,24 @@ public sealed class ScanStudioService(
     public async Task<PrivateDocumentContent?> OpenPdfAsync(long derivativeId, CancellationToken ct)
     {
         var row = await db.Derivatives.AsNoTracking().FirstOrDefaultAsync(d => d.Id == derivativeId, ct);
+        return await OpenPdfAsync(row, ct);
+    }
+
+    public async Task<PrivateDocumentContent?> OpenPdfAsync(int fileId, long derivativeId, CancellationToken ct)
+    {
+        // DocumentDerivative stores the owning barcode rather than a foreign
+        // key, so constrain the exact derivative by the exact parent in SQL.
+        // This avoids loading a file's full deliverable history just to check
+        // membership, and treats a missing parent the same as no match.
+        var row = await db.Derivatives.AsNoTracking()
+            .Where(d => d.Id == derivativeId
+                && db.Files.Any(f => f.Id == fileId && f.Barcode == d.Barcode))
+            .FirstOrDefaultAsync(ct);
+        return await OpenPdfAsync(row, ct);
+    }
+
+    private async Task<PrivateDocumentContent?> OpenPdfAsync(DocumentDerivative? row, CancellationToken ct)
+    {
         if (row?.StorageKey is null || row.Sha256 is null) return null;
         var stream = await documentStore.OpenReadAsync(row.StorageKey, ct);
         return stream is null ? null

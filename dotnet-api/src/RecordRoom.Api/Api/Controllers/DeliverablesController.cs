@@ -72,8 +72,14 @@ public class DeliverablesController(IScanStudioService studio) : ControllerBase
     [HttpGet("{derivativeId:long}/content")]
     [HttpGet("/api/derivatives/{derivativeId:long}/content")]
     public async Task<IActionResult> Content(
-        int fileId, long derivativeId, [FromQuery] bool download = true, CancellationToken ct = default)
-    {        var item = await studio.OpenPdfAsync(derivativeId, ct);
+        int? fileId, long derivativeId, [FromQuery] bool download = true, CancellationToken ct = default)
+    {
+        // Nested reads must prove that the derivative belongs to this file.
+        // Keep the legacy generic derivative route available to authorized
+        // readers without weakening the nested route's parent check.
+        var item = fileId is int parentFileId
+            ? await studio.OpenPdfAsync(parentFileId, derivativeId, ct)
+            : await studio.OpenPdfAsync(derivativeId, ct);
         if (item is null) return NotFound();
         Response.Headers["Cache-Control"] = "private, no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
