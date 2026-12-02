@@ -120,6 +120,46 @@ and payload grammar, the CSV writer, and every service guard (file validation,
 multi-file issue and partial return, location hierarchy guards, digitization
 versioning, bulk classification, auth, reports).
 
+### Routed PDF reader smoke
+
+`pnpm test:reader-smoke` runs a small Playwright Chromium check against an
+explicit local frontend and disposable API. It signs in through the UI, creates
+a disposable synthetic file record, generates and uploads two distinct
+three-page PDFs (English and Hindi text, imported to the Studio workspace),
+then checks source selection, page navigation and clean route unmounts in
+Preview and OCR at desktop and narrow widths. The record is deleted at the end.
+The unlocated record needs no Room or shelf seed. The generated PDFs use fixed
+reproducible content and can be reused when extending this smoke to Studio OCR.
+The command rejects non-loopback URLs and has no default API or frontend target;
+never point it at production data.
+
+By default the smoke uses Playwright's pinned Chromium; install it once with
+`pnpm exec playwright install chromium`. To use installed desktop Chrome
+instead, set `RR_SMOKE_BROWSER_CHANNEL=chrome` before running the smoke. This
+uses Chrome's native `scrollTo` behavior without downloading Playwright's browser
+revision. Start the API with a disposable database and Vite in separate
+terminals. Set Vite to the same API URL that the smoke will use:
+
+```powershell
+$env:VITE_API_MODE = 'http'
+$env:VITE_API_BASE_URL = 'http://127.0.0.1:5198'
+pnpm dev -- --host 127.0.0.1 --port 5184 --strictPort
+```
+
+Then configure the smoke target and run it:
+
+```powershell
+$env:RR_SMOKE_API_URL = 'http://127.0.0.1:5198'
+$env:RR_SMOKE_FRONTEND_URL = 'http://127.0.0.1:5184'
+$env:RR_SMOKE_USER = 'admin'
+$env:RR_SMOKE_PASSWORD = 'Demo@12345'
+pnpm test:reader-smoke
+```
+
+The account needs permission to create and remove files, upload documents, and
+remove imported scan pages.
+The smoke does not start either service or mutate a shared/production API.
+
 ## Demo accounts
 
 All accounts use the password `demo1234` (the PIN flow uses `1234`):

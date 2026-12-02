@@ -77,6 +77,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **Pass when** a repeatable baseline distinguishes controlled error injection, local demo behavior, actual API behavior and skipped tests. Keep screenshots and load measurements for changes that depend on layout or scale.
 
+**FE-01.1.** `pnpm test:reader-smoke` uses an explicitly selected local API and frontend. It creates and cleans up a synthetic record with two generated three-page PDFs, then verifies actual version selection, page navigation and SPA unmount in Preview and OCR at 1280×720 and 390×844. The installed-Chrome run passed. Studio editing, OCR progress and recovery, and CSS or performance measurements remain follow-up test paths.
+
 ### [ ] FE-02 · P1 · Organize the routed reader around the selected source
 
 **Observed.** `App.tsx` routes Document, OCR and Full page to `FileDetailPage`. `renderVersion` already mounts one `PageOcrViewer` keyed by file and source-qualified version. `v`, `p` and `text` preserve the stored reader's context for existing links. Opening Page text trades the version rail for a selector, and OCR uses that reader for stored PDFs. Workspace OCR has its own toolbar and local selection. Map and review preview have a separate generic viewer. `FileViewerPage.tsx` has no route or import.
@@ -215,6 +217,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **Change.** First separate query identity from refresh nonce; keep stale rows only for the same identity. Preserve existing generation and unmount guards, derive loading in the hook and let known absence and intentional disabled reads stay distinct from permission and transport failures. Then use per-channel/entity subscriptions with explicit global invalidation where necessary, coalesce event bursts and re-read on reconnect. Keep the existing single-connection behavior and the refresh-loop protections. Use supported abort signals for abandoned work.
 
 **Pass when** room, file and filter navigation never show previous-query data under new headings after an error; unrelated events leave the selected reader and draft alone; missed events recover once on reconnect; local writes still refresh. Coordinate event/entity taxonomy with BE-07B.
+
+**FE-19.1.** `useQuery` separates the data scope from refresh requests and exposes cached rows only within that scope. Same-scope refresh failures keep existing rows. Realtime invalidation checks the query's subscribed channels. The scope and channel tests passed in the 191-test offline run. Entity-scoped events, reconnect replay and HTTP absence semantics remain open.
 
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope
 
