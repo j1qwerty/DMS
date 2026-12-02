@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { service, store, dataSource, type RecordRoomService } from '../services';
 import { session } from '../services/impl/session';
-import { realtime, type Channel } from '../services/realtime';
+import { notificationMatchesChannels, realtime, type Channel } from '../services/realtime';
 import { pushToast } from '../lib/toastStore';
 import type { DbShape } from '../services/store';
 import type { AppUser, Role } from '../types';
@@ -25,6 +25,42 @@ export interface QueryState<T> {
   loading: boolean;
   error: string | null;
   reload: () => void;
+}
+
+interface StoredQueryState<T> {
+  scopeKey: string;
+  requestKey: string;
+  data: T;
+  error: string | null;
+}
+
+/** Selects cached rows only when they belong to the currently requested scope. */
+export function visibleQueryState<T>(
+  state: StoredQueryState<T>,
+  scopeKey: string,
+  initial: T,
+): Pick<QueryState<T>, 'data' | 'error'> {
+  const sameScope = state.scopeKey === scopeKey;
+  return {
+    data: sameScope ? state.data : initial,
+    error: sameScope ? state.error : null,
+  };
+}
+
+/** Retains cached rows after a failed refresh only when they match its scope. */
+export function queryFailureState<T>(
+  current: StoredQueryState<T>,
+  scopeKey: string,
+  requestKey: string,
+  initial: T,
+  error: string,
+): StoredQueryState<T> {
+  return {
+    scopeKey,
+    requestKey,
+    data: current.scopeKey === scopeKey ? current.data : initial,
+    error,
+  };
 }
 
 /**
@@ -52,12 +88,15 @@ export function useQuery<T>(
 ): QueryState<T> {
   const [nonce, setNonce] = useState(0);
 
-  // Identifies this request. Changing deps or bumping nonce starts a new one,
-  // which is what makes `loading` true without any setState in the effect body.
-  const key = useMemo(() => `${JSON.stringify(deps)}#${nonce}`, [deps, nonce]);
+  // Keep the requested data scope independent from refreshes. A nonce change
+  // starts another request for this scope, while a deps change must not expose
+  // rows cached for the previous scope (even if the new request fails).
+  const scopeKey = JSON.stringify(deps);
+  const requestKey = `${scopeKey}#${nonce}`;
 
-  const [state, setState] = useState<{ key: string; data: T; error: string | null }>({
-    key,
+  const [state, setState] = useState<StoredQueryState<T>>({
+    scopeKey,
+    requestKey,
     data: initial,
     error: null,
   });
@@ -75,7 +114,9 @@ export function useQuery<T>(
     if (channelKey.length === 0) return;
     const list = channelKey.split(',') as Channel[];
     void realtime.join(list);
-    return realtime.subscribe(() => setNonce((n) => n + 1));
+    return realtime.subscribe((notification) => {
+      if (notificationMatchesChannels(notification.channel, list)) setNonce((n) => n + 1);
+    });
   }, [channelKey]);
 
   // Local mode has no SignalR: the in-memory store publishes after every
@@ -120,14 +161,16 @@ export function useQuery<T>(
     run().then(
       (value) => {
         if (live && runGeneration === generation.current)
-          setState({ key, data: value, error: null });
+          setState({ scopeKey, requestKey, data: value, error: null });
       },
       (cause: unknown) => {
         if (!live || runGeneration !== generation.current) return;
         const error = cause instanceof Error ? cause.message : String(cause);
         // Keep the previous rows on failure: an empty table plus an error reads
-        // as "there is nothing here", which is a different claim.
-        setState((current) => ({ ...current, key, error }));
+        // as "there is nothing here", which is a different claim. Retain them
+        // only for a refresh of the same scope; a new filter must not inherit
+        // rows from its predecessor.
+        setState((current) => queryFailureState(current, scopeKey, requestKey, initial, error));
       },
     );
 
@@ -138,14 +181,14 @@ export function useQuery<T>(
     // decides when to refetch. Listing it would refetch on every render, since
     // call sites pass an inline arrow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [requestKey]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const visible = visibleQueryState(state, scopeKey, initial);
 
   return {
-    data: state.data,
-    loading: state.key !== key,
-    error: state.error,
+    ...visible,
+    loading: state.requestKey !== requestKey,
     reload,
   };
 }

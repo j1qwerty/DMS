@@ -36,6 +36,14 @@ export interface Notification {
   at: string;
 }
 
+/** Whether a notification belongs to the channels a view is watching. */
+export function notificationMatchesChannels(
+  channel: string,
+  channels: readonly Channel[],
+): boolean {
+  return channels.some((subscribed) => subscribed === channel);
+}
+
 type Listener = (notification: Notification) => void;
 
 const ALL: Channel[] = [
