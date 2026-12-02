@@ -2,6 +2,7 @@ using Docnet.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using OpenCvSharp;
+using RecordRoom.Api.Infrastructure.Imaging;
 
 namespace RecordRoom.Api.Infrastructure.Ocr;
 
@@ -130,11 +131,11 @@ public sealed class OcrTextExtractor(
             using (var reader = doc.GetPageReader(i))
             {
                 var raw = reader.GetImage();
-                using var wrapped = Mat.FromPixelData(
-                    reader.GetPageHeight(), reader.GetPageWidth(), MatType.CV_8UC4, raw);
-                using var bgr = new Mat();
-                Cv2.CvtColor(wrapped, bgr, ColorConversionCodes.BGRA2BGR);
-                Cv2.ImEncode(".png", bgr, out bytes);
+                var width = reader.GetPageWidth();
+                var height = reader.GetPageHeight();
+                var bgrPixels = PdfiumRasterizer.CompositeWhiteBackground(raw, width, height);
+                using var wrapped = Mat.FromPixelData(height, width, MatType.CV_8UC3, bgrPixels);
+                Cv2.ImEncode(".png", wrapped, out bytes);
             }
             yield return (i + 1, bytes);
         }

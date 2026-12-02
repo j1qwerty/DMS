@@ -93,22 +93,15 @@ public sealed class ScanEnhancer : IScanEnhancer
                 source, new Docnet.Core.Models.PageDimensions(RasterWidth, RasterHeight));
             if (pageIndex < 0 || pageIndex >= docReader.GetPageCount()) pageIndex = 0;
             using var pageReader = docReader.GetPageReader(pageIndex);
-            var raw = pageReader.GetImage(); // BGR, 3 bytes per pixel
+            var raw = pageReader.GetImage(); // tightly packed BGRA, 4 bytes per pixel
             var width = pageReader.GetPageWidth();
             var height = pageReader.GetPageHeight();
-            // The Mat must own its memory: the reader (and its buffer) is disposed on return.
-            var handle = System.Runtime.InteropServices.GCHandle.Alloc(
-                raw, System.Runtime.InteropServices.GCHandleType.Pinned);
-            try
-            {
-                using var wrapped = Mat.FromPixelData(
-                    height, width, MatType.CV_8UC3, handle.AddrOfPinnedObject());
-                return wrapped.Clone();
-            }
-            finally
-            {
-                handle.Free();
-            }
+            var bgr = PdfiumRasterizer.CompositeWhiteBackground(raw, width, height);
+            // The byte-array overload keeps the backing array valid for the header;
+            // clone so the returned Mat owns pixels after the local buffer is collected.
+            using var wrapped = Mat.FromPixelData(
+                height, width, MatType.CV_8UC3, bgr, checked((long)width * 3));
+            return wrapped.Clone();
         }
         catch
         {

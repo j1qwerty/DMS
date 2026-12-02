@@ -88,7 +88,7 @@ public static class PdfCompressionPipeline
                 throw new InvalidDataException($"PDF page {index + 1} has invalid dimensions.");
 
             var pixels = reader.GetImage();
-            var bgrPixels = CompositeWhiteBackground(pixels, width, height);
+            var bgrPixels = PdfiumRasterizer.CompositeWhiteBackground(pixels, width, height);
             using var bgr = Mat.FromPixelData(height, width, MatType.CV_8UC3, bgrPixels);
             if (!Cv2.ImEncode(
                 ".jpg",
@@ -151,23 +151,5 @@ public static class PdfCompressionPipeline
             _ => null!,
         };
         return level is not null;
-    }
-
-    private static byte[] CompositeWhiteBackground(byte[] bgra, int width, int height)
-    {
-        var expected = checked(width * height * 4);
-        if (bgra.Length != expected)
-            throw new InvalidDataException("PDFium returned an incomplete page image.");
-
-        var bgr = new byte[checked(width * height * 3)];
-        for (int source = 0, target = 0; source < bgra.Length; source += 4, target += 3)
-        {
-            var alpha = bgra[source + 3];
-            var inverseAlpha = 255 - alpha;
-            bgr[target] = (byte)((bgra[source] * alpha + 255 * inverseAlpha + 127) / 255);
-            bgr[target + 1] = (byte)((bgra[source + 1] * alpha + 255 * inverseAlpha + 127) / 255);
-            bgr[target + 2] = (byte)((bgra[source + 2] * alpha + 255 * inverseAlpha + 127) / 255);
-        }
-        return bgr;
     }
 }

@@ -4,6 +4,8 @@ Reviewed 1–2 December 2026. Product baseline `0ef29d9` on `v2c`. The checkout 
 
 ## 1. Owner decisions and where to start
 
+The approved implementation scope covers repairs to existing workflows and the reader and Studio redesign. The optional proposals N1–N11 are deferred by the owner.
+
 Start with the confirmed black-page PDF import bug and the routed reader defect, then deliver real OCR progress and refreshed saved text for the selected source. Protect manual corrections throughout the first rerun slice. Take document permissions, production sign-in isolation and scan approval separation as release gates. DMS remains the primary workflow and Record Room remains feature-gated.
 
 1. **First fixes.** Extend the current fixtures (BE-00), fix imported/OCR raster rendering (BE-00B), and repair the routed reader (FE-29, with the FE-01 fixture). Use the same source fixture to verify the PDF, Studio thumbnails and recognized text.
@@ -53,13 +55,17 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** another developer can reproduce progress and refresh failures without a production record or native engine. Run existing build/tests, targeted fixture tests and HTTP harness against a disposable database.
 
-### [ ] BE-00B · P0 · Composite rasterized PDF pages onto white
+### [x] BE-00B · P0 · Composite rasterized PDF pages onto white
 
 **Reproduced.** On the disposable LocalDB API, a three-page A4 PDF printed by Chrome opened normally in PDF.js. Upload with `importToStudio=true` stored three 1652 × 2339 PNGs whose red, green and blue channels each had extrema 0–0. Studio thumbnails were black. `OcrTextExtractor.RasterizePdf`, shared by import and OCR rerun, converts PDFium BGRA to BGR by dropping alpha. `PdfCompressionPipeline.CompositeWhiteBackground` already composites these pixels onto white. `ScanEnhancer` separately wraps the PDF buffer as three-channel data. Verify its stride against the same fixture before changing it.
 
 **Change.** Reuse the existing white-composite calculation or common PDF raster boundary for import, OCR and any confirmed affected enhancement path. Verify byte layout and disposal. Record recovery for existing affected imports by regenerating the page from its retained original. Preserve scan IDs, corrections, review history or existing derivatives according to the established version rules and make any replacement explicit.
 
 **Pass when** an unpainted PDF page retains its dark glyphs and a light background, a normal imported Studio thumbnail is readable, the OCR provider recognizes the fixture text, and existing originals still match their stored checksums. Verify alpha/explicit white/color artwork, previous affected import recovery, and same-page rerun. Can ship independently of the new job schema.
+
+**Recovery for existing workspaces.** Open the retained attachment and verify the source pages in Document. In Studio, locate that exact version and use **Append pages** to create fresh working pages while keeping the current workspace. Compare page order and contents, carry over any manually corrected text, and send the regenerated set through review before publishing a new deliverable. Use the existing permission and review workflow to reconcile the affected working pages. Keep approved versions available for audit.
+
+**Implementation.** OCR, import, enhancement and compression share the existing white-compositing calculation at the PDFium pixel boundary. The generated C# regression passed for unpainted paper, dark content, semitransparent color and rotated enhancement. In the disposable live API, an imported 1652 × 2339 PNG had both white and black pixels, and Tesseract recovered the expected fixture heading and text. An independent upload and authenticated download returned the same SHA-256 for the original PDF. The API build passed and the test suite passed 199 with 1 Paddle skip. The original HTTP harness passed 335 assertions.
 
 ### [ ] BE-01 · P0 · Return and read a real OCR job for the exact source
 
