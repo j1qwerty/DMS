@@ -1,130 +1,325 @@
 # DMS v2c backend gap report
 
-Review date: 2026-12-01. Baseline: `0ef29d96313e7897f6bfe86513c31942db5c8a9b` (v2c). Companion: [Frontend gap report](GAP-REPORT-FRONTEND.md).
+Reviewed 1–2 December 2026. Product baseline `0ef29d9` on `v2c`. The checkout began at `94f55d0`, which added the two gap reports. [Frontend gap report](GAP-REPORT-FRONTEND.md)
 
-## 1. Owner review, features and implementation starting point
+## 1. Owner decisions and where to start
 
-**Do not implement NEW items automatically.** Before coding, present all proposed features in both reports in one message to the owner with reason, scope, dependencies and tradeoffs; ask which to implement. Existing behavior fixes and explicit viewer/Studio/OCR progress request are not optional new features. Where a feature partially exists, extend rather than duplicate it. Keep DMS primary, Record Room optional; no cloud OCR or changes to legacy PHP.
+Start with the confirmed black-page PDF import bug and the routed reader defect, then deliver real OCR progress and refreshed saved text for the selected source. Protect manual corrections throughout the first rerun slice. Take document permissions, production sign-in isolation and scan approval separation as release gates. DMS remains the primary workflow and Record Room remains feature-gated.
 
-| Proposed feature | Benefit | Recommendation |
+1. **First fixes.** Extend the current fixtures (BE-00), fix imported/OCR raster rendering (BE-00B), and repair the routed reader (FE-29, with the FE-01 fixture). Use the same source fixture to verify the PDF, Studio thumbnails and recognized text.
+2. **OCR from request to refreshed text.** Agree on BE-01 with FE-03/04. Start with one attachment version and protect existing corrections (BE-04). Commit results per page (BE-03) and verify worker interruption and recovery (BE-02). Apply the same job/read pattern to the exact scan variant, then expose import status independently (BE-03B).
+3. **Production gates.** Pair the permission boundary and scoped notifications (BE-07/07B) with production sign-in and readiness (BE-16/16A). Separate built PDF generation from scan approval (BE-11). When physical desks are enabled, include BE-08/08B/13C.
+4. **Next operator work.** Protect Studio mutations (BE-09) before wider import/build changes, close attachment search coverage (BE-06), and measure workload before changing OCR defaults or deploying broad report queries (BE-05/13/15B).
+
+The proposed features below extend the existing workflow. Review both reports together with the owner before implementing any of them. Version integrity, truthful totals, audit coverage, and the requested reader/Studio/OCR improvements belong to the existing workflow.
+
+| ID | Proposed feature | Why it matters | Scope and dependency |
+| --- | --- | --- | --- |
+| N1 | Cross-record OCR activity | Operators can reopen work after leaving a record | Medium, reuses source-specific jobs and authorized events after BE-01 and BE-07B. FE-08 |
+| N2 | Compare and restore OCR revisions | Reviewers can compare machine candidates, earlier corrections and restore decisions | Large, follows BE-04 and requires retention and restore authority. FE-09 |
+| N3 | Search source, page and snippet | Staff can open the relevant page instead of searching the whole document again | Medium, needs page indexing and result visibility in BE-06. FE-16 |
+| N4 | Resume staged editing across desks | A long edit can recover after restart or transfer to a colleague | Large, needs workspace revision protection and draft retention policy in BE-09. FE-12 |
+| N5 | OCR quality review queue | Staff can prioritize suspect recognition and valid errors | Medium after benchmark and reliable quality signals in BE-05. FE-15 |
+| N6 | Saved searches | Staff can reuse routine registry filters | Small after stable shareable filters. Decide whether to store search terms. FE-18 |
+| N7 | Operational jobs view | Authorized staff can diagnose failed OCR, import and build stages | Medium to large after BE-01/02/17. Confirm retry and cancel permissions. FE-22 |
+| N8 | Archival handover and verification | Department can sign off on exact approved files, checksums and required archival validation | Large, depends on PDF/A level, licensing, retention and handover policy. BE-14, FE-25 |
+| N9 | Hindi and English UI labels | Staff can use familiar navigation and error states | Large across the routed UI and API error vocabulary. FE-26 |
+| N10 | Missing-file investigation and recovery | Physical desk can account for a missing file and return it to a verified location | Medium, optional Record Room workflow. Confirm permissions, incident state and outstanding-loan rules. BE-08C |
+| N11 | Audited registry metadata amendments | Staff can correct inaccurate catalog fields and classify bulk-imported records without creating a duplicate | Medium. Confirm permitted fields, authority and audit policy. BE-10B |
+
+P0 covers release and data integrity. P1 covers core operator workflows. P2 covers operational quality and additions. **Observed** refers to inspected source and **reproduced** indicates a runtime check. Cards describe acceptance checks that remain open unless explicitly supported by evidence below.
+
+## 2. Architecture and operator flows
+
+The API is .NET 10 with EF Core/SQL Server, Hangfire, SignalR and private file storage. Tesseract and the PaddleOCR Python worker already run locally. The async frontend seam is `record-room-frontend/src/services/contracts.ts` with HTTP and in-memory implementations. Change the contract, both adapters and affected tests together. Keep display statuses round-trippable through `Application/Display.cs`, and use the existing service rules in the API and local adapter. Backend paths in cards are relative to `dotnet-api/src/RecordRoom.Api` unless stated otherwise.
+
+| Flow | Invariant through the work |
+| --- | --- |
+| Register and import | Create metadata, persist the immutable source, retain a stable work ID, and show upload, import and OCR results with the exact original and page identities. |
+| Read and rerun | Resolve a specific attachment version or scan variant, queue its job, commit and reload refreshed text per page, preserve correction, and refresh registry search. |
+| Review and hand over | Snapshot Studio order and exact source bytes, build a new PDF, complete authorized review, preserve the hash and keep the e-office reference with the record. |
+| Physical issue and custody | Identify the exact file and borrower, commit movement/holder/receipt state together, record partial/full return and keep custody reconciliation auditable. |
+| Admin and recovery | Apply current permissions, snapshot a provider for each run, keep jobs recoverable and restore database/blob versions together. |
+
+Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastructure and treat the legacy PHP application as reference only. The current tender and architectural context is in [project and OCR setup](PROJECT-AND-OCR.md), [final scope](FINAL-SCOPE.md), [storage setup](scanned-document-storage.md) and [the engagement tracker](../ZILA_PANCHAYAT_CC.MD).
+
+## 3. OCR progress, persistence and corrections
+
+### [ ] BE-00 · P0 · Lock down the OCR rerun baseline
+
+**Observed.** `Round4FlowTests` already provides `TestEngine`, a file-backed test store, and SQLite integration tests for saved attachment corrections, failing reruns, processed scan selection, and document import. `OcrTextExtractorTests` has generated PDF fixtures. `test-api.ps1` exercises HTTP correction/readback and one synchronous scan rerun. These leave the running state, resume, and successful multi-page rerun uncovered. The HTTP helper also reports `200` for any successful response, so it cannot enforce `202` for a queued job without capturing the real status.
+
+**Change.** Extend the existing fixtures with a deterministic eight-page PDF and a fake engine that lets a test pause, fail one numbered page, change results on rerun, or simulate an engine failure. Use synthetic Hindi, English, embedded text and blank pages. Keep corrupt, encrypted and oversized inputs as separate fixtures. Capture the current attachment and scan payloads and agree on the new DTOs with FE-03/04. Correct `Invoke-Api` to assert actual status codes while migrating existing success assertions deliberately.
+
+**Pass when** another developer can reproduce progress and refresh failures without a production record or native engine. Run existing build/tests, targeted fixture tests and HTTP harness against a disposable database.
+
+### [ ] BE-00B · P0 · Composite rasterized PDF pages onto white
+
+**Reproduced.** On the disposable LocalDB API, a three-page A4 PDF printed by Chrome opened normally in PDF.js. Upload with `importToStudio=true` stored three 1652 × 2339 PNGs whose red, green and blue channels each had extrema 0–0. Studio thumbnails were black. `OcrTextExtractor.RasterizePdf`, shared by import and OCR rerun, converts PDFium BGRA to BGR by dropping alpha. `PdfCompressionPipeline.CompositeWhiteBackground` already composites these pixels onto white. `ScanEnhancer` separately wraps the PDF buffer as three-channel data. Verify its stride against the same fixture before changing it.
+
+**Change.** Reuse the existing white-composite calculation or common PDF raster boundary for import, OCR and any confirmed affected enhancement path. Verify byte layout and disposal. Record recovery for existing affected imports by regenerating the page from its retained original. Preserve scan IDs, corrections, review history or existing derivatives according to the established version rules and make any replacement explicit.
+
+**Pass when** an unpainted PDF page retains its dark glyphs and a light background, a normal imported Studio thumbnail is readable, the OCR provider recognizes the fixture text, and existing originals still match their stored checksums. Verify alpha/explicit white/color artwork, previous affected import recovery, and same-page rerun. Can ship independently of the new job schema.
+
+### [ ] BE-01 · P0 · Return and read a real OCR job for the exact source
+
+**Observed.** `RecordFileDocumentsController.QueueOcr` (`POST /api/files/{fileId}/documents/{documentId}/ocr`) maps `RecordFileDocumentsService.QueueOcrAsync` to `Result<bool>` and returns no job or state. `GET` at the same path returns a page-text dictionary. `ScansController.RunOcr` in `ContentController.cs` (`POST /api/scans/{scanId}/ocr`) waits for `OcrService.RunAsync`. A scan upload can show `PageStatus.Processing`, which is a separate scan review lifecycle. The reader says saved text will refresh after enqueue. Its query can see `document.ocr.processed` at completion, and HTTP/local `rerunDocumentOcr` cannot report progress. The local implementation explicitly reports OCR rerun unavailable.
+
+**Change.** Define `request` and `status` DTOs for an attachment version or exact scan/source revision. On acceptance return `202` with stable job ID and an initial snapshot. Support authorized lookup by job ID and latest by selected source. Include request/start/finish timestamps, stage and terminal outcome, nullable total, committed page counts, result revision and a safe failure code. Count terminal page outcomes and expose saved, blank, failed and skipped-correction counts within that total. Use an active-job uniqueness rule per source revision to deduplicate repeated requests. Snapshot provider/languages/model once per job. Record lifecycle separately from scan and derivative review statuses. Make `contracts.ts`, the HTTP adapter and local adapter agree on explicit unsupported or deterministic demo behavior. Agree how existing callers migrate before changing the POST response.
+
+**Pass when** duplicate requests share the active job, different attachment versions cannot share status or text, unauthorized readers cannot query another file's job, and reloading mid-run restores job and stage. Contract tests cover `202`, terminal snapshots and local mode. Depends on BE-00 and feeds FE-03/04.
+
+### [ ] BE-02 · P0 · Recover queued and running OCR after interruption
+
+**Observed.** `Program.cs` defaults to `Hangfire:Storage=InMemory`, enables SQL Server storage by configuration, and enqueues `QueueUnprocessedDocumentsAsync` at startup. Its predicate sees only `OcrProcessedAt == null || ImportToStudio`. An explicit rerun of a previously processed attachment can therefore disappear on restart. The startup sweep does not recover `FileScanPage` rows left `Processing`. `UploadAsync` commits an attachment before enqueue and only logs dispatch failure. `ProcessDocumentAsync` logs a missing blob and returns successfully to Hangfire. `ExtractOcrAsync` catches extraction failures, then moves the scan to its review state with no persistent OCR failure.
+
+**Change.** Commit job intent with upload or rerun metadata before dispatch. Give production persistent Hangfire storage and reconcile undispatched/stale claims against the application job table. Use a transactional claim, bounded retries/backoff and heartbeat or expiry. Resume from committed checkpoints. A missing/deleted source, disabled or unavailable engine, an interrupted job and an OCR failure get distinct recoverable/terminal outcomes. Leave scan review state as its own field. Reconcile old `Processing` scans explicitly. Deliver post-commit SignalR as a source/job ID and revision hint. Keep authoritative reads for lost events and publish only authorized IDs/fields (BE-07).
+
+**Pass when** a forced worker stop after enqueue, after page three and after checkpoint commit each recover within the test timeout, preserve corrections and produce one terminal state. The worker handles queue outage and absent bytes without reporting completion. SQL integration tests cover simultaneous claim attempts. Depends on BE-01. Full restart and page-outcome acceptance also needs BE-03.
+
+### [ ] BE-03 · P0 · Commit each page and refresh saved text as it lands
+
+**Observed.** `ScanProcessingJobs.ProcessDocumentAsync` reads the whole blob into memory, calls `OcrTextExtractor.ExtractPagesAsync` and saves the returned map once, after optional Studio rasterization. `ExtractPagesAsync` returns successes accumulated before its first exception and does not reach later pages. Rerun retries recalculate everything. The attachment extraction route defaults to all PDF pages. `Ocr:MaxPdfPages` is applied to `RenderPdfPages` in the other extraction route. An unavailable engine has different semantics by route.
+
+**Change.** Enumerate pages with bounded memory, write a per-page attempt and saved text/checkpoint in a short transaction, and bump the result revision after that commit. Publish refresh hints after persistence and keep periodic/explicit status reads. Expose just the selected page or changed pages, including whether saved text exists, its revision, source/variant, and the result of this run. Preserve legacy `OcrPagesJson` and sidecar read behavior through a checked backfill if normalizing (BE-06 can reuse the page rows). Continue after an isolated page failure and report a complete terminal partial outcome. Stop and report source corruption/engine unavailability when subsequent pages cannot be recovered. Preserve prior saved text on a failed or blank recognition and respect manual corrections per BE-04.
+
+**Pass when** page one from a successful rerun is available before page eight starts, a failed page four leaves its previous text intact while page five updates, final counters match persisted outcomes, and a reload or lost event still shows the right text and completion. Reuse fake engine and native smoke fixtures. Depends on BE-01/04 and coordinates BE-02 and FE-03/05.
+
+### [ ] BE-03B · P1 · Track Studio import separately from OCR
+
+**Observed.** `ImportToStudio` doubles as a pending flag. `ProcessDocumentAsync` rasterizes for extraction, then rereads and rasterizes before creating Studio rows. Imported `FileScanPage` rows store a human-readable note with the original filename and a copy of the then-current OCR text. There is no structured original attachment/page link. Later attachment OCR and Studio OCR mutate separate text snapshots.
+
+**Change.** Give import its own durable progress and exact attachment version/page lineage. Import may complete even when OCR needs retry. Reuse the same trusted raster when appropriate and respect byte/page limits. Persist a stable import-operation/page key and idempotent storage/commit policy, while permitting a deliberate second append as a separate operation. Make the attachment page, imported scan and edited/processed scan independently identifiable. Preserve scan-specific corrections and surface the chosen source in both readers. Use BE-09 to coordinate imports with reorder and replace.
+
+**Pass when** an import interrupted between page storage and commit resumes without duplicate pages, two deliberate appends remain distinct, failed OCR leaves the imported pages editable, and changing text on one source never silently replaces a different source's corrections. Test retry, change of source, intentional repeat, and Studio refresh. Depends on BE-01/02 and BE-09, links FE-11/15.
+
+### [ ] BE-04 · P0 · Preserve manual OCR corrections and reject stale writes
+
+**Observed.** `RecordFileDocumentsService.SaveOcrPageAsync` writes `OcrPagesJson` and increments `OcrRevision`, retrying without a client precondition. Existing PDF rows with unknown page count permit any positive page number. `ProcessDocumentAsync` compares text with its initial snapshot on rerun, so a manual correction made before rerun can be overwritten, including a deliberately empty value. `OcrService.RunAsync` verifies changed scan type/key/text after a reload but `FileScanPage` has no EF concurrency token to protect the final write. `FileScansService.SaveOcrTextAsync` already audits scan corrections and permits deliberate clear. The attachment correction publishes a notification without a durable audit event.
+
+**Change.** Persist page revision, origin (machine/manual/legacy unknown), and whether an intentionally empty correction exists. Retain manual text on rerun until an authorized operator explicitly replaces it. Choose a conservative treatment of unknown legacy provenance and surface it in the backfill plan. Require an expected revision for corrections and commit OCR only against the expected source and text revision. Return a typed `409` with current revision and cap save retries. Validate page bounds using stored/verified count. Audit actor, target page/version, timestamp and before/after metadata. Keep actual text in OCR storage. Persist engine/model/languages and source variant with results. Candidate history and restore require an owner decision (N2).
+
+**Pass when** two edits to one page yield one conflict, unchanged pre-existing corrections and intentional clears survive rerun, stale inference cannot commit after processed source changes, and previous built versions keep their original embedded text. Test simultaneous saves, old sidecars, invalid page index and restart, including multiple SQL connections. Implement the correction rules and precondition after BE-01 so BE-03 can reuse them. Verify the combined rerun behavior after BE-03. Coordinates FE-05/09.
+
+### [ ] BE-05 · P1 · Distinguish OCR failures and measure recognition quality
+
+**Observed.** `OcrEngineSelector`, `TesseractOcrEngine` and `PaddleOcrEngine` already provide selectable local Hindi/English engines. The Paddle worker uses pinned Python dependencies, known detection/recognition model names, one gated subprocess, startup/request timeouts and a warm-up option. Explicit local model folders are optional. `TesseractOcrEngine.RunAsync` can return `null` both for engine failure and short/empty recognition. `ExtractAsync` uses `none` for missing engine and blank, and current raster extraction does not read the embedded PDF text layer despite older scope text describing it.
+
+**Change.** Keep both providers and report configured, ready, disabled, timed out, failed and genuinely blank distinctly. Record model version and preserve local offline provisioning. Treat embedded PDF text as a distinct source. Decide when initial extraction uses it and ensure an explicit image rerun invokes the selected engine. Benchmark Hindi, English, mixed pages, stamps, short tokens and A0 with an anonymized approved corpus, using existing synthetic fixtures first. Record CER/WER, short-text false negatives, runtime and peak memory by provider and use the results to evaluate DPI, preprocessing and limits. N5 is contingent on measurable signals and owner approval.
+
+**Pass when** missing traineddata/model files and nonzero OCR outcomes cannot masquerade as blank pages, both engines are testable offline on the deployment platform, the configured engine can change between jobs, and a repeatable quality/latency baseline is available for the default-engine decision. Depends on BE-01/03.
+
+## 4. Search, access and physical integrity
+
+### [ ] BE-06 · P1 · Index the actual stored OCR sources
+
+**Observed.** `FilesService.ListAsync` searches metadata and `FileScanPages.OcrText` through SQL `CONTAINS` or a fallback substring query. Standalone attachment OCR is stored in `RecordFileDocument.OcrPagesJson` and sidecars, outside both paths. `MatchedVia` separately runs a substring query even after a full-text match, so its source label can diverge. `FullTextAvailableAsync` checks the `Files` index only, although the query needs both indexes. The migration conditionally creates them when the feature is installed.
+
+**Change.** Use per-page saved text rows from BE-03 with an index over source ID, page, display text and applicable visibility. Backfill attachment pages and preserve scan search. Use the same match plan to produce record hits and match origin. Give records an exact code lookup and a deterministic sort with an ID tie-break. Match registered permissions and decide intended search visibility for rejected, pending and historical versions before enabling those hits. Share backfill/delete/revision tests with BE-03/04. A page result/snippet view is N3.
+
+**Pass when** text found only in a standalone attachment returns its record, updates and clears are indexed, prior deleted content disappears, and restricted pages produce no match hints. Verify full-text and no-FTS paths for Hindi/English, mixed multiword input, prefix/exact lookup and paging. Requires real SQL Server with FTS installed for the FTS lane. Depends on BE-03/04/07, feeds FE-16.
+
+### [ ] BE-07 · P0 · Enforce document and review permissions at reads and mutations
+
+**Observed.** `PermissionService` already defines `files.view`, `digitization.view`, `digitization.review` and `studio.use`. Several list, OCR, progress and byte content routes in `ContentController`, `RecordFileDocumentsController` and `DeliverablesController` use class-level authentication only. In `DeliverablesController.Content`, the nested route receives `fileId` and opens content by derivative ID alone, unlike nested review/delete. `BuildPdfAsync` changes scan review status through a Studio-only route (BE-11).
+
+**Change.** Inventory registered permission grants against each list/read/download/search/review/delete route, including direct scan and derivative routes. Enforce parent/resource membership and the agreed read policy consistently. Decide any additional department restrictions separately with the owner. Keep already enforced policies, admin invariants and Record Room feature gates. Include job status and refreshed OCR pages in the same policy surface.
+
+**Pass when** direct allowed and denied requests for each configured role match the policy, a correct derivative ID under a different file returns `404`, revoking a grant applies on the next authorized read, and filtered queues/search never reveal a denied page. Add permission-matrix tests against the SQL HTTP lane. Coordinates BE-11 and FE-19.
+
+### [ ] BE-07B · P0 · Scope live notifications to authorized readers
+
+**Observed.** `Program.cs` already requires an authenticated hub connection and closes it at token expiry. `RecordRoomHub.Subscribe` accepts all nonempty channel names and `OnConnectedAsync` adds every signed-in connection to dashboard. The shared payload includes action, entity ID, operator and summary. Document events from upload and OCR include source filenames.
+
+**Change.** Authorize group membership from a server-owned catalog and the live permissions for those groups. Enforce the same target policy on resource-specific notifications, including during permission changes and reconnect. For widely subscribed events, send the invalidation identifiers needed for a protected reload. Preserve shared updates that each role is entitled to see and cap subscriptions. Keep user-facing progress recoverable via BE-01 status reads.
+
+**Pass when** anonymous, ungranted and revoked connections receive no protected notification, permitted sessions regain their groups on reconnect, and missed notifications still converge by status lookup. Test authorization and payload serialization, including the Redis-backed deployment path. Depends on BE-07.
+
+### [ ] BE-08 · P0 · Make issue and return state changes atomic
+
+**Observed.** The active receipt lookup by exact file already exists. `IssuesService.NextReceiptNumberAsync` reads the year's numbers and computes max plus one. `IssueAsync` reads availability and chooses a number before its transaction. `ReturnAsync` loads the receipt and lines before opening its transaction. EF's receipt uniqueness and receipt-line key constrain those rows but do not enforce one active loan per file across receipts.
+
+**Change.** Move claims and return-state validation into the transaction and enforce a single active loan in SQL. Allocate receipt numbers with an atomic sequence/counter preserving the current displayed format. Reject stale claims with a typed conflict, handle simultaneous partial returns without overwriting the newer state, and persist a request key where ambiguous retries can create duplicate operations. Keep audit, movement, holder and line status in the same commit, including rollback. Keep exact file lookup and the agreed overdue semantics.
+
+**Pass when** separate database connections cannot issue one file twice, parallel distinct-file issues get unique receipts, partial plus full return yields consistent totals, retry changes each line once, and rollback leaves the holder/history unchanged. Use a disposable SQL Server database. Coordinates FE-20/21.
+
+### [ ] BE-08B · P0 · Protect count-based custody and location invariants
+
+**Observed.** `CustodyService.ReturnAgainstAsync` reads the intake and current sum, then saves a return. Simultaneous writes can each spend the same remaining count. `ReconcileAsync` and `SignOffAsync` similarly apply updates after a read-side check. The existing location hierarchy and active/inactive restrictions must also hold when relocation and location disable happen together.
+
+**Change.** Make reconciliation, partial return and sign-off check and change state atomically per intake, with an idempotent retry outcome. Preserve who recorded sign-off and who signed for the department as distinct fields. Exercise `FilesService.RelocateAsync` and `LocationsService` across concurrent allocation and disable, and add guards where the SQL fixture demonstrates a race.
+
+**Pass when** two desks cannot return more than the reconciled count, sign-off has one winner, staff can repeat a request safely, and concurrent relocation cannot move records into a newly inactive ancestor. SQL tests cover existing valid partial returns. Independent of BE-08's issue receipts.
+
+### [ ] BE-08C · P2 · Add missing-file investigation and recovery if approved (N10)
+
+**Observed.** `docs/PRD.md` §12.6 describes recording a missing physical file and its recovery. The status model and registry filters already include `Missing`. `FilesController` and the frontend `FilesApi` have no dedicated incident or recovery mutation. The reference legacy PHP tree named by AGENTS.md is absent in this checkout.
+
+**Change.** Confirm permission, incident reason, last known holder/location, and the relationship to outstanding loans. Add an audited incident and a recovery at a verified location, resolving availability only when valid. Keep the workflow under Record Room and confirm exact file-number lookup when barcodes are disabled. If approved, cover confirmed access and rules through both adapters.
+
+**Pass when** a valid report appears under Missing with its history, its physical loan remains traceable, recovery requires a valid location, and repeated or unauthorized mutations cannot change state. Requires owner approval and the invariants in BE-08/08B.
+
+## 5. Studio, original storage and deliverable integrity
+
+### [ ] BE-09 · P0 · Protect Studio and review from stale writes
+
+**Observed.** `ScanStudioService.ReorderAsync` accepts ordered IDs without an expected workspace revision. `ReplaceWorkspaceAsync` already validates previous/staged sets and uses a transaction. `FileScanPage` has a unique barcode/page number/version index without a revision token. Rotate/enhance/revert, upload, import, reorder and review may edit the same set.
+
+**Change.** Adopt a workspace revision for operations whose correctness depends on the set and a per-scan revision for source edits. Verify IDs, review rules and revision at commit and return a typed conflict. Stage version imports in an isolated operation so failed replacement cannot pollute active membership. Maintain the existing Admin rule for removing approved pages, audit changes, and clean up unreferenced staged blobs. N4 adds deliberate shared drafts later if approved.
+
+**Pass when** a stale reorder, competing review or image edit cannot silently overwrite the later revision, failed replacement keeps the current workspace intact, and retry reports actual membership. Test with two clients and keep local adapter parity. Depends on BE-07 and coordinates BE-03B/04 and FE-11/12/13.
+
+### [ ] BE-10 · P1 · Retry uploads against the same record and item
+
+**Observed.** `NewFilePage.submit` creates registry metadata before uploading attachments. Image entry points create a scan row before transfer. `RecordFileDocumentsService.UploadAsync` stores bytes, reads max version and saves a new row. Concurrent version collisions fail, and a lost response can be retried as a new version. `PrivateDocumentStore` already checks signature and size, and `FileScansService.AddDocumentAsync` enforces DPI for images whose metadata supplies it. DPI is unknown for some images and PDFs.
+
+**Change.** Use a scoped operation/item key for retry after unknown transfer outcome. Return a stable target and outcome for each file, including awaiting bytes and committed. Allocate versions safely and preserve intentional repeats. Check actual page and pixel budgets and reject unreadable or encrypted content with a usable reason. Validate the agreed DPI rule for unknown metadata with representative fixtures. Keep original hash and filename.
+
+**Pass when** a mixed image/PDF registration can retry only failed items against the same file, a disconnect after commit yields one version, parallel deliberate versions remain distinct, and a rejected upload leaves no visible ready scan or leaked blob. Depends on BE-02/12 and FE-11.
+
+### [ ] BE-10B · P2 · Amend registry metadata with authorization and history (N11)
+
+**Observed.** `FilesController` and `FilesApi` support creating a record, relocating it, and setting its e-office reference. They expose no metadata amendment for errors in a record subject or description. `BulkService.CommitAsync` initializes department as `Unverified` and records a verification note.
+
+**Change if approved.** Define the amendable catalog fields, starting with subject, description and verified department, and choose an existing or dedicated permission with the owner. Use an expected metadata revision, record actor and audit before/after for permitted fields, and invalidate the affected registry, detail and metadata-search results on commit. Keep record identifiers, original source history, custody and location transitions under their established operations. Validate department selection against the managed list.
+
+**Pass when** authorized staff can fix a catalog entry and see the updated search hit, a stale amendment returns `409`, audit identifies the precise changed fields and actor, and record identity and history are preserved. Test bulk verification and concurrent authorized edits through both adapters. Requires owner approval and coordinates with BE-07 and BE-06.
+
+### [ ] BE-11 · P0 · Keep scan approval separate and preflight the exact PDF source set
+
+**Observed.** `DeliverablesController.Build` requires `studio.use`. `ScanStudioService.BuildPdfAsync` accepts the latest per page from any non-rejected status and changes `PendingReview` pages to `Approved` during a build. It skips sources with missing bytes, then records `SourceVersions` from the broader list rather than the actual sheets. The EF limit on that string is 1,000 characters, which can be exceeded by ordinary large workspaces. Review/delete are already distinct operations and built derivatives already start `Pending approval`.
+
+**Change.** Agree with the owner on whether a proof can include pending pages. In either case, build leaves source review state unchanged and requires the intended composition/permissions for a final deliverable. Preflight ordered page IDs, their storage and source revision. Surface all blockers. Store structured ordered lineage from the sheets actually rendered (scan version, variant, source hash, OCR revision and settings), without the current short string limit. Verify the snapshot at commit, reserve a stable build operation ID, and remove uncommitted bytes on failure. Protect single-winner deliverable review and keep the current rejection-note rule.
+
+**Pass when** a Studio-only operator cannot approve scans implicitly, a missing selected blob produces a page-specific blocker, a 150+ page output and its lineage agree on order/count, and two reviews cannot overwrite one another. Test a source change during composition, generated-file cleanup and identical retry. Depends on BE-07/09 and coordinates FE-06/11/13.
+
+### [ ] BE-11B · P1 · Preserve accurate searchability and version provenance in PDF output
+
+**Observed.** `ScanStudioService.Compose` embeds OCR text behind the image and falls back to image-only on some glyph failures. `PdfCompressionPipeline` rasterizes the original, extracts page text and falls back to saved OCR when no embedded text is available. It records whether text could be included and creates a new derivative. The PDF reader uses embedded text for derivatives. Attachment and scan OCR changes cannot rewrite a built PDF.
+
+**Change.** Measure extracted Hindi/English text fidelity with deployment fonts, preserve geometry for A0 and varied source sizes, expose fallback outcomes and pin approved font assets. Use structured lineage from BE-11 to show which version and text revision the derivative contains and when a source must be rebuilt to surface newer corrections. Keep accepted deliverables immutable and preserve measured compression metadata. Move long build/compress work behind explicit job stages if the representative workload exceeds the request budget.
+
+**Pass when** a Unicode OCR sample is searchable after build/compression where supported, image-only fallback is explicit, source correction leaves the old build intact, and a new build clearly reflects the new revision. Verify page dimensions and actual compression bytes. Depends on BE-04/11. Coordinates FE-05/06/07.
+
+### [ ] BE-12 · P1 · Bound document processing and reconcile blob persistence
+
+**Observed.** `PrivateDocumentStore.OpenReadAsync` already uses `FileShare.Read | FileShare.Delete`. Content controllers enable range requests and private no-store caching. The current frontend downloads full blobs. `ProcessDocumentAsync` and `OcrService` copy the complete source into memory. Build and compression also retain page buffers. Several paths commit metadata separately from deleting stored bytes and rely on best-effort cleanup.
+
+**Change.** Bring large PDFs, images and A0 onto a shared resource budget for pages, pixels, bytes and concurrent workers, using bounded reads or temporary files where supported. Reconcile database/blob writes and removals after interruption without deleting still-referenced originals. Check storage ACL/root, capacity and same-point SQL/blob backup and restore. Keep existing active reads/byte range semantics. Coordinate direct range-loading work with FE-06 after permission and token handling are tested.
+
+**Pass when** crash after blob write, failed delete, low storage, prolonged active read and absent content each produce recoverable, diagnosable results, and a restore recovers readable originals/derivatives with matching hashes. Run on Windows and the Linux target. Coordinates BE-02/16.
+
+## 6. Scale, audit and production operation
+
+### [ ] BE-13 · P1 · Page the Worklist and Review before returning data
+
+**Observed.** `DigitizationController.Progress`, `Queue` and `PendingPdfs` expose arrays. `FileScansService.ProgressAsync` aggregates scans and pending imports for the Worklist. `UploadsService.MapsAsync`, `BulkService.JobsAsync`, `ReadService.FileMovementsAsync` and `IssuesService.BorrowersAsync` also have broad reads. `BulkService.JobsAsync` includes per-job row details in its history read.
+
+**Change.** Page Worklist/Review by record after applying the complete search and status filter. Project only counts and current identifiers, map job states from BE-01/03B, and load full pages when a file is opened. Page the other high-volume lists separately based on measured use, especially bulk history and borrowers. Keep stable ordering and a bounded page size with a unique tie-breaker. Profile query plans and DB load at representative registry size while an OCR worker is active. Use a separate report export contract.
+
+**Pass when** the page/count/filter agree across page boundaries and stage updates, large bulk history does not load every row of every job, and a representative SQL baseline includes query plan, elapsed time and memory. Coordinates FE-14/15/16/20/23.
+
+### [ ] BE-13B · P1 · Return measured registry totals and distinguish collection estimates
+
+**Observed.** `FilesService.ListAsync` returns an actual filtered `total` but hardcodes `collectionTotal` to `2,478,450`. `ReadService.DashboardStatsAsync` repeats that number and divides loaded rows by it as the mapped percentage. The HTTP contract test expects `collectionTotal > total`, making the estimate part of the apparent production contract. `FilesService.CountAsync` already exposes the actual row count.
+
+**Change.** Define `total` as filtered rows and `collectionTotal` as the actual count for the caller's registry scope under HTTP. Preserve the existing local/demo reference estimate with an explicit demo label. Model collection targets separately if needed. Use a consistent mapped numerator based on recorded physical location, with the denominator and date visible. Reuse a count query/cache only if its freshness and scope preserve stated semantics. Update both adapters and the UI/test expectations together.
+
+**Pass when** a disposable registry with a known count reports that total, filters report a count at most equal to it, a create/delete changes the measured total, and the demo estimate is labeled distinctly. Validate dashboard mapping with unlocated records. Coordinates FE-14/16/24.
+
+### [ ] BE-13C · P1 · Make newly generated file numbers unambiguous at scale
+
+**Observed.** `FilesService.CreateAsync` and `BulkService.CommitAsync` use the last four barcode characters in generated public file numbers. `impl/files.ts` and `impl/bulk.ts` mirror the short values. EF's `Files.FileNumber` index is nonunique and `FileRefs.ResolveAsync` refuses ambiguous numbers. This can strand exact lookups when barcodes are disabled, even with correct internal barcode uniqueness.
+
+**Change.** Agree on stable public file numbers for new manual and bulk records, using a full-width unique identity with SQL backing. Keep historical recorded references and resolve collisions through explicit identity selection backed by stable IDs. Carry the same behavior into the local adapter. Treat this separately from concurrent receipt/barcode allocation (BE-08/10).
+
+**Pass when** two same-department/year barcodes with the same suffix yield distinct numbers, a legacy ambiguous number does not pick an arbitrary record, and both issue and registry lookup work by exact public reference with barcodes off. Test manual creation, bulk commit and old history.
+
+### [ ] BE-14 · P2 · Decide PDF/A and digital handover package with the department (N8)
+
+**Observed.** `ScanStudioService` builds ordinary PDF. `CustodyEvent` tracks intake, returns and sign-off, and the file has a stored e-office reference. The sign-off model lacks the exact signed derivative IDs/checksums. `FINAL-SCOPE.md` leaves the required PDF/A level and QuestPDF licence eligibility open. `ZILA_PANCHAYAT_CC.MD` B9 describes the supporting data and digital handover sign-off.
+
+**Change if approved.** Agree on contract-required PDF/A level, licence, DPI, retention, approved source and official signatory. Build a package with approved derivative IDs, checksums, counts, verification result and signed handover audit. Use an approved offline validator (for example veraPDF) before making a conformance claim. Keep the existing manual e-office reference workflow unless a direct integration is separately agreed. Decide retention/legal hold and test restore as part of the package policy.
+
+**Pass when** the signed package survives rebuild of an individual record, confirms exact stored bytes on verification, and makes failed or missing validation visible. Requires owner decisions and BE-11/12. Coordinates FE-25.
+
+### [ ] BE-15 · P1 · Audit actual document access and correct session attribution
+
+**Observed.** `FilesService.RecordViewAsync` records metadata detail opens with a throttle. `RecordFileDocumentsService.OpenAsync`, `FileScansService.OpenDocumentAsync`, `ScanStudioService.OpenDocumentAsync` and `OpenPdfAsync` serve bytes without their own access audit. That leaves unverified the version-access claim in `ZILA_PANCHAYAT_CC.MD` A18. `AuthService.SignOutAsync` selects the latest open successful login without filtering by current user/session before setting its `LogoutAt`.
+
+**Change.** Record authenticated document open/download by exact source/version and actor, with a distinct access action and a throttle for range/subrequests. Cover map, original, processed and derivative content through a shared audited operation where appropriate. Link logout and token invalidation (BE-16A) to the requesting session. Continue auditing correction/review/engine decisions, using stable IDs and keeping content and secrets out of general logs. Validate retention against the approved policy.
+
+**Pass when** detail versus byte access is distinguishable, reloading a PDF through range requests does not flood events, permission-denied reads do not record successful access, and signing out never closes a different user/session. Tests cover repeated download and two simultaneous users. Coordinates FE-19/23.
+
+### [ ] BE-15B · P1 · Make report scope, totals and export limits visible
+
+**Observed.** `ReportsService.Build` uses synchronous materialized queries. Movement and login reports stop at 5,000 and report the returned length as row count. File registry scans the full population before serializing, and the digitization report materializes files before reading their scan collections. CSV writes arbitrary values through CsvHelper. `ReportsController` already distinguishes `reports.view` and `reports.export`.
+
+**Change.** Project grouped data in SQL, fix digitization counts against actual related rows, add explicit date/scope filters, and separate paged preview from async streamed export or an explicit cap. Keep export permission and protect spreadsheet interpretation of user-entered cell text. Use display status vocabulary and clear time-zone semantics. If the department needs a signed version-specific handover export, route it through N8.
+
+**Pass when** report counts match known scan fixtures, 5,001+ rows yield either a full scoped export or a stated cap, Hindi text/formatting and timestamps render faithfully, and an unauthorized export is denied. Test the actual CSV with stable permission and barcode configurations. Coordinates FE-23.
+
+### [ ] BE-16 · P0 · Harden deployment readiness and prove restore
+
+**Observed.** `deploy-recordroom.ps1` already sets SQL Server Hangfire storage and protects the configured document root from the deploy wipe. `Program.cs` permits volatile Hangfire in other configurations. The public health endpoint verifies SQL reachability and pending EF migrations, responds HTTP `200` with `Degraded`, and returns detailed errors. Its current readiness does not include worker, document storage or OCR health. Startup migration and seed defaults are on, with continue-on-error logging.
+
+**Change.** Gate production for the agreed migration strategy, persistent jobs, hardened auth settings (BE-16A) and required writable private storage. Publish minimal readiness status and place detailed diagnostics in authorized logs/metrics. Validate resource/timeout limits, least-privilege DB roles, trusted proxy/HTTPS headers, and Redis degradation for distributed cache/rate limiting/SignalR. `FeatureSettingsService` edits an in-process flag snapshot. If deploying multiple instances, test that disabled routes change consistently on each. Document and rehearse same-point SQL/blob backup and restore, including stable versions/checksums and job recovery.
+
+**Pass when** a supported production-profile staging deployment passes migration, worker, storage, engine and health checks, unsafe defaults or a failing dependency block readiness as defined, and restored sample originals plus derivatives match expected hashes. No deployment to a live environment is needed for this task. Depends on BE-02/07/12/16A.
+
+### [ ] BE-16A · P0 · Isolate demo sign-in and enforce account/session state
+
+**Observed.** `AuthController` exposes OTP, PIN and recovery. `AuthService` uses demo credential/transport behavior in those flows, including recovery code responses and code logging. `DatabaseSeeder` installs bootstrap users with a shared initial password even with demo registry data off. `Program.cs` validates JWT issuer/audience/lifetime, but no per-token state recheck is registered. `AuthService` logout updates history without invalidating the token. Verification paths and config should be exercised in the production profile.
+
+**Change.** Require explicit demo mode for demo sign-in behavior and prevent startup with known demo credentials in production. Use per-account issued credentials and approved delivery if these flows are required in production. Until then, disable them under the production profile. Ensure cryptographic, expiring, single-use challenges and generic responses. Verify active account, current role and session revocation for HTTP and realtime. Keep an explicit first-admin bootstrap and migration path. Avoid credentials, codes and tokens in logs, including transport query strings.
+
+**Pass when** production cannot use demo auth/bootstrap, inactive accounts and revoked sessions lose access, genuine sign-in and recovery operate under the chosen policy, and access/expiry/rotation tests cover account and role changes. Keep explicitly configured local demos available. Coordinates BE-07/07B/15/16.
+
+### [ ] BE-17 · P2 · Measure OCR operations and decide on a recovery console (N7)
+
+**Observed.** `ScanProcessingJobs` and current Hangfire infrastructure log processing but do not expose persisted failed runs for operators. BE-01/02 already supplies the job/run data needed for inline monitoring and safe retry.
+
+**Change.** Record duration, queue age and bounded failure/retry categories correlated by stable job/source ID. Add protected internal metrics or alerts for stuck jobs, free space and startup/storage/model failures. If approved, extend the same job service to an authorized list and retry/cancel console. Cancellation retains already committed pages. Make retry action/audit idempotent and preserve authority checks.
+
+**Pass when** an operator can see a failed job's safe reason and resume according to policy, alert/workload signals match known fixture runs, and the console cannot expose another user's protected source. Depends on BE-01/02/07B, coordinates FE-22.
+
+### [ ] BE-18 · P0 · Put the actual production dependencies into verification
+
+**Observed.** `.github/workflows/ci.yml` runs frontend lint, typecheck, tests and build and the .NET build/tests. It does not run the frontend format gate, an isolated SQL API profile, browser integration or a required native OCR smoke. SQLite flow tests cannot demonstrate SQL FTS, row-claim behavior and column limits. `tests/api-contract.test.ts` skips if API is unreachable. In the disposable LocalDB run, the default DMS-only feature profile caused 9 failures across the 28 live frontend assertions. The all-features profile passed all 28.
+
+**Change.** Make disposable SQL and HTTP harness coverage explicit for DMS-only and physical/barcode profiles. Assert real HTTP statuses, use isolated feature fixture state and rate-limit setup, and fail required live jobs when their API is absent. Add SQL Server FTS-enabled coverage where supported and separately cover fallback. Reuse deterministic OCR integration tests for partial results, reload and restart. Use offline provider smoke and a browser run as separate gates. Keep performance/restore exercises deliberate and record commands and results.
+
+**Pass when** the build matrix reports skips explicitly and the core suite includes source-specific OCR progress, review/permission and concurrency evidence, migration from the product baseline and a real browser rerun. Performance and PDF/A each have their own checks. Coordinates FE-01.
+
+### [ ] BE-19 · P2 · Align contract, examples and delivery documentation
+
+**Observed.** `Display.cs` maps statuses to the strings filters use. New API contracts share DTOs across HTTP and local adapters. README and scope documents refer to missing `TODO.md` and `LEGACY-GAP-REPORT.md` in this tree, and sections of `FINAL-SCOPE.md` list already delivered features. `Controllers/WeatherForecastController.cs` and its request example remain in the tree.
+
+**Change.** Update scope/setup and sample routes to verified behavior. Preserve open acceptance choices and tender criteria. Keep `Display` round-tripping and add coverage when introducing OCR/job statuses or expanding typed errors. Retire the sample route after checking references. Treat the legacy tree as reference only if it becomes available.
+
+**Pass when** documented routes/options resolve, examples are accurate under named feature profiles, and typings/DTOs for all changed contracts agree with both adapters. Coordinates FE-27.
+
+## 7. Cross-stack implementation and release gates
+
+| Gate | Backend work | Evidence required |
 |---|---|---|
-| N1 Global OCR activity (BE-01 / FE-08) | Operators can track jobs after leaving a record | Inline job status required; global drawer optional |
-| N2 Machine candidate / correction history and restore (BE-04 / FE-09) | Prevents lost manually corrected text, supports accountable corrections | Strongly recommend; owner sets retention/access |
-| N3 Page-level search results (BE-06 / FE-16) | Jump to exact relevant page/version | Recommend after attachment indexing |
-| N4 Shared Studio draft lease/resume (BE-09 / FE-12) | Prevent accidental edits from two desks | Optimistic conflict guard required; lease optional |
-| N5 OCR quality queue (BE-05 / FE-15) | Highlights recognition failures and suspect pages | Recommend after benchmark |
-| N6 Saved search filters (FE-18) | Repeat searches quickly | Optional; avoid storing sensitive query by default |
-| N7 Operations/retry view (BE-17 / FE-22) | Gives authorized operators recoverable job failures | Recommend, bounded retention |
-| N8 Archival handover manifest, PDF/A validation and retention (BE-14 / FE-25) | Verifiable tender delivery | Conditional on contract/PDF-A level/license/policy |
-| N9 Bilingual UI (FE-26) | Accessibility for Hindi-speaking operators | Optional; no new OCR engine necessary |
+| OCR baseline and raster repair | BE-00, BE-00B, BE-18 | Readable imported pixels and repeatable tests for before/during/after and exact HTTP status |
+| Requested OCR workflow | BE-01 to BE-04 | Source-specific job survives reload/restart, committed text refreshes and corrections stay intact |
+| Production safety | BE-07, BE-07B, BE-11, BE-16, BE-16A | Permission matrix, demo auth isolation, approval separation, readiness and restore |
+| Physical workflow when enabled | BE-08, BE-08B, BE-13C | Exact file/receipt lookup, SQL concurrency, custody and barcode-off parity |
+| Studio and viewer | BE-03B, BE-09 to BE-12 | Import, replace, preview, build and export preserve the selected source and order |
+| Search and operations | BE-05, BE-06, BE-13/13B, BE-15/15B, BE-17 | Quality benchmark, attachment search, truthful totals, version audit and bounded workload |
+| Optional features | Owner-approved N1 to N11 | Approved scope and acceptance criteria for each enhancement |
 
-**Start:** BE-00 reproduce; BE-01 job contract with FE-03; BE-02 durable recovery + BE-03 per-page persistence; BE-04 correction safeguards; BE-07 permission/security and BE-08 transactional physical issue in parallel before rollout. Then BE-09/10/11 Studio and PDF safety; BE-06 search; BE-12/13/15/16/17 operations and scale. BE-05 benchmark before changing OCR defaults. BE-18 verification is continuous, not last-minute.
+Select one card per implementation slice, start with the named service and existing tests, then exercise the relevant API route and both frontend adapters for contract changes. Keep stable card IDs and cite test evidence when closing a card. Re-run the repo verification sequence before merging.
 
-P0 = release/data/security blocker; P1 = core workflow; P2 = quality/maintenance; P3 = optional. OBS = verified in source, CHECK = risk to reproduce before modification, REQ = owner request, NEW = approval required. Each task is an independent implementation unit with tests. If a CHECK already passes, record test evidence rather than adding duplicate code. No runtime tests or independent subagents were available in this review; do not claim production readiness.
+## 8. Verification evidence and limits
 
-## 2. Architecture and constraints
+The product baseline is `0ef29d9`. Source inspection covered controllers, API services, EF model/migrations, workers and job scheduling, OCR provider/worker configuration, display and permission mapping, selected test paths, deployment config, cross-stack contracts and the tender/status documents. The legacy PHP directory named in AGENTS.md is absent from this checkout, so parity with its running app was not assessed. Earlier scope claims were checked against current code. This audit changed only reports.
 
-Read root AGENTS.md, docs/PROJECT-AND-OCR.md, FINAL-SCOPE.md, SECURITY.md, scanned-document-storage.md. Main API under dotnet-api/src/RecordRoom.Api (.NET 10, EF Core, SQL Server, Hangfire, SignalR, private filesystem, Tesseract and PaddleOCR Python worker). Frontend service contract is record-room-frontend/src/services/contracts.ts; HTTP mapping and local demo must stay compatible. Existing role permission system, custody, scan studio, derivative approval, PDF compression, persisted attachment OCR and both engines are already present. Do not propose them as missing wholesale. Startup migrations and demo seeding are existing behavior; verify production config. README targets ~2.5 million registry files. Size workloads from actual records and target concurrency; do not assume demo data, a GPU or unbounded RAM.
-
-Flow to protect:
-1. Create record -> persist uploaded original -> enqueue durable job -> recognize/import -> persist each page -> searchable and reviewable -> immutable build -> approve/hand over.
-2. Read chosen attachment/derivative/scan -> source-specific status -> rerun -> new per-page result -> correction conflict check -> refresh search.
-3. Register physical location -> exact file/borrower -> transactional issue -> partial/full return -> custody/movement audit. No status transition without authorization.
-4. Admin configuration -> role grants and OCR engine -> engine snapshot per job -> monitoring/recovery/backup. Preserve both OCR providers and local/private storage.
-
-Paths below relative to dotnet-api/src/RecordRoom.Api unless specified. API changes must update contracts.ts + both frontend adapters and tests together. Never expose storage paths, OCR text or personal information in generic event payloads/logs. Use explicit DTOs, cancellation tokens, safe errors, transactions where needed; commit database before announcing; use real persisted state instead of invented progress. Existing API conventions and migrations are source of truth. No arbitrary package upgrades. Keep source versions immutable. Tests: dotnet build/test, PowerShell HTTP harness (real SQL Server), frontend pnpm checks and browser E2E. Use fake OCR engines for deterministic test plus optional native smoke; don't call external OCR.
-
-## 3. P0 OCR, progress and durability (first delivery)
-
-### [ ] BE-00 P0 baseline, fixture, contract agreement (CHECK)
-Read Controllers, Dtos.cs, Domain/Digitization.cs, AppDbContext.cs, tests/Round4FlowTests.cs, OcrTextExtractorTests.cs, docs/PROJECT-AND-OCR.md. Create synthetic 8-page PDF with Hindi/English/mixed, blank, handwritten tick, embedded text, corrupt/encrypted and large image. Capture current API responses for original upload/import, attachment OCR get/rerun/correct, scan rerun, build/review, engine settings. Record baseline commit and runtime commands; no production documents. Add deterministic fake engine with controllable failure/delay. Confirm current permissions and status names; agree BE-01 DTO with frontend before implementation. Acceptance: repeatable fixture and test harness, baseline failures logged.
-
-### [ ] BE-01 P0 durable OCR job identity and status contract (REQ/OBS)
-RecordFileDocumentsService.QueueOcrAsync lines 96–114 queues Hangfire then returns Result<bool>; ScansController and OcrService.RunAsync execute page OCR synchronously; no unified job response. Implement a persisted job record (name provisional OcrJob) with immutable id, target kind attachment/scan, record ID, target ID and source revision/hash, requestor, selected engine at actual start, requested/started/finished timestamps, stage, state, total pages nullable, processed/succeeded/failed counts, current page nullable, safe error code, attempt and revision. Use a migration, DTO and service; job ID not guessed from Hangfire UI. Status states queued/running/succeeded/partial/failed/cancelled (if cancel implemented) and superseded. Keep OCR state separate from page review status. Add authorized enqueue/status endpoints consistent with existing controller style; return job ID and current state, keep compatibility endpoint if needed. Return existing active job for duplicate requests (unique constraint or transactional claim). Snapshot engine once per job; no engine changes halfway. SignalR event carries job/target IDs + revision + counts, never full OCR. Status reads authoritative; client can resume from refresh. NEW global list optional, no dependency for inline status.
-Acceptance: duplicate requests same active job, page/document progress starts at real 0 and increments only on actual persistence, total unknown stays null, terminal state queryable after restart; unauthorized other record denied. Tests with fake job runner, concurrency and frontend contract. Depends BE-00.
-
-### [ ] BE-02 P0 durable enqueue, restart and partial recovery (OBS)
-Program.cs lines 164–178 defaults Hangfire InMemory; ScanProcessingJobs.QueueUnprocessedDocumentsAsync only queues attachment rows missing processed time or pending import; explicit rerun after earlier success can disappear on restart. ExtractOcrAsync recovers processing pages separately; verify all boot paths. RecordFileDocumentsService.UploadAsync catches enqueue errors after DB save. Fix: production must use persistent Hangfire SQL storage or durable outbox; persist job intent transactionally with metadata, dispatch after commit, periodic reconciler for queued/stale-running/missing job, stable idempotency key (target+source revision+attempt), bounded retry with backoff. Document import claim must prevent duplicate scan rows across restarts/retries, record source attachment/page identity and enforce unique import mapping where applicable; append intentionally repeated import uses new operation ID. Separate import from OCR state. Missing blob becomes terminal failed with safe cause, not silent return. Add timeout, restart recovery, failed dispatch visibility; never mark failed as completed.
-Acceptance: kill worker after queue, after 3/8 pages and after DB commit before event; restart continues without duplicate scans or lost corrected text. Queue failure can retry. Production startup rejects/clearly warns volatile storage; dev mode remains usable. Depends BE-01.
-
-### [ ] BE-03 P0 per-page OCR checkpoint and real text refresh (REQ/OBS)
-ScanProcessingJobs.ProcessDocumentAsync lines 124–249 reads whole PDF, calls ExtractPagesAsync, stores map once after extraction/import; extractor accumulates dictionary. Refactor extractor to expose page-by-page callback/async iteration (or equivalent small incremental abstraction); use bounded raster and engine execution; save successful result and job checkpoint in short transaction for each page, announce after commit. Handle partial failure per page; progress counters count attempted terminal pages, distinguish failed/blank/saved. Existing OcrPagesJson/OcrRevision protects updates; keep compatibility map read during migration. Optionally normalize per-page table now if needed for BE-06; migrate legacy JSON/sidecars with count/checksum verification and retain until verified. No blank result overwrites saved text. Page status endpoint should expose source and revision; avoid returning entire document OCR map for each tick (single-page endpoint or debounced batch). Avoid import waiting for all OCR if separable; keep stable page identity and order.
-Acceptance: 8 pages, page 1 text visible before page 8; failed page doesn't hide previous saved text, restart resumes remaining; malformed PDF marked failed, no invented percentage; event lost still retrievable by status. Unit+integration tests. Depends BE-01/02, FE-03.
-
-### [ ] BE-04 P0 correction safety, audit and provenance (OBS; N2 optional)
-RecordFileDocumentsService.SaveOcrPageAsync lines 116–143 loops on concurrency conflict and overwrites same page without expected client revision; unknown PDF count allows int.MaxValue page; no audit log in that method. OcrService.RunAsync reloads/checks original text/source before saving but FileScanPage mapping lacks explicit concurrency token; check race between reload and save. Document rerun compares saved strings, not immutable per-page revision; a deliberate same-value correction or two edits can race. Add expected revision per page/source to write DTO (409 conflict with safe current revision); validate actual page bounds before save; distinguish absent vs intentionally empty vs machine text. Preserve latest manual correction during automated OCR; store candidate separately if approval for N2, otherwise keep corrected text and report skipped correction. Add audit for correction actor, target, timestamp, reason/length (not text in generic audit), source hash, OCR engine/model/language provenance. Cap retries; don't spin indefinitely on contention. Keep built PDF text immutable. NEW history/restore only after policy approval, permission checked, bounded retention.
-Acceptance: same page edited by two users, rerun concurrent with correction, correction to empty, changed scan image, deleted source, invalid page index; latest committed manual edit preserved; conflict explicit; audit matches actor. Tests with real SQL concurrency in addition to SQLite. FE-05/09.
-
-### [ ] BE-05 P1 Hindi/English OCR quality and engine health (OBS/CHECK; N5 optional)
-Infrastructure/Ocr/{OcrEngineSelector,OcrTextExtractor,TesseractOcrEngine,PaddleOcrEngine}.cs, ocr-worker/paddle_worker.py, requirements.txt, FeatureSettingsService, ConfigController, OcrEngineCard. Both engines already implemented; no third engine without measured benefit. Tesseract default hin+eng; Paddle worker uses single semaphore/process. ExtractAsync returns empty/none when Tesseract unavailable; ExtractPagesAsync throws for unavailable engine but returns empty success when OCR disabled; standardize Disabled, EngineUnavailable, NoText, Failed and success; don't treat missing engine as valid blank page. Snapshot selected engine/model/version/lang/preprocessing; health distinguishes configured vs loaded; no silent fallback unless explicitly configured/audited. Benchmark 100 authorized anonymized/synthetic pages, Hindi/English/mixed, stamps/ticks/bullets, low DPI, A0; compare CER/WER, false-character rate on non-text marks, per-page latency/p95, RAM/cold start and failure. Keep original images; never delete characters based on guessed tick shapes. Add per-engine config limits, worker warmup, test process timeout/restart, pin Python/model dependencies and offline files. NEW quality flag queue after benchmark; don't invent confidence if provider lacks it.
-Acceptance: reproducible benchmark report and owner-approved default, both engines switch via existing admin setting without restarting active jobs; unavailable engine visible; no internet calls for confidential pages. Depends BE-01.
-
-## 4. P0 search, authorization and physical integrity
-
-### [ ] BE-06 P1 full-text coverage of stored attachments (OBS)
-Application/Services/FilesService.cs lines 127–182 searches metadata and db.ScanPages.OcrText in SQL FTS and LIKE fallback, not RecordFileDocument.OcrPagesJson. Standalone attachment recognized without import cannot be found by registry OCR. Design normalized per-document/page text index (FK record/document, page, revision, provenance, visibility and source kind), prefer existing SQL Server FTS with supported language configuration and indexed join; avoid LIKE on entire JSON or loading all rows. Include corrected text and eligible accepted versions; owner confirms whether pending/rejected searchable (default not in normal results; enforce permissions); keep scan search and file number/barcode/e-office prefix. Backfill existing attachment OCR and verify counts, indexes and migration idempotency; update/delete index rows transactionally on correction/source deletion; handle delayed FTS population. Define safe multiword prefix syntax, fallback equivalence limits, bounded query/page size; test SQL FTS installed and disabled, Hindi Unicode, mixed phrase, quotes, special tokens, exact code and paging stable tie-break. NEW page match/snippet endpoint only after base search; no inaccessible OCR leakage. Acceptance: term only in standalone PDF returns its record, correction updates index, deleted text absent, 2.5M synthetic metadata rows benchmark; record p95/plan, do not claim target until measured. Depends BE-03/04/07, FE-16.
-
-### [ ] BE-07 P0 permission enforcement, realtime data leakage and auth (OBS/CHECK)
-RecordRoomHub.Subscribe lines 10–17 accepts arbitrary nonempty channels; OnConnectedAsync auto-joins dashboard; publisher sends summary, entity ID and actor. Restrict allowed channels to server catalog and current permissions, apply record/department scope if required by owner, cap subscriptions, never include confidential metadata in generic events. Validate auth on hub and reconnect/revocation, don't trust frontend gating. ContentController list/content endpoints often [Authorize] without individual permission; audit every read/write/export/stream/review/delete against PermissionService catalogue, recordRoom flags and actual ownership/file binding. Establish explicit expected policy matrix; no new role or department restriction assumption without owner. Check ConfigController feature edits, AuthService OTP/recovery/PIN/demo code exposure, Program JWT config (expiry/key/issuer/audience), CORS allowlist, token storage/transport, disabled accounts, session revocation and seed credentials. Remove or protect WeatherForecast sample endpoint if reachable. For each risk reproduce, fix narrowly, avoid locking out admin; keep admin invariant. Acceptance table for all four configured roles: direct API calls, guessed IDs, wrong file/version, revocation while open, arbitrary hub subscribe, disabled features; verify no content leaked, correct 401/403/404 and permitted actions work. Add negative tests to SQL HTTP harness and frontend guards. No real secret values in reports.
-
-### [ ] BE-08 P0 concurrent issue/return/identifier integrity (OBS/CHECK)
-IssuesService.NextReceiptNumberAsync lines 116–129 reads all year receipts and computes max+1; IssueAsync lines 149–187 loads/checks Available and allocates receipt before transaction; AppDbContext unique receipt number and issue-line composite index don't alone prevent two open receipts for same file. Move check/claim into atomic transaction, use rowversion/conditional status update or SQL locking and filtered unique invariant for active issue line where supported; atomic sequence/counter for receipt IDs with retry. Return revalidates receipt lines within transaction; idempotency token for repeat clicks; audit/movement/status commit together. Review FilesService create/relocate, CustodyService return/reconcile/sign-off, LocationsService barcode generation and disabled ancestors for same check-then-write patterns. Exact barcode lookup must not substitute fuzzy result. Document expected behavior for overdue and partial return, invalid due date per business rule; don't invent new rule. Acceptance: two concurrent SQL connections issue same file (one succeeds, other 409), issue distinct files concurrent receipt numbers unique, partial+full return race consistent, duplicate return harmless; failed transaction leaves no audit/movement or changed holder. Test SQL not only SQLite. FE-20/21.
-
-## 5. P1 studio, original storage and PDF integrity
-
-### [ ] BE-09 P0 workspace mutation and build concurrency (OBS/CHECK; N4 optional)
-ScanStudioService.ReorderAsync/ReplaceWorkspaceAsync/ProcessAsync/RevertAsync/DuplicateAsync/BuildPdfAsync, FileScansService.AddAsync/AddDocumentAsync/RemoveAsync/ReviewSetAsync. FileScanPage mapping has unique Barcode/PageNo/Version, order index but no explicit concurrency token. Existing replace checks previous/staged IDs and transaction; preserve approved-page removal rule. Add workspace revision/precondition for reorder, replace, build, review operations (or stable snapshot version) and per-scan revision for edit. Validate exact ID set belongs to record, no duplicates and allowed review state; atomic order writes; compare revision at commit, return conflict instead of overwriting. Ensure orphan staged pages cleanup on failed replace and distinguish temporary drafts from approved. NEW explicit shared draft lease/resume only with owner approval; must support expiry/admin recovery.
-Acceptance: two editors reorder/rotate/replace/build simultaneously, no stale overwrite, stable order and approved pages preserved; failed operation leaves no leaked blobs; frontend can refresh and retry. Depends BE-07, FE-10/12.
-
-### [ ] BE-10 P1 register/attachment/upload idempotency (OBS/CHECK)
-RecordFileDocumentsService.UploadAsync, FileScansService.AddDocumentAsync, UploadsService, PrivateDocumentStore. Frontend NewFilePage creates record then attaches PDFs/images separately (image row then blob); make retry idempotent using scoped upload/request ID, hash where appropriate but do not reject legitimate identical copies without explicit rule. Return persisted target and outcome per file; handle row-without-blob with explicit state/resume/cleanup policy. Version allocation race guard; validate actual MIME signature, max file size/page count/image pixel budget, encrypted/corrupt inputs and exact parent ID. Preserve original immutable hash. No silent success when enqueue fails. Acceptance: connection drops after server commit, retry returns same attachment; two concurrent version uploads distinct correct versions; invalid/oversize rejected without orphan; metadata persists if attachment fails, operator can retry only failed item. BE-02/11, FE-11.
-
-### [ ] BE-11 P1 deliverable integrity and review (OBS/CHECK)
-ScanStudioService.BuildPdfAsync lines 440–574 assembles source page data and SourceVersions; AppDbContext SourceVersions max 1000 chars; verify large page sets exceed capacity, replace with normalized lineage or unbounded verified format if needed. Preserve exact ordered source IDs/versions/hash, processed variant, OCR revision and generation settings; build from immutable snapshot, detect mutations at publish. Validate all pages available, processing/review gates per contract, duplicate/rejected policy. Existing build/review/compression separate versions; preserve them. Catch glyph/Unicode issues with Hindi fonts; test embedded text extraction fidelity and correct page order, don't silently claim searchable PDF if no layer. Compression should preserve text layer or explicitly state loss; real bytes saved, never overwrite original, enforce review. Build retry idempotent, failure doesn't publish empty output. If long operation, reuse job framework with actual stages rather than block HTTP (N7 global view optional). Acceptance: >150 pages, Hindi/English, A0, rotated/corrected page, large lineage, approved vs pending, compression sample vs actual, source change during build, corrupt page; output hash and source reproducible, original still retrievable. FE-07/11/13.
-
-### [ ] BE-12 P1 storage, streaming and recovery (OBS/CHECK)
-PrivateDocumentStore.OpenReadAsync uses FileShare.Read|Delete (latest commit intentionally fixes active reads); keep behavior and add Windows/Linux regression. ScanProcessingJobs and OcrService copy whole document to MemoryStream then ToArray; PDF rendering and browser blobs amplify RAM. Profile large PDF/A0, cap request size/pages/pixels and concurrent raster tasks; use streaming/temp file where libraries support, dispose buffers and native resources, bound queue workers. Verify content endpoint range processing (ContentController already enables), correct Content-Length/Range, authorization and cache headers; frontend full Blob means range not used end-to-end. PrivateDocumentStore validates signature and keys; audit symlink/path traversal, disk quotas, low space, partial writes, filename/Unicode, startup orphan reconciliation. Coordinate DB and blob lifecycle using transactional intents/cleanup queue; no delete of referenced original or active version without policy. Test crash after file write before DB commit, failed delete, active read then delete, range access, missing blob. Backup SQL plus private directory same consistent point; restore sample and checksum. BE-14/16.
-
-## 6. P1/P2 scalability, administration and deployment
-
-### [ ] BE-13 P1 paging, filter and query scale (OBS)
-FileScansService.ProgressAsync returns array; UploadsService.MapsAsync/JobsAsync unbounded; ReadService.FileMovementsAsync returns all and audit/movements hard limits; IssuesService.BorrowersAsync all; ReportsService some fixed 5000. Review pending review and deliverables, directory users/employees, location trees and custody lists. For list routes agree paged DTO (items,total,page,pageSize) and stable unique sort; apply filters before paging, projection/AsNoTracking, no per-row N+1 enrich. Add indexes based on SQL execution plan, not guess; cap page sizes, separate export from screen page. Benchmark representative data including 2.5M files, 50–60 concurrent operators as test scenario, simultaneous uploads, OCR running; capture p50/p95, DB CPU, allocations, disk I/O. Suggested initial target list p95 under 1s under representative load, owner validates; no unmeasured claims. Preserve honest totals and filter parity. FE-14/16/20/23.
-
-### [ ] BE-14 P2 NEW archival handover, retention and recovery policy
-Existing docs/FINAL-SCOPE.md requires decision on PDF/A level and QuestPDF license; do not label output archival compliant without validator. Ask owner to confirm PDF/A requirement (level), DPI, approved retention/deletion/legal hold, who signs handover, license eligibility. If approved, add validator (offline veraPDF or approved equivalent), manifest with record/version IDs and SHA-256, page count, validation status and audit; source original always retained according to policy. Do not delete based on guessed government rules. Restore drill for SQL + blobs, documented RPO/RTO agreed with department; verify manifest after restore. Test nonconformant PDF and failed validation, missing source. Core backup/restore BE-12/16 remains required independent of feature approval.
-
-### [ ] BE-15 P1 audit and reports correctness (OBS/CHECK)
-AuditWriter, ReadService, ReportsService, OperationsController, RecordRoomJobs. ReportsService hard limits some exports (5000); avoid silent truncation, report query scope/total and capped limit or streaming export; make filters and timezone explicit (UTC storage, IST presentation). CSV/XLSX formula injection guard for user-controlled text, content disposition safe; apply export permission and data scope. Audit create/read/download/correction/delete/review/engine switch and failed sensitive action where required, actor from trusted identity; no text/secret in audit; verify audit write transaction and retention cron policy, append-only access. File view audit shouldn't be inflated by page/range refetch. Acceptance 5001+ rows, denied export, formula cell, range download, correction audit and retention approved. FE-23.
-
-### [ ] BE-16 P0 production security/configuration/deployment (CHECK)
-Program.cs, .env.example, appsettings.json, deploy-recordroom.ps1, DatabaseSeeder, EnvFileConfigurationProvider, RateLimitMiddleware, CacheService. Review production migration strategy (backup, explicit migration step or controlled startup, rollback), dev-only demo seeding and defaults, DB least privilege, JWT secret, HTTPS/reverse proxy forwarded headers/trusted proxies, upload/time/rate caps, private storage outside webroot, directory ACLs, CORS, health endpoint sensitive info, logs. Ensure Redis optional/failure policy and multi-instance consistency; never store live passwords in repo. Production checks fail safely for unsafe config; health reports readiness (SQL/storage/OCR) without credentials or detailed paths. Define storage capacity/free-space alarms, restore SOP and operator runbook; test on deployment OS and under worker load. Validate actual deployment scripts; no production deploy from audit. Acceptance: clean test deployment, migration from baseline, restore, wrong config rejects startup, both engines offline, low disk and DB outage visible; document recovery. Depends BE-02/07/12.
-
-### [ ] BE-17 P2 observability and NEW jobs operations page
-Use existing Hangfire + durable job status rather than new queue stack. Add structured logs with correlation/job ID, durations, queue depth, failure codes, engine/model and retry attempts (no document text); metrics for active/queued/failed, stuck jobs, RAM/disk. Alerts/runbook for failures; no public Hangfire dashboard. NEW authorized list/filter/retry/cancel endpoints and FE-22 operations view, only if owner approves; cancellation must keep saved pages, not promise immediate interruption; audit retry/cancel and enforce idempotency. Test expired job, unauthorized retry, cancel during processing, no leaking filenames in global messages. Depends BE-01/02.
-
-### [ ] BE-18 P0 verification and CI (OBS)
-Root .github/workflows/ci.yml runs frontend lint/typecheck/node tests/build and .NET build/test, no live SQL Server, browser, or native OCR requirement; existing SQLite flow tests are valuable but cannot validate SQL FTS/concurrency. Add test lane with SQL Server ephemeral DB and actual HTTP harness, fake deterministic OCR integration; optional native Tesseract/Paddle smoke on supported OS with cached pinned models, no production data. Add browser E2E with real API for critical flows, format check, dependency/security scan per policy. Test script must report skipped tests and fail required lane when API unavailable; don't treat skips as green coverage. Include migration from baseline and rollback/restore test; benchmark separate from every push. Acceptance: test evidence for each P0, failed checks block release, report commands and actual results. FE-01.
-
-### [ ] BE-19 P2 maintenance, contract and documentation alignment (CHECK)
-Audit Controller routes, Dtos.cs, Display.cs, HTTP mapper, local adapter, permissions and feature flags against actual product. Remove sample WeatherForecast only after route dependency check; no broad multi-project restructure as first task. README links missing docs/TODO.md and LEGACY-GAP-REPORT.md in current tree; update stale route/feature docs and FINAL-SCOPE.md verified status (some listed items already shipped; don't erase contract decisions). Inspect remaining services (Directory/Departments/Locations/FeatureSettings/Cache/RateLimiter/Seeder) and deployment scripts at function level before changing; record verified behavior and uncovered tests. Keep changes small, standard Result mapping, no duplicate domain guards. Acceptance: contract tests cover statuses and errors, docs match actual routes/config, no hidden feature reactivated.
-
-## 7. Cross-stack test and implementation order
-
-| Gate | Tasks | Evidence required |
-|---|---|---|
-| Baseline | BE-00, FE-01, BE-18 | fixtures, known baseline, live SQL and browser setup |
-| OCR | BE-01–04, FE-03–05 | progress on 8-page rerun, partial failure, restart, conflict and correction |
-| Safety | BE-07/08/16, FE-19/20 | permission matrix and concurrency/production config tests |
-| Workspace | BE-09–12, FE-02/06/07/10–13 | version/source consistency, 150 pages, immutable original, mobile |
-| Search | BE-06/13, FE-14/16/17 | standalone OCR, real SQL FTS/fallback, stable pagination |
-| Operations | BE-05/15/17, FE-22/23/24 | benchmark, report scope, audit, failure recovery |
-| Optional | approved N1–N9 only | owner decision recorded, feature-specific tests |
-
-For a small agent: select one unchecked ID, inspect named files at current HEAD, reproduce with minimum fixture, state invariant and dependency, add failing regression, implement smallest fix, run targeted tests then required suite, update report with evidence and commit message including ID. If prerequisite unimplemented, do prerequisite first. For any NEW item ask owner before coding. Never mark complete because a stub compiles. Keep reports as living backlog; preserve all IDs and distinguish confirmed defects vs checked/cleared risks.
-
-## 8. Review coverage and final assessment
-
-Reviewed branch tree (441 entries, not truncated), root AGENTS/README, scope/OCR docs, API controller and key services for OCR, attachment, job processing, scan studio, private storage, full-text search, EF mapping, issue/return, custody, auth/permission, reads/reports/uploads, SignalR, CI and frontend contracts. Inspected relevant function excerpts in these files; did not read every line of every service/migration/test, run live SQL/API, deploy or benchmark. Legacy PHP reference directory absent from this tree; do not claim its flows verified. Independent GPT-6.2 Sol High subagents/model selection unavailable; this is a separate backend analysis pass by the same assistant. Source paths/observations refer to baseline; proposed DTO/table names and layout decisions are recommendations, not existing code.
-
-Assessment: suitable to begin implementation of baseline and P0 fixes; not enough evidence to declare production safe or every gap exhausted. Prioritize durable OCR status/per-page updates, correction and permission/concurrency tests, then Studio usability and search completeness. No application code was changed. Update evidence and checkboxes after each actual implementation/test; owner can approve optional features in one batch.
-
+- `dotnet build` succeeded with two warnings in `Program.cs` and `RateLimitMiddleware.cs`. `dotnet test` passed 197 tests and skipped 2.
+- In a separate `NativeOcrTests` run with explicit native paths, the Tesseract mixed Hindi/English check and the unconfigured worker check passed. The provisioned Paddle virtual environment failed to import `PaddleOCR` with cached models present, so successful Paddle recognition and recovery remain unverified on this machine. Use a clean provisioned environment for BE-05 and BE-18.
+- On an isolated, seeded LocalDB database, `test-api.ps1` passed all 335 assertions. The harness enables then restores feature groups. Its helper currently normalizes successful response statuses to `200`, which limits evidence for exact creation/queue response codes.
+- Live frontend contract/API suites passed all 28 assertions with the all-features profile. In default seeded DMS-only mode, 19 passed and 9 failed on disabled physical/barcode flows. Coverage must name the feature profile explicitly.
+- The isolated LocalDB/browser fixture reproduced a readable original PDF importing as three all-black Studio images. The pixel findings and regression criteria are recorded in BE-00B.
+- SQL Server FTS, end-to-end OCR progress and restart, simultaneous SQL writes, production deployment/restore, and performance at collection size still need dedicated checks. The test passes validate existing paths and do not close the audit cards.

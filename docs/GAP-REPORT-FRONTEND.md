@@ -1,142 +1,327 @@
 # DMS v2c frontend gap report
 
-Review date: 2026-12-01. Baseline: `0ef29d96313e7897f6bfe86513c31942db5c8a9b` (v2c). Companion: [Backend gap report](GAP-REPORT-BACKEND.md).
+Reviewed 1–2 December 2026. Product baseline `0ef29d9` on `v2c`. The checkout began at `94f55d0`, which added the two gap reports. [Backend gap report](GAP-REPORT-BACKEND.md)
 
-## 1. Owner review, proposed features and where to start
+## Owner decisions and where to start
 
-**Implementation instruction:** Read both reports before editing. Fixes and the requested viewer/Studio/OCR redesign are in scope. For every item marked NEW, first present all NEW items from both reports together to the owner, with purpose, cost and dependencies; ask which to implement. Do not implement NEW items without approval. A proposal may already exist in part: verify before adding. Do not revive intentionally hidden screens or expand government workflow without approval. These reports do not authorize application changes themselves.
+The first delivery covers the existing reader, Studio and OCR workflow. Make the active version or scan unmistakable, surface real recognition progress in place, and show new saved text without a reload. Preserve access rules, source bytes, corrected text and the accepted deliverable throughout. The items below extend the existing workflow and require a joint owner decision across both reports before implementation. Cost is relative and includes contract work where indicated.
 
-| Proposed feature | Why useful | Recommendation |
-|---|---|---|
-| N1 OCR activity drawer (FE-08 / BE-01) | See active jobs across records, reopen job after navigation; avoids repeatedly opening files | Useful for digitization operators; inline progress is required, global drawer is optional |
-| N2 OCR review/diff and restore (FE-09 / BE-04) | Prevent machine reruns from destroying corrected Hindi/English text; trace corrections | Recommend; approve retention and who can restore |
-| N3 Search matches with source/page/snippets (FE-16 / BE-06) | Operators can go straight to a matching page instead of opening entire PDFs | Recommend after indexing works |
-| N4 Studio draft conflict/resume UI (FE-12 / BE-09) | Two desks editing one record can lose order or staged work | Recommend shared revision protection first; lease/resume UX optional |
-| N5 OCR quality review queue (FE-15 / BE-05) | Blank/failed/suspicious pages are visible instead of being treated as complete | Recommend after benchmark; no fabricated confidence |
-| N6 Saved search filters/bookmarks (FE-18) | Repeated departmental lookups | Optional; low priority |
-| N7 Unified operational jobs / recovery page (FE-22 / BE-17) | Retry failed imports and builds without asking IT | Recommend if operators need it; role restricted |
-| N8 Archival delivery and retention controls (FE-25 / BE-14) | Verifiable handover, checksum manifest, PDF/A validation if contracted | Conditional on contract, records retention rules and license |
-| N9 Bilingual interface (FE-26) | Hindi-speaking clerks can navigate without knowing English UI labels | Useful if department wants it; not the same as Hindi OCR |
+| ID | Proposed feature | Why it matters | Cost and dependency |
+| --- | --- | --- | --- |
+| N1 | Cross-record OCR activity drawer | Operators who queue several records can reopen the exact job and page | Medium after inline OCR status and scoped notifications, FE-08 |
+| N2 | Compare and restore OCR revisions | Reviewers can inspect a candidate rerun and recover earlier corrections | Large, requires retention and restore authority, FE-09 |
+| N3 | Search source, page and snippet | Operators can jump straight to the page that matched the query | Medium after attachment OCR becomes searchable and result authorization is defined, FE-16 |
+| N4 | Resume staged editing across desks | Long editing sessions can recover pending work after a restart or handoff | Large after workspace revision protection, FE-12 |
+| N5 | OCR quality review queue | Separate actionable recognition errors from valid blank pages | Medium after a measured quality benchmark, FE-15 |
+| N6 | Saved searches | Frequent department searches can reopen an exact filter set | Small after shareable filters, FE-18 |
+| N7 | Operational jobs view | Authorized staff can diagnose failed imports, OCR and builds across records | Medium to large after durable job status and recovery semantics, FE-22 |
+| N8 | Archival handover | Staff can verify approved delivery and export the agreed archive evidence | Large, needs contract, retention and validator decisions, FE-25 |
+| N9 | Hindi and English UI labels | Operators can use familiar navigation and action labels | Large across routes and error states, FE-26 |
+| N10 | Physical missing-file investigation and recovery | Staff can account for an unlocated original and record recovery | Medium, requires custody/status rules and an audit trail, FE-20 / BE-08C |
+| N11 | Correct core record metadata | Staff can fix incorrect subjects, descriptions and approved department fields after registration or import | Medium, needs field scope, revision and audit contract, FE-32 / BE-10B |
 
-**Start here:** FE-01 baseline + BE-00; then BE-01/02/03 and FE-02/03/04 (in parallel with agreed contract). BE-07/08 security and issue safety are release gates. Next FE-05/06/07/10/11/12 + BE-09/10/11. Then search FE-16/17 + BE-06, worklist/review, physical desk and admin. Do not spend the first sprint on dashboard decoration or new dependencies.
+1. **First slice.** Reproduce and fix the live reader crash FE-29 and black imported PDF raster BE-00B in parallel, using the route fixture in FE-01. Agree the persisted OCR run contract with the backend and implement FE-03 on the routed OCR tab. Keep a failed rerun and an edited page in the acceptance fixture as the reader shell FE-02 is reorganized.
+2. **Studio and concurrency.** Protect drafts and the run source in FE-04/05/12, fix unsafe reset in FE-28, then incrementally deliver FE-07/10/11/13. FE-19 is a prerequisite for event-driven updates. Backend authorization and issue integrity are release gates.
+3. **Day-to-day workflows.** Follow with worklist and review FE-13/14, registry and search FE-16/17, the physical desk FE-20, and the remaining operations and admin work. The optional items sit behind the existing workflow fixes.
 
-Priority: P0 release/data integrity/security; P1 core workflow; P2 operational quality; P3 optional. Evidence labels: OBS = directly observed in baseline source; REQ = owner's requested behavior; CHECK = plausible risk/coverage item, reproduce before changing; NEW = optional feature approval required. IDs stable; checkboxes mean not implemented. Each task should be a small commit. If a CHECK already passes, add proof and mark verified instead of rewriting. No runtime or visual browser testing was performed for this report; do not treat suggested layout as a screenshot audit.
+P0 covers release, security and data integrity. P1 covers core operator work. P2 covers operational quality. P3 covers lower-priority additions. **Observed** denotes a source finding, **verify** denotes a scenario that needs reproduction, and **optional** identifies an owner decision. Each checkbox describes one implementable slice or explicitly lists seams for smaller commits.
 
-## 2. Product and flow
+For OCR, use this interaction in both the reader and Studio. Progress stays near the action on desktop and on narrow screens while the page remains usable.
 
-DMS is primary (register, documents, OCR, search, review); physical Record Room is a switchable secondary section. The README target is approximately 2.5 million records; benchmark actual department data, not the demo's 14 records. React 19, Vite, TS, pnpm; HTTP and local adapters share an async service contract. SQL Server and .NET are the production source of truth. Keep blue theme/dark mode and compact government UI. Preserve feature flags, current role matrix, stable IDs and barcode behavior. Read AGENTS.md, docs/PROJECT-AND-OCR.md, FINAL-SCOPE.md and docs/skills/design.md. Existing dashboard is intentionally hidden in App.tsx; do not re-enable.
+| Operator action or result | What the UI shows |
+| --- | --- |
+| Select an attachment or scan and open OCR | Identify the file, version or scan variant, page, current saved text and latest job for that source. |
+| Select **Re-run document OCR** or **Re-run page OCR** | Show **Queued** after acknowledgement. Disable a second submission for that source and keep other pages navigable. |
+| Worker starts and saves results | Show **Recognizing**, with a page count when the total is known. Refresh selected text after its saved revision changes. Keep edited text and open drafts available. |
+| Worker finishes or needs attention | Distinguish completion, completed with failed pages, unavailable engine and recoverable failure. Point to affected pages and show the retry action if authorized. |
+| Return after a refresh or reconnect | Recover the latest job and saved text for the same source and page. |
 
-Target operator paths:
-- Register -> create metadata -> upload original PDF/image -> show per-file upload outcome -> see stored version -> OCR/import status -> open reader or Studio -> review -> build -> approve -> searchable accepted version.
-- Find record -> Details / Document / OCR / Studio -> select exact source/version/page -> read and search -> rerun current source -> see inline progress -> updated saved text -> correct if permitted -> reopen same page.
-- Studio -> import/append or explicitly replace workspace -> inspect thumbnails -> reorder/rotate/enhance -> compare original -> OCR -> review pages -> build PDF -> review deliverable -> preserve source.
-- Physical desk (if enabled) -> exact barcode -> confirm available file/borrower -> issue receipt -> partial/full return -> movement/audit. Custody intake -> reconcile -> outbound return -> sign-off.
-- Admin -> roles/permissions and flags -> locations/departments/users -> import preview/commit -> reports and audit.
+## Current routes and target operator flows
 
-## 3. Shared implementation rules
+| Workflow | Routed baseline | Desired outcome |
+| --- | --- | --- |
+| Register | `/files` and `/files/new`. Topbar and palette lead into registry or `/search`. New File stores the record before transferring attachments. | Create metadata once, see an outcome per attachment, retry failures against the same record, and reopen the stored source or its import status. |
+| Read | The base record route and `/files/:fileId/scan` display Document, `/preview` opens Full page, and `/ocr` opens page text. All mount `FileDetailPage`. Stored and built versions use `PageOcrViewer`. Workspace OCR uses `OcrPanel`. Map and review preview use `DocumentViewer`. | Select a source and preserve its page between Document, Full page and OCR. Read a large scan, find text, see recognition progress and saved output, then correct authorized text in the same context. |
+| Studio | `/files/:fileId/studio` mounts `FileDetailPage → ScanStudioPage`, with `source=` for an existing PDF and `page=` for a scan ID. | Append or replace with an explicit consequence, inspect thumbnails and source, enhance, recognize, order, review and build a version with a clear status. |
+| Digitize and review | `/digitization` holds Worklist and Batches, which renders the Custody register. `/custody` redirects to that tab. `/review` groups pending work and `/review/:fileId` handles one record. | Find work in progress or failed, resume at the right source and distinguish scan-page review from deliverable approval. |
+| Physical file | `/issue` and `/return` share one desk. `/movement`, `/rooms`, `/barcodes` and `/scan` are separate entries. | Resolve the exact barcode or choose a record, issue against the current state, return part or all of the receipt, and reconcile custody with outstanding counts. |
+| Admin and reports | `/admin` has users, employees, departments, locations, import, maps and audit. Feature controls and OCR engine selection live in `/settings`. `/reports` and feature-gated `/support` have standalone routes. | Apply current permissions and flags consistently, preview and verify imports, and export a report with a clear scope. |
 
-Paths below relative to record-room-frontend unless otherwise noted. Prefer existing UI primitives (Button, Modal, Field, EmptyState, Flash, Pagination), tokens in styles/global.css, existing async service seam. Never import local store directly for live data. Change contracts.ts, services/http/{index,map,client}.ts and services/impl counterparts together with backend DTO changes; do not use any. Avoid duplicate business rules in components. Keep old endpoints working during migration. Use actual source-qualified IDs (document vs derivative vs scan), not filename, page display number, or array index. Do not mark a job completed on HTTP enqueue acknowledgement. No external OCR upload. Avoid logging record text, filenames containing confidential data, or credentials in telemetry. Each task: read exact file, reproduce with fixture, implement minimal behavior, add tests, record result in report and commit. Run pnpm format:check, lint, typecheck, test, build; run live contract and browser tests as noted. No npm. Feature addition requires owner approval.
+The root redirects to `/files` and Overview is intentionally hidden. The register is designed for approximately 2.5 million records and the local adapter has a 14-record fixture. Use the seeded demo for behavior and representative test data for volume.
 
-## 4. P0/P1 reader, OCR and Studio (first delivery)
+## Implementation boundaries
 
-### [ ] FE-01 P0 baseline and reproducible browser tests (CHECK)
-Files: package.json, vitest.config.ts, tests/, src/App.tsx, .github/workflows/ci.yml (root). Existing node Vitest and contract suites; root CI does lint/typecheck/test/build, no browser run or live API setup. Capture current UI at 1440x900, 1280x720, 768 and 390 widths in light/dark using synthetic Hindi/English multipage PDFs, image, empty file, failed OCR, two versions, long A0 record. Add small browser suite with mocked HTTP and separate real API smoke path. Test roles with explicit grant/revoke, never mock authorization as success in live smoke. Baseline acceptance: reproducible fixture and screenshots; tests cover register, reader page switch, OCR status, Studio import/build, review and physical issue/return. Record current failures; keep fixtures anonymized. Dependency: BE-00/18.
+Paths below are relative to `record-room-frontend/` unless indicated. Read [repository instructions](../AGENTS.md), [project and OCR guide](PROJECT-AND-OCR.md), [scope](FINAL-SCOPE.md) and [design guidance](skills/design.md) before implementation. Current code and verified behavior establish the baseline where historical documents disagree.
 
-### [ ] FE-02 P1 unified document workspace layout (REQ, OBS)
-Files: pages/FileDetailPage.tsx (~1246 lines), components/files/{PageOcrViewer,PdfDocumentViewer,DocumentViewer,DocumentVersionRail,PageStepper,PageImageViewer}.tsx, hooks/useReaderWidth.ts, App.tsx. FileViewerPage.tsx is only a small wrapper; check real route before edits. Several readers implement separate controls. Design one shared ReaderShell + toolbar with slots, not a new giant component. Keep File detail metadata separate from reading. Desktop: sticky record header (back, record number/subject, source/version/status), single toolbar (page x/y, previous/next, zoom, fit, search, download), center large document with independent scroll, collapsible right panel with tabs Text / Versions / Activity; narrow optional thumbnail rail. Text is not a tiny modal. Do not shrink document to make room for duplicate controls. On mobile use full-width preview and toggle text/version panel; avoid min-height 700/880px from DocumentViewer fill mode. Keep dark theme, no gradients or decorative cards in editor. Provide keyboard-accessible toggles, 44px touch targets where feasible.
-Acceptance: opening Document, OCR and full-page route shows same controls and preserves source/page on back/forward; no horizontal overflow at 390px; 1280x720 can navigate without scrolling entire page; version and page IDs remain stable; role/feature gates unchanged. Use fixture screenshots and browser tests. Dependency FE-01; FE-03/04 integrate.
+Keep async reads behind `useQuery` and shared services. A contract change updates `src/services/contracts.ts`, the HTTP endpoints and adapter, and `services/impl` in the same commit. Local mode should use a deterministic fixture or explicitly represent its capability. Common display status words must round-trip. Put business rules in each adapter's authority and use frontend checks to express available actions. Keep source identifiers qualified by kind, record ID and version or scan ID. Keep the work in the existing blue theme, with the existing light/dark preference and shared UI primitives. Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` in that order. Use a disposable SQL Server database for write-capable live checks.
 
-### [ ] FE-03 P0 attachment OCR progress and live saved text (REQ, OBS)
-PageOcrViewer.tsx lines 115–132, 236–250: rerun sets queuing, calls rerunDocumentOcr then toast and resets; contract returns Result<true>. Text map refetches on digitization channel but no persistent status, no page progress or failure. Implement reusable useOcrJob and OcrProgressPanel keyed by fileId + source kind + sourceId + jobId, using BE-01 status contract. Start: show queued immediately after accepted; display actual completed/total pages, stage, engine and current page if supplied. If unknown, show indeterminate with label, not guessed percentages. For each persisted page event refetch affected page/revision; display new text as soon as it is saved, with old text visible until then. Completion refetch status and map; failure/partial/empty distinguish, with retry only when allowed. Disable duplicate submissions and show already running. On reconnect/reload query persisted status; poll only active job when offline, with backoff and cleanup. Keep old job events from overwriting new source; do not replace unsaved correction.
-Acceptance: rerun 8 pages, see 0/8 then actual increments, selected page text updates without refresh, navigate elsewhere and return, reconnect, fail halfway, retry, switch source mid-job; all states clear. Local adapter simulates deterministic job steps for tests, HTTP uses real state. Dependency BE-01/02/03.
+## Reader, OCR and Studio
 
-### [ ] FE-04 P1 unify Studio/workspace OCR with attachment OCR (REQ, OBS)
-OcrPanel.tsx WorkspacePage.rerun, ScanStudioPage.tsx lightboxOcr around 605, PageOcrViewer. Workspace currently awaits runOcr while attachment queues. Adapt same progress panel to page-scoped jobs; no blocking whole workspace when a single page runs. Show current scan source original/processed, engine, last result/time when available, page review state separately from OCR state. Button labeled Re-run page OCR vs Re-run document OCR. For built PDF show immutable embedded text and explain rerun/correction applies to source, not silently modifies build. Keep edit/copy actions where permitted. Acceptance: page rerun visible in Studio and OCR view, other pages remain navigable, updated text displayed in same panel; failure keeps last text; no changes to built version. Depends BE-01/03/04.
+### [ ] FE-29 · P0 · Keep the routed reader mounted when opening and paging
 
-### [ ] FE-05 P0 correction and version race safety (OBS/CHECK)
-PageOcrViewer around 202–234 uses currentPage at save, savedText trim/fallback treats intentionally empty as absent; OcrPanel uses confirmed local override. Make editing state capture immutable target key + page + revision; dirty change prompt for version/page navigation and close; stale revision conflict shows Reload / Copy my draft, never overwrite silently. Use map key presence instead of truthiness (empty correction must not show embedded text). Separate machine, corrected, embedded and absent provenance using contract. Keep readable Devanagari, Unicode NFC search only, no destructive normalization of stored text. Acceptance: deliberate empty correction survives reload; simultaneous edits conflict; active OCR does not overwrite draft; copy all respects source/order and empty corrections. Depends BE-03/04.
+**Reproduced in Chrome.** `PageOcrViewer.tsx:134` passes the return value of `canvasRef.current?.scrollTo(0, 0)` from a React effect. The tested Chrome returns a Promise, which React tries to call as cleanup. With a real three-page attachment, dev StrictMode drops the root on opening `/preview` and `/ocr` and reports `destroy is not a function`. The production build opens page 1 and drops the root on Next at desktop and narrow widths.
 
-### [ ] FE-06 P1 reader search and download performance (OBS/CHECK)
-PageOcrViewer runSearch and copyAll iterate pages and PDF text extraction, DocumentViewer loads entire blob, PdfDocumentViewer separate search. Add cancellation request ID for copy/search, progressive search hit count, result click jumps to matching page with accessible highlight/snippet; distinguish embedded/OCR. Limit text cache by document; revoke URLs once and cancel abandoned network work where client supports signal. Do not claim browser streaming while using full Blob; benchmark large PDF before range redesign (BE-12). Provide retry on load errors, password-protected/unreadable message and download only if allowed. Acceptance: rapid search and version switch cannot show old hits; 100+ page synthetic PDF does not block typing; memory returns near baseline after close.
+**Change.** Keep scrolling in a block-bodied effect that returns no value. Leave the existing PDF-local Suspense boundary in place. Add a browser regression that renders a PDF, changes page and version, and navigates out. Exercise both dev StrictMode and the built app in a Promise-returning browser and other supported browsers.
 
-### [ ] FE-07 P1 version rail and actions (CHECK/REQ)
-DocumentVersionRail.tsx, lib/document.ts, FileDetailPage, DocumentUploadActions, CompressModal, FileRowActions. Group original uploaded, built, approved/pending/rejected and compressed copies; show original size and compression actual savings, source lineage, review note, uploader/date/page count. Select newest accepted according to explicit existing rule; pending is never default accepted. A menu contains version-specific actions with destructive confirm showing exact filename/version. Disable while conflicting action, keep selected version after refresh, fallback explicit if deleted. Compression preview actual sample not promise full savings. Acceptance: overlapping IDs across types do not target wrong record; approved source remains selectable after compress; failed delete retains selection; upload progress/result explicit.
+**Pass when** the routed reader keeps the canvas, toolbar and text mounted through page change, version change and unmount with zero cleanup errors. Verify a real stored PDF, Full page, and OCR at 1280×720 and 390×844. See browser evidence below.
 
-### [ ] FE-08 P2 NEW cross-record OCR activity drawer
-Depends FE-03/04 and BE-01. Add optional topbar job button with count scoped to permitted jobs, expandable compact list (record, source, stage, progress, last error), reopen exact reader, dismiss completed locally; do not allow other users' confidential text via events. No duplicate separate jobs store. Test refresh, multi-tab, permission loss; global list paginated. Inline progress remains required without approval of drawer.
+### [ ] FE-01 · P0 · Reproduce the routed operator flow
 
-### [ ] FE-09 P2 NEW compare OCR corrections and history
-Depends BE-04. Side-by-side previous saved vs candidate, per-page diff (Unicode-safe), copy/accept/keep original, restore with reason if permitted. No default accept over manual edits. Avoid showing OCR text in global notifications. Acceptance: Hindi diacritics preserved; history reflects actor, source, engine, time; rejected candidate not searchable by default.
+**Observed.** The node Vitest suites cover service and pure helper behavior. `tests/api-contract.test.ts` and `tests/realtime.test.ts` have availability gates. Root `.github/workflows/ci.yml` runs lint, typecheck, tests and build without launching the API or running a browser. Fixture PDFs and images live under `../test-docs-for-upload-ocr-tests`; confirm provenance before redistributing. The repository has no routed browser suite.
 
-### [ ] FE-10 P1 split ScanStudioPage into focused workspace (OBS/REQ)
-ScanStudioPage.tsx ~1594 lines mixes reload, preview cache, import, draft, compare, delete, build and forms. Extract StudioHeader, StudioPageRail, StudioCanvas, StudioInspector, StudioJobStrip, StudioBuildDialog and useStudioWorkspace/useStudioActions incrementally (one extraction commit at a time, no behavior rewrite). Desktop layout: compact title/file link and unsaved state, left virtual thumbnail rail showing composition order and review badge, center full page pan/zoom/original-processed toggle, right contextual inspector tabs Enhance / OCR / Info. Actions grouped Add/import, Reorder, Rotate, Enhance, Review/build. Build button summarizes blockers; hide advanced operations behind labeled menu. Mobile rail collapses; no drag-only controls (move up/down). Acceptance: 1, 10, 150 pages; keyboard reorder; no global scroll jank; page selection stable across reorder and refresh; UI follows FE-02 toolbar style.
+**First commit.** Use deterministic, synthetic versions with visibly different page two, a reordering case, mixed Hindi and English text, an intentional blank and a failed recognition. Reproduce attachments, workspace OCR, Studio, search and issue/return from their actual routes. Record route, role, adapter, fixture, and outcome. Capture reader and Studio at 1280×720, 768px and 390px in light and dark. Start with one browser acceptance path from OCR rerun to persisted text and a real API check for the same contract.
 
-### [ ] FE-11 P1 import/add/replace/build clarity (OBS/CHECK)
-ScanStudioPage addPages/unpackVersionIntoStudio/executeBuildPdf; NewFilePage submit (lines 285–365) creates record then uploads documents separately and image row then blob. Separate upload, import, recognition, review and build stages, with per-file success/failure, resumable retry without creating duplicate records. Show pending PDF import even before page rows exist. Confirm append vs replace with counts and approved-page restriction; preserve original source and current workspace on failure. Build preflight displays missing images, processing/rejected status and actual output order; use server truth not heuristic. Acceptance: partial upload retry only failed item; refresh during PDF import; replace conflict doesn't discard current pages; build invalid set shows precise reason. Depends BE-02/09/10/11.
+**Pass when** a repeatable baseline distinguishes controlled error injection, local demo behavior, actual API behavior and skipped tests. Keep screenshots and load measurements for changes that depend on layout or scale.
 
-### [ ] FE-12 P1 studio cache, draft and conflict (OBS/CHECK; N4 optional)
-ScanStudioPage lines 207–235 subscribes only document.ocr.processed and polls every 3s during processing; lib/studioDraft.ts local draft metadata. Audit cache key includes source content revision, enhancement and scan ID; abort obsolete thumbnail work, cap concurrency and virtualize visible thumbnails. Use entity-scoped query invalidation (FE-19), preserve selection and draft, show refresh without full-grid loading. Required: handle BE-09 stale revision conflict, reload and explicit reapply; never overwrite other desk changes. NEW optional resume/lease banner shows owner and expiry without blocking authorized recovery. Acceptance two sessions reorder/replace, no lost update; no stale preview after rotate/revert; bounded network and URL lifecycle.
+### [ ] FE-02 · P1 · Organize the routed reader around the selected source
 
-### [ ] FE-13 P1 review workspace flow (CHECK)
-ReviewPage, ReviewFilePage, FilePagesPreview, lib/reviewGroup. Show pending vs processed vs rejected vs duplicate; group per file with counts and real version/source. Page review and PDF approval separate; select all only current eligible set, show affected count, reason required for reject if API requires, preserve unselected pages. Compare changed pages only and navigate to Studio selected page. Acceptance: mixed statuses, partial review, concurrent refresh, unauthorized approve, no misleading success on partial failures. Depends BE-09/11.
+**Observed.** `App.tsx` routes Document, OCR and Full page to `FileDetailPage`. `renderVersion` already mounts one `PageOcrViewer` keyed by file and source-qualified version. `v`, `p` and `text` preserve the stored reader's context for existing links. Opening Page text trades the version rail for a selector, and OCR uses that reader for stored PDFs. Workspace OCR has its own toolbar and local selection. Map and review preview have a separate generic viewer. `FileViewerPage.tsx` has no route or import.
 
-### [ ] FE-14 P1 worklist pagination and feedback (OBS)
-DigitizationPage Worklist uses service.digitization.progress({search}) returning array and derives processing from pagesProcessing+importsPending. Add server paging/filter/sort with count across full query; show per-stage status incl. error and retry, no fake counts. Distinguish no records/no matches/error; debounce filter. Acceptance: hundreds of worklist entries and failed import; filter changes reset page; new event updates row without scrolling away. Depends BE-13.
+**Change.** Extract shared reader layout and controls from the routed implementation. Keep the existing PDF-local Suspense boundary. Give version identity and page navigation one stable position, with zoom, fit, find and download grouped. Use the existing full-width canvas as the focus, with a responsive text and version area. Place OCR status next to the selected source and make the full text scroll independently of the page preview. Support an exact scan ID when entering workspace OCR and a deliberate link back from Studio. Keep document and map geometry appropriate for their own content.
 
-### [ ] FE-15 P2 NEW OCR quality queue
-Use BE-05 benchmark signals: blank with nonblank image, engine error, manually flagged mismatch, suspicious Hindi/English recognition only if measured. Provide queue filter + open source/page + resolve/retry/mark acceptable; do not invent confidence score or discard ticks automatically. Acceptance: errors and valid blank pages distinct, reviewer can resolve with reason.
+**Pass when** opening Full page or OCR from page 2 of the older PDF shows that exact source and page, back/forward restores context, a Studio scan deep link survives reorder, and small-screen access to page controls, exact source and saved text stays usable. Recheck PDF fallback and nested scroll at 200% zoom. Dependency FE-01.
 
-## 5. P1 register, search and everyday operations
+### [ ] FE-03 · P0 · Show attachment rerun progress and updated saved text
 
-### [ ] FE-16 P1 search completeness (OBS; N3 optional)
-SearchPage.tsx queries fixed pageSize 50; FilesPage uses paged service. Ensure search includes standalone attachment OCR from BE-06 and stable server pagination, consistent query in URL; no client filtering of only first page. Required: results include matched file, accessible open record and no misleading result total. NEW: source/page/snippet matches returned by API with click-to-page; sanitize text as text nodes (no innerHTML); no inaccessible versions. Test Hindi, English, mixed phrase, e-office reference, barcode, 51+ results, no match/error and changing filters mid-request.
+**Observed.** `PageOcrViewer.rerunOcr` waits only for `files.rerunDocumentOcr`, which returns `Result<true>` in `contracts.ts` and `http/index.ts`. It shows a queue toast and ends the busy state as soon as the HTTP request returns. The reader queries a text-only map while the text panel or Find is open. It has no job ID, progress, failure or resumed-run state. The current implementation observes a refresh when the digitization channel invalidates the saved map, and the local adapter explicitly reports that attachment rerun requires the API. Chrome API-backed verification returned HTTP 200 with `data: true`, displayed a toast and re-enabled the button without showing progress. At 390×844 the rerun control was y=1000px, below the preview and initial viewport.
 
-### [ ] FE-17 P1 consolidate registry navigation and table feedback (CHECK)
-FilesPage.tsx ~923 lines, SearchPage, Topbar, CommandPalette, FileRowActions. Keep columns, saved preference, pagination and sort stable when using back navigation. Use one filter schema and deep links; mobile row overflow menu, explicit file subject and status, location hidden when feature off. Distinguish initial load vs stale refresh; keep rows only for same query while refreshing; skeleton on changed filter. Ensure bulk actions scope selected IDs rather than all results. Acceptance: search from topbar then back, filter, sort, select across paging, no stale row action after changing query; all actions capability-gated.
+**Change.** Agree the job contract before editing UI. Return or recover an authorized run ID, scope it to the record and qualified source, and expose persisted phase, processed/total pages when reliable, terminal outcome and last saved text revision. After submit show acceptance, then render `Queued`, `Running`, terminal partial/complete/failure, and retry eligibility from the server. Keep job status and the appropriate rerun action reachable at the top of the narrow reader. Use indeterminate progress until the total is known. Update the current page after its new text is saved, keep the previous usable revision during work, and re-read persisted state on reopen or reconnect. Events invalidate scoped queries; poll the active run with cleanup and backoff when live updates are unavailable. A stale event or delayed response can neither move a newer run backward nor update a different source. Keep existing HTTP callers compatible during rollout.
 
-### [ ] FE-18 P3 NEW saved searches
-After FE-17, optional named saved filters per user (local preference if approved, server sync only if requested); never persist OCR queries on shared terminals without policy. Clear on sign-out where appropriate. Test incompatible filter versions.
+**Pass when** a controlled eight-page run starts with a known 0/8 or indeterminate state, advances using actual page outcomes, updates selected saved text before or at completion, and retains outcome after navigation and refresh. Test one failed page, blank recognition, repeated submit, reconnect, read-only user, source switching and an in-flight correction. Implement deterministic progress in the local adapter for the same UI when the contract is introduced. Dependencies BE-01/03/04 for durable OCR run state, authorized source access and revisioned text reads.
 
-### [ ] FE-19 P0 shared query/realtime reliability (OBS)
-hooks/useService.ts lines 47–152 subscribes to every emitted event after channel join, regardless of selected channel/entity; returns old state.data across changed deps and errors. Separate query identity from refresh nonce, retain data only on same identity, filter events by channel/entity, coalesce bursts, refresh on reconnect, abort supported HTTP requests. Keep generation guards and no synchronous setState effect rule. Audit realtime.ts join/subscribe lifecycle, use shared reference counts or one stable connection; don't reintroduce documented refresh loop. Test old record never appears under new route, unrelated events don't refetch, focus/reconnect updates once, one connection per tab; local mode still works. Coordinate BE-07.
+### [ ] FE-04 · P1 · Share the rerun workflow between Studio and workspace OCR
 
-### [ ] FE-20 P1 physical record desk and custody (CHECK)
-IssueReturnDeskPage, IssuePage, ReturnPage, MovementPage, CustodyPage, ScanPage, BarcodesPage, RoomDetailPage. Issue desk line 322 falls back to first fuzzy search result; verify scanned code exact identity before adding, never auto-select ambiguous search. Confirm borrower, file count, due date and all files availability before submit; show receipt ID and partial return remaining lines. Handle duplicate scans and 409 conflict with clear refresh. Custody list fixed 50, add paging with backend; intake/reconcile/return/sign-off with outstanding counts and disabled invalid transitions. Respect recordRoom switch. Acceptance: two operators issue same file, partial return then final, wrong barcode, disabled location, mixed custody counts, feature disabled deep link; no fake success.
+**Observed.** `OcrPanel.WorkspacePage.rerun` waits for `digitization.runOcr`, locks page stepping via `onEditing`, and reads the response into a temporary text override. `ScanStudioPage.lightboxOcr` separately waits, patches the selected scan and uses a toast. Page review states share the same view and can look like run status. Built PDFs have no attachment identity in `PageOcrViewer` and expose embedded text.
 
-### [ ] FE-21 P1 locations, maps and record registration (CHECK)
-RoomsPage/RoomDetailPage, NewFilePage, admin/LocationsPage, MapsPage, RoomMap/ShelfView. Preserve room→section→almirah→shelf hierarchy, disabled ancestor rules and location display; lazy search shelf paths if expensive; map/A0 vs file type visible; provide file/map attachment validation and location movement history. Avoid fetching registry solely to guess next identifier (server owns). Test empty locations, occupied shelf, inactive parent, move concurrent, file created without attachments, failed upload and exact record retry. Backend BE-08/13.
+**Change.** Extend the FE-03 status surface to scan-scoped work and distinguish **Re-run page OCR** from **Re-run document OCR**. Identify the exact original or processed revision being recognized. Keep OCR progress, saved text and page review status separate. Let other pages remain navigable while a job runs. A stale result can update only its original page. Label built versions' embedded text as a snapshot and link to the eligible source for rerun or correction.
 
-## 6. P2 admin, operations, UI consistency
+**Pass when** one scan rerun appears in Studio and OCR view, a second page can be inspected while it runs, failure keeps last saved text, and a built PDF's rendered text remains tied to its build. Dependencies FE-03 and BE-01/03/04.
 
-### [ ] FE-22 P2 admin and NEW operational jobs view
-AdminLayout, UsersPage, EmployeesPage, DepartmentsPage, LocationsPage, BulkImportPage, MapsPage, AuditPage, SettingsPage, OcrEngineCard. Verify permission/feature visibility and runtime updates; avoid local default grants while matrix loading. OCR engine card should show selected vs available engine, language/model/health, meaningful unavailable reason and future jobs only switch; preserve both engines. Bulk import preview row errors, duplicate policy, commit result counts, repeat-click protection. Audit filters dates/actor/entity, paged results, show truncated report limits. NEW optional role-restricted jobs view depends BE-17; retry only failed job, confirmation for cancellation. Acceptance: low privilege direct route, revoked permissions, two role edits, broken engine health, bulk import partial failure and retry, audit paging.
+### [ ] FE-05 · P0 · Protect OCR corrections and deliberate blanks
 
-### [ ] FE-23 P1 reports and support (OBS/CHECK)
-ReportsPage builds full report then pages it in UI; backend caps some reports at 5000. Show applied filters, row total vs truncated count and export scope; disable download until authorized response; explicit date range and IST display with timezone; escape CSV formulas on backend and local export. Support inquiries/media existing features only; no unrequested admin contact panel per AGENTS. Test 5001 rows, denied export, failed report and formula-like input. BE-13/15.
+**Observed.** `PageOcrViewer.saveCorrection` sends the current page number and a string draft without revision. The page stepper and Find hits are disabled during the edit. Source switching, route changes and panel closure have no dirty-draft protection. `savedText || embedded` and `copyAll` prefer a nonempty stored value, so a deliberately empty correction renders the earlier embedded text. `OcrPanel` uses an override keyed only by previous string equality.
 
-### [ ] FE-24 P2 accessibility and design system pass (CHECK)
-components/ui/{Modal,ConfirmDialog,Button,Field,Flash,Toasts,Pagination}, layouts/{AppShell,Sidebar,Topbar,MobileTabBar,RouteGuards}, styles/global.css. Audit focus trap/restore, Escape, keyboard shortcuts ignored in input/contenteditable, accessible icon labels and live regions, contrast incl dark, reduced motion, sticky panels without nested scroll traps, consistent empty/error/loading and destructive actions. Fix existing components before page overrides. Test keyboard-only register/view/review, 200% zoom, screen reader progress, 390px mobile and dark. No new UI library unless approved.
+**Change.** Capture source ID, page ID or ordinal and saved revision at edit start. Keep the draft on transient errors, require a deliberate save, keep or discard decision for a navigation that would lose it, and preserve it when the background job finishes. Use page-entry presence and provenance to distinguish absent, corrected blank, machine and embedded text. A stale edit gets a conflict with reload and copy-draft recovery. Preserve verbatim Hindi and English text; normalize comparison only. Make copy or Find semantics explicit where historic PDF text can still match an intentionally blank correction.
 
-### [ ] FE-25 P2 NEW archival handover UX
-Depends BE-14 and owner policy. Show approved deliverable, PDF/A validation (only real validator result), checksum and export manifest, audit handover confirmation; original preserved. No claim compliant without test evidence. Test failed validator and missing deliverable.
+**Pass when** a deliberate blank survives reload, Copy page/all respect it, a second editor receives a conflict, text remains bound to its original version/page and a recognition result leaves an open dirty draft usable. Dependencies FE-03/04 and BE-04.
 
-### [ ] FE-26 P3 NEW Hindi/English interface
-If requested, central message catalog, user language preference, Devanagari font fallback, date/number formatting, no translation of actual record data or barcode. Test mixed-script labels, truncation and keyboard. Do not auto-translate OCR.
+### [ ] FE-06 · P1 · Make reader Find and download practical for large PDFs
 
-### [ ] FE-27 P2 code and documentation hygiene (CHECK)
-Review unused legacy page variants (IssuePage/ReturnPage/DashboardPage) against App routes and intentional hiding; do not remove unless imports/tests/routes prove dead and owner agrees if feature removed. Align README route list, setup, current flags, OCR behavior and actual docs paths (README references missing TODO.md and LEGACY-GAP-REPORT.md in current tree). Split giant components by behavior; no blanket refactor. Add format check to CI; verify live contract suite actually executes (currently skips without API). Keep docs updated.
+**Observed.** `PageOcrViewer.runSearch` already cancels stale Find results with a generation guard and lists clickable pages with snippets plus PDF/OCR source labels. It extracts PDF text serially across every page and caches the whole version as searched. `copyAll` has no generation guard and can finish after navigation. Reader loads use full authenticated blobs. `DocumentViewer` and `PdfDocumentViewer` use their own options and error states. Current PDF render failures with an existing blob suggest downloading.
 
-## 7. Cross-stack acceptance matrix and readiness
+**Change.** Add processed-page progress and natural cancellation points for Find and Copy all. Guard cache writes against abandoned PDF work and bound retained text. Preserve existing Find behavior and distinguish a failed OCR read from a true no-match. Use a bounded, representative loading and memory measurement before choosing lazy reads or API range support. Keep recoverable retry and password/unreadable outcomes clear. Verify download entitlement against the server rule for each source.
 
-- A. Register + attachment: success and partial retry, no duplicate record (FE-11/BE-02).
-- B. OCR: 8-page PDF, queued/running/progress/partial/completed, manual corrections survive, reconnection and refresh, both engines (FE-03–05/BE-01–05).
-- C. Reader/Studio: original and processed, multiple versions, mobile and dark, order/review/build/approval, stale update rejected (FE-02/07/10–13/BE-09–12).
-- D. Search: standalone PDF with Hindi/English term searchable; 51+ results; permission limits (FE-16/BE-06/07).
-- E. Physical: exact scan, issue conflict, partial return, custody reconcile and map location (FE-20/21/BE-08/13).
-- F. Admin: switch OCR engine, permissions revoke, audit and export, job failure recovery (FE-22/23/BE-07/15/17).
-- G. Regression: pnpm checks, dotnet tests, SQL Server HTTP harness, real browser tests, memory/load tests; no skipped test counted as pass.
+**Pass when** rapid Find, Copy all and version switches never present stale content, English and mixed-script queries still jump to the match, and a measured 100+ page fixture stays responsive with object URLs and the PDF worker cleaned up after close. Dependency FE-02; API delivery contract only if the measured full-blob cost warrants it.
 
-## 8. Review status and coverage
+### [ ] FE-07 · P1 · Make version lineage and defaults explicit
 
-Static review of complete branch tree (441 entries), repository instructions, README and scope/OCR docs; targeted source inspection of App, reader variants, OCR panel, Studio, preview, file detail, contracts, HTTP adapter, query/realtime, register/search, issue/custody, rooms/scan, settings/bulk/report, route guards, CI. Admin subpages, CSS, individual modal internals, every test and all legacy functionality were not exhaustively read or executed; CHECK tasks explicitly require local verification. No subagent/model-selection tool was available, so frontend and backend were separate analysis passes by the same assistant, not independent GPT-6.2 Sol High workers. No code changed. This is a usable implementation backlog, not production certification. Before starting, owner should approve NEW items as a batch, then implement baseline and P0 items in order. Update this file as tasks are reproduced, fixed and tested; retain IDs and evidence.
+**Observed.** `FileDetailPage` merges uploads and builds, generates source-qualified keys, labels uploads Approved and chooses the newest approved item when available. If none is approved it falls back to the first version, including rejected-only history. It also accepts historical raw IDs with `find`, which can be ambiguous when the two ID spaces overlap. `actionsFor` already targets original or built sources, while `CompressModal` measures samples and a compressed build records the source and savings. The draft default is currently a UI decision.
+
+**Change.** Define an accepted/default and explicit preview rule, preserving valid old bookmarks with a clear fallback for missing or ambiguous sources. Place uploaded originals, built versions and compressed copies in a simple history that surfaces status, source, review note and size. Keep destructive confirmation source-specific and choose a visible fallback after removal. Align each action's permission with the server. Keep existing measured compression behavior and use saved lineage and savings in the rail.
+
+**Pass when** collision between upload ID 5 and build ID 5 stays exact for open, OCR, compress and delete, only draft/rejected history is labelled as such, and a failed deletion leaves selection intact.
+
+### [ ] FE-08 · P2 · Optional N1 OCR activity across records
+
+After FE-03/04, show a compact authorized jobs list with record, qualified source, actual stage and progress, and a deep link to the reader. Keep confidential text out of notifications. Verify refresh, multi-tab, permission loss and paging.
+
+### [ ] FE-09 · P2 · Optional N2 compare and restore OCR history
+
+After run provenance and correction persistence, compare prior saved text with a candidate per page and restore an authorized revision with a reason. Keep actor, time, source and engine provenance. Verify Unicode-safe differences and that a rejected candidate stays out of operational search.
+
+### [ ] FE-10 · P1 · Give Studio one focused editing workspace
+
+**Observed.** Routed `ScanStudioPage` combines record load, page grid, thumbnails, drag/reorder, edit lightbox, compare, upload and build management. Grid cards use click-only containers and native drag for reorder. The lightbox OCR panel is hidden below the `lg` breakpoint and Compare below `xl` while their actions remain available. Chrome also showed three black thumbnails from actually black imported PNGs, even though the stored PDF is readable (BE-00B). Its page selection supports `?page=<id>` and its source import prompt supports `?source=<qualified version>`.
+
+**Change.** Extract page rail, canvas, inspector and build dialog in behavior-preserving commits. Keep composition position, filename and review status visible; group add/import and reorder above the page rail, and rotate/enhance/compare/OCR next to the focused page. Keep a large pan/zoom center preview. Link build blockers to their relevant pages. On smaller screens collapse the rail and add direct page selection and move buttons. Bring text and compare into a reachable panel or an original/processed toggle. Keep render/import failures visible in their own state.
+
+**Pass when** 1, 10 and 150 pages can be navigated, reordered with keyboard, compared and reviewed without losing selection or scrolling the full workspace to change pages. Keep the original action and authorization paths while extracting components. Dependencies FE-01/02 and BE-00B for readable imported rasters.
+
+### [ ] FE-11 · P1 · Make upload, import and build stages recoverable
+
+**Observed.** `NewFilePage.submit` creates the record and then uploads attachments. For images both it and Studio create metadata before attaching bytes. Studio `addPages` reports transfer progress by file, slices its failure summaries and uses an import-pending flag for PDFs. `unpackVersionIntoStudio` currently rasterizes a stored PDF in the browser and creates real scan rows one by one before replacement. A failed replacement explicitly asks staff to check whether it succeeded; the staging namespace is shared with regular scans. `executeBuildPdf` awaits the existing synchronous build. The UI already records append vs replace and the API checks approved-page removal and the prior scan set.
+
+**Change.** First keep a per-item outcome and retry target after creation, including a failed byte transfer against its existing row or named operation. Then expose upload, import and OCR states separately, even before scan rows exist. Move version import behind an atomic or isolated server staging operation once available. A rejected replacement must leave the current set intact and distinguish safe retry from an unknown outcome. Use the server build preflight and result to show exact order, missing bytes and eligibility.
+
+**Pass when** an upload mixture of successful and failed files retries only failures against the same record, a reload during PDF import shows the pending work, a replacement conflict preserves the existing set, and build errors name the blocking pages. Dependencies FE-03/12/28 and BE-03B/09/10/11.
+
+### [ ] FE-12 · P0 · Keep pending Studio order through background refresh
+
+**Observed.** `ScanStudioPage.reload` directly reads four endpoints with `Promise.all`, then waits for previews before applying data. It overwrites `scans` and calls `setOrderDirty(false)` on every successful reload. Any received `document.ocr.processed` event triggers reload and processing scans or pending import poll every three seconds. That can erase an unsaved reorder before Save is clicked. Preview loading starts up to 240 concurrent tasks and subsequent pages are excluded. The cache signature uses version, processed flag, enhancement and filename. Grid styling applies an additional 90° rotation for both `rotated 90` and `rotated 270` to the already processed preview; the lightbox does not apply that extra transform. `studioDraft.ts` stores naming metadata rather than an editable snapshot.
+
+**Change.** Keep committed order and local drag order separate, reconcile status by scan ID, and show a conflict when the server's membership or composition revision changed. Use the shared async query and scoped invalidation, catch refresh failures and display stale data for the same workspace. Load thumbnails for visible and near-visible pages with a bound, key them by original/processed content revision and cancel or release obsolete work. Render the processed orientation once, consistently across grid, lightbox and PDF build. Keep conflict detection required. N4 optionally adds durable resume or edit handoff after the shared revision works.
+
+**Pass when** a background OCR update during a drag or pending save preserves the intended order, two desks cannot silently overwrite one another, page 241 has an on-demand preview, rotate/revert refresh only the changed preview, an oriented arrow points correctly after left and right rotation in the grid, lightbox and built PDF, and a failed refresh keeps recovery available. Dependencies FE-19 and BE-09.
+
+### [ ] FE-28 · P0 · Make Studio reset honest and recoverable
+
+**Observed.** `ScanStudioPage.discardDraft` loops over visible scans with `digitization.remove`, ignores failed `Result` values, clears draft/order metadata and reports “Studio workspace reset.” A mixed workspace may keep approved or failed-to-remove pages after the success toast. It also has no stale-set protection at the UI action boundary.
+
+**Change.** Prefer an atomic backend reset against the expected workspace revision if available. Until then show the eligible scope, check every result, present remaining pages and keep local draft metadata while work remains. Refresh before offering retry after an ambiguous network outcome. Preserve independent original document attachments.
+
+**Pass when** a mixed approved/pending set, a network rejection after one successful removal and a conflicting change from another desk show the actual remaining set and avoid an unconditional success state. Dependencies FE-12 and BE-09.
+
+
+### [ ] FE-13 · P0 · Keep a review decision bound to the operator’s selection
+
+**Observed.** `FilePagesPreview` sets selected IDs to all pending items whenever its pending membership key changes. A background refresh can make a page the operator explicitly excluded eligible for a bulk decision again. Its batch review endpoint is already scoped by file. On `/review/:fileId`, `ReviewFilePage` fetches the global pending group list and uses file-loading status to decide when to show “Review complete.” A delayed or failed group query can make that empty state false. `httpDigitizationService.pendingByFile` calls the two pending endpoints and then GETs each group's record individually.
+
+**Change.** First keep explicit selection as the intersection of selected IDs and the eligible versioned set. Announce incoming changes and require an explicit selection before including them. Then give the single-record route its own authoritative summary, separate loading/error states, and page the queue in the service. Keep build and page decisions distinct; retain required rejection reason, exact target IDs, audit and permission handling. Use actual eligible counts. For visual review, keep Changed pages and compare to the original where that source exists.
+
+**Pass when** another desk adds one pending page during explicit selection, the new page stays out of the action, failed group load gets Retry, a selected file opens with one scoped read, 240+ pages can be previewed and a read-only user can reach any permitted preview by keyboard. Dependencies FE-19 and BE-09/11/13.
+
+### [ ] FE-14 · P1 · Page the digitization worklist and distinguish jobs from page states
+
+**Observed.** `DigitizationPage.Worklist` reads the full `digitization.progress({search})` array. It filters locally and tallies processing scans plus pending imports as “OCR and PDF imports running.” Attention counts rejected/duplicate pages; it has no failed attachment OCR/import state. Batches is currently the label for the Custody register tab; the nested view labels itself Custody register.
+
+**Change.** Return a server-filtered, sorted page, total and summary with stable sort ties. Use authoritative queued/running/failed instances for job information and the existing page and deliverable states for review counts. Keep the current debounced search and Retry. Align Batches/Custody naming and old links with the current workflow. Add an exact reopen/retry entry point once supported.
+
+**Pass when** hundreds of entries remain navigable, failed and pending imports are distinguishable with zero scan rows, totals match filters, and an event refreshes the right row without losing position. Dependencies FE-03/19 and BE-03B/13.
+
+### [ ] FE-15 · P2 · Optional N5 OCR quality queue
+
+Base the queue on measurable signals such as engine error, blank OCR on a confirmed nonblank image or a reviewer flag. Open the exact source and page, preserve valid blank pages and capture a resolution. Dependency BE-05 benchmark and FE-03/04 states.
+
+## Registry, search and physical desk
+
+### [ ] FE-16 · P1 · Make existing registry search complete and truthful
+
+**Observed.** `SearchPage` submits filters to `files.list`, hard-codes `pageSize: 50`, has no page control, and labels `result.total` as records shown. It ignores query errors and says filters run on browser rows even though the service does filtering. The AI toggle only changes local state and copy. Physical location is always drawn, independent of the rooms flag. Backend `FilesService.ListAsync` matches metadata plus scan OCR; standalone PDF attachment OCR is stored through a separate service.
+
+**Change.** Add server pagination and shared, shareable query parameters with FE-17. Report actual shown range and filtered total. Expose fetch errors and retry, explain the implemented text coverage and retire the inactive AI control. Cross-link search to searchable attachment OCR when available. Match physical labels and link destinations to the enabled features. N3 optionally adds source, page, safe snippet and deep link from an authorized result.
+
+**Pass when** a 51st result is reachable, a Hindi/English query on a standalone stored attachment finds the right record after indexing, unknown query and fetch failures have different UI, and a lower privilege user sees only approved search sources. Dependency BE-06 and FE-19.
+
+### [ ] FE-17 · P1 · Restore registry filters and make navigation consistent
+
+**Observed.** `App.KeyedFilesPage` remounts on URL `q|status`; `FilesPage` initializes those values from the URL and keeps sort, other filters and pagination in component state. Browser Back can therefore lose the operator's filtered place. `FilesPage.patch` already clears page-local selection. `useBackTarget` counts path navigation types and lacks a review parent; same-path history and browser-forward need reproduction. `AppShell` scrolls to the top on each pathname. The palette declares command permissions but currently uses only the barcode feature in its command filter. Its stored search results are addressed in FE-31.
+
+**Change.** Parse one bounded query schema for registry filters, sort and page and sync shareable state in the history. Keep selection page-local, expose errors and disable actions while an unrelated query is pending. Gate navigation entries and direct routes from the same definitions where feasible. Use only the demo's collection fallback in local mode and make HTTP counts reflect server data (BE-13B). Preserve table and mobile menus, with scroll restored for the same query when returning from a record.
+
+**Pass when** Back from a record returns to page 3 with the same query/filter/order and Forward reopens the correct record, a network failure keeps recovery clear, and late search results cannot feed a stale bulk action. Dependencies FE-19 and FE-31.
+
+### [ ] FE-18 · P3 · Optional N6 saved search filters
+
+After FE-17, allow a named filter to reopen its exact bounded query. Scope state to the account and deployment, or keep it server-side if approved. Confirm shared-terminal storage policy and test incompatible saved-filter versions.
+
+### [ ] FE-19 · P0 · Scope query invalidation and distinguish network outcomes
+
+**Observed.** `useQuery` combines dependencies and refresh nonce in a key but exposes previous data and error across different dependencies. The generation guard discards late responses; it cannot prevent prior data from rendering under a new selection. Each channel listener refetches on every event. `RealtimeClient.ensure` subscribes to all channels on start, shares one connection attempt, and re-subscribes on reconnect without invalidating missed data. Focus and visibility can both refetch. Several HTTP methods, including `files.get` and `files.byBarcode`, catch every failure and return null.
+
+**Change.** First separate query identity from refresh nonce; keep stale rows only for the same identity. Preserve existing generation and unmount guards, derive loading in the hook and let known absence and intentional disabled reads stay distinct from permission and transport failures. Then use per-channel/entity subscriptions with explicit global invalidation where necessary, coalesce event bursts and re-read on reconnect. Keep the existing single-connection behavior and the refresh-loop protections. Use supported abort signals for abandoned work.
+
+**Pass when** room, file and filter navigation never show previous-query data under new headings after an error; unrelated events leave the selected reader and draft alone; missed events recover once on reconnect; local writes still refresh. Coordinate event/entity taxonomy with BE-07B.
+
+### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope
+
+**P0 observed.** `IssueReturnDeskPage.IssueSection.addScan` tries exact barcode lookup and falls back to the first result of a fuzzy registry search with page size 1. A failed lookup can add a different available file, and rapid async scans check the cart from a captured render. The HTTP barcode lookup currently translates every failure into null.
+
+**P0 change.** Keep scans on the exact identity path and expose lookup failure. Use a deliberate selection for manual search. Suppress duplicate IDs at the point cart state changes. Show exact file/borrower/terms before issue and propagate server conflicts without an implied success. Preserve already implemented multiple-file issue and partial return.
+
+**P1 observed.** The return picklist reads up to 100 open receipts by borrower, though the main log already has pagination. `CustodyPage` requests 50 rows with no paging and exports that slice generically as “custody register.” `MovementPage` requests 10,000 events, then pages and computes counts from the capped response; `ReadService.MovementsAsync` clamps the server response at 1,000. **P1 change.** Provide exact receipt selection, server paging or explicit latest-event scope, clear return counts and audit outcome, and current page/export extent. Preserve custody intake, counted quantity, partial handovers and sign-off.
+
+**Optional N10.** [PRD §12.6](PRD.md) identifies a physical file that cannot be located. The registry can filter `Missing` but the existing service/controller has no dedicated missing/found transition. If approved, add a Record Room-enabled action for reason, last known holder/location and confirmation of recovery, using a scan where enabled and a manual identifier otherwise. Require an audit trail and establish the interaction with an open issue. Dependency BE-08C. Use separate wording for unavailable digital content.
+
+**Pass when** a mistyped or ambiguous scan adds nothing, a valid scan adds once, simultaneous issues surface a conflict, a receipt past the first 100 can be found exactly, partial and final return preserve the remaining lines, and paging and export say precisely what is included. Dependencies FE-19 and BE-08/08B.
+
+### [ ] FE-21 · P1 · Scale location and barcode pickers and keep feature states coherent
+
+**Observed.** `NewFilePage` fetches up to 200 registry rows to suggest the next barcode and walks the rooms→sections→units→shelves tree up front; `FilesService` has a server-side next barcode resolver. `RoomDetailPage` uses the first 200 files to calculate the displayed shelf contents. `files.byShelf` also takes the first 200, and `admin/LocationsPage` makes a request per shelf to count occupants. `BarcodesPage` offers only the first 200 file targets and shows queue action even without its print permission. `FileDetailPage` has a flag-gated tab link for Maps but the raw `/map` route falls through to Document when disabled. Other disabled entry paths should be checked with FE-31.
+
+**Change.** Use the server-issued identifier and align the file-number workflow when barcodes are turned off (BE-13C). Then load the location branch lazily or by a bounded search endpoint. Use real occupancy totals independent of file preview slices, and reuse searchable record selection for barcode printing. Keep hierarchical active/inactive checks in the adapter/API. Align queue action, area/shelf label and map upload availability with permission and flags.
+
+**Pass when** a file that sorts after 200 is printable and locatable, occupancy totals account for all rows, a disabled or full shelf presents the server explanation, barcode-off hides identifier-specific UI, maps off has a consistent direct-route result, and an HTTP DMS-only startup avoids location errors. Dependencies backend location/search contracts and FE-31.
+
+## Admin, reporting and shared UI
+
+### [ ] FE-22 · P2 · Make existing settings, import and audit outcomes actionable
+
+**Observed.** `OcrEngineCard` exposes the selected engine and a note; server/local adapters support Tesseract and PaddleOCR. `BulkImportPage` can validate and commit via its guarded direct route, intentionally hidden from general navigation. It lacks pending guards on validation and commit. `AuditPage` exposes groups and search but limits some reads to 300 without paging; the API separately bounds login records.
+
+**Change.** Show configuration separately from installed/ready health where the API reports it, and state how a new engine affects future OCR actions. Protect Validate and Commit against repeat clicks, keep exact staged-job identity at commit and show committed, rejected and retriable row counts. Keep audit rows filterable and say when the date, actor or returned-event scope is bounded. N7 optionally adds authorized cross-record operations after durable backend job/read/recovery work.
+
+**Pass when** an unavailable engine shows what staff can do, double-clicking Validate/Commit cannot create duplicates, a partial import result identifies affected rows, and audit supports older rows with the intended role. Dependencies FE-31 and BE-05/10/15/17.
+
+### [ ] FE-23 · P1 · Render first report results and make CSV scope explicit
+
+**Observed.** `ReportsPage.build` calls `setActive(key)`, awaits the service, then compares the result against the previous render's captured `active`. A first or new tab request is cached without being rendered; clicking it again goes through the cached branch. A failure leaves the “active with no result” skeleton condition true. The export promise has no local catch or busy state. Some live reports cap at 5,000 rows. `lib/csv.ts` quotes delimiters but does not guard formula-like spreadsheet values used by registry, custody and import exports.
+
+**Change.** Derive report results and loading from the active report/query with a generation guard via the shared read path. Give initial, retryable failed, empty and stale states independent of loaded rows. Export only the chosen authorized scope, show busy/error and specify whether the rows are loaded, filtered or capped. Add a single export-boundary safeguard for formula-like text, preserving legitimate numbers and Hindi text. Configure the display timezone consistently for report and movement timestamps.
+
+**Pass when** the first tab loads on its own, each new tab renders on first activation, switching quickly keeps rows titled correctly, failed load/export shows a recovery action, and 5,001 matching records and formula-like CSV fields report safely and accurately. Dependencies FE-19 and BE-15B.
+
+### [ ] FE-24 · P2 · Close accessible keyboard and narrow-screen gaps in the shared shell
+
+**Observed.** `Modal` already traps and restores focus, and `usePageKeys` ignores text fields, menus and open modal dialogs. `Sidebar` renders an off-canvas drawer using a transform; check closed-mobile tab stops and focus management. `ReviewPage` desktop row uses an onClick handler and the visible Review action is a span. The Studio grid uses clickable divs and drag-only reorder. `PageTransition` uses Motion without a local reduced-motion decision. Narrow document overlays and action reachability are checked in FE-02/10.
+
+**Change.** Make the desktop review action a real link and give Studio page open/move equivalent keyboard and touch actions. Verify focus entering and leaving the mobile menu, modal stacks and row menus, busy-dialog close, aria labels, reduced motion and sufficient contrast. Fix shared primitives before adding local overrides. Use a status announcement that surfaces major OCR transitions without announcing every internal poll.
+
+**Pass when** a keyboard-only user can open Review and Studio, select/reorder a page and return focus after dialogs. Check 200% zoom, 390px width, screen-reader cues and light/dark contrast. Dependencies FE-02/04/10.
+
+### [ ] FE-25 · P2 · Optional N8 archival handover
+
+Once deliverable and archive requirements are confirmed, show validator evidence, checksum/manifest and approved handover with immutable source lineage. Exercise missing output, failed validation and role-restricted access. Requires owner agreement on standard, retention and licensed dependencies.
+
+### [ ] FE-26 · P3 · Optional N9 Hindi and English interface
+
+Introduce a message catalog for interface labels and statuses, an approved language preference, and Hindi font/date/number support. Preserve recorded metadata and OCR text verbatim. Test mixed scripts in buttons, tables, validation and keyboard flows.
+
+### [ ] FE-27 · P2 · Align route and test documentation with the branch
+
+**Observed.** Root README still lists `/digitization/:batchId` and `/admin/media`, which have no route, and points to absent `docs/TODO.md` and `docs/LEGACY-GAP-REPORT.md`. The reference-only legacy PHP directory is absent from this checkout. `AGENTS.md` mentions 19 live frontend contract assertions; the current suite defines 24 tests. `App.tsx` comments describe an eager dashboard but the route is disabled intentionally.
+
+**Change.** Fix setup, routes, test counts, feature names and document links alongside their owning changes. Keep intentional routes hidden and inspect stale imports before removing unused variants. Add the existing format check to frontend CI and give live contract validation a distinct outcome. Preserve the reference-only PHP workflow and consult it when it becomes available for parity questions.
+
+**Pass when** a new maintainer can find the actual DMS and physical routes, run checks in repository order and distinguish offline success from live verification. Do not count skipped cases as pass.
+
+### [ ] FE-30 · P1 · Report the real support inquiry scope
+
+**Observed.** `SupportPage` says inquiries stay in the browser and labels an inquiry list “Submitted in this session.” In HTTP mode `httpInquiriesService` reads/writes `/api/inquiries`; `DirectoryController.InquiriesController.List` returns the general inquiry collection for an authenticated user when enabled. The form has no in-flight submission guard and the query error gets rendered as an empty list.
+
+**Change.** Correct persistence/visibility wording for both modes and agree who should see the list with the backend. Propagate denied/failed reads separately from empty, lock the submit while in flight, and let a failed submission retain fields. Existing support controls are the scope. An admin contact or inquiry panel requires explicit approval under repository instructions.
+
+**Pass when** a valid HTTP submission is shown as server-stored, low-privilege users see only the agreed scope, a failed request preserves the form and a repeat click creates one submission.
+
+### [ ] FE-31 · P0 · Refresh capabilities, preserve protected deep links and scope browser recents
+
+**Observed.** `useSession` and `RequirePermission` subscribe to session/local rows but do not subscribe to `permissionsStore`. The HTTP adapter fetches the full permissions matrix after sign-in, persists it, and ignores failure. The API requires `users.view` for that endpoint; `/api/auth/me` already returns caller capabilities and the frontend does not read them. `RequireFeature` can redirect before the HTTP runtime flags load, using persisted/build defaults. `RequireAuth` stores only `location.pathname` for return after login, losing document version, page, Studio source and other query state. `CommandPalette` ignores most of its declared permission/feature metadata and `recent.ts` persists file subjects and search terms in unscoped browser keys. Sign-out clears session and token but those keys remain. The sign-in form presents demo accounts in both adapter modes.
+
+**Change.** Use authenticated caller capability snapshots for general UX and reserve the editable matrix for its admin route. Make guards react to capability and flag readiness, changes and revocation with a predictable pending/denied result. Preserve in-app pathname, query and hash across login. Apply the same permission and feature visibility to palette/sidebar/mobile/route actions and verify their actual server counterparts. Scope recents to the authorized account/deployment and clear them on session change according to shared-terminal policy. Keep demo fill and credentials available only on an explicitly designated demo deployment.
+
+**Pass when** a signed-out `/files/<id>/ocr?v=document%3A5&p=2` link survives login, a legitimately enabled feature deep link survives slow boot configuration, and a role revocation removes the action with the API independently denying the operation. After sign-out the next account cannot see the previous account's subject or query in the palette. Check demo and production sign-in configurations. Dependencies FE-17/19 and BE-07/07B/16A.
+
+### [ ] FE-32 · P2 · Optional N11 correct core metadata with an audit trail
+
+**Observed.** `FilesApi` and `FilesController` support placement and an e-office reference edit. A registered subject typo or incorrect imported department lacks a general metadata update path.
+
+**Change if approved.** Expose a small permission-gated edit of subject, description and the agreed controlled department field. Preserve file number, registry identifier, source and derivative attachments, receipts and history. Carry the record revision, show a conflict and retain the operator draft, record before/after under audit and invalidate affected search queries.
+
+**Pass when** a corrected record is reachable via the same ID and attachments, an old search term follows the configured index semantics, two editors cannot overwrite one another, and unauthorized callers cannot edit. Dependency BE-10B.
+
+## Acceptance and validation
+
+| Release path | Required verification |
+| --- | --- |
+| Reader recovery | Real stored PDF in dev StrictMode and production. Open routes, advance pages, select another version and leave normally at desktop and narrow sizes. FE-29 |
+| OCR workflow | Stored PDF and Studio page, correct original/processed revision, durable queue/progress/partial/fail/complete, refreshed saved text, blank manual correction survives, repeat and reconnect. FE-02–06 |
+| Registry and Studio | Create once, attachment partial retry, process PDF, preview actual raster, reorder, two-desk update, explicit replace, build/review and read accepted version. FE-07/10–13/28 |
+| Search and worklist | Hindi/English standalone attachment and mixed-engine text, 51+ results, pending/failed imports, read-only and feature-disabled roles. FE-14/16/17/19/31 |
+| Physical and operations | Exact scan, competing issues, partial receipt, custody counts, larger room/print lists, failed report, safe CSV and import retry. FE-20–23 |
+| UI access | Keyboard-only Review/Studio, focus and responsive behavior, clear retry/error, slow config and exact protected deep link. FE-24/30/31 |
+
+### Frontend checks
+
+Node 22.23.2 and pnpm 10.15.0. Ran `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` in repository order. All commands exited successfully. Vitest reported 187 passed and 30 skipped across 17 test files. Skips were 24 live contract cases and four realtime cases at the unavailable default API address, plus two browser-storage-dependent feature cases. Vite emitted non-blocking SignalR pure annotation and empty `pretext` chunk warnings. These results validate the non-browser baseline.
+
+### Browser and API checks
+
+Chrome 158.0.8127.89 against the isolated LocalDB-backed API and a three-page stored PDF. Production reader opened page 1 and lost the React root on Next at 1280×720 and 390×844. Development StrictMode lost the root while opening the stored version on `/preview` and `/ocr`. A browser control confirmed a Promise return from native `scrollTo`; a temporary browser-only discard-return control let the development reader render. Production rerun returned HTTP 200 with `data: true` and a toast, then re-enabled the action without progress. The rerun button was below the initial narrow viewport at y=1000px (desktop y=419px). Studio showed three black thumbnails; the imported PNGs themselves were black while the source PDF page rendered. See FE-29, FE-03 and FE-10 for reproducible implications.
+
+With the same Chrome build, selecting **OCR text** in the Studio lightbox rendered the panel in the DOM at 390px while keeping it hidden. The panel was visible at desktop width. In Reports, the first **File registry** selection left the table absent after the request. Selecting it again displayed the cached rows. See FE-10 and FE-23.
+
+The live TypeScript suites passed all 28 tests (24 adapter contract and 4 realtime) with the relevant feature groups enabled. The seeded DMS-only profile passed 19 and failed 9 on disabled physical and barcode flows. The browser walkthrough used one installed Chrome version and a synthetic file. Cross-browser, production-load and concurrency acceptance remain in the implementation cards.
+
+### Source coverage
+
+Reviewed routed DMS and Studio components, shared async service and permission behavior, review, registry/search, digitization/custody, physical desk, room and barcode flows, settings/admin, report and support pages, targeted API seams, tests and CI. Parity against PHP remains unverified because the legacy code and schema are absent from this checkout. No application code was changed. Items that describe behavior under load, user concurrency or a larger dataset include acceptance checks for later implementation.
 
