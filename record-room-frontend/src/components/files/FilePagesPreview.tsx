@@ -16,6 +16,7 @@ import { DocumentViewer } from './DocumentViewer';
 import { useFlash, useQuery, useService } from '../../hooks/useService';
 import { isTyping } from '../../hooks/usePageKeys';
 import { changeKindOf } from '../../lib/reviewGroup';
+import { eligibleReviewSelection } from '../../lib/reviewSelection';
 import type { DocumentDerivative, FileScan } from '../../types';
 import { cn } from '../../lib/utils';
 
@@ -101,19 +102,17 @@ export function FilePagesPreview({
     [pages],
   );
 
-  // The default selection is every change, and it resets on its own whenever
-  // the pending set changes (a decision, a reload): the state is keyed by the
-  // pending ids instead of synced through an effect.
-  const pendingKey = pendingPages
-    .map((page) => page.id)
-    .sort()
-    .join(',');
-  const [selection, setSelection] = useState<{ key: string; ids: Set<string> }>({
-    key: '',
+  // Before a reviewer makes a choice, all currently pending pages are selected.
+  // Afterward, retain only their explicit selection as the queue updates;
+  // newly pending pages stay out until the reviewer selects them.
+  const [selection, setSelection] = useState<{ explicit: boolean; ids: Set<string> }>({
+    explicit: false,
     ids: new Set<string>(),
   });
-  const selected =
-    selection.key === pendingKey ? selection.ids : new Set(pendingPages.map((page) => page.id));
+  const pendingIds = pendingPages.map((page) => page.id);
+  const selected = new Set(
+    eligibleReviewSelection(pendingIds, [...selection.ids], selection.explicit),
+  );
 
   // Thumbnails load a few at a time (a burst of 80 parallel rasterizations
   // froze the tab on large files); URLs are revoked when the preview unmounts.
@@ -180,7 +179,7 @@ export function FilePagesPreview({
     const next = new Set(selected);
     if (next.has(scanId)) next.delete(scanId);
     else next.add(scanId);
-    setSelection({ key: pendingKey, ids: next });
+    setSelection({ explicit: true, ids: next });
   };
 
   const decide = async (decision: 'Approved' | 'Rejected') => {
@@ -339,12 +338,10 @@ export function FilePagesPreview({
           {canReview && pendingPages.length > 0 && (
             <button
               type="button"
-              onClick={() =>
-                setSelection({ key: pendingKey, ids: new Set(pendingPages.map((page) => page.id)) })
-              }
+              onClick={() => setSelection({ explicit: true, ids: new Set(pendingIds) })}
               className="focus-ring text-xs font-semibold text-accent underline"
             >
-              Select all changed
+              Select all pending pages
             </button>
           )}
         </div>
@@ -445,9 +442,17 @@ export function FilePagesPreview({
             className="focus-ring w-full rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-sm outline-none"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="muted text-xs">
-              {selected.size} of {pendingPages.length} changed page(s) selected
-            </p>
+            <div className="space-y-1">
+              <p className="muted text-xs">
+                {selected.size} of {pendingPages.length} pending page(s) selected for {fileLabel}
+              </p>
+              <p className="muted text-[11px]">
+                Bulk decisions apply only to selected pending pages.{' '}
+                {selection.explicit
+                  ? 'Newly pending pages stay unselected until you select them.'
+                  : 'All currently pending pages are selected by default.'}
+              </p>
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 icon={<CheckCircle size={16} />}
