@@ -153,6 +153,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** anonymous, ungranted and revoked connections receive no protected notification, permitted sessions regain their groups on reconnect, and missed notifications still converge by status lookup. Test authorization and payload serialization, including the Redis-backed deployment path. Depends on BE-07.
 
+**Implemented in BE-07B.1.** The hub accepts only known channels, checks restricted channel permissions, and caps subscription requests at 32 channels. Dashboard mirror and document-processing events carry only the information needed to invalidate a protected read. Realtime membership and payload regression tests pass. Proactive removal after a role change and Redis-backed verification remain open.
+
 ### [ ] BE-08 · P0 · Make issue and return state changes atomic
 
 **Observed.** The active receipt lookup by exact file already exists. `IssuesService.NextReceiptNumberAsync` reads the year's numbers and computes max plus one. `IssueAsync` reads availability and chooses a number before its transaction. `ReturnAsync` loads the receipt and lines before opening its transaction. EF's receipt uniqueness and receipt-line key constrain those rows but do not enforce one active loan per file across receipts.
@@ -160,6 +162,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Move claims and return-state validation into the transaction and enforce a single active loan in SQL. Allocate receipt numbers with an atomic sequence/counter preserving the current displayed format. Reject stale claims with a typed conflict, handle simultaneous partial returns without overwriting the newer state, and persist a request key where ambiguous retries can create duplicate operations. Keep audit, movement, holder and line status in the same commit, including rollback. Keep exact file lookup and the agreed overdue semantics.
 
 **Pass when** separate database connections cannot issue one file twice, parallel distinct-file issues get unique receipts, partial plus full return yields consistent totals, retry changes each line once, and rollback leaves the holder/history unchanged. Use a disposable SQL Server database. Coordinates FE-20/21.
+
+**Implemented in BE-08.1.** Issue now conditionally claims each file inside the transaction, serializes receipt allocation by year on SQL Server, and enforces one open receipt line per file with a filtered unique index while retaining historical lookups. The migration applies to a disposable SQL Server database and refuses ambiguous duplicate open histories. Stale issue claims use the existing `fileIds` validation response. Return concurrency and retry semantics remain open.
 
 ### [ ] BE-08B · P0 · Protect count-based custody and location invariants
 
@@ -292,6 +296,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Require explicit demo mode for demo sign-in behavior and prevent startup with known demo credentials in production. Use per-account issued credentials and approved delivery if these flows are required in production. Until then, disable them under the production profile. Ensure cryptographic, expiring, single-use challenges and generic responses. Verify active account, current role and session revocation for HTTP and realtime. Keep an explicit first-admin bootstrap and migration path. Avoid credentials, codes and tokens in logs, including transport query strings.
 
 **Pass when** production cannot use demo auth/bootstrap, inactive accounts and revoked sessions lose access, genuine sign-in and recovery operate under the chosen policy, and access/expiry/rotation tests cover account and role changes. Keep explicitly configured local demos available. Coordinates BE-07/07B/15/16.
+
+**Implemented in BE-16A.1.** Development requires explicit `App__DemoMode=true` before sample seeding or demo sign-in flows are enabled. Production rejects the legacy shared password and supports one-time, explicitly configured first-admin bootstrap on an empty registry. Startup and sign-in regression tests cover both profiles. Ongoing session revocation for HTTP and connected realtime clients remains open.
 
 ### [ ] BE-17 · P2 · Measure OCR operations and decide on a recovery console (N7)
 
