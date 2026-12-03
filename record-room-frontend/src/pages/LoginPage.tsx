@@ -14,6 +14,7 @@ import { DecorativeSpines } from '../components/ShelfSpines';
 import { APP_NAME } from '../lib/brand';
 import { useService } from '../hooks/useService';
 import { session } from '../services/impl/session';
+import { safeReturnPath } from '../layouts/returnPath';
 
 const DEMO_ACCOUNTS: Array<{ userName: string; role: string }> = [
   { userName: 'admin', role: 'Admin' },
@@ -32,7 +33,7 @@ export function LoginPage() {
   const service = useService();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? '/';
+  const from = safeReturnPath((location.state as { from?: unknown } | null)?.from);
 
   const [userName, setUserName] = useState('');
   const [password, setPassword] = useState('');

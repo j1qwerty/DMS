@@ -28,7 +28,10 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   const user = useSessionUser();
 
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!user) {
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to="/login" replace state={{ from }} />;
+  }
   return <>{children}</>;
 }
 
@@ -42,8 +45,12 @@ export function RequirePermission({
   fallback?: ReactNode;
 }) {
   useDb();
+  const location = useLocation();
   const user = useSessionUser();
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to="/login" replace state={{ from }} />;
+  }
   if (can(user.role, permission)) return <>{children}</>;
   return (
     <>
