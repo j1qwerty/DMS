@@ -234,6 +234,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **FE-19.1.** `useQuery` separates the data scope from refresh requests and exposes cached rows only within that scope. Same-scope refresh failures keep existing rows. Realtime invalidation checks the query's subscribed channels. The scope and channel tests passed in the 191-test offline run. Entity-scoped events, reconnect replay and HTTP absence semantics remain open.
 
+**FE-19.2.** File detail and barcode API lookups now treat only HTTP 404 as a missing record. Readers and scanner callers surface permission and network failures, with retry feedback where the page owns a query. A barcode miss in barcode mode stays exact. The frontend gate passed 205 tests with 30 skips including the offline-only run's live suites. Broader endpoint consistency and reconnect replay remain open.
+
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope
 
 **P0 observed.** `IssueReturnDeskPage.IssueSection.addScan` tries exact barcode lookup and falls back to the first result of a fuzzy registry search with page size 1. A failed lookup can add a different available file, and rapid async scans check the cart from a captured render. The HTTP barcode lookup currently translates every failure into null.
@@ -271,6 +273,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **Change.** Derive report results and loading from the active report/query with a generation guard via the shared read path. Give initial, retryable failed, empty and stale states independent of loaded rows. Export only the chosen authorized scope, show busy/error and specify whether the rows are loaded, filtered or capped. Add a single export-boundary safeguard for formula-like text, preserving legitimate numbers and Hindi text. Configure the display timezone consistently for report and movement timestamps.
 
 **Pass when** the first tab loads on its own, each new tab renders on first activation, switching quickly keeps rows titled correctly, failed load/export shows a recovery action, and 5,001 matching records and formula-like CSV fields report safely and accurately. Dependencies FE-19 and BE-15B.
+
+**FE-23.1.** The report tab uses its selected key for query loading, results, and retry. Chromium verified that both initial and newly selected reports render on the first visit, that a delayed response cannot replace another tab, and that retry recovers after a synthetic 503. Export now handles a rejected request and indicates when work is in progress. CSV scope, server limits and spreadsheet field handling remain open.
 
 ### [ ] FE-24 · P2 · Close accessible keyboard and narrow-screen gaps in the shared shell
 

@@ -99,7 +99,7 @@ export function IssuePage() {
     setScanning(true);
     try {
       const exact = barcode ? await service.files.byBarcode(value) : null;
-      const fallback = exact ? null : await service.files.list({ search: value, pageSize: 1 });
+      const fallback = barcode ? null : await service.files.list({ search: value, pageSize: 1 });
       const file = exact ?? fallback?.items[0];
       if (!file) {
         setError(`Nothing in the registry matches "${value}".`);
@@ -116,6 +116,8 @@ export function IssuePage() {
       setError(null);
       setCart((current) => [...current, file]);
       setScan('');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'The scan could not be resolved.');
     } finally {
       setScanning(false);
     }

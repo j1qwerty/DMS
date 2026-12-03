@@ -37,6 +37,7 @@ import { buildLevelEstimates, COMPRESSION_LEVELS } from '../../lib/compression-l
 import {
   attempt,
   attemptForm,
+  ApiError,
   get,
   getBlob,
   getPlain,
@@ -404,16 +405,18 @@ export const httpFilesService: FilesApi = {
   async get(id) {
     try {
       return toFile(await get<Dto>(`/api/files/${id}`));
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
     }
   },
 
   async byBarcode(barcode) {
     try {
       return toFile(await get<Dto>(`/api/files/by-barcode/${encodeURIComponent(barcode)}`));
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
     }
   },
 

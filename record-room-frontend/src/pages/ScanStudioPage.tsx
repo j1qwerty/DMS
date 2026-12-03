@@ -47,7 +47,7 @@ import { realtime } from '../services/realtime';
 import { documentAcceptAttribute } from '../lib/document';
 import { extractPdfPagesToImages } from '../lib/pdf-unpack';
 import { cn } from '../lib/utils';
-import type { DocumentDerivative, FileScan, RecordFileDocument } from '../types';
+import type { DocumentDerivative, FileScan, RecordFile, RecordFileDocument } from '../types';
 import {
   type StudioDraftState,
   type UnifiedDocumentVersion,
@@ -161,12 +161,25 @@ export function ScanStudioPage() {
     async (discardOrderDraft = false) => {
       if (!fileId || orderSaveInFlight.current) return;
       const sequence = ++reloadSequence.current;
-      const [file, pages, pdfs, docs] = await Promise.all([
-        service.files.get(fileId),
-        service.digitization.list(fileId),
-        service.digitization.listPdfs(fileId),
-        service.files.listDocuments(fileId),
-      ]);
+      let file: RecordFile | null;
+      let pages: FileScan[];
+      let pdfs: DocumentDerivative[];
+      let docs: RecordFileDocument[];
+      try {
+        [file, pages, pdfs, docs] = await Promise.all([
+          service.files.get(fileId),
+          service.digitization.list(fileId),
+          service.digitization.listPdfs(fileId),
+          service.files.listDocuments(fileId),
+        ]);
+      } catch (cause) {
+        if (sequence === reloadSequence.current) {
+          setError(
+            cause instanceof Error ? cause.message : 'The workspace could not be refreshed.',
+          );
+        }
+        return;
+      }
       const nextCache: Record<string, { signature: string; url: string }> = {};
       const needsPreview = pages.filter((page) => page.hasDocument).slice(0, 240);
       await Promise.all(

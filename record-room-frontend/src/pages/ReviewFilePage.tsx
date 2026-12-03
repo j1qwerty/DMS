@@ -26,6 +26,7 @@ export function ReviewFilePage() {
   const {
     data: file,
     loading,
+    error: fileError,
     reload: reloadFile,
   } = useQuery(() => service.files.get(fileId), [fileId], null, ['files']);
 
@@ -37,6 +38,20 @@ export function ReviewFilePage() {
   );
 
   const group = groups.find((row) => row.fileId === fileId) ?? null;
+
+  if (!loading && fileError) {
+    return (
+      <EmptyState
+        title="Could not load this file"
+        description={fileError}
+        action={
+          <Button variant="secondary" onClick={reloadFile}>
+            Retry
+          </Button>
+        }
+      />
+    );
+  }
 
   if (!loading && !file) {
     return (

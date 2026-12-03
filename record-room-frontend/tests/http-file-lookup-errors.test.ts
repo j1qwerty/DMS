@@ -1,0 +1,80 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setToken } from '../src/services/http/client';
+import { httpFilesService } from '../src/services/http';
+
+function failedResponse(status: number, message: string): Response {
+  return new Response(JSON.stringify({ success: false, data: null, errors: [{ message }] }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('HTTP file lookups', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    setToken(null);
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setToken(null);
+  });
+
+  it('returns null only when a file or barcode lookup receives 404', async () => {
+    fetchMock
+      .mockResolvedValueOnce(failedResponse(404, 'File not found.'))
+      .mockResolvedValueOnce(failedResponse(404, 'File not found.'));
+
+    await expect(httpFilesService.get('404')).resolves.toBeNull();
+    await expect(httpFilesService.byBarcode('missing-barcode')).resolves.toBeNull();
+  });
+
+  it.each([
+    { status: 401, message: 'Your session has expired. Sign in again.' },
+    { status: 403, message: 'Your role does not permit that action.' },
+  ])('preserves HTTP $status from barcode lookups as an API error', async ({ status, message }) => {
+    fetchMock.mockResolvedValue(failedResponse(status, message));
+
+    await expect(httpFilesService.byBarcode('RF-123')).rejects.toMatchObject({
+      name: 'ApiError',
+      status,
+      message,
+    });
+  });
+
+  it.each([
+    { status: 401, message: 'Your session has expired. Sign in again.' },
+    { status: 403, message: 'Your role does not permit that action.' },
+  ])('preserves HTTP $status from file lookups as an API error', async ({ status, message }) => {
+    fetchMock.mockResolvedValue(failedResponse(status, message));
+
+    await expect(httpFilesService.get('12')).rejects.toMatchObject({
+      name: 'ApiError',
+      status,
+      message,
+    });
+  });
+
+  it('preserves network failures from file reads', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+
+    await expect(httpFilesService.get('12')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 0,
+      message: expect.stringContaining('Cannot reach the record-room API'),
+    });
+  });
+
+  it('preserves network failures from barcode lookups', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+
+    await expect(httpFilesService.byBarcode('RF-123')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 0,
+      message: expect.stringContaining('Cannot reach the record-room API'),
+    });
+  });
+});

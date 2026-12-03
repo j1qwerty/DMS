@@ -56,6 +56,7 @@ export function ReturnPage() {
   const {
     data: view,
     loading: receiptLoading,
+    error: receiptError,
     reload: reloadReceipt,
   } = useQuery<ReceiptView | null>(
     async () => {
@@ -187,11 +188,26 @@ export function ReturnPage() {
           {!receipt ? (
             <div className="mt-6">
               <EmptyState
-                title={receiptLoading ? 'Loading receipt' : 'Waiting for a receipt'}
+                title={
+                  receiptError && !receiptLoading
+                    ? 'Could not load this receipt'
+                    : receiptLoading
+                      ? 'Loading receipt'
+                      : 'Waiting for a receipt'
+                }
                 description={
-                  receiptLoading
-                    ? 'Asking the API which files were issued on that receipt.'
-                    : 'Search by employee or file details, then choose a matching open receipt.'
+                  receiptError && !receiptLoading
+                    ? receiptError
+                    : receiptLoading
+                      ? 'Asking the API which files were issued on that receipt.'
+                      : 'Search by employee or file details, then choose a matching open receipt.'
+                }
+                action={
+                  receiptError && !receiptLoading ? (
+                    <Button variant="secondary" onClick={reloadReceipt}>
+                      Retry
+                    </Button>
+                  ) : undefined
                 }
               />
             </div>

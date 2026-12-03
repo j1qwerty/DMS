@@ -33,7 +33,12 @@ export function ScanPage() {
 
   // Validating a payload is two round trips: parse it, then resolve whatever it
   // points at. Both live in one query so the two stay consistent with each other.
-  const { data: outcome, loading } = useQuery(
+  const {
+    data: outcome,
+    loading,
+    error,
+    reload,
+  } = useQuery(
     async () => {
       if (!submitted) return null;
       const result = await service.barcodes.validate(submitted);
@@ -110,10 +115,18 @@ export function ScanPage() {
                 Scan a file, shelf, almirah, section, room or area label to resolve it.
               </p>
             </div>
-          ) : loading && !outcome ? (
+          ) : (loading || (!outcome && !error)) && submitted ? (
             <div className="rounded-xl border border-dashed border-base p-10 text-center">
               <p className="text-sm font-semibold">Resolving payload</p>
               <p className="muted mt-2 text-xs">Parsing the payload and looking it up.</p>
+            </div>
+          ) : error ? (
+            <div className="space-y-3 rounded-xl border border-base p-5" role="alert">
+              <p className="text-sm font-semibold">Could not resolve this payload</p>
+              <p className="text-sm text-[var(--rr-danger)]">{error}</p>
+              <Button variant="secondary" onClick={reload}>
+                Retry
+              </Button>
             </div>
           ) : !result.ok || !payload ? (
             <Flash tone="danger" text={result.message} />

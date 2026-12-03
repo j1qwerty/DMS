@@ -319,7 +319,9 @@ function IssueSection({
     if (!query) return;
     try {
       const file = barcode ? await service.files.byBarcode(query) : null;
-      const match = file ?? (await service.files.list({ search: query, pageSize: 1 })).items[0];
+      const match = barcode
+        ? file
+        : (await service.files.list({ search: query, pageSize: 1 })).items[0];
       if (!match) {
         setError(`No registry file matches “${query}”.`);
         return;
@@ -660,6 +662,7 @@ function ReturnSection({
   const {
     data: receiptView,
     loading: loadingReceipt,
+    error: receiptError,
     reload: reloadReceipt,
   } = useQuery(
     async () => {
@@ -789,6 +792,13 @@ function ReturnSection({
           <p className="text-sm font-semibold">2. Confirm what came back</p>
           {!receiptId ? (
             <p className="muted mt-3 text-xs">Pick a receipt on the left.</p>
+          ) : receiptError && !loadingReceipt ? (
+            <div className="mt-3 space-y-3" role="alert">
+              <p className="text-sm text-[var(--rr-danger)]">{receiptError}</p>
+              <Button size="sm" variant="secondary" onClick={reloadReceipt}>
+                Retry
+              </Button>
+            </div>
           ) : loadingReceipt || !receiptView ? (
             <div className="mt-3">
               <RowSkeleton rows={3} />
