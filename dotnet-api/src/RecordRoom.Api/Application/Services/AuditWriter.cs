@@ -108,6 +108,7 @@ public sealed class AuditWriter(
         await cache.RemoveAsync(CacheKeys.DashboardActivity);
 
         await realtime.PublishAsync(channel, action, entityId, summary, current.UserName);
-        await realtime.PublishAsync(RealtimeChannels.Dashboard, action, entityId, summary, current.UserName);
+        await realtime.PublishAsync(
+            RealtimeChannels.Dashboard, action, null, "Data changed.", string.Empty);
     }
 }
