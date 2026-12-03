@@ -69,6 +69,7 @@ public class RecordFileDocument
     /// <summary>Pages in the stored PDF; null for images or an unreadable page tree.</summary>
     public int? PageCount { get; set; }
     public string? OcrPagesJson { get; set; }
+    public string? OcrCorrectedPagesJson { get; set; }
     public DateTime? OcrProcessedAt { get; set; }
     public int OcrRevision { get; set; }
     public bool ImportToStudio { get; set; }

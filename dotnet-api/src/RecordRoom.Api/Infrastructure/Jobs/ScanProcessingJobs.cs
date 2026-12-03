@@ -141,19 +141,21 @@ public class ScanProcessingJobs(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var job = await db.DocumentOcrJobs.FirstOrDefaultAsync(candidate =>
             candidate.Id == jobId && candidate.DocumentId == documentId, ct);
-        if (job is null || job.Status != "Queued") return;
+        // This method uses the attachment job lock. A recovered invocation can
+        // continue an interrupted attempt, while a duplicate that acquires the
+        // lock after completion sees the terminal state and exits.
+        if (job is null || job.Status is not ("Queued" or "Running")) return;
 
         job.Status = "Running";
         job.Stage = "Processing";
-        job.StartedAt = DateTime.UtcNow;
+        job.StartedAt ??= DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 
         DocumentOcrPassOutcome? outcome = null;
         string? failureCode = null;
         try
         {
-            outcome = await ProcessDocumentAsync(
-                documentId, rerun: true, ct, job.RecordFileId, requireCompletePass: true);
+            outcome = await ProcessTrackedDocumentOcrAsync(db, job, scope.ServiceProvider, ct);
             failureCode = outcome.FailureCode;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -164,7 +166,7 @@ public class ScanProcessingJobs(
         catch (OperationCanceledException ex)
         {
             logger.LogWarning(ex, "OCR job {JobId} was interrupted for document {DocumentId}.", jobId, documentId);
-            failureCode = "processing_interrupted";
+            throw;
         }
 
         job.Status = failureCode is null ? "Completed" : "Failed";
@@ -180,9 +182,90 @@ public class ScanProcessingJobs(
         await db.SaveChangesAsync(CancellationToken.None);
     }
 
+    public async Task RecoverAttachmentOcrJobsAsync(CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var queue = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
+        var pending = db.DocumentOcrJobs.AsNoTracking()
+            .Where(job => job.Status == "Queued" || job.Status == "Running")
+            .OrderBy(job => job.RequestedAt)
+            .Select(job => new { job.Id, job.DocumentId });
+        await foreach (var job in pending.AsAsyncEnumerable().WithCancellation(ct))
+            queue.Enqueue<ScanProcessingJobs>(worker =>
+                worker.ReextractDocumentOcrJobAsync(job.DocumentId, job.Id, CancellationToken.None));
+    }
+
+    private async Task<DocumentOcrPassOutcome> ProcessTrackedDocumentOcrAsync(
+        AppDbContext db, DocumentOcrJob job, IServiceProvider scopedServices, CancellationToken ct)
+    {
+        var store = scopedServices.GetRequiredService<IPrivateDocumentStore>();
+        var extractor = scopedServices.GetRequiredService<OcrTextExtractor>();
+        var doc = await db.FileDocuments.FirstOrDefaultAsync(row =>
+            row.Id == job.DocumentId && row.RecordFileId == job.RecordFileId
+            && row.Version == job.SourceVersion, ct);
+        if (doc is null)
+            return new(job.TotalPages, job.PagesCompleted, job.ResultRevision ?? 0, "source_missing");
+        await using var stream = await store.OpenReadAsync(doc.StorageKey, ct);
+        if (stream is null)
+            return new(job.TotalPages, job.PagesCompleted, doc.OcrRevision, "source_missing");
+
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer, ct);
+        var (_, error) = await extractor.ExtractPagesAsync(
+            buffer.ToArray(), doc.ContentType, ct, savePage: SavePageAsync,
+            resumeAfterPage: job.PagesCompleted);
+        if (error is not null)
+            logger.LogWarning(error, "OCR pass ended early for document {DocumentId}.", doc.Id);
+        var complete = error is null && job.PagesCompleted > 0
+            && (job.TotalPages is null || job.PagesCompleted == job.TotalPages);
+        return new(complete ? job.TotalPages ?? job.PagesCompleted : job.TotalPages,
+            job.PagesCompleted, job.ResultRevision ?? doc.OcrRevision, complete ? null : "ocr_failed");
+
+        async Task SavePageAsync(int page, string text, CancellationToken cancellationToken)
+        {
+            var previousPage = job.PagesCompleted;
+            var previousRevision = job.ResultRevision;
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                await db.Entry(doc).ReloadAsync(cancellationToken);
+                if (db.Entry(doc).State == EntityState.Detached)
+                    throw new IOException("The OCR source was removed before the page could be saved.");
+
+                if (text.Length > 0 && !RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page))
+                {
+                    var pages = await RecordFileDocumentsService.ReadSavedOcrAsync(
+                        doc, store, logger, cancellationToken);
+                    if (pages.GetValueOrDefault(page) != text)
+                    {
+                        pages[page] = text;
+                        doc.OcrPagesJson = JsonSerializer.Serialize(pages);
+                        doc.OcrRevision++;
+                    }
+                }
+                job.PagesCompleted = page;
+                job.ResultRevision = doc.OcrRevision;
+                try
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                    return;
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    job.PagesCompleted = previousPage;
+                    job.ResultRevision = previousRevision;
+                    if (attempt == 3)
+                    {
+                        await db.Entry(doc).ReloadAsync(cancellationToken);
+                        throw;
+                    }
+                }
+            }
+        }
+    }
+
     private async Task<DocumentOcrPassOutcome> ProcessDocumentAsync(
-        long documentId, bool rerun, CancellationToken ct, int? expectedFileId = null,
-        bool requireCompletePass = false)
+        long documentId, bool rerun, CancellationToken ct)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -190,7 +273,7 @@ public class ScanProcessingJobs(
         var extractor = scope.ServiceProvider.GetRequiredService<OcrTextExtractor>();
         var audit = scope.ServiceProvider.GetRequiredService<IAuditWriter>();
         var doc = await db.FileDocuments.Include(d => d.RecordFile).FirstOrDefaultAsync(d => d.Id == documentId, ct);
-        if (doc?.RecordFile is not { } file || expectedFileId is not null && doc.RecordFileId != expectedFileId)
+        if (doc?.RecordFile is not { } file)
             return new(null, 0, 0, "source_missing");
         if (!rerun && doc.OcrProcessedAt is not null && !doc.ImportToStudio)
             return new(doc.PageCount, 0, doc.OcrRevision, null);
@@ -212,11 +295,6 @@ public class ScanProcessingJobs(
         {
             (extracted, extractionError) = await extractor.ExtractPagesAsync(
                 bytes, doc.ContentType, ct, rerun ? null : saved);
-            if (requireCompletePass && extractionError is null && extracted.Count == 0)
-                extractionError = new InvalidDataException("OCR did not process any pages.");
-            if (requireCompletePass && extractionError is null
-                && doc.PageCount is int pageCount && extracted.Count < pageCount)
-                extractionError = new InvalidDataException("OCR did not process every page in the attachment.");
             if (extractionError is not null)
                 logger.LogWarning(extractionError, "OCR failed for document {DocumentId}.", documentId);
         }
@@ -245,6 +323,7 @@ public class ScanProcessingJobs(
                     foreach (var (page, text) in extracted)
                     {
                         if (!pages.TryAdd(page, text) && rerun && !string.IsNullOrWhiteSpace(text)
+                            && !RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
                             && pages[page] == saved.GetValueOrDefault(page))
                             pages[page] = text;
                     }

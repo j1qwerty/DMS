@@ -87,6 +87,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** a forced worker stop after enqueue, after page three and after checkpoint commit each recover within the test timeout, preserve corrections and produce one terminal state. The worker handles queue outage and absent bytes without reporting completion. SQL integration tests cover simultaneous claim attempts. Depends on BE-01. Full restart and page-outcome acceptance also needs BE-03.
 
+**Attachment implementation.** Startup requeues persisted queued and running attachment jobs through the existing Hangfire attachment lock. An interrupted invocation can resume at the next uncommitted page. The cancellation-and-resume test passed. A periodic stale-job sweep, scan job recovery, and multi-worker lease and SQL interruption checks remain open.
+
 ### [ ] BE-03 · P0 · Commit each page and refresh saved text as it lands
 
 **Observed.** `ScanProcessingJobs.ProcessDocumentAsync` reads the whole blob into memory, calls `OcrTextExtractor.ExtractPagesAsync` and saves the returned map once, after optional Studio rasterization. `ExtractPagesAsync` returns successes accumulated before its first exception and does not reach later pages. Rerun retries recalculate everything. The attachment extraction route defaults to all PDF pages. `Ocr:MaxPdfPages` is applied to `RenderPdfPages` in the other extraction route. An unavailable engine has different semantics by route.
@@ -94,6 +96,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Enumerate pages with bounded memory, write a per-page attempt and saved text/checkpoint in a short transaction, and bump the result revision after that commit. Publish refresh hints after persistence and keep periodic/explicit status reads. Expose just the selected page or changed pages, including whether saved text exists, its revision, source/variant, and the result of this run. Preserve legacy `OcrPagesJson` and sidecar read behavior through a checked backfill if normalizing (BE-06 can reuse the page rows). Continue after an isolated page failure and report a complete terminal partial outcome. Stop and report source corruption/engine unavailability when subsequent pages cannot be recovered. Preserve prior saved text on a failed or blank recognition and respect manual corrections per BE-04.
 
 **Pass when** page one from a successful rerun is available before page eight starts, a failed page four leaves its previous text intact while page five updates, final counters match persisted outcomes, and a reload or lost event still shows the right text and completion. Reuse fake engine and native smoke fixtures. Depends on BE-01/04 and coordinates BE-02 and FE-03/05.
+
+**Attachment implementation.** Manual reruns update stored text, committed page count and result revision in one database save after each page. The integration test paused the worker before page two and observed the first page and revision through service reads. An early error preserves committed pages and the last saved text for unread pages. Continuing after isolated page errors and distinguishing every page outcome remain open.
 
 ### [ ] BE-03B · P1 · Track Studio import separately from OCR
 
@@ -110,6 +114,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Persist page revision, origin (machine/manual/legacy unknown), and whether an intentionally empty correction exists. Retain manual text on rerun until an authorized operator explicitly replaces it. Choose a conservative treatment of unknown legacy provenance and surface it in the backfill plan. Require an expected revision for corrections and commit OCR only against the expected source and text revision. Return a typed `409` with current revision and cap save retries. Validate page bounds using stored/verified count. Audit actor, target page/version, timestamp and before/after metadata. Keep actual text in OCR storage. Persist engine/model/languages and source variant with results. Candidate history and restore require an owner decision (N2).
 
 **Pass when** two edits to one page yield one conflict, unchanged pre-existing corrections and intentional clears survive rerun, stale inference cannot commit after processed source changes, and previous built versions keep their original embedded text. Test simultaneous saves, old sidecars, invalid page index and restart, including multiple SQL connections. Implement the correction rules and precondition after BE-01 so BE-03 can reuse them. Verify the combined rerun behavior after BE-03. Coordinates FE-05/09.
+
+**Attachment implementation.** The new migration records which pages were manually corrected. A rerun skips their text, including an intentional blank. The migration applied in the disposable upgrade and the OCR tests plus the 350-assertion HTTP harness passed. Older saved text lacks reliable provenance. Optimistic correction writes, scan corrections, and legacy provenance handling remain open.
 
 ### [ ] BE-05 · P1 · Distinguish OCR failures and measure recognition quality
 

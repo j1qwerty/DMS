@@ -1278,6 +1278,9 @@ namespace RecordRoom.Api.Migrations
                     b.Property<bool>("ImportToStudio")
                         .HasColumnType("bit");
 
+                    b.Property<string>("OcrCorrectedPagesJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("OcrPagesJson")
                         .HasColumnType("nvarchar(max)");
 

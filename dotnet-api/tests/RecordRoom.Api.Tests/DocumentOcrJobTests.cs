@@ -45,17 +45,19 @@ public sealed class DocumentOcrJobTests
     private sealed class FakeEngine(bool fail = false) : IOcrEngine, IOcrEngineSelector
     {
         public int Calls { get; private set; }
+        public Func<int, CancellationToken, Task>? BeforePage { get; set; }
         public string Name => OcrEngineNames.Paddle;
         public string Languages => "hin+eng";
         public bool IsAvailable => true;
         public OcrEngineStatus Describe() => new(true, true, null, [], "Job test engine.");
         public Task<IOcrEngine> GetAsync(CancellationToken ct = default) => Task.FromResult<IOcrEngine>(this);
 
-        public Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default)
+        public async Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default)
         {
             Calls++;
+            if (BeforePage is not null) await BeforePage(Calls, ct);
             if (fail) throw new OcrEngineException("Synthetic OCR provider failure.");
-            return Task.FromResult<string?>("Recognized attachment page");
+            return "Recognized attachment page";
         }
     }
 
@@ -112,7 +114,7 @@ public sealed class DocumentOcrJobTests
                 NullLogger<RecordFileDocumentsService>.Instance, new BackgroundJobClient(new MemoryStorage()));
         }
 
-        public static async Task<Harness> CreateAsync(bool fail = false)
+        public static async Task<Harness> CreateAsync(bool fail = false, int pageCount = 1)
         {
             QuestPDF.Settings.License = LicenseType.Community;
             var harness = new Harness(fail);
@@ -128,11 +130,15 @@ public sealed class DocumentOcrJobTests
             await harness.Db.SaveChangesAsync();
             harness.FileId = file.Id;
 
-            var pdf = Document.Create(document => document.Page(page =>
+            var pdf = Document.Create(document =>
             {
-                page.Size(PageSizes.A5);
-                page.Content().Text("English OCR job fixture");
-            })).GeneratePdf();
+                for (var index = 0; index < pageCount; index++)
+                    document.Page(page =>
+                    {
+                        page.Size(PageSizes.A5);
+                        page.Content().Text("English OCR job fixture");
+                    });
+            }).GeneratePdf();
             var stored = await harness.Store.SaveBytesAsync(pdf, "ocr-job.pdf", "application/pdf");
             Assert.True(stored.IsSuccess);
             harness.StorageKey = stored.Value.StorageKey;
@@ -161,6 +167,47 @@ public sealed class DocumentOcrJobTests
             await _connection.DisposeAsync();
             try { Directory.Delete(Root, recursive: true); } catch (DirectoryNotFoundException) { }
         }
+    }
+
+    [Fact]
+    public async Task Attachment_job_saves_pages_before_completion_and_preserves_manual_corrections()
+    {
+        await using var h = await Harness.CreateAsync(pageCount: 3);
+        Assert.True((await h.Documents.SaveOcrPageAsync(h.FileId, h.DocumentId, 2, "")).IsSuccess);
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Engine.BeforePage = async (page, ct) =>
+        {
+            if (page != 2) return;
+            paused.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        };
+        var queued = await h.Documents.QueueOcrJobAsync(h.FileId, h.DocumentId);
+        var run = h.Worker.ReextractDocumentOcrJobAsync(h.DocumentId, queued.Value.Id);
+        try
+        {
+            await paused.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            var status = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, queued.Value.Id);
+            Assert.NotNull(status);
+            Assert.Equal("Running", status.Status);
+            Assert.Equal(1, status.PagesCompleted);
+            Assert.Equal(2, status.ResultRevision);
+            var saved = await h.Documents.GetOcrAsync(h.FileId, h.DocumentId);
+            Assert.Equal("Recognized attachment page", saved![1]);
+            Assert.False(saved.ContainsKey(3));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await run;
+        }
+        var final = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, queued.Value.Id);
+        Assert.NotNull(final);
+        Assert.Equal("Completed", final.Status);
+        Assert.Equal(3, final.PagesCompleted);
+        var finalText = await h.Documents.GetOcrAsync(h.FileId, h.DocumentId);
+        Assert.Equal("", finalText![2]);
+        Assert.Equal("Recognized attachment page", finalText[3]);
     }
 
     [Fact]
@@ -193,6 +240,34 @@ public sealed class DocumentOcrJobTests
         Assert.Equal(1, completed.ResultRevision);
         Assert.Null(completed.FailureCode);
         Assert.Equal(1, h.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Interrupted_attachment_job_resumes_at_the_next_uncommitted_page()
+    {
+        await using var h = await Harness.CreateAsync(pageCount: 3);
+        using var cancellation = new CancellationTokenSource();
+        h.Engine.BeforePage = (page, ct) =>
+        {
+            if (page == 2) cancellation.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        };
+        var queued = await h.Documents.QueueOcrJobAsync(h.FileId, h.DocumentId);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            h.Worker.ReextractDocumentOcrJobAsync(h.DocumentId, queued.Value.Id, cancellation.Token));
+
+        var interrupted = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, queued.Value.Id);
+        Assert.NotNull(interrupted);
+        Assert.Equal("Running", interrupted.Status);
+        Assert.Equal(1, interrupted.PagesCompleted);
+
+        await h.Worker.ReextractDocumentOcrJobAsync(h.DocumentId, queued.Value.Id);
+        var recovered = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, queued.Value.Id);
+        Assert.NotNull(recovered);
+        Assert.Equal("Completed", recovered.Status);
+        Assert.Equal(3, recovered.PagesCompleted);
+        Assert.Equal(4, h.Engine.Calls);
     }
 
     [Fact]

@@ -374,6 +374,8 @@ app.MapHub<RecordRoomHub>(realtimeHubPath, options => options.CloseOnAuthenticat
 
 app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
     job => job.QueueUnprocessedDocumentsAsync(0, CancellationToken.None));
+app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
+    job => job.RecoverAttachmentOcrJobsAsync(CancellationToken.None));
 
 // ------------------------------------------------------------------ scheduling
 // Guarded by configuration: a test run or a read-only replica should not start

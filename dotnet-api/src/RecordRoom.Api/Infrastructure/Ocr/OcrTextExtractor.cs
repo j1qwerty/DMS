@@ -68,7 +68,9 @@ public sealed class OcrTextExtractor(
 
     internal async Task<(Dictionary<int, string> Pages, Exception? Error)> ExtractPagesAsync(
         byte[] blob, string contentType, CancellationToken ct = default,
-        IReadOnlyDictionary<int, string>? saved = null)
+        IReadOnlyDictionary<int, string>? saved = null,
+        Func<int, string, CancellationToken, Task>? savePage = null,
+        int resumeAfterPage = 0)
     {
         var result = new Dictionary<int, string>();
         if (!Enabled || blob.Length == 0) return (result, null);
@@ -78,21 +80,25 @@ public sealed class OcrTextExtractor(
             var engine = await engines.GetAsync(ct);
             if (contentType == "application/pdf")
             {
-                foreach (var (pageNo, image) in RasterizePdf(blob, skip: page => saved?.ContainsKey(page) == true))
+                foreach (var (pageNo, image) in RasterizePdf(blob, skip: page =>
+                    page <= resumeAfterPage || saved?.ContainsKey(page) == true))
                 {
                     ct.ThrowIfCancellationRequested();
-                    result[pageNo] = await ReadPageAsync(image);
+                    await ReadAndRecordPageAsync(pageNo, image);
                 }
             }
-            else if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) && saved?.ContainsKey(1) != true)
+            else if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                && resumeAfterPage == 0 && saved?.ContainsKey(1) != true)
             {
-                result[1] = await ReadPageAsync(blob);
+                await ReadAndRecordPageAsync(1, blob);
             }
 
-            async Task<string> ReadPageAsync(byte[] image)
+            async Task ReadAndRecordPageAsync(int page, byte[] image)
             {
                 if (!engine.IsAvailable) throw new OcrEngineException(engine.Describe().Note);
-                return (await engine.RunAsync(image, ct))?.Trim() ?? "";
+                var text = (await engine.RunAsync(image, ct))?.Trim() ?? "";
+                if (savePage is not null) await savePage(page, text, ct);
+                result[page] = text;
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

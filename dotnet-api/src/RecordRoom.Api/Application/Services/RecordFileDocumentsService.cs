@@ -212,6 +212,9 @@ public sealed class RecordFileDocumentsService(
             var pages = await ReadSavedOcrAsync(row, documentStore, logger, ct);
             pages[pageNo] = text;
             row.OcrPagesJson = JsonSerializer.Serialize(pages);
+            var corrected = ReadCorrectedOcrPages(row);
+            corrected.Add(pageNo);
+            row.OcrCorrectedPagesJson = JsonSerializer.Serialize(corrected);
             row.OcrRevision++;
             try
             {
@@ -245,6 +248,11 @@ public sealed class RecordFileDocumentsService(
             return [];
         }
     }
+
+    internal static HashSet<int> ReadCorrectedOcrPages(RecordFileDocument document) =>
+        document.OcrCorrectedPagesJson is { } json
+            ? JsonSerializer.Deserialize<HashSet<int>>(json) ?? []
+            : [];
 
     public async Task<PrivateDocumentContent?> OpenAsync(int fileId, long documentId, CancellationToken ct = default)
     {
