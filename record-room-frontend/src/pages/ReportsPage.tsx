@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { DownloadSimple, Table } from '@phosphor-icons/react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
@@ -17,9 +17,8 @@ const PAGE_SIZE = 12;
 
 /**
  * Reports, redesigned: no card gallery — one tab per report, the table right
- * under it. A tab builds its report on demand (and keeps it cached), so the
- * page never compiles the whole registry to decide what to show. Exports stay
- * CSV and audited, exactly as before.
+ * under it. A tab builds its report on demand, so the page never compiles the
+ * whole registry to decide what to show. Exports stay CSV and audited.
  */
 export function ReportsPage() {
   const service = useService();
@@ -33,60 +32,36 @@ export function ReportsPage() {
   );
 
   const [active, setActive] = useState<ReportKey | null>(null);
-  const [result, setResult] = useState<ReportResult | null>(null);
-  const [building, setBuilding] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [page, setPage] = useState(1);
 
-  // Built reports stay cached for the visit; switching tabs is instant unless
-  // the report has not been built yet.
-  const cache = useRef(new Map<ReportKey, ReportResult>());
-
-  const build = async (key: ReportKey) => {
-    const cached = cache.current.get(key);
-    if (cached) {
-      setActive(key);
-      setResult(cached);
-      setPage(1);
-      return;
-    }
-    setActive(key);
-    setResult(null);
-    setBuilding(true);
-    try {
-      const built = await service.reports.build(key);
-      cache.current.set(key, built);
-      // A slow response for an earlier tab must not overwrite the current one.
-      if (active === key) {
-        setResult(built);
-        setPage(1);
-      }
-    } catch (e) {
-      danger(e instanceof Error ? e.message : 'The report could not be built.');
-    } finally {
-      setBuilding(false);
-    }
-  };
-
-  // The first tab opens once the definitions arrive.
-  const primed = useRef(false);
-  useEffect(() => {
-    if (definitions.length === 0 || primed.current) return;
-    primed.current = true;
-    const first = definitions[0];
-    if (first) void build(first.key);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [definitions]);
+  // Default to the first available report. The query key changes with the
+  // selected tab, so useQuery discards responses from reports left in flight.
+  const reportKey = active ?? definitions[0]?.key ?? null;
+  const reportQuery = useQuery(
+    () => (reportKey ? service.reports.build(reportKey) : Promise.resolve(null)),
+    [reportKey],
+    null as ReportResult | null,
+  );
+  const result = reportQuery.data;
 
   const runExport = async () => {
-    if (!active) return;
-    const built = await exportReport(active);
-    success(
-      `${built.definition.title} exported with ${built.rows.length} row(s). The export is on the audit trail.`,
-    );
+    if (!allowed('reports.export') || !reportKey || !result || exporting) return;
+    setExporting(true);
+    try {
+      const built = await exportReport(reportKey);
+      success(
+        `${built.definition.title} exported with ${built.rows.length} row(s). The export is on the audit trail.`,
+      );
+    } catch (error) {
+      danger(error instanceof Error ? error.message : 'The report could not be exported.');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const rows = result ? result.rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
-  const activeDefinition = definitions.find((def) => def.key === active);
+  const activeDefinition = definitions.find((def) => def.key === reportKey);
 
   return (
     <div className="space-y-5">
@@ -95,8 +70,12 @@ export function ReportsPage() {
         description="Built live from the same data the desks write — pick a tab, read the table, export CSV."
         actions={
           allowed('reports.export') && (
-            <Button icon={<DownloadSimple size={17} />} onClick={runExport} disabled={!result}>
-              Export CSV
+            <Button
+              icon={<DownloadSimple size={17} />}
+              onClick={runExport}
+              disabled={!result || exporting}
+            >
+              {exporting ? 'Exporting…' : 'Export CSV'}
             </Button>
           )
         }
@@ -108,11 +87,14 @@ export function ReportsPage() {
           <button
             key={definition.key}
             type="button"
-            onClick={() => void build(definition.key)}
+            onClick={() => {
+              setActive(definition.key);
+              setPage(1);
+            }}
             title={definition.description}
             className={cn(
               'focus-ring inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold transition',
-              active === definition.key
+              reportKey === definition.key
                 ? 'bg-[var(--rr-accent-fill)] text-white shadow-sm'
                 : 'text-[var(--rr-muted)] hover:bg-[var(--rr-surface-2)] hover:text-[var(--rr-text)]',
             )}
@@ -143,15 +125,41 @@ export function ReportsPage() {
           )}
         </div>
 
-        {building || (!result && active) ? (
+        {reportQuery.error && result && !reportQuery.loading && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-base px-5 py-3 text-sm"
+            role="status"
+          >
+            <span className="text-[var(--rr-danger)]">
+              Refresh failed. Showing the last loaded rows. {reportQuery.error}
+            </span>
+            <Button size="sm" variant="secondary" onClick={reportQuery.reload}>
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {reportQuery.loading || (reportKey && !result && !reportQuery.error) ? (
           <div className="p-4">
             <RowSkeleton rows={6} />
           </div>
-        ) : !active ? (
+        ) : !reportKey ? (
           <div className="p-6">
             <EmptyState
               title="Pick a report"
               description="Choose a tab above to build its table from live data."
+            />
+          </div>
+        ) : reportQuery.error && !result ? (
+          <div className="p-6" role="alert">
+            <EmptyState
+              title="Could not build this report"
+              description={reportQuery.error}
+              action={
+                <Button variant="secondary" onClick={reportQuery.reload}>
+                  Retry
+                </Button>
+              }
             />
           </div>
         ) : !result || result.rows.length === 0 ? (
