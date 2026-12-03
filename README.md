@@ -5,6 +5,8 @@
 With the .NET 10 SDK and SQL Server running, start the API from the repository root.
 
 ```powershell
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:App__DemoMode = 'true'
 dotnet run --project dotnet-api/src/RecordRoom.Api --urls http://localhost:5199
 ```
 

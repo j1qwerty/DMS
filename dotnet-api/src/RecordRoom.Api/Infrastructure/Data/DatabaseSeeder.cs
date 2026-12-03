@@ -14,9 +14,51 @@ public static class DatabaseSeeder
 {
     public const string DemoPassword = "Demo@12345";
 
-    public static async Task SeedAsync(
-        AppDbContext db, ILogger logger, bool demoMode = true, CancellationToken ct = default)
+    public sealed class BootstrapAdminOptions
     {
+        public string? UserName { get; init; }
+        public string? DisplayName { get; init; }
+        public string? Password { get; init; }
+
+        public bool CanBootstrap(bool noBusinessData, bool hasUsers, bool demoAuthEnabled) =>
+            noBusinessData && !hasUsers && !demoAuthEnabled &&
+            !string.IsNullOrWhiteSpace(UserName) && UserName.Trim().Length <= 100 &&
+            !string.IsNullOrWhiteSpace(DisplayName) && DisplayName.Trim().Length <= 200 &&
+            !string.IsNullOrWhiteSpace(Password) && Password.Length >= 12 &&
+            !string.Equals(Password, DemoPassword, StringComparison.Ordinal);
+    }
+
+    public static async Task SeedAsync(
+        AppDbContext db, ILogger logger, bool demoMode = false, bool demoAuthEnabled = false,
+        BootstrapAdminOptions? bootstrapAdmin = null, CancellationToken ct = default)
+    {
+        var noBusinessData =
+            !await db.Users.AnyAsync(ct) &&
+            !await db.Files.AnyAsync(ct) &&
+            !await db.Employees.AnyAsync(ct) &&
+            !await db.Rooms.AnyAsync(ct) &&
+            !await db.Sections.AnyAsync(ct) &&
+            !await db.StorageUnits.AnyAsync(ct) &&
+            !await db.Shelves.AnyAsync(ct) &&
+            !await db.Areas.AnyAsync(ct) &&
+            !await db.LayoutRevisions.AnyAsync(ct) &&
+            !await db.Issues.AnyAsync(ct) &&
+            !await db.IssueLines.AnyAsync(ct) &&
+            !await db.Movements.AnyAsync(ct) &&
+            !await db.Audit.AnyAsync(ct) &&
+            !await db.LoginHistory.AnyAsync(ct) &&
+            !await db.ScanPages.AnyAsync(ct) &&
+            !await db.Maps.AnyAsync(ct) &&
+            !await db.Derivatives.AnyAsync(ct) &&
+            !await db.FileDocuments.AnyAsync(ct) &&
+            !await db.DocumentOcrJobs.AnyAsync(ct) &&
+            !await db.BulkJobs.AnyAsync(ct) &&
+            !await db.BulkRows.AnyAsync(ct) &&
+            !await db.BarcodeJobs.AnyAsync(ct) &&
+            !await db.Inquiries.AnyAsync(ct) &&
+            !await db.MediaLinks.AnyAsync(ct) &&
+            !await db.CustodyEvents.AnyAsync(ct);
+
         // ---------------------------------------------------------------- switches
         // The feature groups seed independently of the demo dataset: a
         // deployment that has data but no rows yet should still get its Zila
@@ -36,6 +78,23 @@ public static class DatabaseSeeder
             });
         if (known.Any(k => !existingFeatures.Contains(k)))
             await db.SaveChangesAsync(ct);
+
+        var hasUsers = await db.Users.AnyAsync(ct);
+        if (bootstrapAdmin?.CanBootstrap(noBusinessData, hasUsers, demoAuthEnabled) == true)
+        {
+            var (hash, salt) = PasswordHasher.Create(bootstrapAdmin.Password!);
+            db.Users.Add(new AppUser
+            {
+                UserName = bootstrapAdmin.UserName!.Trim(),
+                DisplayName = bootstrapAdmin.DisplayName!.Trim(),
+                Role = Role.Admin,
+                Active = true,
+                PasswordHash = hash,
+                PasswordSalt = salt,
+            });
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("Provisioned the initial administrator from one-time environment configuration.");
+        }
 
         // ------------------------------------------------------------- permissions
         // The capability matrix seeds the four v1 lists verbatim (behaviour-
@@ -121,40 +180,14 @@ public static class DatabaseSeeder
             return;
         }
 
-        // ---------------------------------------------------------- bootstrap only
-        // With demo mode off (App__DemoMode=false in the deployment's .env), a
-        // fresh install still needs the standard accounts so an administrator
-        // can sign in — but no demo employees, rooms, files or receipts. The
-        // accounts carry no employee link because the employee master is demo
-        // data; admins attach real ones after first login.
+        // ------------------------------------------------------------- no implicit bootstrap
+        // A production deployment must provision its first administrator via
+        // its controlled credential-issuance process. Never create accounts
+        // with a shared password as a startup side effect.
         if (!demoMode)
         {
             if (!await db.Users.AnyAsync(ct))
-            {
-                foreach (var (userName, display, role, active) in new[]
-                {
-                    ("admin", "Administrator", Role.Admin, true),
-                    ("supervisor", "Supervisor", Role.Supervisor, true),
-                    ("operator", "Operator", Role.Operator, true),
-                    ("employee", "Employee", Role.Employee, true),
-                })
-                {
-                    var (hash, salt) = PasswordHasher.Create(DemoPassword);
-                    db.Users.Add(new AppUser
-                    {
-                        UserName = userName,
-                        DisplayName = display,
-                        Role = role,
-                        Active = active,
-                        PasswordHash = hash,
-                        PasswordSalt = salt,
-                    });
-                }
-                await db.SaveChangesAsync(ct);
-                logger.LogInformation(
-                    "Demo mode is off: seeded bootstrap accounts only (password {Password}; change it after first login).",
-                    DemoPassword);
-            }
+                logger.LogWarning("Demo mode is off and no users exist. Provision the first administrator through the controlled account-issuance process.");
             return;
         }
 
@@ -194,27 +227,32 @@ public static class DatabaseSeeder
         }
         await db.SaveChangesAsync(ct);
 
-        foreach (var (userName, display, role, empCode, active) in new[]
+        if (demoAuthEnabled)
         {
-            ("admin", "Farida Begum", Role.Admin, "EMP0006", true),
-            ("supervisor", "Sneha Verma", Role.Supervisor, "EMP0002", true),
-            ("operator", "Ramesh Kumar", Role.Operator, "EMP0001", true),
-            ("employee", "Imran Sheikh", Role.Employee, "EMP0003", true),
-            ("deputy.ceo", "Anil Yadav", Role.Supervisor, "EMP0005", false),
-        })
-        {
-            var (hash, salt) = PasswordHasher.Create(DemoPassword);
-            db.Users.Add(new AppUser
+            foreach (var (userName, display, role, empCode, active) in new[]
             {
-                UserName = userName,
-                DisplayName = display,
-                Role = role,
-                EmployeeCode = empCode,
-                Active = active,
-                PasswordHash = hash,
-                PasswordSalt = salt,
-            });
+                ("admin", "Farida Begum", Role.Admin, "EMP0006", true),
+                ("supervisor", "Sneha Verma", Role.Supervisor, "EMP0002", true),
+                ("operator", "Ramesh Kumar", Role.Operator, "EMP0001", true),
+                ("employee", "Imran Sheikh", Role.Employee, "EMP0003", true),
+                ("deputy.ceo", "Anil Yadav", Role.Supervisor, "EMP0005", false),
+            })
+            {
+                var (hash, salt) = PasswordHasher.Create(DemoPassword);
+                db.Users.Add(new AppUser
+                {
+                    UserName = userName,
+                    DisplayName = display,
+                    Role = role,
+                    EmployeeCode = empCode,
+                    Active = active,
+                    PasswordHash = hash,
+                    PasswordSalt = salt,
+                });
+            }
         }
+        else
+            logger.LogInformation("Demo registry seeded without demo accounts because demo auth is disabled.");
 
         foreach (var (name, pincode, active) in new[]
         {

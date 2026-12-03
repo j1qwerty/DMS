@@ -11,8 +11,19 @@ creates the `RecordRoom` database on first run.
 
 ```bash
 cd src/RecordRoom.Api
+ASPNETCORE_ENVIRONMENT=Development App__DemoMode=true dotnet run --urls http://localhost:5199
+```
+
+In PowerShell, set the same options before running:
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:App__DemoMode = 'true'
 dotnet run --urls http://localhost:5199
 ```
+
+The defaults are Production-safe: demo registry seeding is off, and demo auth
+requires both `ASPNETCORE_ENVIRONMENT=Development` and `App__DemoMode=true`.
 
 On startup the API applies EF migrations and, if the registry is empty, seeds
 the demo dataset (3 rooms, 14 files, 3 batches, 4 receipts, 8 employees,
@@ -20,7 +31,15 @@ the demo dataset (3 rooms, 14 files, 3 batches, 4 receipts, 8 employees,
 
 ### Demo logins
 
-All use the password `Demo@12345`.
+The seeded accounts below are available only when the API runs in `Development`
+with `App:DemoMode=true`. Production does not seed built-in accounts, and the
+demo password is rejected there. For a production database with no users or
+business records (seeded settings and permission rows are allowed),
+set `BootstrapAdmin__UserName`, `BootstrapAdmin__DisplayName`, and a unique
+`BootstrapAdmin__Password` (at least 12 characters) for the first startup, then
+remove those values. This one-time bootstrap does not replace or rotate an
+existing account. Rotate old shared demo credentials through normal account
+management.
 
 | User | Role | Notes |
 | --- | --- | --- |
@@ -30,8 +49,9 @@ All use the password `Demo@12345`.
 | `employee` | Employee | read-only registry and reports |
 | `deputy.ceo` | Supervisor | deactivated, to exercise the refusal path |
 
-Mobile sign-in accepts PIN `1234`. OTP sign-in issues a code that is logged
-server-side and never returned over HTTP.
+In the explicit Development demo, mobile sign-in accepts PIN `1234`. OTP and
+recovery code previews are also demo-only; production disables these flows until
+an approved delivery path is configured.
 
 ## Tests
 

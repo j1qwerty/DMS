@@ -40,6 +40,16 @@ else
 var connectionString = builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException("ConnectionStrings:Default is required.");
 
+// Demo auth includes code previews and a fixed PIN. It is available only in an
+// explicitly enabled Development demo, even if production config turns on the
+// demo registry for another reason.
+var demoMode = builder.Configuration.GetValue("App:DemoMode", false);
+var demoAuth = DemoAuthOptions.ForEnvironment(builder.Environment.EnvironmentName, demoMode);
+builder.Services.AddSingleton(demoAuth);
+var bootstrapAdmin = builder.Environment.IsProduction()
+    ? builder.Configuration.GetSection("BootstrapAdmin").Get<DatabaseSeeder.BootstrapAdminOptions>()
+    : null;
+
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
     // No EnableRetryOnFailure on purpose: the EF Core retrying execution strategy
@@ -325,12 +335,12 @@ using (var scope = app.Services.CreateScope())
     {
         try
         {
-            // Demo mode (App:DemoMode, .env key App__DemoMode) decides whether a
-            // fresh database gets the demo registry. With it off, a production
-            // install still gets its bootstrap rows — permission matrix, feature
-            // switch defaults and the standard users — but no demo files.
-            var demoMode = app.Configuration.GetValue("App:DemoMode", true);
-            await DatabaseSeeder.SeedAsync(db, logger, demoMode, default);
+            // Demo mode controls registry fixtures. Demo accounts are separately
+            // gated by Development-only DemoAuthOptions; no shared-password
+            // accounts are created as a production startup side effect.
+            var configuredDemoMode = app.Configuration.GetValue("App:DemoMode", false);
+            await DatabaseSeeder.SeedAsync(
+                db, logger, configuredDemoMode, demoAuth.Enabled, bootstrapAdmin, default);
         }
         catch (Exception ex)
         {

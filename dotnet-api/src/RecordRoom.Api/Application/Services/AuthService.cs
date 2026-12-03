@@ -13,6 +13,13 @@ using RecordRoom.Api.Infrastructure.Data;
 
 namespace RecordRoom.Api.Application.Services;
 
+/// <summary>Controls auth flows that expose demo credentials through the API or logs.</summary>
+public sealed record DemoAuthOptions(bool Enabled)
+{
+    public static DemoAuthOptions ForEnvironment(string environmentName, bool demoMode) =>
+        new(demoMode && string.Equals(environmentName, "Development", StringComparison.OrdinalIgnoreCase));
+}
+
 public sealed class JwtOptions
 {
     public string Issuer { get; set; } = "record-room-api";
@@ -42,12 +49,14 @@ public interface IAuthService
 public sealed class AuthService(
     AppDbContext db,
     IOptions<JwtOptions> jwt,
+    DemoAuthOptions demoAuth,
     ICacheService cache,
     IAuditWriter audit,
     IPermissionService permissions,
     ILogger<AuthService> logger) : IAuthService
 {
     private readonly JwtOptions _jwt = jwt.Value;
+    private readonly bool _demoAuthEnabled = demoAuth.Enabled;
     private static readonly TimeSpan OtpTtl = TimeSpan.FromMinutes(5);
 
     // Demo PIN for the employee flow. Production reads this from the employee record.
@@ -138,6 +147,15 @@ public sealed class AuthService(
             return Result<AuthTokenResponse>.Fail(
                 "This account is deactivated. Ask an administrator to re-enable it.", "userName");
         }
+        // Existing installations may already contain accounts seeded with the
+        // shared demo password. Reject it outside demo mode without mutating
+        // existing accounts during startup.
+        if (!_demoAuthEnabled && request.Password == DatabaseSeeder.DemoPassword)
+        {
+            await RecordAttemptAsync(request.UserName, user, LoginOutcome.Failed, "Web",
+                "Demo credential rejected outside demo mode", ip, userAgent, ct);
+            return Result<AuthTokenResponse>.Fail("Incorrect password.", "password");
+        }
         if (!PasswordHasher.Verify(request.Password ?? string.Empty, user.PasswordHash, user.PasswordSalt))
         {
             await RecordAttemptAsync(request.UserName, user, LoginOutcome.Failed, "Web",
@@ -155,6 +173,9 @@ public sealed class AuthService(
     public async Task<Result<OtpChallengeResponse>> RequestOtpAsync(
         OtpRequest request, string ip, string userAgent, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<OtpChallengeResponse>.Fail("One-time-password sign-in is disabled.", "otp");
+
         var user = await FindAsync(request.UserName, ct);
         if (user is null)
             return Result<OtpChallengeResponse>.Fail(
@@ -174,6 +195,9 @@ public sealed class AuthService(
     public async Task<Result<AuthTokenResponse>> SignInWithOtpAsync(
         OtpVerifyRequest request, string ip, string userAgent, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<AuthTokenResponse>.Fail("One-time-password sign-in is disabled.", "otp");
+
         var user = await FindAsync(request.UserName, ct);
         if (user is null) return Result<AuthTokenResponse>.Fail("Unknown user name.", "userName");
 
@@ -198,6 +222,9 @@ public sealed class AuthService(
     public async Task<Result<AuthTokenResponse>> SignInWithPinAsync(
         PinLoginRequest request, string ip, string userAgent, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<AuthTokenResponse>.Fail("PIN sign-in is disabled.", "pin");
+
         var user = await FindAsync(request.UserName, ct);
         if (user is null) return Result<AuthTokenResponse>.Fail("Unknown user name.", "userName");
 
@@ -217,6 +244,9 @@ public sealed class AuthService(
 
     public async Task<Result<string>> RequestRecoveryAsync(string userName, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<string>.Fail("Password recovery is disabled.", "userName");
+
         var user = await FindAsync(userName, ct);
         if (user is null) return Result<string>.Fail("Unknown user name.", "userName");
 
@@ -228,6 +258,9 @@ public sealed class AuthService(
 
     public async Task<Result<UserDto>> RecoverPasswordAsync(PasswordResetRequest request, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<UserDto>.Fail("Password recovery is disabled.", "otp");
+
         var user = await FindAsync(request.UserName, ct);
         if (user is null) return Result<UserDto>.Fail("Unknown user name.", "userName");
 

@@ -29,6 +29,8 @@ The document register is the primary workspace. It manages records, versioned PD
 From the repository root, start the API in one terminal. It applies pending EF Core migrations on startup.
 
 ```powershell
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:App__DemoMode = 'true'
 dotnet run --project dotnet-api/src/RecordRoom.Api --urls http://localhost:5199
 ```
 

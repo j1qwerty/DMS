@@ -42,7 +42,7 @@ public class ConfigController(
             AppInfo.Name,
             ToFeaturesDto(flags.Snapshot()),
             configuration.GetValue("Settings:AllowFeatureEditing", true),
-            configuration.GetValue("App:DemoMode", true),
+            configuration.GetValue("App:DemoMode", false),
             new OcrStatusDto(
                 ocrEnabled,
                 ocrEnabled && status.Available,
