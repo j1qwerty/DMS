@@ -159,6 +159,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.ToTable("IssueLines");
             e.HasIndex(x => new { x.IssueReceiptId, x.RecordFileId }).IsUnique();
+            // A file can appear on many historical receipts, but only one line
+            // without a return timestamp may claim it at a time.
+            e.HasIndex(x => x.RecordFileId, "IX_IssueLines_RecordFileId");
+            e.HasIndex(x => x.RecordFileId, "IX_IssueLines_Active_RecordFileId")
+                .IsUnique().HasFilter("[ReturnedAt] IS NULL");
             e.HasOne(x => x.RecordFile).WithMany(x => x.IssueLines).HasForeignKey(x => x.RecordFileId)
                 .OnDelete(DeleteBehavior.Restrict);
         });

@@ -479,6 +479,104 @@ public sealed class Round4FlowTests
             a.Entity == "IssueRecord" && a.Action == AuditAction.Return));
     }
 
+    [Fact]
+    public async Task Issue_RejectsSecondActiveClaim_AndAllocatesDistinctReceiptNumbers()
+    {
+        using var h = new Harness();
+        var firstFile = await h.CreateFileAsync("RF-00001991");
+        var secondFile = await h.CreateFileAsync("RF-00001992");
+        var dueAt = DateTime.UtcNow.AddDays(2);
+
+        var first = await h.Issues.IssueAsync(new IssueInput(
+            BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
+            Department: "Revenue", Purpose: "Inspection", FileIds: [firstFile.Id],
+            DueAt: dueAt, Remark: ""));
+        var duplicate = await h.Issues.IssueAsync(new IssueInput(
+            BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-043", BorrowerName: "Another Officer",
+            Department: "Revenue", Purpose: "Inspection", FileIds: [firstFile.Id],
+            DueAt: dueAt, Remark: ""));
+        var second = await h.Issues.IssueAsync(new IssueInput(
+            BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-044", BorrowerName: "Third Officer",
+            Department: "Revenue", Purpose: "Inspection", FileIds: [secondFile.Id],
+            DueAt: dueAt, Remark: ""));
+
+        Assert.True(first.IsSuccess);
+        Assert.False(duplicate.IsSuccess);
+        Assert.Equal("fileIds", duplicate.Errors[0].Field);
+        Assert.Contains("active issue receipt", duplicate.Errors[0].Message);
+        Assert.True(second.IsSuccess);
+        Assert.Equal($"ISS-{DateTime.UtcNow.Year}-0001", first.Value.ReceiptNumber);
+        Assert.Equal($"ISS-{DateTime.UtcNow.Year}-0002", second.Value.ReceiptNumber);
+        Assert.Equal(1, await h.Db.IssueLines.CountAsync(l => l.RecordFileId == firstFile.Id && l.ReturnedAt == null));
+    }
+
+    [Fact]
+    public async Task IssueLines_FilteredUniqueIndex_AllowsHistoryButRejectsTwoActiveClaims()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001993");
+        var issued = await h.Issues.IssueAsync(new IssueInput(
+            BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
+            Department: "Revenue", Purpose: "Inspection", FileIds: [file.Id],
+            DueAt: DateTime.UtcNow.AddDays(2), Remark: ""));
+        Assert.True(issued.IsSuccess);
+        var historicalReceipt = new IssueReceipt
+        {
+            ReceiptNumber = $"ISS-{DateTime.UtcNow.Year}-9001",
+            BorrowerName = "Prior Officer",
+            BorrowerEmployeeCode = "EMP-040",
+            IssuedAt = DateTime.UtcNow.AddDays(-10),
+            DueAt = DateTime.UtcNow.AddDays(-5),
+            Status = IssueStatus.Returned,
+            ReturnedAt = DateTime.UtcNow.AddDays(-8),
+            Lines = [new IssueLine { RecordFileId = file.Id, Barcode = file.Barcode, ReturnedAt = DateTime.UtcNow.AddDays(-8) }],
+        };
+        h.Db.Issues.Add(historicalReceipt);
+        await h.Db.SaveChangesAsync();
+
+        var activeReceipt = new IssueReceipt
+        {
+            ReceiptNumber = $"ISS-{DateTime.UtcNow.Year}-9002",
+            BorrowerName = "Competing Officer",
+            BorrowerEmployeeCode = "EMP-041",
+            IssuedAt = DateTime.UtcNow,
+            DueAt = DateTime.UtcNow.AddDays(2),
+            Lines = [new IssueLine { RecordFileId = file.Id, Barcode = file.Barcode }],
+        };
+        h.Db.Issues.Add(activeReceipt);
+        await Assert.ThrowsAsync<DbUpdateException>(() => h.Db.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task Issue_OpenLineWithAvailableFile_ReturnsTypedConflictBeforeMutation()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001994");
+        var existingReceipt = new IssueReceipt
+        {
+            ReceiptNumber = $"ISS-{DateTime.UtcNow.Year}-9010",
+            BorrowerName = "Existing Officer",
+            BorrowerEmployeeCode = "EMP-040",
+            IssuedAt = DateTime.UtcNow.AddDays(-1),
+            DueAt = DateTime.UtcNow.AddDays(2),
+            Lines = [new IssueLine { RecordFileId = file.Id, Barcode = file.Barcode }],
+        };
+        h.Db.Issues.Add(existingReceipt);
+        await h.Db.SaveChangesAsync();
+
+        var attempt = await h.Issues.IssueAsync(new IssueInput(
+            BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
+            Department: "Revenue", Purpose: "Inspection", FileIds: [file.Id],
+            DueAt: DateTime.UtcNow.AddDays(2), Remark: ""));
+
+        Assert.False(attempt.IsSuccess);
+        Assert.Equal("fileIds", Assert.Single(attempt.Errors).Field);
+        Assert.Contains("active issue receipt", attempt.Errors[0].Message);
+        Assert.Equal(RecordStatus.Available, (await h.Db.Files.SingleAsync(f => f.Id == file.Id)).Status);
+        Assert.Single(await h.Db.Issues.ToListAsync());
+        Assert.Single(await h.Db.IssueLines.Where(l => l.RecordFileId == file.Id).ToListAsync());
+    }
+
     // ------------------------------------------------------------- digitization
 
     [Fact]

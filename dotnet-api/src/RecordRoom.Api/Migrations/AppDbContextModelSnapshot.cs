@@ -817,10 +817,14 @@ namespace RecordRoom.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("RecordFileId");
-
                     b.HasIndex("IssueReceiptId", "RecordFileId")
                         .IsUnique();
+
+                    b.HasIndex(new[] { "RecordFileId" }, "IX_IssueLines_Active_RecordFileId")
+                        .IsUnique()
+                        .HasFilter("[ReturnedAt] IS NULL");
+
+                    b.HasIndex(new[] { "RecordFileId" }, "IX_IssueLines_RecordFileId");
 
                     b.ToTable("IssueLines", (string)null);
                 });

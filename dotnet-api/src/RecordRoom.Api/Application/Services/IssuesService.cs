@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using System.Data;
+using Microsoft.EntityFrameworkCore.Storage;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
@@ -113,9 +115,12 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
             .ToArray();
     }
 
-    public async Task<string> NextReceiptNumberAsync(CancellationToken ct = default)
+    public Task<string> NextReceiptNumberAsync(CancellationToken ct = default) =>
+        NextReceiptNumberAsync(DateTime.UtcNow.Year, ct);
+
+    private async Task<string> NextReceiptNumberAsync(int year, CancellationToken ct)
     {
-        var prefix = $"ISS-{DateTime.UtcNow.Year}-";
+        var prefix = $"ISS-{year}-";
         var rows = await db.Issues.AsNoTracking()
             .Where(i => i.ReceiptNumber.StartsWith(prefix))
             .Select(i => i.ReceiptNumber)
@@ -146,21 +151,82 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
         }
         if (input.DueAt == default) return Result<IssueDto>.Fail("Set a due date for the receipt.", "dueAt");
 
-        var files = await db.Files.Where(f => input.FileIds.Contains(f.Id)).ToListAsync(ct);
+        var now = DateTime.UtcNow;
+        var receiptYear = now.Year;
+        // Claim files and allocate the receipt in the same serializable commit;
+        // the filtered IssueLines index is the final database-level claim guard.
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+
+        var label = isEmployee
+            ? $"{(string.IsNullOrWhiteSpace(input.BorrowerName) ? code : input.BorrowerName.Trim())} - {input.Department?.Trim() ?? string.Empty}"
+            : $"{(string.IsNullOrWhiteSpace(input.BorrowerName) ? code : input.BorrowerName.Trim())} (depositor {code})";
+
+        if (db.Database.IsSqlServer())
+        {
+            // Take the receipt allocation lock before claiming file rows so
+            // competing issue requests acquire locks in a consistent order.
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+            command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000; SELECT @result;";
+            var resource = command.CreateParameter();
+            resource.ParameterName = "@resource";
+            resource.Value = $"RecordRoom:IssueReceiptNumber:{receiptYear}";
+            command.Parameters.Add(resource);
+            var lockStatus = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+            if (lockStatus < 0)
+            {
+                await tx.RollbackAsync(ct);
+                return Result<IssueDto>.Fail("Receipt numbering is busy. Refresh and retry the issue.", "receiptNumber");
+            }
+        }
+
+        var files = await db.Files.AsNoTracking().Where(f => input.FileIds.Contains(f.Id)).ToListAsync(ct);
         if (files.Count != input.FileIds.Length)
             return Result<IssueDto>.Fail("One of the scanned files is not in the registry.", "fileIds");
 
+        var activeClaims = await db.IssueLines.AsNoTracking()
+            .Where(line => input.FileIds.Contains(line.RecordFileId) && line.ReturnedAt == null)
+            .Select(line => line.RecordFileId)
+            .Distinct()
+            .ToListAsync(ct);
+        if (activeClaims.Count > 0)
+            return Result<IssueDto>.Fail("One or more files already have an active issue receipt.", "fileIds");
+
         var blocked = files.FirstOrDefault(f => f.Status != RecordStatus.Available);
         if (blocked is not null)
-        {
             return Result<IssueDto>.Fail(
                 $"{blocked.Barcode} is {blocked.Status.ToString().ToLower()} and cannot be issued.", "fileIds");
+
+        var claimed = await db.Files.Where(f => input.FileIds.Contains(f.Id) && f.Status == RecordStatus.Available)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(f => f.Status, RecordStatus.Issued)
+                .SetProperty(f => f.Holder, label)
+                .SetProperty(f => f.HolderEmployeeCode, code)
+                .SetProperty(f => f.LastMovementAt, now)
+                .SetProperty(f => f.UpdatedAt, now)
+                .SetProperty(f => f.UpdatedBy, current.UserName), ct);
+        if (claimed != input.FileIds.Length)
+        {
+            await tx.RollbackAsync(ct);
+            var currentFiles = await db.Files.AsNoTracking()
+                .Where(f => input.FileIds.Contains(f.Id)).ToListAsync(ct);
+            if (currentFiles.Count != input.FileIds.Length)
+                return Result<IssueDto>.Fail("One of the scanned files is not in the registry.", "fileIds");
+
+            var currentlyBlocked = currentFiles.FirstOrDefault(f => f.Status != RecordStatus.Available);
+            if (currentlyBlocked is not null)
+                return Result<IssueDto>.Fail(
+                    $"{currentlyBlocked.Barcode} is {currentlyBlocked.Status.ToString().ToLower()} and cannot be issued.", "fileIds");
+
+            return Result<IssueDto>.Fail("One or more files were claimed by another issue request. Refresh and try again.", "fileIds");
         }
 
-        var now = DateTime.UtcNow;
+        db.ChangeTracker.Clear();
+        files = await db.Files.Where(f => input.FileIds.Contains(f.Id)).ToListAsync(ct);
+
         var receipt = new IssueReceipt
         {
-            ReceiptNumber = await NextReceiptNumberAsync(ct),
+            ReceiptNumber = await NextReceiptNumberAsync(receiptYear, ct),
             BorrowerIsEmployee = isEmployee,
             BorrowerName = string.IsNullOrWhiteSpace(input.BorrowerName) ? code : input.BorrowerName.Trim(),
             BorrowerEmployeeCode = code,
@@ -184,11 +250,9 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
             });
         }
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Issues.Add(receipt);
         await db.SaveChangesAsync(ct);
 
-        var label = BorrowerLabel(receipt);
         foreach (var file in files)
         {
             file.Status = RecordStatus.Issued;
@@ -229,7 +293,6 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
         var now = DateTime.UtcNow;
         var returning = await db.Files.Where(f => input.FileIds.Contains(f.Id)).ToListAsync(ct);
         var condition = input.Condition?.Trim() ?? string.Empty;
-
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         // Stamp the lines first so the movement event can quote the condition.
