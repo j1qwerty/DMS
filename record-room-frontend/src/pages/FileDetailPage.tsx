@@ -299,6 +299,19 @@ function FileRecord({ fileId }: { fileId: string }) {
         const next = new URLSearchParams(previous);
         next.set('v', id);
         next.delete('p');
+        if (id !== 'workspace') next.delete('page');
+        return next;
+      },
+      { replace: true },
+    );
+
+  const selectWorkspaceScan = (scanId: string) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.set('v', 'workspace');
+        next.set('page', scanId);
+        next.delete('p');
         return next;
       },
       { replace: true },
@@ -466,15 +479,22 @@ function FileRecord({ fileId }: { fileId: string }) {
     );
   const versionHref = (destination: string, withText = false) => {
     const next = new URLSearchParams();
-    if (selectedKey) next.set('v', selectedKey);
-    if (pageNumber > 1) next.set('p', String(pageNumber));
+    const workspacePageId = params.get('page');
+    if (destination === 'ocr' && workspacePageId) {
+      next.set('v', 'workspace');
+      next.set('page', workspacePageId);
+    } else if (selectedKey) {
+      next.set('v', selectedKey);
+    }
+    if (!workspacePageId && pageNumber > 1) next.set('p', String(pageNumber));
     if (withText) next.set('text', '1');
     if (destination === 'preview' && tab === 'ocr') next.set('from', 'ocr');
     const query = next.toString();
     return `${base}/${destination}${query ? `?${query}` : ''}`;
   };
   const canSeeWorkspace = tab === 'ocr' && scanPages.length > 0;
-  const workspaceSelected = canSeeWorkspace && (picked === 'workspace' || !selectedVersion);
+  const workspaceSelected =
+    canSeeWorkspace && (picked === 'workspace' || !selectedVersion || !!params.get('page'));
   const versionSelect = (
     <label className="flex min-w-0 items-center gap-2 text-xs font-semibold">
       <span className="muted shrink-0">Version</span>
@@ -525,15 +545,14 @@ function FileRecord({ fileId }: { fileId: string }) {
       attachment={version.source === 'document' ? { fileId: file.id, id: version.id } : undefined}
       pageNumber={pageNumber}
       onNavigatePage={setPageNumber}
+      mobileViewKey={tab}
       headerActions={
-        (ocrOpen || tab !== 'scan') && (
-          <div className="flex min-w-0 items-center gap-2">
-            {(allVersions.length > 1 || canSeeWorkspace) && versionSelect}
-            {tab !== 'preview' && (
-              <DocumentVersionActions filename={version.filename} {...actionsFor(version)} />
-            )}
-          </div>
-        )
+        <>
+          {versionSelect}
+          {tab !== 'preview' && (
+            <DocumentVersionActions filename={version.filename} {...actionsFor(version)} />
+          )}
+        </>
       }
       meta={
         <>
@@ -565,7 +584,6 @@ function FileRecord({ fileId }: { fileId: string }) {
       reviewNote={version.reviewNote}
       showOcr={ocrOpen || tab === 'ocr'}
       onToggleOcr={tab === 'ocr' ? undefined : setOcrOpen}
-      ocrWidth={tab === 'scan' ? 'lg:w-[316px]' : 'lg:w-[min(36%,420px)]'}
       canEdit={canUploadDocument}
       editMode={tab === 'ocr'}
       ocrTabHref={tab === 'ocr' ? undefined : versionHref('ocr')}
@@ -1025,7 +1043,13 @@ function FileRecord({ fileId }: { fileId: string }) {
         (workspaceSelected ? (
           <div className="space-y-3">
             {allVersions.length > 0 && versionSelect}
-            <OcrPanel fileId={file.id} pages={scanPages} reload={reloadScanPages} />
+            <OcrPanel
+              fileId={file.id}
+              pages={scanPages}
+              reload={reloadScanPages}
+              selectedScanId={params.get('page') ?? undefined}
+              onSelectScan={selectWorkspaceScan}
+            />
           </div>
         ) : selectedVersion ? (
           renderVersion(selectedVersion)

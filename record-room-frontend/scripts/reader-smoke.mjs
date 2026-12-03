@@ -84,6 +84,11 @@ try {
       );
     }
   }
+  if (process.env.RR_SMOKE_OCR === '1') {
+    await verifyOcrRun(page, recordId, documentIds.at(-1));
+    await verifyStudioInspector(page, recordId);
+    assert.deepEqual(pageErrors, [], 'The OCR and Studio flow raised browser errors.');
+  }
 } catch (error) {
   failure = error;
 } finally {
@@ -124,6 +129,18 @@ async function verifyReaderRoute(page, frontendUrl, recordId, route, documentIds
 
   const versionSelect = page.getByLabel('Document version');
   await versionSelect.waitFor({ state: 'visible', timeout: 30_000 });
+  if (route === 'ocr' && page.viewportSize().width < 1024) {
+    const textTab = page.getByRole('tab', { name: 'OCR text' });
+    await textTab.waitFor({ state: 'visible' });
+    assert.equal(await textTab.getAttribute('aria-selected'), 'true');
+    const rerun = page.getByRole('button', { name: 'Re-run OCR' });
+    await rerun.waitFor({ state: 'visible', timeout: 30_000 });
+    const bounds = await rerun.boundingBox();
+    assert.ok(
+      bounds && bounds.y >= 0 && bounds.y + bounds.height <= page.viewportSize().height,
+      'OCR rerun should be reachable in the first mobile viewport.',
+    );
+  }
   let selectedSource = false;
   for (const [index, documentId] of documentIds.entries()) {
     const versionKey = `document:${documentId}`;
@@ -149,6 +166,8 @@ async function verifyReaderRoute(page, frontendUrl, recordId, route, documentIds
       versionKey,
       { timeout: 10_000 },
     );
+    const pageTab = page.getByRole('tab', { name: 'Page' });
+    if (await pageTab.isVisible()) await pageTab.click();
     await page.locator('canvas').first().waitFor({ state: 'visible', timeout: 30_000 });
     assert.equal(await page.locator('canvas').count(), 1, `${route} should render one PDF page.`);
     const next = page.getByRole('button', { name: 'Next page' });
@@ -156,6 +175,7 @@ async function verifyReaderRoute(page, frontendUrl, recordId, route, documentIds
     await waitForNextEnabled(page);
     await next.click();
     await page.waitForURL((url) => url.searchParams.get('p') === '2', { timeout: 10_000 });
+    await waitForPageNumber(page, 2);
     await page.locator('canvas').first().waitFor({ state: 'visible', timeout: 30_000 });
     assert.equal(
       await versionSelect.inputValue(),
@@ -165,6 +185,7 @@ async function verifyReaderRoute(page, frontendUrl, recordId, route, documentIds
     await waitForNextEnabled(page);
     await next.click();
     await page.waitForURL((url) => url.searchParams.get('p') === '3', { timeout: 10_000 });
+    await waitForPageNumber(page, 3);
     await page.locator('canvas').first().waitFor({ state: 'visible', timeout: 30_000 });
     await page.waitForFunction(
       () => globalThis.document.querySelector('button[aria-label="Next page"]')?.disabled === true,
@@ -174,6 +195,7 @@ async function verifyReaderRoute(page, frontendUrl, recordId, route, documentIds
     if (index < documentIds.length - 1) {
       const previous = page.getByRole('button', { name: 'Previous page' });
       await previous.click();
+      await waitForPageNumber(page, 2);
       await previous.click();
       await page.waitForURL((url) => url.searchParams.get('p') === null, { timeout: 10_000 });
       await waitForNextEnabled(page);
@@ -182,11 +204,52 @@ async function verifyReaderRoute(page, frontendUrl, recordId, route, documentIds
   assert.ok(selectedSource, `${route} did not change to another document version.`);
 }
 
+async function verifyOcrRun(page, recordId, documentId) {
+  const route = new URL(`/files/${recordId}/ocr`, frontendUrl);
+  route.searchParams.set('v', `document:${documentId}`);
+  await page.goto(route.href, { waitUntil: 'domcontentloaded' });
+  const rerun = page.getByRole('button', { name: 'Re-run OCR', exact: true });
+  const accepted = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname ===
+        `/api/files/${recordId}/documents/${documentId}/ocr/jobs`,
+  );
+  await rerun.click();
+  assert.equal((await accepted).status(), 202, 'The OCR job was not accepted.');
+  await page.getByText('OCR complete', { exact: true }).waitFor({ timeout: 90_000 });
+  await page.getByText('3 / 3 pages processed', { exact: true }).waitFor();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByText('OCR complete', { exact: true }).waitFor();
+}
+
+async function verifyStudioInspector(page, recordId) {
+  const route = new URL(`/files/${recordId}/studio`, frontendUrl);
+  await page.goto(route.href, { waitUntil: 'domcontentloaded' });
+  await page
+    .getByRole('button', { name: /Open page 1, version / })
+    .first()
+    .click({ timeout: 90_000 });
+  await page.getByRole('button', { name: 'OCR text', exact: true }).click();
+  await page.getByRole('button', { name: 'Hide OCR' }).waitFor({ state: 'visible' });
+  await page.getByRole('button', { name: 'Re-run page OCR' }).click();
+  await page.getByText('OCR complete', { exact: true }).waitFor({ timeout: 90_000 });
+}
+
 async function waitForNextEnabled(page) {
   await page.waitForFunction(
     () => globalThis.document.querySelector('button[aria-label="Next page"]')?.disabled === false,
     undefined,
     { timeout: 30_000 },
+  );
+}
+
+async function waitForPageNumber(page, number) {
+  await page.waitForFunction(
+    (value) =>
+      globalThis.document.querySelector('input[aria-label="Page number"]')?.value === value,
+    String(number),
+    { timeout: 10_000 },
   );
 }
 

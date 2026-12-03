@@ -1,4 +1,12 @@
-import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowsOut,
@@ -15,10 +23,11 @@ import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useFlash, useQuery, useService } from '../../hooks/useService';
-import { dataSource } from '../../services';
 import { usePageKeys } from '../../hooks/usePageKeys';
+import { useDocumentOcrRun } from '../../hooks/useDocumentOcrRun';
 import { Button } from '../ui/Button';
 import { PageStepper } from './PageStepper';
+import { DocumentOcrRunStatus, OcrRunStatus } from './OcrRunStatus';
 import { useReaderWidth } from '../../hooks/useReaderWidth';
 import { cn } from '../../lib/utils';
 
@@ -71,11 +80,11 @@ export function PageOcrViewer({
   canEdit = false,
   headerActions,
   reviewNote,
+  mobileViewKey = 'reader',
   pageNumber,
   onNavigatePage,
   showOcr,
   onToggleOcr,
-  ocrWidth = 'lg:w-80',
 }: {
   docKey: string;
   load: () => Promise<Blob>;
@@ -88,11 +97,12 @@ export function PageOcrViewer({
   canEdit?: boolean;
   headerActions?: ReactNode;
   reviewNote?: string;
+  /** Lets mobile pane choice reset when the routed reader tab changes. */
+  mobileViewKey?: string;
   pageNumber: number;
   onNavigatePage: (page: number) => void;
   showOcr: boolean;
   onToggleOcr?: (open: boolean) => void;
-  ocrWidth?: string;
 }) {
   const service = useService();
   const { success, danger } = useFlash();
@@ -110,9 +120,17 @@ export function PageOcrViewer({
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<{ term: string; hits: SearchHit[] } | null>(null);
   const searchRequest = useRef(0);
+  const pageTabRef = useRef<HTMLButtonElement>(null);
+  const textTabRef = useRef<HTMLButtonElement>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [queuing, setQueuing] = useState(false);
+  const ocrRun = useDocumentOcrRun(attachment);
+  const [mobilePaneChoice, setMobilePaneChoice] = useState<{
+    view: string;
+    pane: 'page' | 'text';
+  } | null>(null);
+  const mobilePane =
+    mobilePaneChoice?.view === mobileViewKey ? mobilePaneChoice.pane : showOcr ? 'text' : 'page';
   const needsOcr = !!attachment && (showOcr || searchOpen);
   const {
     data: docOcrMap,
@@ -128,6 +146,12 @@ export function PageOcrViewer({
     EMPTY_OCR,
     needsOcr ? ['digitization'] : [],
   );
+  const resultRevision = ocrRun.job?.resultRevision;
+  useEffect(() => {
+    if (!needsOcr || resultRevision === null || resultRevision === undefined) return;
+    const refresh = window.setTimeout(reloadOcr, 0);
+    return () => window.clearTimeout(refresh);
+  }, [needsOcr, resultRevision, reloadOcr]);
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const fitWidth = useReaderWidth(canvasRef, !failed);
@@ -193,7 +217,7 @@ export function PageOcrViewer({
     { page: 0, text: '' },
   );
   const savedText = docOcrMap[currentPage]?.trim();
-  const pageText = savedText || (embedded.page === currentPage ? embedded.text : '');
+  const pageText = savedText ?? (embedded.page === currentPage ? embedded.text : '');
   const goToPage = (page: number) => {
     const next = Math.max(1, Math.min(numPages, page));
     if (next !== currentPage) onNavigatePage(next);
@@ -228,25 +252,11 @@ export function PageOcrViewer({
   const copyAll = async () => {
     const pages = [];
     for (let page = 1; page <= numPages; page += 1) {
-      const text = docOcrMap[page]?.trim() || (await pdfTextOf(page));
+      const text = docOcrMap[page]?.trim() ?? (await pdfTextOf(page));
       if (text.trim()) pages.push(`Page ${page}\n${text.trim()}`);
     }
     if (pages.length > 0) await copyText(pages.join('\n\n'));
     else danger('No text is available to copy.');
-  };
-
-  const rerunOcr = async () => {
-    if (!attachment) return;
-    setQueuing(true);
-    try {
-      const result = await service.files.rerunDocumentOcr(attachment.fileId, attachment.id);
-      if (result.ok) success('OCR queued for this PDF. Saved text will refresh when it finishes.');
-      else danger(result.error);
-    } catch {
-      danger('Could not queue OCR for this PDF.');
-    } finally {
-      setQueuing(false);
-    }
   };
 
   const resetSearch = () => {
@@ -294,6 +304,13 @@ export function PageOcrViewer({
   const zoom = (delta: number) =>
     setScale((current) => Math.min(2.5, Math.max(0.5, Math.round((current + delta) * 10) / 10)));
 
+  const moveMobilePane = (event: KeyboardEvent<HTMLButtonElement>, pane: 'page' | 'text') => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    setMobilePaneChoice({ view: mobileViewKey, pane });
+    (pane === 'page' ? pageTabRef : textTabRef).current?.focus();
+  };
+
   const actionClass =
     'focus-ring inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold hover:bg-[var(--rr-surface-2)]';
   const zoomClass =
@@ -304,14 +321,14 @@ export function PageOcrViewer({
       aria-label="Document reader"
       className="min-w-0 overflow-hidden rounded-xl border border-base bg-[var(--rr-surface)]"
     >
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
-        <div className="min-w-0 flex-1">
+      <header className="grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+        <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold" title={filename}>
             {filename}
           </h2>
           <div className="mt-0.5 flex flex-wrap items-center gap-2">{meta}</div>
         </div>
-        {headerActions}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">{headerActions}</div>
       </header>
       {reviewNote && (
         <p className="border-t border-base px-4 py-2 text-xs leading-5">
@@ -381,7 +398,11 @@ export function PageOcrViewer({
               type="button"
               className={cn(actionClass, showOcr && 'bg-accent-soft text-accent')}
               aria-pressed={showOcr}
-              onClick={() => onToggleOcr(!showOcr)}
+              onClick={() => {
+                const next = !showOcr;
+                setMobilePaneChoice({ view: mobileViewKey, pane: next ? 'text' : 'page' });
+                onToggleOcr(next);
+              }}
             >
               <TextAa size={16} /> Page text
             </button>
@@ -469,34 +490,99 @@ export function PageOcrViewer({
         </div>
       )}
 
-      {failed ? (
-        <div className="grid min-h-64 place-items-center p-6 text-center">
-          <div>
-            <p className="text-sm font-semibold">This document cannot be previewed.</p>
-            {url ? (
-              <p className="muted mt-1 text-xs">Download the original to open it on your device.</p>
-            ) : (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="mt-3"
-                onClick={() => {
-                  setFailed(false);
-                  setLoadRevision((value) => value + 1);
-                }}
-              >
-                Retry preview
-              </Button>
+      {showOcr && (
+        <div
+          role="tablist"
+          aria-label="Reader panels"
+          className="flex border-b border-base bg-[var(--rr-bg)] px-3 lg:hidden"
+        >
+          <button
+            ref={pageTabRef}
+            id="reader-page-tab"
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === 'page'}
+            aria-controls="reader-page-panel"
+            tabIndex={mobilePane === 'page' ? 0 : -1}
+            onKeyDown={(event) => moveMobilePane(event, 'text')}
+            onClick={() => setMobilePaneChoice({ view: mobileViewKey, pane: 'page' })}
+            className={cn(
+              'focus-ring min-h-10 flex-1 border-b-2 px-3 text-sm font-semibold',
+              mobilePane === 'page'
+                ? 'border-[var(--rr-accent)] text-[var(--rr-text)]'
+                : 'border-transparent text-[var(--rr-muted)]',
             )}
-          </div>
+          >
+            Page
+          </button>
+          <button
+            ref={textTabRef}
+            id="reader-text-tab"
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === 'text'}
+            aria-controls="reader-text-panel"
+            tabIndex={mobilePane === 'text' ? 0 : -1}
+            onKeyDown={(event) => moveMobilePane(event, 'page')}
+            onClick={() => setMobilePaneChoice({ view: mobileViewKey, pane: 'text' })}
+            className={cn(
+              'focus-ring min-h-10 flex-1 border-b-2 px-3 text-sm font-semibold',
+              mobilePane === 'text'
+                ? 'border-[var(--rr-accent)] text-[var(--rr-text)]'
+                : 'border-transparent text-[var(--rr-muted)]',
+            )}
+          >
+            OCR text
+          </button>
         </div>
-      ) : (
-        <div className="flex min-h-[540px] flex-col lg:h-[calc(100dvh-16rem)] lg:flex-row">
+      )}
+
+      <div
+        className={cn(
+          'grid min-w-0',
+          showOcr &&
+            'lg:h-[max(25rem,calc(100dvh-16rem))] lg:grid-cols-[minmax(0,1fr)_minmax(19rem,36%)]',
+        )}
+      >
+        <div
+          id="reader-page-panel"
+          role="tabpanel"
+          aria-labelledby={showOcr ? 'reader-page-tab' : undefined}
+          aria-label={!showOcr ? 'Document page' : undefined}
+          className={cn(
+            'min-w-0 min-h-[420px] lg:min-h-[540px]',
+            showOcr && 'lg:h-full lg:min-h-0',
+            showOcr && mobilePane !== 'page' && 'hidden lg:block',
+          )}
+        >
           <div
             ref={canvasRef}
-            className="min-w-0 flex-1 overflow-auto bg-[var(--rr-surface-2)] p-4"
+            className="h-full min-h-[420px] min-w-0 overflow-auto bg-[var(--rr-surface-2)] p-3 sm:p-4 lg:min-h-0"
           >
-            {!url ? (
+            {failed ? (
+              <div className="grid min-h-64 place-items-center p-6 text-center">
+                <div>
+                  <p className="text-sm font-semibold">This document cannot be previewed.</p>
+                  {url ? (
+                    <p className="muted mt-1 text-xs">
+                      Download the original to open it on your device.
+                    </p>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="mt-3"
+                      onClick={() => {
+                        setFailed(false);
+                        setLoadRevision((value) => value + 1);
+                      }}
+                    >
+                      Retry preview
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : !url ? (
               <div className="mx-auto grid h-72 w-full max-w-sm animate-pulse place-items-center rounded-xl bg-[var(--rr-bg)] text-xs muted">
                 Loading document…
               </div>
@@ -559,127 +645,148 @@ export function PageOcrViewer({
               </Suspense>
             )}
           </div>
+        </div>
 
-          {/* OCR side panel — open only on request, so the default view is the scan. */}
-          {showOcr && (
-            <div
-              className={cn(
-                'flex max-h-[60vh] w-full flex-none flex-col border-t border-base lg:max-h-none lg:border-l lg:border-t-0',
-                ocrWidth,
-              )}
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-base px-3 py-2.5">
-                <p className="flex items-center gap-1.5 text-xs font-semibold">
-                  <TextAa size={14} className="text-accent" />
-                  {pageText && !savedText ? 'PDF text' : 'OCR text'} · page {currentPage}
-                </p>
-                <div className="flex items-center gap-1">
-                  {pageText && (
-                    <button
-                      type="button"
-                      onClick={() => void copyText(pageText)}
-                      className="focus-ring rounded p-1 text-[var(--rr-muted)] hover:text-accent"
-                      aria-label="Copy this page's OCR text"
-                    >
-                      <Copy size={13} />
-                    </button>
-                  )}
-                  {editMode && canEdit && attachment && editingText === null && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!numPages || ocrLoading}
-                      onClick={() => setEditingText(pageText)}
-                    >
-                      Edit text
-                    </Button>
-                  )}
-                  {onToggleOcr && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleOcr(false)}
-                      className="focus-ring rounded p-1 text-[var(--rr-muted)] hover:text-[var(--rr-text)]"
-                      aria-label="Close OCR panel"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="flex-1 overflow-y-auto p-3">
-                {editMode && editingText === null && (
-                  <div className="mb-3 flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={!numPages || ocrLoading}
-                      onClick={() => void copyAll()}
-                    >
-                      Copy all text
-                    </Button>
-                    {canEdit && attachment && dataSource === 'api' && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={queuing}
-                        onClick={() => void rerunOcr()}
-                      >
-                        {queuing ? 'Queuing…' : 'Re-run OCR'}
-                      </Button>
-                    )}
-                  </div>
+        {showOcr && (
+          <section
+            id="reader-text-panel"
+            role="tabpanel"
+            aria-labelledby="reader-text-tab"
+            aria-label="Saved OCR text and actions"
+            className={cn(
+              'flex max-h-[48dvh] min-h-[12rem] min-w-0 flex-col overflow-hidden border-t border-base lg:h-full lg:max-h-none lg:min-h-0 lg:border-l lg:border-t-0',
+              mobilePane !== 'text' && 'hidden lg:flex',
+            )}
+          >
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-base px-3 py-2.5">
+              <p className="flex items-center gap-1.5 text-xs font-semibold">
+                <TextAa size={14} className="text-accent" />
+                {pageText && savedText === undefined ? 'PDF text' : 'OCR text'} · page {currentPage}
+              </p>
+              <div className="flex flex-wrap items-center gap-1">
+                {pageText && (
+                  <button
+                    type="button"
+                    onClick={() => void copyText(pageText)}
+                    className="focus-ring rounded p-1 text-[var(--rr-muted)] hover:text-accent"
+                    aria-label="Copy this page's OCR text"
+                  >
+                    <Copy size={13} />
+                  </button>
                 )}
-                {editingText !== null ? (
-                  <div className="space-y-2">
-                    <textarea
-                      value={editingText}
-                      onChange={(event) => setEditingText(event.target.value)}
-                      rows={14}
-                      className="focus-ring w-full rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-sm leading-6"
-                      aria-label={`OCR text of page ${currentPage}`}
-                    />
-                    <div className="flex justify-end gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={saving}
-                        onClick={() => setEditingText(null)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button size="sm" disabled={saving} onClick={() => void saveCorrection()}>
-                        {saving ? 'Saving…' : 'Save correction'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : pageText.trim() ? (
-                  <p className="whitespace-pre-wrap break-words text-sm leading-6">{pageText}</p>
-                ) : (
-                  <div className="muted space-y-2 py-6 text-center text-xs leading-5">
-                    <p>
-                      {ocrLoading
-                        ? 'Loading saved OCR…'
-                        : ocrError
-                          ? 'Could not load saved OCR.'
-                          : 'No text available for this page.'}
-                    </p>
-                    {ocrTabHref && (
-                      <Link
-                        to={ocrTabHref}
-                        className="focus-ring inline-block font-semibold text-accent"
-                      >
-                        Open the OCR tab
-                      </Link>
-                    )}
-                  </div>
+                {editMode && canEdit && attachment && editingText === null && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!numPages || ocrLoading}
+                    onClick={() => setEditingText(pageText)}
+                  >
+                    Edit text
+                  </Button>
+                )}
+                {onToggleOcr && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleOcr(false)}
+                    className="focus-ring rounded p-1 text-[var(--rr-muted)] hover:text-[var(--rr-text)]"
+                    aria-label="Close OCR panel"
+                  >
+                    <X size={13} />
+                  </button>
                 )}
               </div>
             </div>
-          )}
-        </div>
-      )}
+            {ocrRun.supported && (
+              <div className="shrink-0 space-y-2 px-3 pt-3">
+                <DocumentOcrRunStatus job={ocrRun.job} submitting={ocrRun.submitting} />
+                {ocrRun.submitError && <OcrRunStatus label={ocrRun.submitError} error />}
+                {ocrRun.error && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="muted text-xs" role="status">
+                      Could not refresh OCR status.
+                    </p>
+                    <Button size="sm" variant="ghost" onClick={ocrRun.reload}>
+                      Refresh status
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {editMode && editingText === null && (
+                <div className="mb-3 flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={!numPages || ocrLoading}
+                    onClick={() => void copyAll()}
+                  >
+                    Copy all text
+                  </Button>
+                  {canEdit && ocrRun.supported && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={ocrRun.active || ocrRun.submitting}
+                      onClick={() => void ocrRun.start()}
+                    >
+                      Re-run OCR
+                    </Button>
+                  )}
+                </div>
+              )}
+              {editingText !== null ? (
+                <div className="space-y-2">
+                  <textarea
+                    value={editingText}
+                    onChange={(event) => setEditingText(event.target.value)}
+                    rows={14}
+                    className="focus-ring w-full rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-sm leading-6"
+                    aria-label={`OCR text of page ${currentPage}`}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={saving}
+                      onClick={() => setEditingText(null)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button size="sm" disabled={saving} onClick={() => void saveCorrection()}>
+                      {saving ? 'Saving…' : 'Save correction'}
+                    </Button>
+                  </div>
+                </div>
+              ) : pageText.trim() ? (
+                <p className="whitespace-pre-wrap break-words text-sm leading-6">{pageText}</p>
+              ) : (
+                <div className="muted space-y-2 py-6 text-center text-xs leading-5">
+                  <p>
+                    {ocrLoading
+                      ? 'Loading saved OCR…'
+                      : ocrError
+                        ? 'Could not load saved OCR.'
+                        : savedText === ''
+                          ? 'The saved OCR text for this page is blank.'
+                          : 'No text available for this page.'}
+                  </p>
+                  {ocrTabHref && (
+                    <Link
+                      to={ocrTabHref}
+                      className="focus-ring inline-block font-semibold text-accent"
+                    >
+                      Open the OCR tab
+                    </Link>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
     </section>
   );
 }

@@ -87,6 +87,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **Pass when** opening Full page or OCR from page 2 of the older PDF shows that exact source and page, back/forward restores context, a Studio scan deep link survives reorder, and small-screen access to page controls, exact source and saved text stays usable. Recheck PDF fallback and nested scroll at 200% zoom. Dependency FE-01.
 
+**FE-02.1.** The routed reader has a consistent version selector, page and zoom controls, and independently scrollable page and text panels. On phones, the filename gets a separate row and the Page and OCR text tabs keep the active panel within reach. Chromium passed the reader workflows at both 1280×720 and 390×844. Cross-browser and 200% zoom acceptance remain open.
+
 ### [ ] FE-03 · P0 · Show attachment rerun progress and updated saved text
 
 **Observed.** `PageOcrViewer.rerunOcr` waits only for `files.rerunDocumentOcr`, which returns `Result<true>` in `contracts.ts` and `http/index.ts`. It shows a queue toast and ends the busy state as soon as the HTTP request returns. The reader queries a text-only map while the text panel or Find is open. It has no job ID, progress, failure or resumed-run state. The current implementation observes a refresh when the digitization channel invalidates the saved map, and the local adapter explicitly reports that attachment rerun requires the API. Chrome API-backed verification returned HTTP 200 with `data: true`, displayed a toast and re-enabled the button without showing progress. At 390×844 the rerun control was y=1000px, below the preview and initial viewport.
@@ -95,6 +97,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **Pass when** a controlled eight-page run starts with a known 0/8 or indeterminate state, advances using actual page outcomes, updates selected saved text before or at completion, and retains outcome after navigation and refresh. Test one failed page, blank recognition, repeated submit, reconnect, read-only user, source switching and an in-flight correction. Implement deterministic progress in the local adapter for the same UI when the contract is introduced. Dependencies BE-01/03/04 for durable OCR run state, authorized source access and revisioned text reads.
 
+**FE-03.1.** The attachment OCR inspector starts the persisted job, shows actual queue/running/terminal status, and refreshes the same document's saved text when the committed revision changes. It polls active work and reopens the latest result from the server. The Chrome OCR smoke verified start, terminal count and reload. The backend paused-worker test verified page text and 1-page progress while the job was still running. Failure and reconnect browser coverage and deterministic local jobs remain open.
+
 ### [ ] FE-04 · P1 · Share the rerun workflow between Studio and workspace OCR
 
 **Observed.** `OcrPanel.WorkspacePage.rerun` waits for `digitization.runOcr`, locks page stepping via `onEditing`, and reads the response into a temporary text override. `ScanStudioPage.lightboxOcr` separately waits, patches the selected scan and uses a toast. Page review states share the same view and can look like run status. Built PDFs have no attachment identity in `PageOcrViewer` and expose embedded text.
@@ -102,6 +106,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 **Change.** Extend the FE-03 status surface to scan-scoped work and distinguish **Re-run page OCR** from **Re-run document OCR**. Identify the exact original or processed revision being recognized. Keep OCR progress, saved text and page review status separate. Let other pages remain navigable while a job runs. A stale result can update only its original page. Label built versions' embedded text as a snapshot and link to the eligible source for rerun or correction.
 
 **Pass when** one scan rerun appears in Studio and OCR view, a second page can be inspected while it runs, failure keeps last saved text, and a built PDF's rendered text remains tied to its build. Dependencies FE-03 and BE-01/03/04.
+
+**FE-04.1.** The Studio and workspace OCR inspectors show in-place recognition, result and failure feedback and preserve prior text on blank recognition. The Chrome Studio smoke exercised a rerun at 390px. Scan-level jobs still need the persisted status and recovery path used for attachments.
 
 ### [ ] FE-05 · P0 · Protect OCR corrections and deliberate blanks
 
@@ -143,6 +149,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **Pass when** 1, 10 and 150 pages can be navigated, reordered with keyboard, compared and reviewed without losing selection or scrolling the full workspace to change pages. Keep the original action and authorization paths while extracting components. Dependencies FE-01/02 and BE-00B for readable imported rasters.
 
+**FE-10.1.** Studio thumbnails have keyboard-focusable open controls and Earlier/Later controls in Reorder mode. The focused page inspector makes OCR and comparison reachable on phones and keeps the preview beside OCR on large screens. The Chrome check opened a page and ran OCR from the phone inspector. Larger workspace and build-blocker acceptance remain open.
+
 ### [ ] FE-11 · P1 · Make upload, import and build stages recoverable
 
 **Observed.** `NewFilePage.submit` creates the record and then uploads attachments. For images both it and Studio create metadata before attaching bytes. Studio `addPages` reports transfer progress by file, slices its failure summaries and uses an import-pending flag for PDFs. `unpackVersionIntoStudio` currently rasterizes a stored PDF in the browser and creates real scan rows one by one before replacement. A failed replacement explicitly asks staff to check whether it succeeded; the staging namespace is shared with regular scans. `executeBuildPdf` awaits the existing synchronous build. The UI already records append vs replace and the API checks approved-page removal and the prior scan set.
@@ -159,6 +167,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **Pass when** a background OCR update during a drag or pending save preserves the intended order, two desks cannot silently overwrite one another, page 241 has an on-demand preview, rotate/revert refresh only the changed preview, an oriented arrow points correctly after left and right rotation in the grid, lightbox and built PDF, and a failed refresh keeps recovery available. Dependencies FE-19 and BE-09.
 
+**FE-12.1.** Studio now merges refreshed page data into a dirty order by scan ID and protects the draft when the server order or membership changes. A conflict blocks Save and offers a server reload. Thumbnails use the processed orientation directly. Server-side revision enforcement and preview loading limits remain open.
+
 ### [ ] FE-28 · P0 · Make Studio reset honest and recoverable
 
 **Observed.** `ScanStudioPage.discardDraft` loops over visible scans with `digitization.remove`, ignores failed `Result` values, clears draft/order metadata and reports “Studio workspace reset.” A mixed workspace may keep approved or failed-to-remove pages after the success toast. It also has no stale-set protection at the UI action boundary.
@@ -166,6 +176,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **Change.** Prefer an atomic backend reset against the expected workspace revision if available. Until then show the eligible scope, check every result, present remaining pages and keep local draft metadata while work remains. Refresh before offering retry after an ambiguous network outcome. Preserve independent original document attachments.
 
 **Pass when** a mixed approved/pending set, a network rejection after one successful removal and a conflicting change from another desk show the actual remaining set and avoid an unconditional success state. Dependencies FE-12 and BE-09.
+
+**FE-28.1.** Studio checks every removal result and reloads after a rejected removal or an ambiguous response. Draft metadata clears only after all requested removals succeed. Atomic server reset and multi-desk verification remain open.
 
 
 ### [ ] FE-13 · P0 · Keep a review decision bound to the operator’s selection
@@ -175,6 +187,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **Change.** First keep explicit selection as the intersection of selected IDs and the eligible versioned set. Announce incoming changes and require an explicit selection before including them. Then give the single-record route its own authoritative summary, separate loading/error states, and page the queue in the service. Keep build and page decisions distinct; retain required rejection reason, exact target IDs, audit and permission handling. Use actual eligible counts. For visual review, keep Changed pages and compare to the original where that source exists.
 
 **Pass when** another desk adds one pending page during explicit selection, the new page stays out of the action, failed group load gets Retry, a selected file opens with one scoped read, 240+ pages can be previewed and a read-only user can reach any permitted preview by keyboard. Dependencies FE-19 and BE-09/11/13.
+
+**FE-13.1.** After an operator changes the selection, the review view keeps those choices within the eligible set and leaves newly pending pages unselected. The selection tests passed. Scoped summary reads and review queue paging remain open.
 
 ### [ ] FE-14 · P1 · Page the digitization worklist and distinguish jobs from page states
 
@@ -297,6 +311,8 @@ Introduce a message catalog for interface labels and statuses, an approved langu
 **Change.** Use authenticated caller capability snapshots for general UX and reserve the editable matrix for its admin route. Make guards react to capability and flag readiness, changes and revocation with a predictable pending/denied result. Preserve in-app pathname, query and hash across login. Apply the same permission and feature visibility to palette/sidebar/mobile/route actions and verify their actual server counterparts. Scope recents to the authorized account/deployment and clear them on session change according to shared-terminal policy. Keep demo fill and credentials available only on an explicitly designated demo deployment.
 
 **Pass when** a signed-out `/files/<id>/ocr?v=document%3A5&p=2` link survives login, a legitimately enabled feature deep link survives slow boot configuration, and a role revocation removes the action with the API independently denying the operation. After sign-out the next account cannot see the previous account's subject or query in the palette. Check demo and production sign-in configurations. Dependencies FE-17/19 and BE-07/07B/16A.
+
+**FE-31.1.** The route guards preserve a protected path, query and fragment through login. The login route validates that the destination is internal before navigating. Capability readiness, revocation and account-scoped recents remain open.
 
 ### [ ] FE-32 · P2 · Optional N11 correct core metadata with an audit trail
 

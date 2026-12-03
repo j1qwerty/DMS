@@ -2,6 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, PencilSimple } from '@phosphor-icons/react';
 import { Document, Page } from 'react-pdf';
 import { usePageKeys } from '../../hooks/usePageKeys';
+import { OcrRunStatus } from './OcrRunStatus';
 import { useFlash, useService, useSession } from '../../hooks/useService';
 import { useReaderWidth } from '../../hooks/useReaderWidth';
 import { PageStepper } from './PageStepper';
@@ -20,27 +21,33 @@ export function OcrPanel({
   fileId,
   pages,
   reload,
+  selectedScanId,
+  onSelectScan,
 }: {
   fileId: string;
   pages: FileScan[];
   reload: () => void;
+  selectedScanId?: string;
+  onSelectScan?: (scanId: string) => void;
 }) {
   const { allowed } = useSession();
   const scans = useMemo(
     () => pages.filter((page) => page.hasDocument || page.ocrText?.trim()),
     [pages],
   );
-  const [selectedId, setSelectedId] = useState<string>();
+  const [localSelectedId, setLocalSelectedId] = useState<string>();
   const [editingId, setEditingId] = useState<string>();
-  const index = Math.max(
-    0,
-    scans.findIndex((scan) => scan.id === selectedId),
-  );
+  const selectedId = selectedScanId ?? localSelectedId;
+  const selectedIndex = scans.findIndex((scan) => scan.id === selectedId);
+  const index = selectedIndex < 0 ? 0 : selectedIndex;
   const page = scans[index];
   const editing = page?.id === editingId;
   const select = (position: number) => {
     const next = scans[position - 1];
-    if (next && !editing) setSelectedId(next.id);
+    if (next && !editing) {
+      if (onSelectScan) onSelectScan(next.id);
+      else setLocalSelectedId(next.id);
+    }
   };
   usePageKeys((delta) => select(index + 1 + delta), scans.length > 1 && !editing);
 
@@ -103,6 +110,7 @@ function WorkspacePage({
   const [preview, setPreview] = useState<{ url: string; pdf: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const [running, setRunning] = useState(false);
+  const [runNotice, setRunNotice] = useState<{ label: string; error?: boolean } | null>(null);
   const [confirmed, setConfirmed] = useState<{ before?: string; after: string }>();
   const canvasRef = useRef<HTMLDivElement>(null);
   const width = useReaderWidth(canvasRef);
@@ -156,22 +164,23 @@ function WorkspacePage({
 
   const rerun = async () => {
     setRunning(true);
+    setRunNotice(null);
     onEditing(true);
     try {
       const result = await service.digitization.runOcr(page.id);
       if (!result.ok) {
-        danger(result.error);
+        setRunNotice({ label: result.error, error: true });
         return;
       }
       if (result.value.ocrText.trim()) {
         setConfirmed({ before: page.ocrText, after: result.value.ocrText });
-        success('OCR text updated.');
+        setRunNotice({ label: 'OCR complete' });
       } else {
-        success('OCR found no new text.');
+        setRunNotice({ label: 'OCR found no new text. Previous text is still available.' });
       }
       reload();
     } catch {
-      danger('Could not run OCR for this page.');
+      setRunNotice({ label: 'Could not run OCR for this page. You can retry.', error: true });
     } finally {
       setRunning(false);
       onEditing(false);
@@ -188,8 +197,8 @@ function WorkspacePage({
   };
 
   return (
-    <div className="grid min-w-0 lg:grid-cols-[minmax(0,1fr)_minmax(290px,36%)]">
-      <div className="min-w-0">
+    <div className="grid min-w-0 lg:h-[calc(100dvh-16rem)] lg:grid-cols-[minmax(0,1fr)_minmax(290px,36%)]">
+      <div className="order-2 min-w-0 lg:order-1">
         <div
           className="truncate border-b border-base px-4 py-3 text-sm font-semibold"
           title={page.filename}
@@ -198,7 +207,7 @@ function WorkspacePage({
         </div>
         <div
           ref={canvasRef}
-          className="min-h-72 overflow-auto bg-[var(--rr-surface-2)] p-4 lg:h-[calc(100dvh-20rem)]"
+          className="min-h-72 overflow-auto bg-[var(--rr-surface-2)] p-3 sm:p-4 lg:h-full"
         >
           {preview?.pdf ? (
             <Suspense fallback={<p className="muted text-sm">Loading preview…</p>}>
@@ -231,9 +240,9 @@ function WorkspacePage({
       </div>
       <aside
         aria-label="Page text"
-        className="min-w-0 overflow-hidden border-t border-base lg:border-l lg:border-t-0"
+        className="order-1 flex max-h-[42dvh] min-h-[12rem] min-w-0 flex-col overflow-hidden border-b border-base lg:order-2 lg:h-full lg:max-h-none lg:min-h-0 lg:border-b-0 lg:border-l"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base px-4 py-2.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-base px-4 py-2.5">
           <div>
             <p className="text-sm font-semibold">OCR text</p>
             <p className="muted mt-0.5 text-xs">
@@ -242,7 +251,14 @@ function WorkspacePage({
           </div>
           <StatusBadge status={page.status} />
         </div>
-        <div className="space-y-3 p-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
+          {running ? (
+            <OcrRunStatus label="Recognizing this page…" active />
+          ) : runNotice ? (
+            <OcrRunStatus {...runNotice} />
+          ) : isProcessing ? (
+            <OcrRunStatus label="OCR is processing this page…" active />
+          ) : null}
           <div className="flex flex-wrap gap-2">
             {!!text.trim() && (
               <Button
@@ -307,7 +323,7 @@ function WorkspacePage({
               </div>
             </>
           ) : (
-            <p className="max-h-[56vh] overflow-auto whitespace-pre-wrap break-words text-sm leading-6">
+            <p className="whitespace-pre-wrap break-words text-sm leading-6">
               {text.trim() ||
                 (isProcessing ? 'OCR is processing.' : 'No saved text for this page.')}
             </p>

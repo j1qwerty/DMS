@@ -39,6 +39,7 @@ import { Field, TextArea, TextInput } from '../components/ui/Field';
 import { StatusBadge } from '../components/ui/Flash';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PageImageViewer } from '../components/files/PageImageViewer';
+import { OcrRunStatus } from '../components/files/OcrRunStatus';
 import { service } from '../services';
 import { useFlash, useSession } from '../hooks/useService';
 import { isTyping, usePageKeys } from '../hooks/usePageKeys';
@@ -55,6 +56,7 @@ import {
   computeNextVersionName,
   documentVersionKey,
 } from '../lib/studioDraft';
+import { reconcileStudioPages } from '../lib/studioOrder';
 
 const ENHANCEMENTS = ['deskew', 'despeckle', 'binarize', 'crop', 'contrast'] as const;
 
@@ -93,6 +95,25 @@ export function ScanStudioPage() {
 
   const [reorderMode, setReorderMode] = useState(false);
   const [orderDirty, setOrderDirty] = useState(false);
+  const [orderConflict, setOrderConflict] = useState(false);
+  const scansRef = useRef<FileScan[]>([]);
+  const committedOrderRef = useRef<string[] | null>(null);
+  const workspaceFileIdRef = useRef<string | null>(null);
+  const orderDirtyRef = useRef(false);
+  const orderConflictRef = useRef(false);
+  const orderSaveInFlight = useRef(false);
+  const updateOrderDirty = useCallback((dirty: boolean) => {
+    orderDirtyRef.current = dirty;
+    setOrderDirty(dirty);
+  }, []);
+  const updateOrderConflict = useCallback((conflict: boolean) => {
+    orderConflictRef.current = conflict;
+    setOrderConflict(conflict);
+  }, []);
+
+  useEffect(() => {
+    scansRef.current = scans;
+  }, [scans]);
 
   // The full-screen preview a card click opens.
   const lightboxId = params.get('page');
@@ -112,6 +133,12 @@ export function ScanStudioPage() {
   );
   const [showOcr, setShowOcr] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrNotice, setOcrNotice] = useState<{
+    scanId: string;
+    label: string;
+    active?: boolean;
+    error?: boolean;
+  } | null>(null);
   const [compareUrl, setCompareUrl] = useState<string | null>(null);
   const [compareScanId, setCompareScanId] = useState<string | null>(null);
 
@@ -130,79 +157,95 @@ export function ScanStudioPage() {
   const uploadRef = useRef<HTMLInputElement>(null);
   const promptedSource = useRef<string | null>(null);
 
-  const reload = useCallback(async () => {
-    if (!fileId) return;
-    const sequence = ++reloadSequence.current;
-    const [file, pages, pdfs, docs] = await Promise.all([
-      service.files.get(fileId),
-      service.digitization.list(fileId),
-      service.digitization.listPdfs(fileId),
-      service.files.listDocuments(fileId),
-    ]);
-    const nextCache: Record<string, { signature: string; url: string }> = {};
-    const needsPreview = pages.filter((page) => page.hasDocument).slice(0, 240);
-    await Promise.all(
-      needsPreview.map(async (page) => {
-        const signature = `${page.version}:${page.hasProcessed}:${page.enhancement ?? ''}:${page.filename}`;
-        const cached = previewCache.current[page.id];
-        if (cached?.signature === signature) {
-          nextCache[page.id] = cached;
-          return;
-        }
-        try {
-          let blob: Blob;
-          if (page.hasProcessed) {
-            try {
-              blob = await service.digitization.scanBlob(page.id, 'processed');
-            } catch {
+  const reload = useCallback(
+    async (discardOrderDraft = false) => {
+      if (!fileId || orderSaveInFlight.current) return;
+      const sequence = ++reloadSequence.current;
+      const [file, pages, pdfs, docs] = await Promise.all([
+        service.files.get(fileId),
+        service.digitization.list(fileId),
+        service.digitization.listPdfs(fileId),
+        service.files.listDocuments(fileId),
+      ]);
+      const nextCache: Record<string, { signature: string; url: string }> = {};
+      const needsPreview = pages.filter((page) => page.hasDocument).slice(0, 240);
+      await Promise.all(
+        needsPreview.map(async (page) => {
+          const signature = `${page.version}:${page.hasProcessed}:${page.enhancement ?? ''}:${page.filename}`;
+          const cached = previewCache.current[page.id];
+          if (cached?.signature === signature) {
+            nextCache[page.id] = cached;
+            return;
+          }
+          try {
+            let blob: Blob;
+            if (page.hasProcessed) {
+              try {
+                blob = await service.digitization.scanBlob(page.id, 'processed');
+              } catch {
+                blob = await service.digitization.scanBlob(page.id, 'original');
+              }
+            } else {
               blob = await service.digitization.scanBlob(page.id, 'original');
             }
-          } else {
-            blob = await service.digitization.scanBlob(page.id, 'original');
-          }
 
-          if (blob.type === 'application/pdf' || page.filename.toLowerCase().endsWith('.pdf')) {
-            try {
-              const [firstPage] = await extractPdfPagesToImages(
-                blob,
-                page.filename,
-                page.pageIndex ?? 1,
-              );
-              if (firstPage) {
-                nextCache[page.id] = { signature, url: URL.createObjectURL(firstPage) };
-                return;
+            if (blob.type === 'application/pdf' || page.filename.toLowerCase().endsWith('.pdf')) {
+              try {
+                const [firstPage] = await extractPdfPagesToImages(
+                  blob,
+                  page.filename,
+                  page.pageIndex ?? 1,
+                );
+                if (firstPage) {
+                  nextCache[page.id] = { signature, url: URL.createObjectURL(firstPage) };
+                  return;
+                }
+              } catch {
+                /* fall back to the raw blob url */
               }
-            } catch {
-              /* fall back to the raw blob url */
             }
+            nextCache[page.id] = { signature, url: URL.createObjectURL(blob) };
+          } catch {
+            /* a missing blob keeps the card's placeholder */
           }
-          nextCache[page.id] = { signature, url: URL.createObjectURL(blob) };
-        } catch {
-          /* a missing blob keeps the card's placeholder */
-        }
-      }),
-    );
+        }),
+      );
 
-    if (sequence !== reloadSequence.current) {
-      Object.values(nextCache).forEach((entry) => {
-        if (!Object.values(previewCache.current).includes(entry)) URL.revokeObjectURL(entry.url);
+      if (sequence !== reloadSequence.current) {
+        Object.values(nextCache).forEach((entry) => {
+          if (!Object.values(previewCache.current).includes(entry)) URL.revokeObjectURL(entry.url);
+        });
+        return;
+      }
+      setFileNumber(file?.fileNumber ?? fileId);
+      const sameWorkspace = workspaceFileIdRef.current === fileId;
+      const reconciled = reconcileStudioPages(
+        pages,
+        sameWorkspace && !discardOrderDraft ? committedOrderRef.current : null,
+        sameWorkspace && !discardOrderDraft ? scansRef.current : [],
+        sameWorkspace && !discardOrderDraft && orderDirtyRef.current,
+        sameWorkspace && !discardOrderDraft && orderConflictRef.current,
+      );
+      const serverIds = pages.map((page) => page.id);
+      workspaceFileIdRef.current = fileId;
+      committedOrderRef.current = serverIds;
+      scansRef.current = reconciled.pages;
+      setScans(reconciled.pages);
+      setDerivatives(pdfs);
+      setDocuments(docs);
+      if (!sameWorkspace || discardOrderDraft) updateOrderDirty(false);
+      updateOrderConflict(reconciled.conflict);
+
+      Object.entries(previewCache.current).forEach(([id, entry]) => {
+        if (nextCache[id]?.url !== entry.url) URL.revokeObjectURL(entry.url);
       });
-      return;
-    }
-    setFileNumber(file?.fileNumber ?? fileId);
-    setScans(pages);
-    setDerivatives(pdfs);
-    setDocuments(docs);
-    setOrderDirty(false);
-
-    Object.entries(previewCache.current).forEach(([id, entry]) => {
-      if (nextCache[id]?.url !== entry.url) URL.revokeObjectURL(entry.url);
-    });
-    previewCache.current = nextCache;
-    setPreviews(
-      Object.fromEntries(Object.entries(nextCache).map(([id, entry]) => [id, entry.url])),
-    );
-  }, [fileId]);
+      previewCache.current = nextCache;
+      setPreviews(
+        Object.fromEntries(Object.entries(nextCache).map(([id, entry]) => [id, entry.url])),
+      );
+    },
+    [fileId, updateOrderConflict, updateOrderDirty],
+  );
 
   useEffect(
     () => () => {
@@ -453,7 +496,11 @@ export function ScanStudioPage() {
         );
         if (!replaced.ok)
           throw new Error(replaced.error ?? 'The workspace replacement could not be confirmed.');
+        scansRef.current = replaced.value;
         setScans(replaced.value);
+        committedOrderRef.current = replaced.value.map((scan) => scan.id);
+        updateOrderDirty(false);
+        updateOrderConflict(false);
       }
       replacementCompleted = true;
 
@@ -522,7 +569,8 @@ export function ScanStudioPage() {
         setBuildingPdf(false);
         setStudioDraft(fileId, null);
         setDraft(null);
-        setOrderDirty(false);
+        updateOrderDirty(false);
+        updateOrderConflict(false);
         success(`${result.value.filename} built (${result.value.status.toLowerCase()}).`);
         await reload();
       } else {
@@ -563,8 +611,11 @@ export function ScanStudioPage() {
     [lightboxIndex, scans, setLightboxId],
   );
 
-  const patch = (scanId: string, updater: (page: FileScan) => FileScan) =>
-    setScans((rows) => rows.map((row) => (row.id === scanId ? updater(row) : row)));
+  const patch = (scanId: string, updater: (page: FileScan) => FileScan) => {
+    const next = scansRef.current.map((row) => (row.id === scanId ? updater(row) : row));
+    scansRef.current = next;
+    setScans(next);
+  };
 
   usePageKeys(stepLightbox, lightboxScan !== null && scans.length > 1);
 
@@ -603,33 +654,51 @@ export function ScanStudioPage() {
   };
 
   const lightboxOcr = async () => {
-    if (!lightboxScan) return;
+    if (!lightboxScan || ocrBusy) return;
+    const scanId = lightboxScan.id;
     setOcrBusy(true);
+    showOcrInspector();
+    setOcrNotice({ scanId, label: 'Recognizing this page…', active: true });
     try {
-      const result = await service.digitization.runOcr(lightboxScan.id);
+      const result = await service.digitization.runOcr(scanId);
       if (result.ok) {
-        patch(lightboxScan.id, (page) => ({ ...page, ocrText: result.value.ocrText }));
-        success(
-          result.value.ocrText.trim()
-            ? `OCR finished (${result.value.method}).`
-            : `OCR ran (${result.value.method}) but found no text — try enhancing the page first.`,
-        );
-      } else danger(result.error ?? 'OCR failed.');
+        if (result.value.ocrText.trim()) {
+          patch(scanId, (page) => ({ ...page, ocrText: result.value.ocrText }));
+        }
+        setOcrNotice({
+          scanId,
+          label: result.value.ocrText.trim()
+            ? 'OCR complete'
+            : 'OCR found no new text. Previous text is still available.',
+        });
+      } else setOcrNotice({ scanId, label: result.error, error: true });
+    } catch {
+      setOcrNotice({ scanId, label: 'Could not run OCR. You can retry.', error: true });
     } finally {
       setOcrBusy(false);
     }
   };
 
+  const closeComparison = () => {
+    if (compareUrl) URL.revokeObjectURL(compareUrl);
+    setCompareUrl(null);
+    setCompareScanId(null);
+  };
+
+  const showOcrInspector = () => {
+    closeComparison();
+    setShowOcr(true);
+  };
+
   const lightboxCompare = async () => {
     if (!lightboxScan) return;
     if (compareUrl && compareScanId === lightboxScan.id) {
-      URL.revokeObjectURL(compareUrl);
-      setCompareUrl(null);
-      setCompareScanId(null);
+      closeComparison();
       return;
     }
     try {
       const blob = await service.digitization.scanBlob(lightboxScan.id, 'original');
+      setShowOcr(false);
       setCompareUrl(URL.createObjectURL(blob));
       setCompareScanId(lightboxScan.id);
     } catch {
@@ -671,12 +740,29 @@ export function ScanStudioPage() {
     if (!fileId) return;
     setBusy(true);
     try {
+      const unresolved: number[] = [];
       for (const scan of scans) {
-        await service.digitization.remove(scan.id);
+        try {
+          const removed = await service.digitization.remove(scan.id);
+          if (!removed.ok) unresolved.push(scan.pageNo);
+        } catch {
+          unresolved.push(scan.pageNo);
+          // A lost response can mean the server did remove the page. Reload
+          // before applying the reset to any further pages.
+          break;
+        }
+      }
+      if (unresolved.length > 0) {
+        danger(
+          `Workspace reset could not be completed. Check page(s) ${unresolved.join(', ')} before retrying.`,
+        );
+        await reload(true);
+        return;
       }
       setStudioDraft(fileId, null);
       setDraft(null);
-      setOrderDirty(false);
+      updateOrderDirty(false);
+      updateOrderConflict(false);
       await reload();
       success('Studio workspace reset.');
     } finally {
@@ -686,31 +772,48 @@ export function ScanStudioPage() {
 
   // ----------------------------------------------------------------- reorder
   const move = (from: string, to: string) => {
-    setScans((rows) => {
-      const next = [...rows];
-      const fromIndex = next.findIndex((row) => row.id === from);
-      const toIndex = next.findIndex((row) => row.id === to);
-      if (fromIndex < 0 || toIndex < 0) return rows;
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
-      return next;
-    });
-    setOrderDirty(true);
+    if (orderSaveInFlight.current) return;
+    const next = [...scansRef.current];
+    const fromIndex = next.findIndex((row) => row.id === from);
+    const toIndex = next.findIndex((row) => row.id === to);
+    if (fromIndex < 0 || toIndex < 0) return;
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    scansRef.current = next;
+    setScans(next);
+    updateOrderDirty(true);
   };
 
   const saveOrder = () =>
     run(async () => {
-      const result = await service.digitization.reorder(
-        fileId ?? '',
-        scans.map((row) => row.id),
-      );
-      if (result.ok) {
-        setScans(result.value);
-        setOrderDirty(false);
-        touchDraft(result.value.length);
-        success('Page order saved.');
-      } else setError(result.error ?? 'The order could not be saved.');
+      if (!fileId || orderConflictRef.current || orderSaveInFlight.current) return;
+      orderSaveInFlight.current = true;
+      reloadSequence.current += 1;
+      try {
+        const result = await service.digitization.reorder(
+          fileId,
+          scans.map((row) => row.id),
+        );
+        if (result.ok) {
+          scansRef.current = result.value;
+          setScans(result.value);
+          committedOrderRef.current = result.value.map((scan) => scan.id);
+          updateOrderDirty(false);
+          updateOrderConflict(false);
+          touchDraft(result.value.length);
+          success('Page order saved.');
+        } else setError(result.error ?? 'The order could not be saved.');
+      } finally {
+        orderSaveInFlight.current = false;
+        await reload();
+      }
     });
+
+  const reloadServerOrder = () => {
+    void reload(true).catch((cause: unknown) => {
+      setError(cause instanceof Error ? cause.message : 'The server order could not be reloaded.');
+    });
+  };
 
   return (
     <div className="space-y-5">
@@ -766,6 +869,21 @@ export function ScanStudioPage() {
         </div>
       )}
 
+      {orderConflict && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="text-xs font-medium text-[var(--rr-danger)]">
+            The server workspace order or page membership changed. Your local order is preserved;
+            reload the server order before saving.
+          </p>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={reloadServerOrder}>
+            Reload server order
+          </Button>
+        </div>
+      )}
+
       {!lightboxId && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           {/* ------------------------------------------------ main studio area */}
@@ -781,7 +899,7 @@ export function ScanStudioPage() {
                 <p className="muted mt-0.5 text-xs">
                   {reorderMode
                     ? 'Drag the cards into the right order, then save.'
-                    : 'Click a page to open it large; hover a card for the expand icon.'}
+                    : 'Open a page to edit, compare or run OCR.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -803,10 +921,13 @@ export function ScanStudioPage() {
                     icon={<ArrowsDownUp size={15} />}
                     onClick={() => {
                       setReorderMode((on) => !on);
-                      if (reorderMode && orderDirty) setOrderDirty(false);
+                      if (reorderMode && orderDirty) updateOrderDirty(false);
                       if (!reorderMode) setLightboxId(null);
                       // Leaving reorder with unsaved moves restores stored order.
-                      if (reorderMode) void reload();
+                      if (reorderMode) {
+                        updateOrderConflict(false);
+                        void reload();
+                      }
                     }}
                     className={cn(reorderMode && 'shadow-sm')}
                     title="Toggle drag-and-drop reordering"
@@ -818,7 +939,7 @@ export function ScanStudioPage() {
                   <Button
                     size="sm"
                     icon={<FloppyDisk size={15} />}
-                    disabled={!orderDirty || busy}
+                    disabled={!orderDirty || orderConflict || busy}
                     onClick={saveOrder}
                   >
                     Save order
@@ -890,15 +1011,21 @@ export function ScanStudioPage() {
                   )}
                 </div>
               ) : (
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="grid gap-3 min-[360px]:grid-cols-2 xl:grid-cols-3">
                   {scans.map((scan, index) => (
                     <div
                       key={scan.id}
-                      draggable={reorderMode}
+                      draggable={reorderMode && !busy}
                       onDragStart={() => (dragId.current = scan.id)}
                       onDragOver={(event) => event.preventDefault()}
                       onDrop={() => {
-                        if (reorderMode && dragId.current && dragId.current !== scan.id)
+                        if (
+                          !busy &&
+                          !orderSaveInFlight.current &&
+                          reorderMode &&
+                          dragId.current &&
+                          dragId.current !== scan.id
+                        )
                           move(dragId.current, scan.id);
                         dragId.current = null;
                       }}
@@ -908,7 +1035,6 @@ export function ScanStudioPage() {
                           ? 'cursor-grab border-base active:cursor-grabbing hover:border-[var(--rr-accent)]'
                           : 'cursor-pointer border-base hover:border-[var(--rr-accent)] hover:shadow-md',
                       )}
-                      onClick={() => openLightbox(scan)}
                     >
                       <div className="grid aspect-[3/4] place-items-center overflow-hidden bg-[var(--rr-surface-2)]">
                         {previews[scan.id] ? (
@@ -916,12 +1042,6 @@ export function ScanStudioPage() {
                             src={previews[scan.id]}
                             alt={`Page ${scan.pageNo}`}
                             className="max-h-full max-w-full object-contain"
-                            style={
-                              scan.enhancement?.startsWith('rotated 90') ||
-                              scan.enhancement?.startsWith('rotated 270')
-                                ? { transform: 'rotate(90deg)' }
-                                : undefined
-                            }
                           />
                         ) : (
                           <div className="flex flex-col items-center gap-1.5 p-3 text-center">
@@ -951,16 +1071,39 @@ export function ScanStudioPage() {
 
                       {/* Hover: the expand icon — the one affordance on the card. */}
                       {!reorderMode && (
-                        <div className="absolute inset-0 hidden items-center justify-center bg-slate-950/0 transition group-hover:bg-slate-950/10 sm:flex">
-                          <span className="grid size-11 translate-y-2 place-items-center rounded-full bg-[var(--rr-surface)] text-[var(--rr-text)] opacity-0 shadow-lg transition group-hover:translate-y-0 group-hover:opacity-100">
+                        <button
+                          type="button"
+                          aria-label={`Open page ${scan.pageNo}, version ${scan.version}`}
+                          onClick={() => openLightbox(scan)}
+                          className="focus-ring group/preview absolute inset-0 grid place-items-center transition hover:bg-slate-950/10"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="grid size-11 place-items-center rounded-full bg-[var(--rr-surface)] text-[var(--rr-text)] shadow-lg sm:opacity-0 sm:group-focus-visible/preview:opacity-100 sm:group-hover/preview:opacity-100"
+                          >
                             <ArrowsOut size={19} />
                           </span>
-                        </div>
+                        </button>
                       )}
 
                       {reorderMode && (
-                        <div className="absolute bottom-2 right-2 rounded-md bg-[var(--rr-surface)]/90 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rr-muted)] backdrop-blur">
-                          drag to reorder
+                        <div className="absolute inset-x-2 bottom-2 flex flex-wrap justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={busy || index === 0}
+                            onClick={() => move(scan.id, scans[index - 1].id)}
+                          >
+                            Earlier
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={busy || index === scans.length - 1}
+                            onClick={() => move(scan.id, scans[index + 1].id)}
+                          >
+                            Later
+                          </Button>
                         </div>
                       )}
                     </div>
@@ -1166,7 +1309,7 @@ export function ScanStudioPage() {
               <button
                 type="button"
                 onClick={() => setLightboxId(null)}
-                className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
+                className="focus-ring inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
                 title="Return to studio grid (Esc)"
               >
                 ← Back to Studio
@@ -1225,107 +1368,11 @@ export function ScanStudioPage() {
             </button>
           </div>
 
-          {/* Body: page canvas + optional OCR panel */}
-          <div className="flex min-h-[55dvh] flex-1 overflow-hidden">
-            {/* The page image canvas with zoom & fit controls */}
-            <div className="relative flex min-w-0 flex-1 items-stretch">
-              {previews[lightboxScan.id] ? (
-                <PageImageViewer
-                  src={previews[lightboxScan.id]}
-                  alt={`Page ${lightboxScan.pageNo}`}
-                />
-              ) : (
-                <div className="flex flex-1 items-center justify-center bg-slate-900 p-8 text-center">
-                  <div className="flex flex-col items-center gap-2 text-center">
-                    <FilePdf size={36} className="text-accent" />
-                    <p className="text-xs text-white/70">No preview for this page</p>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* OCR on demand — only when asked for */}
-            {showOcr && (
-              <div className="hidden w-80 shrink-0 flex-col overflow-hidden rounded-xl border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] lg:flex">
-                <div className="flex items-center justify-between border-b border-base px-3 py-2">
-                  <p className="flex items-center gap-1.5 text-xs font-semibold">
-                    <TextAa size={13} className="text-accent" /> OCR text
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowOcr(false)}
-                    className="focus-ring muted rounded p-1 hover:text-[var(--rr-text)]"
-                    aria-label="Hide OCR"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-                <div className="flex-1 overflow-y-auto p-3">
-                  {lightboxScan.ocrText?.trim() ? (
-                    <p className="whitespace-pre-wrap break-words font-mono text-[12px] leading-6">
-                      {lightboxScan.ocrText}
-                    </p>
-                  ) : (
-                    <p className="muted py-6 text-center text-xs leading-5">
-                      No OCR text yet.
-                      {lightboxScan.status === 'Processing'
-                        ? ' The background pass is running — it will appear on its own.'
-                        : ' Run recognition from the action bar.'}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* original-vs-processed compare */}
-            {compareUrl && compareScanId === lightboxScan.id && (
-              <div className="hidden w-80 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--rr-surface)] xl:flex">
-                <div className="flex items-center justify-between border-b border-base px-3 py-2">
-                  <p className="text-xs font-semibold">Compare</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      URL.revokeObjectURL(compareUrl);
-                      setCompareUrl(null);
-                    }}
-                    className="focus-ring muted rounded p-1 hover:text-[var(--rr-text)]"
-                    aria-label="Close compare"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-                <div className="grid flex-1 grid-cols-2 gap-2 overflow-hidden p-2">
-                  <div className="flex min-h-0 flex-col">
-                    <p className="muted mb-1 text-center text-[10px] font-semibold">Original</p>
-                    <div className="grid min-h-0 flex-1 place-items-center overflow-hidden rounded-lg bg-[var(--rr-surface-2)]">
-                      <img
-                        src={compareUrl}
-                        alt="Original scan"
-                        className="max-h-full object-contain"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex min-h-0 flex-col">
-                    <p className="muted mb-1 text-center text-[10px] font-semibold">Processed</p>
-                    <div className="grid min-h-0 flex-1 place-items-center overflow-hidden rounded-lg bg-[var(--rr-surface-2)]">
-                      {previews[lightboxScan.id] ? (
-                        <img
-                          src={previews[lightboxScan.id]}
-                          alt="Processed copy"
-                          className="max-h-full object-contain"
-                        />
-                      ) : (
-                        <span className="muted text-[10px]">no processed copy</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* action bar — every per-page action lives here, off the cards */}
-          <div className="flex flex-wrap items-center justify-center gap-2 rounded-t-xl bg-slate-950/95 p-3">
+          <div
+            role="group"
+            aria-label="Page tools"
+            className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-slate-950/95 px-4 py-2"
+          >
             <button
               type="button"
               onClick={() => void lightboxRotate(270)}
@@ -1366,7 +1413,7 @@ export function ScanStudioPage() {
             </select>
             <button
               type="button"
-              onClick={() => setShowOcr((open) => !open)}
+              onClick={() => (showOcr ? setShowOcr(false) : showOcrInspector())}
               className={cn(
                 'focus-ring inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
                 showOcr
@@ -1376,16 +1423,6 @@ export function ScanStudioPage() {
               aria-pressed={showOcr}
             >
               <TextAa size={15} /> OCR text
-            </button>
-            <button
-              type="button"
-              onClick={() => void lightboxOcr()}
-              disabled={ocrBusy || !lightboxScan.hasDocument}
-              className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-              title="Run OCR on this page"
-            >
-              {ocrBusy ? <Spinner size={15} className="animate-spin" /> : <TextAa size={15} />}
-              Re-run OCR
             </button>
             {lightboxScan.hasProcessed && (
               <>
@@ -1430,6 +1467,125 @@ export function ScanStudioPage() {
             >
               <Trash size={15} />
             </button>
+          </div>
+
+          {/* Body: page canvas + optional OCR panel */}
+          <div className="flex min-h-[55dvh] flex-1 overflow-hidden">
+            {/* The page image canvas with zoom & fit controls */}
+            <div
+              className={cn(
+                'relative min-w-0 flex-1 items-stretch',
+                showOcr || (compareUrl && compareScanId === lightboxScan.id)
+                  ? 'hidden lg:flex'
+                  : 'flex',
+              )}
+            >
+              {previews[lightboxScan.id] ? (
+                <PageImageViewer
+                  src={previews[lightboxScan.id]}
+                  alt={`Page ${lightboxScan.pageNo}`}
+                />
+              ) : (
+                <div className="flex flex-1 items-center justify-center bg-slate-900 p-8 text-center">
+                  <div className="flex flex-col items-center gap-2 text-center">
+                    <FilePdf size={36} className="text-accent" />
+                    <p className="text-xs text-white/70">No preview for this page</p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* OCR on demand — only when asked for */}
+            {showOcr && (
+              <div className="flex w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] lg:max-w-[38%] lg:w-96">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base px-3 py-2">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-xs font-semibold">
+                      <TextAa size={13} className="text-accent" /> OCR text
+                    </p>
+                    <p className="muted mt-0.5 text-xs">
+                      {lightboxScan.hasProcessed ? 'Processed scan' : 'Original scan'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={ocrBusy || !lightboxScan.hasDocument}
+                      onClick={() => void lightboxOcr()}
+                    >
+                      Re-run page OCR
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setShowOcr(false)}
+                      className="focus-ring muted rounded p-2 hover:text-[var(--rr-text)]"
+                      aria-label="Hide OCR"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-[55dvh] flex-1 space-y-3 overflow-y-auto p-3">
+                  {ocrNotice?.scanId === lightboxScan.id && <OcrRunStatus {...ocrNotice} />}
+                  {lightboxScan.ocrText?.trim() ? (
+                    <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                      {lightboxScan.ocrText}
+                    </p>
+                  ) : (
+                    <p className="muted py-6 text-center text-xs leading-5">
+                      No OCR text yet.
+                      {lightboxScan.status === 'Processing'
+                        ? ' The background pass is running — it will appear on its own.'
+                        : ''}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* original-vs-processed compare */}
+            {compareUrl && compareScanId === lightboxScan.id && (
+              <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--rr-surface)] text-[var(--rr-text)]">
+                <div className="flex items-center justify-between border-b border-base px-3 py-2">
+                  <p className="text-xs font-semibold">Compare</p>
+                  <button
+                    type="button"
+                    onClick={closeComparison}
+                    className="focus-ring muted rounded p-1 hover:text-[var(--rr-text)]"
+                    aria-label="Close compare"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                <div className="grid flex-1 grid-cols-2 gap-2 overflow-hidden p-2">
+                  <div className="flex min-h-0 flex-col">
+                    <p className="muted mb-1 text-center text-[10px] font-semibold">Original</p>
+                    <div className="grid min-h-0 flex-1 place-items-center overflow-hidden rounded-lg bg-[var(--rr-surface-2)]">
+                      <img
+                        src={compareUrl}
+                        alt="Original scan"
+                        className="max-h-full object-contain"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex min-h-0 flex-col">
+                    <p className="muted mb-1 text-center text-[10px] font-semibold">Processed</p>
+                    <div className="grid min-h-0 flex-1 place-items-center overflow-hidden rounded-lg bg-[var(--rr-surface-2)]">
+                      {previews[lightboxScan.id] ? (
+                        <img
+                          src={previews[lightboxScan.id]}
+                          alt="Processed copy"
+                          className="max-h-full object-contain"
+                        />
+                      ) : (
+                        <span className="muted text-[10px]">no processed copy</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
