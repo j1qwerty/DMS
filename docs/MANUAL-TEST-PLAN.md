@@ -59,7 +59,9 @@ The frontend production build passed before commit. The build ran while separate
 - Open page 2 of an older uploaded PDF, move between Document, OCR, and Full page, and confirm the source and page remain selected. In OCR, choose “Studio workspace · individual scans” and confirm the workspace scan selection is still available.
 - Repeat at 1280×720 and 390×844, then at 200% browser zoom. Check the selector remains reachable and its selected value remains legible.
 
-### FE-24.1 · shared shell keyboard and responsive navigation
+### FE-24.1 — shared shell keyboard and responsive navigation (commit `ea6734e`)
+
+Frontend production build passed. Automated tests and browser checks were not run under the requested verification scope.
 
 - At a phone viewport, tab to either navigation entry point and confirm its expanded state and `primary-navigation` relationship are announced. Open the drawer; focus should move to Close navigation. Tab and Shift+Tab should stay within the drawer, Escape and the close control should dismiss it, and focus should return to the opener.
 - Close the drawer and tab through the page; no drawer link or control should receive focus. Repeat at desktop width and confirm the persistent sidebar remains reachable.
