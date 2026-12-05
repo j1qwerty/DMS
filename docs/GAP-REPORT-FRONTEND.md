@@ -318,6 +318,8 @@ Introduce a message catalog for interface labels and statuses, an approved langu
 
 **FE-31.1.** The route guards preserve a protected path, query and fragment through login. The login route validates that the destination is internal before navigating. Capability readiness, revocation and account-scoped recents remain open.
 
+**FE-31.2.** Recent file history now uses an account and API/local profile scope, and palette commands follow their declared feature and permission gates. Offline account isolation and command filtering tests pass. Caller-capability loading and live revocation handling remain open.
+
 ### [ ] FE-32 · P2 · Optional N11 correct core metadata with an audit trail
 
 **Observed.** `FilesApi` and `FilesController` support placement and an e-office reference edit. A registered subject typo or incorrect imported department lacks a general metadata update path.

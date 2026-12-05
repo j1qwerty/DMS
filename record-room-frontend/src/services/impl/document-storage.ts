@@ -46,9 +46,16 @@ const IDB_VERSION = 1;
 
 interface StoredDoc {
   key: string;
-  blob: Blob;
+  blob?: Blob;
   /** Present for the 'record' scope: the versioned full-PDF row. */
   row?: RecordFileDocument;
+  ocr?: LocalDocumentOcrSnapshot;
+}
+
+export interface LocalDocumentOcrSnapshot {
+  pages: Record<number, string>;
+  correctedPages: number[];
+  revision: number;
 }
 
 let idb: IDBDatabase | null | undefined;
@@ -144,12 +151,16 @@ export async function initLocalDocumentStorage(): Promise<void> {
   hydrated = true;
   const docs = await idbAll();
   for (const doc of docs) {
-    blobs.set(doc.key, doc.blob);
+    if (doc.key.startsWith('ocr:') && doc.ocr) {
+      documentOcrCache.set(doc.key.slice('ocr:'.length), doc.ocr);
+      continue;
+    }
+    if (doc.blob) blobs.set(doc.key, doc.blob);
     if (doc.row) {
       const fileId = doc.row.fileId;
       recordDocuments.set(fileId, [...(recordDocuments.get(fileId) ?? []), doc.row]);
     }
-    if (doc.key.startsWith('derivative:')) {
+    if (doc.key.startsWith('derivative:') && doc.blob) {
       derivativeBytes.set(doc.key.slice('derivative:'.length), doc.blob);
     }
   }
@@ -279,19 +290,46 @@ export async function deleteLocalRecordDocument(
   blobs.delete(blobKey('record', documentId));
   await idbDelete(blobKey('record', documentId));
   documentOcrCache.delete(documentId);
+  await idbDelete(`ocr:${documentId}`);
   return { filename: row.filename, version: row.version };
 }
 
-const documentOcrCache = new Map<string, Record<number, string>>();
+const documentOcrCache = new Map<string, LocalDocumentOcrSnapshot>();
 
 export function getLocalDocumentOcr(documentId: string): Record<number, string> | null {
-  return documentOcrCache.get(documentId) ?? null;
+  const pages = documentOcrCache.get(documentId)?.pages;
+  return pages ? { ...pages } : null;
 }
 
-export function setLocalDocumentOcrPage(documentId: string, pageNo: number, text: string): void {
-  const existing = documentOcrCache.get(documentId) ?? {};
-  existing[pageNo] = text;
-  documentOcrCache.set(documentId, existing);
+export function getLocalDocumentOcrSnapshot(documentId: string): LocalDocumentOcrSnapshot {
+  const snapshot = documentOcrCache.get(documentId);
+  return snapshot
+    ? {
+        pages: { ...snapshot.pages },
+        correctedPages: [...snapshot.correctedPages],
+        revision: snapshot.revision,
+      }
+    : { pages: {}, correctedPages: [], revision: 0 };
+}
+
+export async function setLocalDocumentOcrPage(
+  documentId: string,
+  pageNo: number,
+  text: string,
+  expectedRevision: number,
+): Promise<boolean> {
+  const current = getLocalDocumentOcrSnapshot(documentId);
+  if (current.revision !== expectedRevision) return false;
+  const next: LocalDocumentOcrSnapshot = {
+    pages: { ...current.pages, [pageNo]: text },
+    correctedPages: current.correctedPages.includes(pageNo)
+      ? current.correctedPages
+      : [...current.correctedPages, pageNo],
+    revision: current.revision + 1,
+  };
+  documentOcrCache.set(documentId, next);
+  await idbPut({ key: `ocr:${documentId}`, ocr: next });
+  return true;
 }
 
 export async function clearLocalDocumentStorage(): Promise<void> {

@@ -60,6 +60,13 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
         return map is null ? Results.NotFound() : Results.Ok(ApiResponse<Dictionary<int, string>>.Ok(map));
     }
 
+    [HttpGet("{documentId:long}/ocr/snapshot")]
+    public async Task<IResult> OcrSnapshot(int fileId, long documentId, CancellationToken ct)
+    {
+        var snapshot = await documents.GetOcrSnapshotAsync(fileId, documentId, ct);
+        return snapshot is null ? Results.NotFound() : Results.Ok(ApiResponse<DocumentOcrSnapshotDto>.Ok(snapshot));
+    }
+
     [Authorize(Policy = "perm:digitization.upload")]
     [HttpPost("{documentId:long}/ocr")]
     public async Task<IResult> QueueOcr(int fileId, long documentId, CancellationToken ct) =>
@@ -97,8 +104,22 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
 
     [Authorize(Policy = "perm:digitization.upload")]
     [HttpPut("{documentId:long}/ocr/{pageNo:int}")]
-    public async Task<IResult> SaveOcrPage(int fileId, long documentId, int pageNo, [FromBody] DocumentOcrUpdateInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await documents.SaveOcrPageAsync(fileId, documentId, pageNo, input.Text ?? "", ct));
+    public async Task<IResult> SaveOcrPage(int fileId, long documentId, int pageNo,
+        [FromBody] DocumentOcrUpdateInput input, CancellationToken ct)
+    {
+        if (input.ExpectedRevision is null)
+            return ApiResults.FromResult(Result<bool>.Fail("Load the saved OCR before editing.", "expectedRevision"));
+        if (input.Text is null)
+            return ApiResults.FromResult(Result<bool>.Fail("Send the correction text, or an empty string to clear it.", "text"));
+
+        var result = await documents.SaveOcrPageAsync(fileId, documentId, pageNo, input.Text, input.ExpectedRevision.Value, ct);
+        if (!result.IsSuccess) return ApiResults.FromResult(Result<bool>.Fail(result.Errors));
+        if (result.Value.Applied) return Results.Ok(ApiResponse<bool>.Ok(true));
+
+        return Results.Conflict(new ApiResponse<DocumentOcrConflict>(false, new(result.Value.Revision),
+            [new("Saved OCR changed while you were editing. Review the latest text before saving again.", "expectedRevision")]));
+    }
 }
 
-public sealed record DocumentOcrUpdateInput(string? Text);
+public sealed record DocumentOcrUpdateInput(string? Text, int? ExpectedRevision);
+public sealed record DocumentOcrConflict(int CurrentRevision);

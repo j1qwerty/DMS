@@ -73,20 +73,21 @@ function Invoke-Api {
 
     try {
         $response = Invoke-WebRequest @params
+        $status = [int]$response.StatusCode
         $text = $response.Content
     }
     catch {
         $status = [int]$_.Exception.Response.StatusCode
-        $text = ''
-        try {
-            $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())
-            $text = $reader.ReadToEnd()
-        } catch { }
-        if ($Raw) { return [pscustomobject]@{ Status = $status; Body = $text } }
-        return [pscustomobject]@{ Status = $status; Body = $text }
+        $text = [string]$_.ErrorDetails.Message
+        if (-not $text) {
+            try {
+                $errorStream = $_.Exception.Response.GetResponseStream()
+                $reader = New-Object System.IO.StreamReader($errorStream)
+                try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } catch { }
+        }
     }
 
-    $status = [int]$response.StatusCode
     if ($Raw) { return [pscustomobject]@{ Status = $status; Body = $text } }
 
     $data = $null
@@ -926,8 +927,20 @@ if (-not $SkipDestructive) {
     $baselineOcr = Invoke-Api -Path $ocrPath -Token $admin
     Assert-Equal 200 $baselineOcr.Status 'the attachment OCR baseline can be read after rerun'
     Assert-True ($null -ne $baselineOcr.Data.data) 'the current attachment OCR payload is a page map'
-    $pageCorrection = Invoke-Api -Method PUT -Path "$ocrPath/1" -Token $admin -Body @{ text = 'Saved OCR smoke text' }
+    $snapshot = Invoke-Api -Path "$ocrPath/snapshot" -Token $admin
+    Assert-Equal 200 $snapshot.Status 'the saved OCR snapshot can be read'
+    $revision = $snapshot.Data.data.revision
+    $pageCorrection = Invoke-Api -Method PUT -Path "$ocrPath/1" -Token $admin -Body @{
+        text = 'Saved OCR smoke text'; expectedRevision = $revision
+    }
     Assert-Equal 200 $pageCorrection.Status 'OCR corrections are saved against a stored version'
+    $staleCorrection = Invoke-Api -Method PUT -Path "$ocrPath/1" -Token $admin -Body @{
+        text = 'Stale OCR text'; expectedRevision = $revision
+    }
+    Assert-Equal 409 $staleCorrection.Status 'a stale OCR edit receives a conflict'
+    $conflictError = $staleCorrection.Data.errors | Select-Object -First 1
+    Assert-Equal 'expectedRevision' $conflictError.field 'an OCR conflict identifies the stale precondition'
+    Assert-True ($staleCorrection.Data.data.currentRevision -gt $revision) 'an OCR conflict reports the latest revision'
     $ocrMap = Invoke-Api -Path $ocrPath -Token $admin
     Assert-Equal 'Saved OCR smoke text' $ocrMap.Data.data.'1' 'the saved version OCR is returned'
 

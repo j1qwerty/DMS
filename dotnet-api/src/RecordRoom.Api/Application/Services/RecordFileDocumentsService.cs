@@ -19,12 +19,17 @@ public interface IRecordFileDocumentsService
     Task<PrivateDocumentContent?> OpenAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Result<bool>> DeleteAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Dictionary<int, string>?> GetOcrAsync(int fileId, long documentId, CancellationToken ct = default);
+    Task<DocumentOcrSnapshotDto?> GetOcrSnapshotAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Result<DocumentOcrJobDto>> QueueOcrJobAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<DocumentOcrJobDto?> GetLatestOcrJobAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<DocumentOcrJobDto?> GetOcrJobAsync(int fileId, long documentId, Guid jobId, CancellationToken ct = default);
     Task<Result<bool>> QueueOcrAsync(int fileId, long documentId, CancellationToken ct = default);
-    Task<Result<bool>> SaveOcrPageAsync(int fileId, long documentId, int pageNo, string text, CancellationToken ct = default);
+    Task<Result<DocumentOcrCorrectionOutcome>> SaveOcrPageAsync(int fileId, long documentId, int pageNo,
+        string text, int expectedRevision, CancellationToken ct = default);
 }
+
+public sealed record DocumentOcrSnapshotDto(Dictionary<int, string> Pages, int[] CorrectedPages, int Revision);
+public sealed record DocumentOcrCorrectionOutcome(bool Applied, int Revision);
 
 /// <summary>File-level attachments, versioned independently from page-by-page digitization.</summary>
 public sealed class RecordFileDocumentsService(
@@ -93,12 +98,17 @@ public sealed class RecordFileDocumentsService(
     }
 
     public async Task<Dictionary<int, string>?> GetOcrAsync(int fileId, long documentId, CancellationToken ct = default)
+        => (await GetOcrSnapshotAsync(fileId, documentId, ct))?.Pages;
+
+    public async Task<DocumentOcrSnapshotDto?> GetOcrSnapshotAsync(int fileId, long documentId,
+        CancellationToken ct = default)
     {
         var row = await db.FileDocuments.AsNoTracking()
             .FirstOrDefaultAsync(d => d.Id == documentId && d.RecordFileId == fileId, ct);
         if (row is null) return null;
 
-        return await ReadSavedOcrAsync(row, documentStore, logger, ct);
+        return new DocumentOcrSnapshotDto(await ReadSavedOcrAsync(row, documentStore, logger, ct),
+            ReadCorrectedOcrPages(row).Order().ToArray(), row.OcrRevision);
     }
 
     public async Task<Result<DocumentOcrJobDto>> QueueOcrJobAsync(
@@ -199,36 +209,50 @@ public sealed class RecordFileDocumentsService(
             : Result<bool>.Fail(result.Errors);
     }
 
-    public async Task<Result<bool>> SaveOcrPageAsync(int fileId, long documentId, int pageNo, string text, CancellationToken ct = default)
+    public async Task<Result<DocumentOcrCorrectionOutcome>> SaveOcrPageAsync(int fileId, long documentId,
+        int pageNo, string text, int expectedRevision, CancellationToken ct = default)
     {
         var row = await db.FileDocuments
             .FirstOrDefaultAsync(d => d.Id == documentId && d.RecordFileId == fileId, ct);
-        if (row is null) return Result<bool>.Fail("Document not found.", "documentId");
+        if (row is null) return Result<DocumentOcrCorrectionOutcome>.Fail("Document not found.", "documentId");
+        if (expectedRevision < 0)
+            return Result<DocumentOcrCorrectionOutcome>.Fail("An OCR revision is required.", "expectedRevision");
         if (pageNo < 1 || pageNo > (row.PageCount ?? (row.ContentType == "application/pdf" ? int.MaxValue : 1)))
-            return Result<bool>.Fail("Page is outside this document.", "pageNo");
+            return Result<DocumentOcrCorrectionOutcome>.Fail("Page is outside this document.", "pageNo");
+        if (row.OcrRevision != expectedRevision)
+            return Result<DocumentOcrCorrectionOutcome>.Ok(new(false, row.OcrRevision));
 
-        while (db.Entry(row).State != EntityState.Detached)
+        var pages = await ReadSavedOcrAsync(row, documentStore, logger, ct);
+        var corrected = ReadCorrectedOcrPages(row);
+        var hadText = pages.TryGetValue(pageNo, out var previous);
+        var before = $"page={pageNo}; revision={row.OcrRevision}; saved={hadText}; manual={corrected.Contains(pageNo)}; characters={previous?.Length ?? 0}";
+        pages[pageNo] = text;
+        corrected.Add(pageNo);
+        row.OcrPagesJson = JsonSerializer.Serialize(pages);
+        row.OcrCorrectedPagesJson = JsonSerializer.Serialize(corrected);
+        row.OcrRevision++;
+
+        await audit.LogAsync(db, AuditAction.Update, "RecordFileDocument", row.Id.ToString(), before,
+            $"page={pageNo}; revision={row.OcrRevision}; saved=True; manual=True; characters={text.Length}",
+            $"Saved OCR correction for attachment v{row.Version}, page {pageNo}", ct);
+        try
         {
-            var pages = await ReadSavedOcrAsync(row, documentStore, logger, ct);
-            pages[pageNo] = text;
-            row.OcrPagesJson = JsonSerializer.Serialize(pages);
-            var corrected = ReadCorrectedOcrPages(row);
-            corrected.Add(pageNo);
-            row.OcrCorrectedPagesJson = JsonSerializer.Serialize(corrected);
-            row.OcrRevision++;
-            try
-            {
-                await db.SaveChangesAsync(ct);
-                await audit.AnnounceAsync(RealtimeChannels.Digitization, "document.ocr.updated",
-                    row.Id.ToString(), $"OCR correction saved for {row.OriginalFileName}");
-                return Result<bool>.Ok(true);
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                await db.Entry(row).ReloadAsync(ct);
-            }
+            await db.SaveChangesAsync(ct);
         }
-        return Result<bool>.Fail("Document not found.", "documentId");
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            var currentRevision = await db.FileDocuments.AsNoTracking()
+                .Where(d => d.Id == documentId && d.RecordFileId == fileId)
+                .Select(d => (int?)d.OcrRevision).FirstOrDefaultAsync(ct);
+            return currentRevision is { } revision
+                ? Result<DocumentOcrCorrectionOutcome>.Ok(new(false, revision))
+                : Result<DocumentOcrCorrectionOutcome>.Fail("Document not found.", "documentId");
+        }
+
+        await audit.AnnounceAsync(RealtimeChannels.Digitization, "document.ocr.updated",
+            row.Id.ToString(), "An attachment OCR correction was saved.");
+        return Result<DocumentOcrCorrectionOutcome>.Ok(new(true, row.OcrRevision));
     }
 
     internal static async Task<Dictionary<int, string>> ReadSavedOcrAsync(

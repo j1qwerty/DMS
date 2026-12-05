@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
@@ -30,6 +31,20 @@ public sealed class CustodyService(
     ICurrentUserAccessor current) : ICustodyService
 {
     private const int MaxPageSize = 100;
+
+    private async Task<bool> AcquireIntakeLockAsync(long intakeId, CancellationToken ct)
+    {
+        if (!db.Database.IsSqlServer()) return true;
+
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000; SELECT @result;";
+        var resource = command.CreateParameter();
+        resource.ParameterName = "@resource";
+        resource.Value = $"RecordRoom:CustodyIntake:{intakeId}";
+        command.Parameters.Add(resource);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(ct)) >= 0;
+    }
 
     private static CustodyEventDto ToDto(CustodyEvent e, int returnedCount = 0) => new(
         e.Id, Display.Custody(e.Direction), e.BatchRef, e.Department, e.Vendor,
@@ -128,6 +143,13 @@ public sealed class CustodyService(
 
     public async Task<Result<CustodyEventDto>> ReconcileAsync(long id, CustodyReconcileInput input, CancellationToken ct = default)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if (!await AcquireIntakeLockAsync(id, ct))
+        {
+            await tx.RollbackAsync(ct);
+            return Result<CustodyEventDto>.Fail("This intake is being updated by another request. Refresh and retry.", "id");
+        }
+
         var custody = await db.CustodyEvents.FirstOrDefaultAsync(e => e.Id == id, ct);
         if (custody is null) return Result<CustodyEventDto>.Fail("Custody event not found.");
 
@@ -142,6 +164,14 @@ public sealed class CustodyService(
         if (input.ReconciledCount < 0)
             return Result<CustodyEventDto>.Fail("Reconciled count cannot be negative.", "reconciledCount");
 
+        var alreadyReturned = await db.CustodyEvents.AsNoTracking()
+            .Where(e => e.SourceCustodyId == id)
+            .SumAsync(e => (int?)e.FileCount, ct) ?? 0;
+        if (input.ReconciledCount < alreadyReturned)
+            return Result<CustodyEventDto>.Fail(
+                $"The reconciled count cannot be less than the {alreadyReturned} file(s) already recorded as returned.",
+                "reconciledCount");
+
         var before = $"counted {(custody.ReconciledCount?.ToString() ?? "not yet")}";
         custody.ReconciledCount = input.ReconciledCount;
         custody.ReconciledBy = current.User?.DisplayName ?? current.UserName;
@@ -154,6 +184,7 @@ public sealed class CustodyService(
             $"Intake for {custody.Department} reconciled: declared {custody.FileCount}, counted {input.ReconciledCount}.",
             ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(
             RealtimeChannels.Digitization, "custody.reconciled", custody.Id.ToString(),
             $"Intake · {custody.Department} · counted {input.ReconciledCount} of {custody.FileCount}");
@@ -162,15 +193,40 @@ public sealed class CustodyService(
 
     public async Task<Result<CustodyEventDto>> SignOffAsync(long id, CustodySignOffInput input, CancellationToken ct = default)
     {
+        var target = await db.CustodyEvents.AsNoTracking()
+            .Where(e => e.Id == id)
+            .Select(e => new { e.Direction, e.SourceCustodyId })
+            .FirstOrDefaultAsync(ct);
+        if (target is null) return Result<CustodyEventDto>.Fail("Custody event not found.");
+
+        var intakeId = target.Direction == CustodyDirection.In
+            ? id
+            : target.SourceCustodyId ?? id;
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if (!await AcquireIntakeLockAsync(intakeId, ct))
+        {
+            await tx.RollbackAsync(ct);
+            return Result<CustodyEventDto>.Fail("This intake is being updated by another request. Refresh and retry.", "id");
+        }
+
         var custody = await db.CustodyEvents.FirstOrDefaultAsync(e => e.Id == id, ct);
         if (custody is null) return Result<CustodyEventDto>.Fail("Custody event not found.");
 
-        if (custody.SignedOffAt is not null)
-            return Result<CustodyEventDto>.Fail("This event is already signed off.");
-
-        custody.SignedOffBy = string.IsNullOrWhiteSpace(input.SignedOffBy)
+        var signer = string.IsNullOrWhiteSpace(input.SignedOffBy)
             ? current.User?.DisplayName ?? current.UserName
             : input.SignedOffBy.Trim();
+        if (custody.SignedOffAt is not null)
+        {
+            if (string.Equals(custody.SignedOffBy, signer, StringComparison.Ordinal))
+            {
+                await tx.CommitAsync(ct);
+                return Result<CustodyEventDto>.Ok(ToDto(custody));
+            }
+
+            return Result<CustodyEventDto>.Fail("This event is already signed off by another signer.", "signedOffBy");
+        }
+
+        custody.SignedOffBy = signer;
         custody.SignedOffAt = DateTime.UtcNow;
 
         await audit.LogAsync(
@@ -179,6 +235,7 @@ public sealed class CustodyService(
             $"{Display.Custody(custody.Direction)} for {custody.Department} signed off by {custody.SignedOffBy}.",
             ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(
             RealtimeChannels.Digitization, "custody.signed-off", custody.Id.ToString(),
             $"{Display.Custody(custody.Direction)} · {custody.Department} · signed off");
@@ -188,11 +245,21 @@ public sealed class CustodyService(
     public async Task<Result<CustodyEventDto>> ReturnAgainstAsync(
         long intakeId, CustodyReturnAgainstInput input, CancellationToken ct = default)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if (!await AcquireIntakeLockAsync(intakeId, ct))
+        {
+            await tx.RollbackAsync(ct);
+            return Result<CustodyEventDto>.Fail("This intake is being updated by another request. Refresh and retry.", "sourceCustodyId");
+        }
+
         var intake = await db.CustodyEvents.FirstOrDefaultAsync(e => e.Id == intakeId, ct);
         if (intake is null) return Result<CustodyEventDto>.Fail("Intake event not found.");
 
         if (intake.Direction != CustodyDirection.In)
             return Result<CustodyEventDto>.Fail("Returns are recorded against an intake batch.", "sourceCustodyId");
+
+        if (intake.SignedOffAt is not null)
+            return Result<CustodyEventDto>.Fail("This intake is already signed off and cannot accept more returns.", "sourceCustodyId");
 
         if (input.FileCount < 1)
             return Result<CustodyEventDto>.Fail("Returned count must be at least 1.", "fileCount");
@@ -232,6 +299,7 @@ public sealed class CustodyService(
             $"{actor} recorded a return of {input.FileCount} file(s) against the {intake.Department} intake ({input.FileCount + already} of {expected} back).",
             ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(
             RealtimeChannels.Digitization, "custody.returned", handover.Id.ToString(),
             $"Return · {intake.Department} · {input.FileCount + already} of {expected} back");

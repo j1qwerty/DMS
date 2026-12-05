@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useMemo, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowsLeftRight,
@@ -49,7 +49,7 @@ import {
 import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
 import { useFeatures } from '../lib/features';
 import { buildPayload } from '../lib/barcode';
-import { pushRecentFile } from '../lib/recent';
+import { pushRecentFile, recentScope, RECENT_PROFILE } from '../lib/recent';
 import { describePageCount, formatDocumentSize } from '../lib/document';
 import { cn } from '../lib/utils';
 import type {
@@ -88,7 +88,7 @@ function FileRecord({ fileId }: { fileId: string }) {
   const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
   const service = useService();
-  const { allowed } = useSession();
+  const { allowed, user } = useSession();
   const { barcode, recordRoom, maps: mapsEnabled } = useFeatures();
   const { success, danger } = useFlash();
 
@@ -114,6 +114,7 @@ function FileRecord({ fileId }: { fileId: string }) {
   // admin action); the UI follows the same rule instead of its own role check.
   const canDeleteScan = canEdit;
   const canDeleteDeliverable = canStudio;
+  const recentsScope = useMemo(() => recentScope(user, RECENT_PROFILE), [user?.id, user?.userName]);
 
   const [dialog, setDialog] = useState<Dialog>(null);
   const [removal, setRemoval] = useState<PendingRemoval | null>(null);
@@ -214,13 +215,16 @@ function FileRecord({ fileId }: { fileId: string }) {
 
   useEffect(() => {
     if (!file) return;
-    pushRecentFile({
-      id: file.id,
-      ref: barcode ? file.fileBarcode : file.fileNumber,
-      subject: file.subject,
-      status: file.status,
-    });
-  }, [file, barcode]);
+    pushRecentFile(
+      {
+        id: file.id,
+        ref: barcode ? file.fileBarcode : file.fileNumber,
+        subject: file.subject,
+        status: file.status,
+      },
+      recentsScope,
+    );
+  }, [file, barcode, recentsScope]);
 
   if (!file) {
     return (

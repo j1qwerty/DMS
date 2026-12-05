@@ -2,6 +2,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -22,7 +23,7 @@ import { pdfjs, Document, Page } from 'react-pdf';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { useFlash, useQuery, useService } from '../../hooks/useService';
+import { useFlash, useQuery, useService, useSession } from '../../hooks/useService';
 import { usePageKeys } from '../../hooks/usePageKeys';
 import { useDocumentOcrRun } from '../../hooks/useDocumentOcrRun';
 import { Button } from '../ui/Button';
@@ -30,8 +31,17 @@ import { PageStepper } from './PageStepper';
 import { DocumentOcrRunStatus, OcrRunStatus } from './OcrRunStatus';
 import { useReaderWidth } from '../../hooks/useReaderWidth';
 import { cn } from '../../lib/utils';
+import { RECENT_PROFILE, recentScope } from '../../lib/recent';
+import {
+  documentOcrDraftKey,
+  readDocumentOcrDraft,
+  removeDocumentOcrDraft,
+  writeDocumentOcrDraft,
+  type DocumentOcrDraft,
+} from '../../lib/documentOcrDraft';
+import type { DocumentOcrSnapshot } from '../../services/contracts';
 
-const EMPTY_OCR: Record<number, string> = {};
+const EMPTY_OCR: DocumentOcrSnapshot = { pages: {}, correctedPages: [], revision: 0 };
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -58,6 +68,14 @@ interface SearchHit {
   page: number;
   source: 'PDF text' | 'OCR text' | 'PDF + OCR';
   snippet: string;
+}
+
+interface OcrEditTarget extends DocumentOcrDraft {
+  draftKey: string | null;
+}
+
+interface OcrConflict {
+  latest: DocumentOcrSnapshot;
 }
 
 function snippetAround(text: string, needle: string, radius = 60): string {
@@ -106,12 +124,20 @@ export function PageOcrViewer({
 }) {
   const service = useService();
   const { success, danger } = useFlash();
+  const { user } = useSession();
+  const recentsScope = useMemo(() => recentScope(user, RECENT_PROFILE), [user?.id, user?.userName]);
 
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [loadRevision, setLoadRevision] = useState(0);
   const [numPages, setNumPages] = useState(0);
   const currentPage = Math.min(pageNumber, Math.max(1, numPages));
+  const draftKey = documentOcrDraftKey(
+    recentsScope,
+    attachment?.fileId ?? '',
+    attachment?.id ?? '',
+    currentPage,
+  );
   const [scale, setScale] = useState(1);
   const [isPdf, setIsPdf] = useState(true);
 
@@ -123,7 +149,12 @@ export function PageOcrViewer({
   const pageTabRef = useRef<HTMLButtonElement>(null);
   const textTabRef = useRef<HTMLButtonElement>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
+  const [editTarget, setEditTarget] = useState<OcrEditTarget | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<OcrConflict | null>(null);
   const [saving, setSaving] = useState(false);
+  const [draftVersion, setDraftVersion] = useState(0);
+  const recoverableDraft = useMemo(() => readDocumentOcrDraft(draftKey), [draftKey, draftVersion]);
   const ocrRun = useDocumentOcrRun(attachment);
   const [mobilePaneChoice, setMobilePaneChoice] = useState<{
     view: string;
@@ -133,25 +164,48 @@ export function PageOcrViewer({
     mobilePaneChoice?.view === mobileViewKey ? mobilePaneChoice.pane : showOcr ? 'text' : 'page';
   const needsOcr = !!attachment && (showOcr || searchOpen);
   const {
-    data: docOcrMap,
+    data: loadedDocOcr,
     loading: ocrLoading,
     error: ocrError,
     reload: reloadOcr,
-  } = useQuery(
+  } = useQuery<DocumentOcrSnapshot | null>(
     () =>
       attachment && needsOcr
-        ? service.files.documentOcr(attachment.fileId, attachment.id)
-        : Promise.resolve(EMPTY_OCR),
+        ? service.files.documentOcrSnapshot(attachment.fileId, attachment.id)
+        : Promise.resolve(null),
     [attachment?.fileId, attachment?.id, needsOcr],
-    EMPTY_OCR,
+    null,
     needsOcr ? ['digitization'] : [],
   );
+  const snapshotReady = loadedDocOcr !== null;
+  const docOcr = loadedDocOcr ?? EMPTY_OCR;
   const resultRevision = ocrRun.job?.resultRevision;
   useEffect(() => {
     if (!needsOcr || resultRevision === null || resultRevision === undefined) return;
     const refresh = window.setTimeout(reloadOcr, 0);
     return () => window.clearTimeout(refresh);
   }, [needsOcr, resultRevision, reloadOcr]);
+
+  const editIsDirty =
+    editTarget !== null && editingText !== null && editingText !== editTarget.baseText;
+  useEffect(() => {
+    if (!editTarget || editingText === null) return;
+    if (editingText === editTarget.baseText) {
+      removeDocumentOcrDraft(editTarget.draftKey);
+      return;
+    }
+    writeDocumentOcrDraft(editTarget.draftKey, { ...editTarget, text: editingText });
+  }, [editTarget, editingText]);
+
+  useEffect(() => {
+    if (!editIsDirty) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [editIsDirty]);
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const fitWidth = useReaderWidth(canvasRef, !failed);
@@ -216,8 +270,16 @@ export function PageOcrViewer({
     [currentPage, numPages, showOcr, pdfTextOf],
     { page: 0, text: '' },
   );
-  const savedText = docOcrMap[currentPage]?.trim();
-  const pageText = savedText ?? (embedded.page === currentPage ? embedded.text : '');
+  const savedText = docOcr.pages[currentPage];
+  const correctedPage = docOcr.correctedPages.includes(currentPage);
+  const hasSavedText = Object.prototype.hasOwnProperty.call(docOcr.pages, currentPage);
+  const pageText = correctedPage
+    ? (savedText ?? '')
+    : savedText !== undefined
+      ? savedText
+      : embedded.page === currentPage
+        ? embedded.text
+        : '';
   const goToPage = (page: number) => {
     const next = Math.max(1, Math.min(numPages, page));
     if (next !== currentPage) onNavigatePage(next);
@@ -225,25 +287,92 @@ export function PageOcrViewer({
   const stepPage = (delta: number) => goToPage(currentPage + delta);
   usePageKeys(stepPage, numPages > 1 && editingText === null && !saving);
 
+  const beginEdit = () => {
+    if (!attachment || !snapshotReady || ocrLoading || ocrError) return;
+    const key = documentOcrDraftKey(recentsScope, attachment.fileId, attachment.id, currentPage);
+    setEditTarget({
+      fileId: attachment.fileId,
+      documentId: attachment.id,
+      pageNo: currentPage,
+      text: pageText,
+      baseText: pageText,
+      expectedRevision: docOcr.revision,
+      draftKey: key,
+    });
+    setEditingText(pageText);
+    setSaveError(null);
+    setConflict(null);
+  };
+
+  const recoverDraft = () => {
+    if (!recoverableDraft || !draftKey || !attachment) return;
+    if (
+      recoverableDraft.fileId !== attachment.fileId ||
+      recoverableDraft.documentId !== attachment.id ||
+      recoverableDraft.pageNo !== currentPage
+    ) {
+      removeDocumentOcrDraft(draftKey);
+      return;
+    }
+    setEditTarget({ ...recoverableDraft, draftKey });
+    setEditingText(recoverableDraft.text);
+    setSaveError(null);
+    setConflict(recoverableDraft.expectedRevision === docOcr.revision ? null : { latest: docOcr });
+  };
+
+  const discardEdit = () => {
+    if (editIsDirty && !window.confirm('Discard this unsaved OCR correction?')) return;
+    removeDocumentOcrDraft(editTarget?.draftKey ?? draftKey);
+    setEditingText(null);
+    setEditTarget(null);
+    setSaveError(null);
+    setConflict(null);
+    setDraftVersion((version) => version + 1);
+  };
+
+  const discardStoredDraft = () => {
+    removeDocumentOcrDraft(draftKey);
+    setDraftVersion((version) => version + 1);
+  };
+
   const saveCorrection = async () => {
-    if (!attachment || editingText === null) return;
+    if (!editTarget || editingText === null) return;
     setSaving(true);
     try {
       const result = await service.files.saveDocumentOcr(
-        attachment.fileId,
-        attachment.id,
-        currentPage,
+        editTarget.fileId,
+        editTarget.documentId,
+        editTarget.pageNo,
         editingText,
+        editTarget.expectedRevision,
       );
       if (!result.ok) {
-        danger(result.error);
+        setSaveError(result.error);
+        if (result.field === 'expectedRevision') {
+          try {
+            const latest = await service.files.documentOcrSnapshot(
+              editTarget.fileId,
+              editTarget.documentId,
+            );
+            setConflict({ latest });
+          } catch {
+            setSaveError(
+              `${result.error} The latest saved text could not be loaded; retry to review it.`,
+            );
+          }
+        }
         return;
       }
+      removeDocumentOcrDraft(editTarget.draftKey);
       reloadOcr();
       setEditingText(null);
-      success(`OCR text saved for page ${currentPage}.`);
-    } catch {
-      danger('Could not save the OCR correction.');
+      setEditTarget(null);
+      setSaveError(null);
+      setConflict(null);
+      setDraftVersion((version) => version + 1);
+      success(`OCR text saved for page ${editTarget.pageNo}.`);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save the OCR correction.');
     } finally {
       setSaving(false);
     }
@@ -252,8 +381,13 @@ export function PageOcrViewer({
   const copyAll = async () => {
     const pages = [];
     for (let page = 1; page <= numPages; page += 1) {
-      const text = docOcrMap[page]?.trim() ?? (await pdfTextOf(page));
-      if (text.trim()) pages.push(`Page ${page}\n${text.trim()}`);
+      const saved = docOcr.pages[page];
+      const text = docOcr.correctedPages.includes(page)
+        ? (saved ?? '')
+        : saved !== undefined
+          ? saved
+          : await pdfTextOf(page);
+      if (text.length > 0) pages.push(`Page ${page}\n${text}`);
     }
     if (pages.length > 0) await copyText(pages.join('\n\n'));
     else danger('No text is available to copy.');
@@ -275,7 +409,7 @@ export function PageOcrViewer({
     const hits: SearchHit[] = [];
 
     for (let page = 1; page <= numPages; page += 1) {
-      const ocrText = (docOcrMap[page] ?? '').normalize('NFC');
+      const ocrText = (docOcr.pages[page] ?? '').normalize('NFC');
       const pdfText = (await pdfTextOf(page)).normalize('NFC');
       if (searchRequest.current !== request) return;
       const inOcr = ocrText.toLowerCase().includes(needle);
@@ -661,10 +795,11 @@ export function PageOcrViewer({
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-base px-3 py-2.5">
               <p className="flex items-center gap-1.5 text-xs font-semibold">
                 <TextAa size={14} className="text-accent" />
-                {pageText && savedText === undefined ? 'PDF text' : 'OCR text'} · page {currentPage}
+                {correctedPage ? 'Corrected OCR' : hasSavedText ? 'Saved OCR' : 'PDF text'} · page{' '}
+                {currentPage}
               </p>
               <div className="flex flex-wrap items-center gap-1">
-                {pageText && (
+                {pageText.length > 0 && (!attachment || snapshotReady) && (
                   <button
                     type="button"
                     onClick={() => void copyText(pageText)}
@@ -674,12 +809,12 @@ export function PageOcrViewer({
                     <Copy size={13} />
                   </button>
                 )}
-                {editMode && canEdit && attachment && editingText === null && (
+                {editMode && canEdit && attachment && editingText === null && !recoverableDraft && (
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={!numPages || ocrLoading}
-                    onClick={() => setEditingText(pageText)}
+                    disabled={!numPages || ocrLoading || !snapshotReady || Boolean(ocrError)}
+                    onClick={beginEdit}
                   >
                     Edit text
                   </Button>
@@ -713,13 +848,35 @@ export function PageOcrViewer({
               </div>
             )}
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {editMode &&
+                editingText === null &&
+                numPages > 0 &&
+                snapshotReady &&
+                recoverableDraft &&
+                recoverableDraft.fileId === attachment?.fileId &&
+                recoverableDraft.documentId === attachment?.id &&
+                recoverableDraft.pageNo === currentPage && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-base bg-[var(--rr-bg)] p-3">
+                    <p className="muted text-xs">
+                      An unsaved correction for page {recoverableDraft.pageNo} is saved in this tab.
+                    </p>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="secondary" onClick={recoverDraft}>
+                        Recover draft
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={discardStoredDraft}>
+                        Discard draft
+                      </Button>
+                    </div>
+                  </div>
+                )}
               {editMode && editingText === null && (
                 <div className="mb-3 flex flex-wrap gap-2">
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    disabled={!numPages || ocrLoading}
+                    disabled={!numPages || ocrLoading || (!!attachment && !snapshotReady)}
                     onClick={() => void copyAll()}
                   >
                     Copy all text
@@ -739,28 +896,95 @@ export function PageOcrViewer({
               )}
               {editingText !== null ? (
                 <div className="space-y-2">
+                  <p className="muted text-xs">
+                    Editing page {editTarget?.pageNo ?? currentPage} from this attachment version.
+                  </p>
                   <textarea
                     value={editingText}
                     onChange={(event) => setEditingText(event.target.value)}
+                    disabled={saving}
                     rows={14}
                     className="focus-ring w-full rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-sm leading-6"
-                    aria-label={`OCR text of page ${currentPage}`}
+                    aria-label={`OCR text of page ${editTarget?.pageNo ?? currentPage}`}
                   />
+                  {saveError && (
+                    <p role="alert" className="text-xs text-[var(--rr-danger)]">
+                      {saveError}
+                    </p>
+                  )}
+                  {conflict && editTarget && (
+                    <div
+                      role="alert"
+                      className="space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3"
+                    >
+                      <p className="text-xs font-semibold text-[var(--rr-danger)]">
+                        Saved OCR changed after you began editing. Your draft is still here and was
+                        not saved.
+                      </p>
+                      <p className="muted text-xs">
+                        Latest saved OCR
+                        {conflict.latest.correctedPages.includes(editTarget.pageNo)
+                          ? ' correction'
+                          : ''}
+                        :
+                      </p>
+                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--rr-bg)] p-2 text-xs leading-5">
+                        {Object.prototype.hasOwnProperty.call(
+                          conflict.latest.pages,
+                          editTarget.pageNo,
+                        )
+                          ? conflict.latest.pages[editTarget.pageNo] === ''
+                            ? '(saved blank)'
+                            : conflict.latest.pages[editTarget.pageNo]
+                          : conflict.latest.correctedPages.includes(editTarget.pageNo)
+                            ? '(saved blank)'
+                            : '(no saved OCR text for this page)'}
+                      </pre>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void copyText(editingText)}
+                        >
+                          Copy my draft
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            const latestText = conflict.latest.pages[editTarget.pageNo] ?? '';
+                            setEditTarget((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    baseText: latestText,
+                                    expectedRevision: conflict.latest.revision,
+                                  }
+                                : current,
+                            );
+                            setConflict(null);
+                            setSaveError(null);
+                          }}
+                        >
+                          Keep my draft and continue
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                   <div className="flex justify-end gap-2">
+                    <Button size="sm" variant="ghost" disabled={saving} onClick={discardEdit}>
+                      Discard draft
+                    </Button>
                     <Button
                       size="sm"
-                      variant="ghost"
-                      disabled={saving}
-                      onClick={() => setEditingText(null)}
+                      disabled={saving || conflict !== null}
+                      onClick={() => void saveCorrection()}
                     >
-                      Cancel
-                    </Button>
-                    <Button size="sm" disabled={saving} onClick={() => void saveCorrection()}>
                       {saving ? 'Saving…' : 'Save correction'}
                     </Button>
                   </div>
                 </div>
-              ) : pageText.trim() ? (
+              ) : pageText.length > 0 ? (
                 <p className="whitespace-pre-wrap break-words text-sm leading-6">{pageText}</p>
               ) : (
                 <div className="muted space-y-2 py-6 text-center text-xs leading-5">
@@ -769,9 +993,11 @@ export function PageOcrViewer({
                       ? 'Loading saved OCR…'
                       : ocrError
                         ? 'Could not load saved OCR.'
-                        : savedText === ''
-                          ? 'The saved OCR text for this page is blank.'
-                          : 'No text available for this page.'}
+                        : correctedPage && (!savedText || savedText.length === 0)
+                          ? 'A saved correction deliberately leaves this page blank.'
+                          : savedText === ''
+                            ? 'The saved OCR text for this page is blank.'
+                            : 'No text available for this page.'}
                   </p>
                   {ocrTabHref && (
                     <Link

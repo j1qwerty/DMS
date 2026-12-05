@@ -117,6 +117,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Attachment implementation.** The new migration records which pages were manually corrected. A rerun skips their text, including an intentional blank. The migration applied in the disposable upgrade and the OCR tests plus the 350-assertion HTTP harness passed. Older saved text lacks reliable provenance. Optimistic correction writes, scan corrections, and legacy provenance handling remain open.
 
+**Attachment correction slice.** A versioned OCR snapshot returns the saved page map, explicit corrected-page markers, and revision. Saves require the loaded revision, audit before/after metadata without text, and return `409` with the current revision on a stale save. Native regression tests cover competing edits and intentional blank text. Workspace scan correction revisions and full live HTTP verification remain open.
+
 ### [ ] BE-05 · P1 · Distinguish OCR failures and measure recognition quality
 
 **Observed.** `OcrEngineSelector`, `TesseractOcrEngine` and `PaddleOcrEngine` already provide selectable local Hindi/English engines. The Paddle worker uses pinned Python dependencies, known detection/recognition model names, one gated subprocess, startup/request timeouts and a warm-up option. Explicit local model folders are optional. `TesseractOcrEngine.RunAsync` can return `null` both for engine failure and short/empty recognition. `ExtractAsync` uses `none` for missing engine and blank, and current raster extraction does not read the embedded PDF text layer despite older scope text describing it.
@@ -165,6 +167,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Implemented in BE-08.1.** Issue now conditionally claims each file inside the transaction, serializes receipt allocation by year on SQL Server, and enforces one open receipt line per file with a filtered unique index while retaining historical lookups. The migration applies to a disposable SQL Server database and refuses ambiguous duplicate open histories. Stale issue claims use the existing `fileIds` validation response. Return concurrency and retry semantics remain open.
 
+**Implemented in BE-08.2.** Returns serialize by receipt on SQL Server and change only lines still open. Replays preserve the original condition and timestamp and do not alter a file that has since been issued again. A regression test covers mixed replay and reissue. SQL Server return race execution remains pending.
+
 ### [ ] BE-08B · P0 · Protect count-based custody and location invariants
 
 **Observed.** `CustodyService.ReturnAgainstAsync` reads the intake and current sum, then saves a return. Simultaneous writes can each spend the same remaining count. `ReconcileAsync` and `SignOffAsync` similarly apply updates after a read-side check. The existing location hierarchy and active/inactive restrictions must also hold when relocation and location disable happen together.
@@ -172,6 +176,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Make reconciliation, partial return and sign-off check and change state atomically per intake, with an idempotent retry outcome. Preserve who recorded sign-off and who signed for the department as distinct fields. Exercise `FilesService.RelocateAsync` and `LocationsService` across concurrent allocation and disable, and add guards where the SQL fixture demonstrates a race.
 
 **Pass when** two desks cannot return more than the reconciled count, sign-off has one winner, staff can repeat a request safely, and concurrent relocation cannot move records into a newly inactive ancestor. SQL tests cover existing valid partial returns. Independent of BE-08's issue receipts.
+
+**Custody slice.** Reconciliation, sign-off, and returns against one intake now serialize with a SQL Server application lock. Reconciliation cannot undercount recorded returns, same-signer sign-off replay retains its timestamp, and a signed-off intake rejects later returns. Local adapter regressions cover equal-size partial handovers and replay. Relocation/location-disable concurrency and an actual SQL Server race remain open.
 
 ### [ ] BE-08C · P2 · Add missing-file investigation and recovery if approved (N10)
 
@@ -214,6 +220,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Agree with the owner on whether a proof can include pending pages. In either case, build leaves source review state unchanged and requires the intended composition/permissions for a final deliverable. Preflight ordered page IDs, their storage and source revision. Surface all blockers. Store structured ordered lineage from the sheets actually rendered (scan version, variant, source hash, OCR revision and settings), without the current short string limit. Verify the snapshot at commit, reserve a stable build operation ID, and remove uncommitted bytes on failure. Protect single-winner deliverable review and keep the current rejection-note rule.
 
 **Pass when** a Studio-only operator cannot approve scans implicitly, a missing selected blob produces a page-specific blocker, a 150+ page output and its lineage agree on order/count, and two reviews cannot overwrite one another. Test a source change during composition, generated-file cleanup and identical retry. Depends on BE-07/09 and coordinates FE-06/11/13.
+
+**Implemented in BE-11.1.** Builds now use the latest Approved revision per physical sheet, preserve all scan review statuses, report every selected approved source with missing or unreadable bytes, and recheck the source set in a serializable transaction before registering the deliverable. Local mode and Studio controls follow the same Approved-source rule. Focused approval/build tests pass in the native suite. The existing 1,000-character lineage field remains a scale limitation, and request retries and single-winner review still need coverage.
 
 ### [ ] BE-11B · P1 · Preserve accurate searchability and version provenance in PDF output
 

@@ -206,7 +206,7 @@ export const issuesService: IssueApi = {
   },
 
   async returnFiles(issueId, fileIds, condition) {
-    const issue = await issuesService.get(issueId);
+    const issue = store.getState().issues.find((item) => item.id === issueId) ?? null;
     if (!issue) return err('Receipt not found.', 'issueId');
     if (!fileIds.length) return err('Select at least one file to return.', 'fileIds');
 
@@ -215,11 +215,18 @@ export const issuesService: IssueApi = {
     if (unknown.length > 0)
       return err('A selected file does not belong to this receipt.', 'fileIds');
 
+    const selected = new Set(fileIds);
+    const returningLines = issue.lines.filter(
+      (line) => selected.has(line.fileId) && line.returnedAt === null,
+    );
+    if (returningLines.length === 0) return ok(issue);
+
+    const returningIds = new Set(returningLines.map((line) => line.fileId));
     const now = timestamp();
     const updated: IssueRecord = {
       ...issue,
       lines: issue.lines.map((line) =>
-        fileIds.includes(line.fileId) ? { ...line, returnedAt: now } : line,
+        returningIds.has(line.fileId) ? { ...line, returnedAt: now } : line,
       ),
     };
     updated.status = deriveStatus(updated);
@@ -230,7 +237,7 @@ export const issuesService: IssueApi = {
       if (index < 0) return;
       draft.issues[index] = updated;
 
-      fileIds.forEach((fileId) => {
+      returningLines.forEach(({ fileId }) => {
         const fileIndex = draft.files.findIndex((item) => item.id === fileId);
         if (fileIndex < 0) return;
         const file = draft.files[fileIndex];
@@ -262,9 +269,9 @@ export const issuesService: IssueApi = {
         action: 'Return',
         entity: 'IssueRecord',
         entityId: issueId,
-        before: `status=${issue.status}, open=${issue.lines.filter((line) => !line.returnedAt).length}`,
+        before: `status=${issue.status}, open=${issue.lines.filter((line) => line.returnedAt === null).length}`,
         after: `status=${updated.status}, open=${updated.lines.filter((line) => !line.returnedAt).length}`,
-        summary: `${fileIds.length} file(s) returned against ${issue.receiptNumber}`,
+        summary: `${returningLines.length} file(s) returned against ${issue.receiptNumber}`,
       });
     });
 

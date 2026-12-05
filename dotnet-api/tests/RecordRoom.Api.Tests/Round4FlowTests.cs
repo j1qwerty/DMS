@@ -440,6 +440,51 @@ public sealed class Round4FlowTests
             a.Entity == "CustodyEvent" && a.Action == AuditAction.Create && a.Actor == ActorUserName));
     }
 
+    [Fact]
+    public async Task CustodyCountUpdates_PreserveEqualPartialReturns_AndMakeSameSignerReplaySafe()
+    {
+        using var h = new Harness();
+        var intake = await h.Custody.RecordAsync(new CustodyRecordInput(
+            Direction: "Intake", Department: "Land Records", FileCount: 5,
+            BatchRef: "BATCH-C", Vendor: "Vendor Z", Remarks: "Department handover"));
+        Assert.True(intake.IsSuccess);
+        Assert.True((await h.Custody.ReconcileAsync(intake.Value.Id,
+            new CustodyReconcileInput(5, "Count confirmed"))).IsSuccess);
+
+        // Equal partial counts are legitimate separate handovers; no implicit
+        // retry deduplication can collapse the two rows.
+        Assert.True((await h.Custody.ReturnAgainstAsync(intake.Value.Id,
+            new CustodyReturnAgainstInput(2, "First two"))).IsSuccess);
+        Assert.True((await h.Custody.ReturnAgainstAsync(intake.Value.Id,
+            new CustodyReturnAgainstInput(2, "Next two"))).IsSuccess);
+        Assert.Equal(2, await h.Db.CustodyEvents.CountAsync(e => e.SourceCustodyId == intake.Value.Id));
+
+        var invalidReconcile = await h.Custody.ReconcileAsync(intake.Value.Id,
+            new CustodyReconcileInput(3, "Below the returned total"));
+        Assert.False(invalidReconcile.IsSuccess);
+        Assert.Equal(5, (await h.Db.CustodyEvents.SingleAsync(e => e.Id == intake.Value.Id)).ReconciledCount);
+
+        const string departmentSigner = "Department Secretary";
+        var signoff = await h.Custody.SignOffAsync(intake.Value.Id,
+            new CustodySignOffInput(departmentSigner));
+        Assert.True(signoff.IsSuccess);
+        var originalSignedAt = signoff.Value.SignedOffAt;
+        Assert.Equal(ActorName, signoff.Value.RecordedBy);
+        Assert.Equal(departmentSigner, signoff.Value.SignedOffBy);
+
+        var replay = await h.Custody.SignOffAsync(intake.Value.Id,
+            new CustodySignOffInput(departmentSigner));
+        Assert.True(replay.IsSuccess);
+        Assert.Equal(originalSignedAt, replay.Value.SignedOffAt);
+        Assert.Equal(1, await h.Db.Audit.CountAsync(e =>
+            e.Entity == "CustodyEvent" && e.EntityId == intake.Value.Id.ToString() && e.Action == AuditAction.Approve));
+
+        var lateReturn = await h.Custody.ReturnAgainstAsync(intake.Value.Id,
+            new CustodyReturnAgainstInput(1, "After sign-off"));
+        Assert.False(lateReturn.IsSuccess);
+        Assert.Equal(2, await h.Db.CustodyEvents.CountAsync(e => e.SourceCustodyId == intake.Value.Id));
+    }
+
     // ----------------------------------------------------------- issue/return
 
     [Fact]
@@ -548,6 +593,62 @@ public sealed class Round4FlowTests
     }
 
     [Fact]
+    public async Task Return_ReplayPreservesReturnHistoryAndCannotReleaseAReissuedFile()
+    {
+        using var h = new Harness();
+        var firstFile = await h.CreateFileAsync("RF-00001995");
+        var secondFile = await h.CreateFileAsync("RF-00001996");
+        var dueAt = DateTime.UtcNow.AddDays(3);
+        var firstIssue = await h.Issues.IssueAsync(new IssueInput(
+            BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
+            Department: "Revenue", Purpose: "Inspection", FileIds: [firstFile.Id, secondFile.Id],
+            DueAt: dueAt, Remark: ""));
+        Assert.True(firstIssue.IsSuccess);
+
+        var firstReturn = await h.Issues.ReturnAsync(firstIssue.Value.Id,
+            new ReturnInput([firstFile.Id], "Good"));
+        Assert.True(firstReturn.IsSuccess);
+        var originalLine = await h.Db.IssueLines.SingleAsync(l =>
+            l.IssueReceiptId == firstIssue.Value.Id && l.RecordFileId == firstFile.Id);
+        var originalReturnedAt = originalLine.ReturnedAt;
+        Assert.Equal("Good", originalLine.ReturnCondition);
+
+        // A mixed replay should leave the closed line untouched while returning
+        // the still-open line with the latest request's condition.
+        var partialReplay = await h.Issues.ReturnAsync(firstIssue.Value.Id,
+            new ReturnInput([firstFile.Id, secondFile.Id], "Minor wear"));
+        Assert.True(partialReplay.IsSuccess);
+        h.Db.ChangeTracker.Clear();
+        originalLine = await h.Db.IssueLines.SingleAsync(l =>
+            l.IssueReceiptId == firstIssue.Value.Id && l.RecordFileId == firstFile.Id);
+        Assert.Equal(originalReturnedAt, originalLine.ReturnedAt);
+        Assert.Equal("Good", originalLine.ReturnCondition);
+        Assert.Equal("Minor wear", (await h.Db.IssueLines.SingleAsync(l => l.RecordFileId == secondFile.Id)).ReturnCondition);
+
+        var reissue = await h.Issues.IssueAsync(new IssueInput(
+            BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-043", BorrowerName: "Replacement Officer",
+            Department: "Revenue", Purpose: "Follow-up", FileIds: [firstFile.Id],
+            DueAt: dueAt, Remark: ""));
+        Assert.True(reissue.IsSuccess);
+
+        var replay = await h.Issues.ReturnAsync(firstIssue.Value.Id,
+            new ReturnInput([firstFile.Id, secondFile.Id], "Replay must not overwrite"));
+        Assert.True(replay.IsSuccess);
+        h.Db.ChangeTracker.Clear();
+
+        originalLine = await h.Db.IssueLines.SingleAsync(l =>
+            l.IssueReceiptId == firstIssue.Value.Id && l.RecordFileId == firstFile.Id);
+        Assert.Equal(originalReturnedAt, originalLine.ReturnedAt);
+        Assert.Equal("Good", originalLine.ReturnCondition);
+        var newerHolder = await h.Db.Files.SingleAsync(f => f.Id == firstFile.Id);
+        Assert.Equal(RecordStatus.Issued, newerHolder.Status);
+        Assert.Equal("Replacement Officer - Revenue", newerHolder.Holder);
+        Assert.Equal("EMP-043", newerHolder.HolderEmployeeCode);
+        Assert.Equal(2, await h.Db.Movements.CountAsync(m => m.Kind == MovementKind.Return));
+        Assert.Equal(2, await h.Db.Audit.CountAsync(a => a.Entity == "IssueRecord" && a.Action == AuditAction.Return));
+    }
+
+    [Fact]
     public async Task Issue_OpenLineWithAvailableFile_ReturnsTypedConflictBeforeMutation()
     {
         using var h = new Harness();
@@ -622,7 +723,8 @@ public sealed class Round4FlowTests
         Assert.Empty((await h.Documents.GetOcrAsync(file.Id, stored.Value.Id))!);
         Assert.Equal(0, engine.Calls);
 
-        Assert.True((await h.Documents.SaveOcrPageAsync(file.Id, stored.Value.Id, 1, "Corrected page one")).IsSuccess);
+        var snapshot = (await h.Documents.GetOcrSnapshotAsync(file.Id, stored.Value.Id))!;
+        Assert.True((await h.Documents.SaveOcrPageAsync(file.Id, stored.Value.Id, 1, "Corrected page one", snapshot.Revision)).ValueOrThrow().Applied);
         await h.Jobs.ExtractDocumentOcrAsync(stored.Value.Id);
         h.Db.ChangeTracker.Clear();
         var map = await h.Documents.GetOcrAsync(file.Id, stored.Value.Id);

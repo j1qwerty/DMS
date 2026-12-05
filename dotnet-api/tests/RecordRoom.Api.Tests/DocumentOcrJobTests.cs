@@ -170,10 +170,31 @@ public sealed class DocumentOcrJobTests
     }
 
     [Fact]
+    public async Task Attachment_correction_conflicts_without_overwriting_the_saved_blank()
+    {
+        await using var h = await Harness.CreateAsync(pageCount: 2);
+        var initial = Assert.IsType<DocumentOcrSnapshotDto>(await h.Documents.GetOcrSnapshotAsync(h.FileId, h.DocumentId));
+        Assert.Empty(initial.Pages);
+
+        var saved = await h.Documents.SaveOcrPageAsync(h.FileId, h.DocumentId, 1, "", initial.Revision);
+        Assert.True(saved.ValueOrThrow().Applied);
+        var stale = await h.Documents.SaveOcrPageAsync(h.FileId, h.DocumentId, 1, "Another editor", initial.Revision);
+        Assert.False(stale.ValueOrThrow().Applied);
+        Assert.Equal(saved.Value.Revision, stale.Value.Revision);
+
+        var after = Assert.IsType<DocumentOcrSnapshotDto>(await h.Documents.GetOcrSnapshotAsync(h.FileId, h.DocumentId));
+        Assert.Equal("", after.Pages[1]);
+        Assert.Equal(new[] { 1 }, after.CorrectedPages);
+        var audit = Assert.Single(await h.Db.Audit.Where(entry => entry.Entity == "RecordFileDocument").ToListAsync());
+        Assert.Contains("page=1", audit.After);
+        Assert.Contains("characters=0", audit.After);
+    }
+
+    [Fact]
     public async Task Attachment_job_saves_pages_before_completion_and_preserves_manual_corrections()
     {
         await using var h = await Harness.CreateAsync(pageCount: 3);
-        Assert.True((await h.Documents.SaveOcrPageAsync(h.FileId, h.DocumentId, 2, "")).IsSuccess);
+        Assert.True((await h.Documents.SaveOcrPageAsync(h.FileId, h.DocumentId, 2, "", 0)).ValueOrThrow().Applied);
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         h.Engine.BeforePage = async (page, ct) =>

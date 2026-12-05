@@ -113,6 +113,16 @@ export const custodyService: CustodyApi = {
     if (!Number.isFinite(reconciledCount) || reconciledCount < 0) {
       return err('Reconciled count cannot be negative.', 'reconciledCount');
     }
+    const alreadyReturned = store
+      .getState()
+      .custodyEvents.filter((event) => event.sourceCustodyId === id)
+      .reduce((sum, event) => sum + event.fileCount, 0);
+    if (reconciledCount < alreadyReturned) {
+      return err(
+        `The reconciled count cannot be less than the ${alreadyReturned} file(s) already recorded as returned.`,
+        'reconciledCount',
+      );
+    }
 
     const before = `counted ${row.reconciledCount ?? 'not yet'}`;
     store.update((draft) => {
@@ -144,6 +154,12 @@ export const custodyService: CustodyApi = {
     }
     if (!Number.isFinite(input.fileCount) || input.fileCount < 1) {
       return err('Returned count must be at least 1.', 'fileCount');
+    }
+    if (intake.signedOffAt) {
+      return err(
+        'This intake is already signed off and cannot accept more returns.',
+        'sourceCustodyId',
+      );
     }
 
     const expected = intake.reconciledCount ?? intake.fileCount;
@@ -208,9 +224,13 @@ export const custodyService: CustodyApi = {
   async signOff(id, signedOffBy) {
     const row = store.getState().custodyEvents.find((event) => event.id === id);
     if (!row) return err('Custody event not found.');
-    if (row.signedOffAt) return err('This event is already signed off.');
-
     const signer = signedOffBy?.trim() || session.actorName();
+    if (row.signedOffAt) {
+      return row.signedOffBy === signer
+        ? ok(row)
+        : err('This event is already signed off by another signer.', 'signedOffBy');
+    }
+
     store.update((draft) => {
       const event = draft.custodyEvents.find((item) => item.id === id);
       if (!event) return;

@@ -15,6 +15,7 @@ import type {
   CustodyApi,
   DepartmentsApi,
   DashboardApi,
+  DocumentOcrSnapshot,
   ConfigApi,
   ScanApi,
   EmployeesApi,
@@ -492,6 +493,29 @@ export const httpFilesService: FilesApi = {
     return map;
   },
 
+  async documentOcrSnapshot(fileId, documentId) {
+    const raw = await get<Dto>(`/api/files/${fileId}/documents/${documentId}/ocr/snapshot`);
+    const pageData = raw.pages;
+    const pages: Record<number, string> = {};
+    if (typeof pageData === 'object' && pageData !== null && !Array.isArray(pageData)) {
+      for (const [key, value] of Object.entries(pageData)) {
+        const pageNo = Number(key);
+        if (Number.isInteger(pageNo) && pageNo > 0 && typeof value === 'string') {
+          pages[pageNo] = value;
+        }
+      }
+    }
+    const correctedPages = Array.isArray(raw.correctedPages)
+      ? raw.correctedPages.map(Number).filter((pageNo) => Number.isInteger(pageNo) && pageNo > 0)
+      : [];
+    const revision = Number(raw.revision);
+    return {
+      pages,
+      correctedPages,
+      revision: Number.isSafeInteger(revision) && revision >= 0 ? revision : 0,
+    } satisfies DocumentOcrSnapshot;
+  },
+
   async rerunDocumentOcr(fileId, documentId) {
     return wrapTrue(
       await attempt<boolean>('POST', `/api/files/${fileId}/documents/${documentId}/ocr`),
@@ -520,13 +544,13 @@ export const httpFilesService: FilesApi = {
     return result === null ? null : toDocumentOcrJob(result);
   },
 
-  async saveDocumentOcr(fileId, documentId, pageNo, text) {
+  async saveDocumentOcr(fileId, documentId, pageNo, text, expectedRevision) {
     const result = await attempt<boolean>(
       'PUT',
       `/api/files/${fileId}/documents/${documentId}/ocr/${pageNo}`,
-      { text },
+      { text, expectedRevision },
     );
-    return result.ok ? ok(true) : err(result.error);
+    return result.ok ? ok(true) : err(result.error, result.field);
   },
 
   async remove(fileId) {

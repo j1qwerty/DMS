@@ -445,46 +445,52 @@ public sealed class ScanStudioService(
         var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId, ct);
         if (file is null) return Result<DocumentDerivativeDto>.Fail("File not found.", "fileId");
 
-        // The deliverable is built from studio composition pages (excluding rejected pages).
-        var pages = await db.ScanPages
-            .Where(p => p.Barcode == file.Barcode && p.Status != PageStatus.Rejected)
-            .OrderBy(p => p.OrderIndex).ThenBy(p => p.PageNo).ThenBy(p => p.Version)
-            .ToListAsync(ct);
-        pages = [.. pages.GroupBy(p => p.PageNo).Select(g => g.OrderByDescending(p => p.Version).First())];
-
-        var withContent = new List<FileScanPage>();
-        foreach (var page in pages)
-            if (!string.IsNullOrWhiteSpace(page.ProcessedStorageKey ?? page.StorageKey))
-                withContent.Add(page);
-        if (withContent.Count == 0)
+        // PDF generation is not scan review. Use the latest approved revision of each
+        // physical sheet; pending replacements remain pending and do not displace an
+        // already-approved source. This is the source set described by the review contract.
+        var sources = await ApprovedBuildSourcesAsync(file.Barcode, ct);
+        if (sources.Count == 0)
             return Result<DocumentDerivativeDto>.Fail(
-                "No scan pages to build from: add or scan pages in the studio first.", "fileId");
-
-        // Any pending pages included in the approved composition become Approved
-        foreach (var p in withContent)
-        {
-            if (p.Status == PageStatus.PendingReview)
-            {
-                p.Status = PageStatus.Approved;
-                if (!string.IsNullOrWhiteSpace(input.Remarks))
-                    p.Note = input.Remarks.Trim();
-            }
-        }
+                "No approved scan pages are available to build from. Review the Studio pages first.", "fileId");
 
         var sheets = new List<(byte[] Bytes, string? Text, string Size)>();
-        foreach (var page in withContent)
+        var blockers = new List<string>();
+        foreach (var page in sources)
         {
             var key = page.ProcessedStorageKey ?? page.StorageKey;
-            await using var stream = await documentStore.OpenReadAsync(key!, ct);
-            if (stream is null) continue;
-            using var memory = new MemoryStream();
-            await stream.CopyToAsync(memory, ct);
-            sheets.Add((memory.ToArray(),
-                string.IsNullOrWhiteSpace(page.OcrText) ? null : page.OcrText,
-                page.DocumentSize));
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                blockers.Add(BuildSourceBlocker(page, "has no stored scan."));
+                continue;
+            }
+
+            try
+            {
+                await using var stream = await documentStore.OpenReadAsync(key, ct);
+                if (stream is null)
+                {
+                    blockers.Add(BuildSourceBlocker(page, "has missing scan bytes."));
+                    continue;
+                }
+                using var memory = new MemoryStream();
+                await stream.CopyToAsync(memory, ct);
+                if (memory.Length == 0)
+                {
+                    blockers.Add(BuildSourceBlocker(page, "has empty scan bytes."));
+                    continue;
+                }
+                sheets.Add((memory.ToArray(),
+                    string.IsNullOrWhiteSpace(page.OcrText) ? null : page.OcrText,
+                    page.DocumentSize));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Could not read approved Studio source {ScanId} for {Barcode}.", page.Id, file.Barcode);
+                blockers.Add(BuildSourceBlocker(page, "could not be read."));
+            }
         }
-        if (sheets.Count == 0)
-            return Result<DocumentDerivativeDto>.Fail("The approved pages' scans could not be read.", "fileId");
+        if (blockers.Count > 0)
+            return Result<DocumentDerivativeDto>.Fail(string.Join(" ", blockers), "fileId");
 
         var includesOcr = sheets.Any(s => !string.IsNullOrWhiteSpace(s.Text));
         byte[] pdf;
@@ -545,34 +551,82 @@ public sealed class ScanStudioService(
         var stored = await documentStore.SaveBytesAsync(pdf, fileName, "application/pdf", ct);
         if (!stored.IsSuccess) return Result<DocumentDerivativeDto>.Fail(stored.Errors);
 
-        var derivative = new DocumentDerivative
+        DocumentDerivative derivative;
+        try
         {
-            Barcode = file.Barcode,
-            Kind = "Pdf",
-            FileName = stored.Value.OriginalFileName,
-            StorageKey = stored.Value.StorageKey,
-            ContentType = stored.Value.ContentType,
-            SizeBytes = stored.Value.SizeBytes,
-            Sha256 = stored.Value.Sha256,
-            PageCount = stored.Value.PageCount ?? sheets.Count,
-            SourceVersions = string.Join(", ", withContent.Select(p => $"#{p.Id}:v{p.Version}")),
-            IncludesOcrText = includesOcr,
-            CreatedAt = DateTime.UtcNow,
-            CreatedBy = current.User?.DisplayName ?? current.UserName,
-            // Round 4: a fresh build waits for reviewer sign-off on the final
-            // composition before it counts as the file's deliverable.
-            Status = "Pending approval",
-            ReviewNote = string.IsNullOrWhiteSpace(input.Remarks) ? null : input.Remarks.Trim(),
-        };
-        db.Derivatives.Add(derivative);
-        await audit.LogAsync(db, AuditAction.Create, "DocumentDerivative", "pending", "-",
-            $"{derivative.FileName}; pages={derivative.PageCount}; sha256={derivative.Sha256}; status=pending approval",
-            $"Deliverable PDF built for {file.Barcode} from {withContent.Count} approved page(s)", ct);
-        await db.SaveChangesAsync(ct);
+            // Hold a serializable check-and-persist section so the built bytes cannot
+            // be registered against a source set that changed during composition.
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var currentSources = await ApprovedBuildSourcesAsync(file.Barcode, ct);
+            if (!SameBuildSources(sources, currentSources))
+            {
+                await tx.RollbackAsync(ct);
+                await TryDeleteAsync(stored.Value.StorageKey);
+                return Result<DocumentDerivativeDto>.Fail(
+                    "Approved Studio pages changed during PDF generation. Review the latest source set and retry.", "fileId");
+            }
+
+            derivative = new DocumentDerivative
+            {
+                Barcode = file.Barcode,
+                Kind = "Pdf",
+                FileName = stored.Value.OriginalFileName,
+                StorageKey = stored.Value.StorageKey,
+                ContentType = stored.Value.ContentType,
+                SizeBytes = stored.Value.SizeBytes,
+                Sha256 = stored.Value.Sha256,
+                PageCount = stored.Value.PageCount ?? sheets.Count,
+                // Keep lineage tied to exactly the approved sheets actually rendered.
+                SourceVersions = string.Join(", ", sources.Select(p => $"#{p.Id}:v{p.Version}")),
+                IncludesOcrText = includesOcr,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = current.User?.DisplayName ?? current.UserName,
+                Status = "Pending approval",
+                ReviewNote = string.IsNullOrWhiteSpace(input.Remarks) ? null : input.Remarks.Trim(),
+            };
+            db.Derivatives.Add(derivative);
+            await audit.LogAsync(db, AuditAction.Create, "DocumentDerivative", "pending", "-",
+                $"{derivative.FileName}; pages={derivative.PageCount}; sha256={derivative.Sha256}; status=pending approval",
+                $"Deliverable PDF built for {file.Barcode} from {sources.Count} approved page(s)", ct);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            await TryDeleteAsync(stored.Value.StorageKey);
+            throw;
+        }
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "deliverable.built", derivative.Id.ToString(),
             $"{derivative.FileName} built for {file.Barcode}");
         return Result<DocumentDerivativeDto>.Ok(ToDto(derivative, file));
     }
+
+    private async Task<List<FileScanPage>> ApprovedBuildSourcesAsync(string barcode, CancellationToken ct)
+    {
+        var approved = await db.ScanPages.AsNoTracking()
+            .Where(p => p.Barcode == barcode && p.Status == PageStatus.Approved)
+            .ToListAsync(ct);
+        return approved
+            .GroupBy(p => p.PageNo)
+            .Select(group => group.OrderByDescending(p => p.Version).ThenByDescending(p => p.Id).First())
+            .OrderBy(p => p.OrderIndex).ThenBy(p => p.PageNo).ThenBy(p => p.Version)
+            .ToList();
+    }
+
+    private static bool SameBuildSources(IReadOnlyList<FileScanPage> before, IReadOnlyList<FileScanPage> after) =>
+        before.Count == after.Count && before.Zip(after).All(pair =>
+            pair.First.Id == pair.Second.Id
+            && pair.First.Version == pair.Second.Version
+            && pair.First.Status == pair.Second.Status
+            && pair.First.OrderIndex == pair.Second.OrderIndex
+            && pair.First.ProcessedStorageKey == pair.Second.ProcessedStorageKey
+            && pair.First.StorageKey == pair.Second.StorageKey
+            && pair.First.Sha256 == pair.Second.Sha256
+            && pair.First.OcrText == pair.Second.OcrText
+            && pair.First.DocumentSize == pair.Second.DocumentSize);
+
+    private static string BuildSourceBlocker(FileScanPage page, string blocker) =>
+        $"Cannot build PDF: approved scan #{page.Id} (sheet {page.PageNo}, version {page.Version}) {blocker}";
 
     public async Task<Result<DocumentDerivativeDto>> ReviewPdfAsync(
         long derivativeId, DeliverableReviewInput input, CancellationToken ct)

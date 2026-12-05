@@ -237,6 +237,7 @@ export interface FilesApi {
   deleteDocument(fileId: string, documentId: string): Promise<Result<true>>;
   documentBlob(fileId: string, documentId: string): Promise<Blob>;
   documentOcr(fileId: string, documentId: string): Promise<Record<number, string>>;
+  documentOcrSnapshot(fileId: string, documentId: string): Promise<DocumentOcrSnapshot>;
   rerunDocumentOcr(fileId: string, documentId: string): Promise<Result<true>>;
   requestDocumentOcrJob(fileId: string, documentId: string): Promise<Result<DocumentOcrJob>>;
   latestDocumentOcrJob(fileId: string, documentId: string): Promise<DocumentOcrJob | null>;
@@ -246,8 +247,16 @@ export interface FilesApi {
     documentId: string,
     pageNo: number,
     text: string,
+    expectedRevision: number,
   ): Promise<Result<boolean>>;
   remove(fileId: string): Promise<Result<true>>;
+}
+
+/** Saved OCR plus correction provenance for one attached document. */
+export interface DocumentOcrSnapshot {
+  pages: Record<number, string>;
+  correctedPages: number[];
+  revision: number;
 }
 
 // --------------------------------------------------------------- issue api

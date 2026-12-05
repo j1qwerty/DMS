@@ -847,12 +847,39 @@ export const scansService: ScanApi = {
   async buildPdf(fileId, filename, remarks) {
     const file = await filesService.get(fileId);
     if (!file) return err('File not found.', 'fileId');
-    const pages = (await scansService.list(fileId)).filter(
-      (row) => row.status !== 'Rejected' && row.hasDocument,
+    const approved = (await scansService.list(fileId)).filter((row) => row.status === 'Approved');
+    const latestApproved = new Map<number, FileScan>();
+    for (const row of approved) {
+      const current = latestApproved.get(row.pageNo);
+      if (
+        !current ||
+        row.version > current.version ||
+        (row.version === current.version && row.id.localeCompare(current.id) > 0)
+      ) {
+        latestApproved.set(row.pageNo, row);
+      }
+    }
+    const pages = [...latestApproved.values()].sort(
+      (a, b) =>
+        (a.orderIndex ?? a.pageNo) - (b.orderIndex ?? b.pageNo) ||
+        a.pageNo - b.pageNo ||
+        a.version - b.version,
     );
     if (pages.length === 0) {
       return err(
-        'No approved scan pages to build from: add or approve pages in the studio first.',
+        'No approved scan pages are available to build from. Review the Studio pages first.',
+        'fileId',
+      );
+    }
+    const missing = pages.filter((row) => !row.hasDocument);
+    if (missing.length > 0) {
+      return err(
+        missing
+          .map(
+            (row) =>
+              `Cannot build PDF: approved scan ${row.id} (sheet ${row.pageNo}, version ${row.version}) has missing scan bytes.`,
+          )
+          .join(' '),
         'fileId',
       );
     }

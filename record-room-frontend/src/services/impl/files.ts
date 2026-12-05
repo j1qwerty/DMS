@@ -6,7 +6,14 @@
  * exist and be active, and `getpincode` resolves the area → pincode lookup.
  */
 
-import { err, ok, type FieldIssue, type FileQuery, type FilesApi } from '../contracts';
+import {
+  err,
+  ok,
+  type DocumentOcrSnapshot,
+  type FieldIssue,
+  type FileQuery,
+  type FilesApi,
+} from '../contracts';
 import { newId, store, timestamp } from '../store';
 import type { FileCreateInput, RecordFile, Room, Section, Shelf, StorageUnit } from '../../types';
 import { log } from './audit';
@@ -16,6 +23,7 @@ import {
   addLocalRecordDocument,
   deleteLocalRecordDocument,
   getLocalDocumentOcr,
+  getLocalDocumentOcrSnapshot,
   listLocalRecordDocuments,
   localRecordDocumentBlob,
   setLocalDocumentOcrPage,
@@ -487,6 +495,12 @@ export const filesService: FilesApi = {
     return docs.some((doc) => doc.id === documentId) ? (getLocalDocumentOcr(documentId) ?? {}) : {};
   },
 
+  async documentOcrSnapshot(fileId, documentId): Promise<DocumentOcrSnapshot> {
+    const docs = await filesService.listDocuments(fileId);
+    if (!docs.some((doc) => doc.id === documentId)) throw new Error('Document not found.');
+    return getLocalDocumentOcrSnapshot(documentId);
+  },
+
   async rerunDocumentOcr() {
     return err('OCR recognition requires the API.', 'ocr');
   },
@@ -503,13 +517,15 @@ export const filesService: FilesApi = {
     throw new Error('OCR job tracking requires the API.');
   },
 
-  async saveDocumentOcr(fileId, documentId, pageNo, text) {
+  async saveDocumentOcr(fileId, documentId, pageNo, text, expectedRevision) {
     const doc = (await filesService.listDocuments(fileId)).find((row) => row.id === documentId);
     if (!doc) return err('Document not found.', 'documentId');
     if (pageNo < 1 || (doc.pageCount && pageNo > doc.pageCount)) {
       return err('Page is outside this document.', 'pageNo');
     }
-    setLocalDocumentOcrPage(documentId, pageNo, text);
+    const saved = await setLocalDocumentOcrPage(documentId, pageNo, text, expectedRevision);
+    if (!saved)
+      return err('OCR text changed in another editor. Refresh before saving.', 'expectedRevision');
     store.update(() => {});
     return ok(true);
   },

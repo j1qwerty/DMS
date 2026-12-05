@@ -8,15 +8,17 @@ import {
 } from '@phosphor-icons/react';
 import { Modal } from './ui/Modal';
 import { StatusBadge } from './ui/Flash';
-import { useQuery, useService } from '../hooks/useService';
+import { useQuery, useService, useSession } from '../hooks/useService';
 import { useFeatures } from '../lib/features';
+import { visiblePaletteCommands } from '../lib/paletteCommands';
 import {
   getRecentFiles,
   getRecentSearches,
   pushRecentSearch,
+  recentScope,
+  RECENT_PROFILE,
   type RecentFile,
 } from '../lib/recent';
-import type { Permission } from '../services/permissions';
 import type { RecordFile } from '../types';
 
 const EMPTY_PAGE = { items: [] as RecordFile[], total: 0, page: 1, pageSize: 8 };
@@ -25,30 +27,6 @@ type Item =
   | { key: string; kind: 'file'; file: RecordFile; context: string }
   | { key: string; kind: 'search'; term: string }
   | { key: string; kind: 'nav'; label: string; to: string };
-
-/** Destinations the palette can jump to; filtered by role and features at render. */
-const COMMANDS: Array<{ label: string; to: string; permission?: Permission; feature?: 'barcode' }> =
-  [
-    { label: 'Registry', to: '/files' },
-    { label: 'Search the registry', to: '/search' },
-    // { label: 'Overview dashboard', to: '/overview' }, — Overview hidden (round 6)
-    { label: 'Issue desk', to: '/issue' },
-    { label: 'Return desk', to: '/return' },
-    { label: 'Movement log', to: '/movement' },
-    { label: 'Digitization worklist', to: '/digitization' },
-    { label: 'Review queue', to: '/review', permission: 'digitization.view' },
-    { label: 'Reports', to: '/reports' },
-    { label: 'Locations', to: '/rooms' },
-    { label: 'Barcodes', to: '/barcodes', feature: 'barcode' },
-    { label: 'Scan desk', to: '/scan', feature: 'barcode' },
-    { label: 'Maps', to: '/maps', permission: 'files.view' },
-    { label: 'Employees', to: '/admin/employees', permission: 'employees.view' },
-    { label: 'Locations designer', to: '/admin/locations', permission: 'locations.view' },
-    { label: 'Logins', to: '/admin/users', permission: 'users.view' },
-    { label: 'Audit trail', to: '/admin/audit', permission: 'audit.view' },
-    { label: 'Settings', to: '/settings' },
-    { label: 'Support', to: '/support' },
-  ];
 
 /** Names every metadata field the query matched, so the row explains itself. */
 function matchContext(file: RecordFile, term: string): string {
@@ -76,7 +54,9 @@ function matchContext(file: RecordFile, term: string): string {
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
   const service = useService();
-  const { barcode } = useFeatures();
+  const features = useFeatures();
+  const { allowed, user } = useSession();
+  const scope = useMemo(() => recentScope(user, RECENT_PROFILE), [user?.id, user?.userName]);
   const [term, setTerm] = useState('');
   const [deferred, setDeferred] = useState('');
   const [active, setActive] = useState(0);
@@ -106,21 +86,21 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     EMPTY_PAGE,
   );
 
-  const recentFiles = useMemo(() => (open ? getRecentFiles() : []), [open]);
-  const recentSearches = useMemo(() => (open ? getRecentSearches() : []), [open]);
+  const recentFiles = useMemo(() => (open ? getRecentFiles(scope) : []), [open, scope]);
+  const recentSearches = useMemo(() => (open ? getRecentSearches(scope) : []), [open, scope]);
+  const commands = useMemo(
+    () =>
+      visiblePaletteCommands(features, allowed, searching ? deferred : '').map((command) => ({
+        key: `nav:${command.to}`,
+        kind: 'nav' as const,
+        label: command.label,
+        to: command.to,
+      })),
+    [features, allowed, deferred, searching],
+  );
 
   const items = useMemo<Item[]>(() => {
     const needle = deferred.toLowerCase();
-    const commands = COMMANDS.filter(
-      (command) =>
-        (!command.feature || (command.feature === 'barcode' && barcode)) &&
-        (!searching || command.label.toLowerCase().includes(needle)),
-    ).map((command) => ({
-      key: `nav:${command.to}`,
-      kind: 'nav' as const,
-      label: command.label,
-      to: command.to,
-    }));
     const files = page.items.map<Item>((file) => ({
       key: `file:${file.id}`,
       kind: 'file',
@@ -146,7 +126,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       context: 'Opened recently',
     }));
     return [...recents, ...searches, ...commands];
-  }, [page.items, recentSearches, recentFiles, deferred, searching, barcode]);
+  }, [page.items, recentSearches, recentFiles, deferred, searching, commands]);
 
   // Keep the highlight inside the list when results shrink under the cursor.
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
@@ -155,7 +135,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     if (!item) {
       // Nothing matched: the typed term still becomes a registry search.
       if (searching) {
-        pushRecentSearch(deferred);
+        pushRecentSearch(deferred, scope);
         navigate(`/files?q=${encodeURIComponent(deferred)}`);
         onClose();
       }
@@ -164,7 +144,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     if (item.kind === 'file') {
       navigate(`/files/${item.file.id}`);
     } else if (item.kind === 'search') {
-      pushRecentSearch(item.term);
+      pushRecentSearch(item.term, scope);
       navigate(`/files?q=${encodeURIComponent(item.term)}`);
     } else {
       navigate(item.to);
@@ -201,7 +181,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">
-                  {barcode ? item.file.fileBarcode : item.file.fileNumber || item.file.rfId}
+                  {features.barcode
+                    ? item.file.fileBarcode
+                    : item.file.fileNumber || item.file.rfId}
                 </span>
                 <StatusBadge status={item.file.status} />
               </span>

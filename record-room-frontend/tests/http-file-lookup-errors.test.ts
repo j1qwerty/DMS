@@ -77,4 +77,35 @@ describe('HTTP file lookups', () => {
       message: expect.stringContaining('Cannot reach the record-room API'),
     });
   });
+
+  it('maps revisioned OCR snapshots and preserves the optimistic-conflict field', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: { pages: { 1: '', 2: 'हिंदी' }, correctedPages: [1], revision: 4 },
+          errors: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const snapshot = await httpFilesService.documentOcrSnapshot('7', '9');
+    expect(snapshot).toEqual({ pages: { 1: '', 2: 'हिंदी' }, correctedPages: [1], revision: 4 });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: false,
+          data: { currentRevision: 5 },
+          errors: [{ field: 'expectedRevision', message: 'OCR text changed.' }],
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const saved = await httpFilesService.saveDocumentOcr('7', '9', 1, 'draft', 4);
+
+    expect(saved).toEqual({ ok: false, error: 'OCR text changed.', field: 'expectedRevision' });
+    const [, request] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(String(request.body))).toEqual({ text: 'draft', expectedRevision: 4 });
+  });
 });

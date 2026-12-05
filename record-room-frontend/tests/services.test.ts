@@ -722,16 +722,28 @@ describe('registry search covers the OCR text of digitized pages', () => {
     if (!first.ok || !second.ok) throw new Error('Could not create the two document versions.');
     expect(await filesService.documentOcr(file.id, first.value.id)).toEqual({});
 
+    const initial = await filesService.documentOcrSnapshot(file.id, first.value.id);
+    expect(initial).toEqual({ pages: {}, correctedPages: [], revision: 0 });
     const saved = await filesService.saveDocumentOcr(
       file.id,
       first.value.id,
       1,
-      'Corrected text page 1',
+      '',
+      initial.revision,
     );
     expect(saved.ok).toBe(true);
 
-    const reloaded = await filesService.documentOcr(file.id, first.value.id);
-    expect(reloaded[1]).toBe('Corrected text page 1');
+    const reloaded = await filesService.documentOcrSnapshot(file.id, first.value.id);
+    expect(reloaded).toEqual({ pages: { 1: '' }, correctedPages: [1], revision: 1 });
+    const stale = await filesService.saveDocumentOcr(
+      file.id,
+      first.value.id,
+      1,
+      'stale overwrite',
+      initial.revision,
+    );
+    expect(stale).toMatchObject({ ok: false, field: 'expectedRevision' });
+    expect(await filesService.documentOcr(file.id, first.value.id)).toEqual({ 1: '' });
     expect(await filesService.documentOcr(file.id, second.value.id)).toEqual({});
   });
 });

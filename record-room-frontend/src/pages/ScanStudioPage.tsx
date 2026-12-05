@@ -79,6 +79,13 @@ export function ScanStudioPage() {
   const canReview = allowed('digitization.review');
 
   const [scans, setScans] = useState<FileScan[]>([]);
+  const approvedBuildPages = new Map<number, FileScan>();
+  for (const scan of scans) {
+    if (scan.status !== 'Approved') continue;
+    const current = approvedBuildPages.get(scan.pageNo);
+    if (!current || scan.version > current.version) approvedBuildPages.set(scan.pageNo, scan);
+  }
+  const buildablePageCount = approvedBuildPages.size;
   const [derivatives, setDerivatives] = useState<DocumentDerivative[]>([]);
   const [documents, setDocuments] = useState<RecordFileDocument[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -961,12 +968,17 @@ export function ScanStudioPage() {
                 <Button
                   size="sm"
                   icon={<FilePdf size={15} />}
-                  disabled={busy || queue !== null || scans.length === 0}
+                  disabled={busy || queue !== null || buildablePageCount === 0}
                   onClick={() => setBuildingPdf(true)}
-                  title="Build a deliverable PDF from the workspace pages"
+                  title="Approve at least one Studio page before building a PDF"
                 >
                   Build PDF
                 </Button>
+                {buildablePageCount === 0 && (
+                  <span className="muted text-[11px]">
+                    Approve a scan page to enable PDF build.
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1607,7 +1619,7 @@ export function ScanStudioPage() {
         open={buildingPdf}
         onClose={() => setBuildingPdf(false)}
         title="Save as Deliverable PDF"
-        description={`Compile a deliverable PDF from the ${scans.length} page(s) currently organized in the scan studio.`}
+        description={`Compile a deliverable PDF from ${buildablePageCount} latest approved scan page(s). Pending pages remain pending until separately reviewed.`}
       >
         {buildingPdf && (
           <BuildDeliverablePdfForm

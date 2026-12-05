@@ -72,6 +72,30 @@ describe('custody returns recorded against an intake batch', () => {
     expect(none.ok).toBe(false);
   });
 
+  it('keeps equal partial returns distinct and makes a same-signer sign-off replay safe', async () => {
+    const event = await intake(5);
+    if (!event) throw new Error('intake failed');
+
+    expect((await custodyService.returnAgainst(event.id, { fileCount: 2 })).ok).toBe(true);
+    expect((await custodyService.returnAgainst(event.id, { fileCount: 2 })).ok).toBe(true);
+    expect(await custodyService.returnsFor(event.id)).toHaveLength(2);
+
+    expect((await custodyService.reconcile(event.id, 3)).ok).toBe(false);
+    const signer = 'Department Secretary';
+    const signed = await custodyService.signOff(event.id, signer);
+    expect(signed.ok).toBe(true);
+    if (!signed.ok) throw new Error('sign-off failed');
+    const replay = await custodyService.signOff(event.id, signer);
+    expect(replay.ok).toBe(true);
+    if (replay.ok) {
+      expect(replay.value.signedOffAt).toBe(signed.value.signedOffAt);
+      expect(replay.value.signedOffBy).toBe(signer);
+      expect(replay.value.recordedBy).toBe(event.recordedBy);
+    }
+
+    expect((await custodyService.returnAgainst(event.id, { fileCount: 1 })).ok).toBe(false);
+  });
+
   it('refuses a return recorded against a return', async () => {
     const event = await intake(10);
     if (!event) throw new Error('intake failed');

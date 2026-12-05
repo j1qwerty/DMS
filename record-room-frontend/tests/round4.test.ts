@@ -215,7 +215,35 @@ describe('the deliverable-PDF review flow', () => {
     const file = await fileForFlow();
     const built = await scansService.buildPdf(file.id, 'nothing-here.pdf');
     expect(built.ok).toBe(false);
-    if (!built.ok) expect(built.error).toMatch(/approve pages/i);
+    if (!built.ok) expect(built.error).toMatch(/no approved scan pages/i);
+  });
+
+  it('builds from approved sources only and leaves pending pages pending', async () => {
+    const file = await fileForFlow();
+    await approvedPageWithDocument(file.id, file.fileBarcode, 931);
+
+    const pending = await scansService.add(file.id, {
+      pageNo: 932,
+      filename: 'round4-pending-page.png',
+      documentSize: 'A4',
+    });
+    if (!pending.ok) throw new Error(pending.error);
+    const bytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+      0x44,
+      0x52,
+    ]);
+    const stored = await scansService.addDocument(
+      pending.value.id,
+      new File([bytes], 'round4-pending-page.png', { type: 'image/png' }),
+    );
+    if (!stored.ok) throw new Error(stored.error);
+
+    const built = await scansService.buildPdf(file.id);
+    expect(built.ok).toBe(true);
+    if (built.ok) expect(built.value.pageCount).toBe(1);
+    const saved = (await scansService.list(file.id)).find((page) => page.id === pending.value.id);
+    expect(saved?.status).toBe('Pending review');
   });
 });
 

@@ -281,22 +281,58 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
 
     public async Task<Result<IssueDto>> ReturnAsync(long id, ReturnInput input, CancellationToken ct)
     {
-        var receipt = await db.Issues.Include(i => i.Lines).FirstOrDefaultAsync(i => i.Id == id, ct);
-        if (receipt is null) return Result<IssueDto>.Fail("Receipt not found.", "id");
         if (input.FileIds.Length == 0) return Result<IssueDto>.Fail("Select at least one file to return.", "fileIds");
 
+        var now = DateTime.UtcNow;
+        var condition = input.Condition?.Trim() ?? string.Empty;
+        var requestedFileIds = input.FileIds.Distinct().ToArray();
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+
+        if (db.Database.IsSqlServer())
+        {
+            // Serialize return batches for this receipt before reading lines.
+            // The transaction lock remains held through the audit and state commit.
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+            command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000; SELECT @result;";
+            var resource = command.CreateParameter();
+            resource.ParameterName = "@resource";
+            resource.Value = $"RecordRoom:IssueReturn:{id}";
+            command.Parameters.Add(resource);
+            var lockStatus = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+            if (lockStatus < 0)
+            {
+                await tx.RollbackAsync(ct);
+                return Result<IssueDto>.Fail("This receipt is being returned by another request. Refresh and retry.", "fileIds");
+            }
+        }
+
+        var receipt = await db.Issues.Include(i => i.Lines).FirstOrDefaultAsync(i => i.Id == id, ct);
+        if (receipt is null) return Result<IssueDto>.Fail("Receipt not found.", "id");
+
         var owned = receipt.Lines.Select(l => l.RecordFileId).ToHashSet();
-        var foreign = input.FileIds.Where(f => !owned.Contains(f)).ToList();
-        if (foreign.Count > 0)
+        if (requestedFileIds.Any(fileId => !owned.Contains(fileId)))
             return Result<IssueDto>.Fail("A selected file does not belong to this receipt.", "fileIds");
 
-        var now = DateTime.UtcNow;
-        var returning = await db.Files.Where(f => input.FileIds.Contains(f.Id)).ToListAsync(ct);
-        var condition = input.Condition?.Trim() ?? string.Empty;
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // A replay only acknowledges lines already returned. Preserve their
+        // original return timestamps/conditions and avoid touching the file,
+        // which may since have been issued on a newer receipt.
+        var returningLines = receipt.Lines
+            .Where(line => requestedFileIds.Contains(line.RecordFileId) && line.ReturnedAt is null)
+            .ToArray();
+        if (returningLines.Length == 0)
+        {
+            await tx.CommitAsync(ct);
+            return Result<IssueDto>.Ok((await fileRefs.EnrichAsync(new[] { ToDto(receipt) }, ct))[0]);
+        }
 
-        // Stamp the lines first so the movement event can quote the condition.
-        foreach (var line in receipt.Lines.Where(l => input.FileIds.Contains(l.RecordFileId)))
+        var priorStatus = receipt.Status;
+        var openBefore = receipt.Lines.Count(line => line.ReturnedAt is null);
+        var returningIds = returningLines.Select(line => line.RecordFileId).ToArray();
+        var returning = await db.Files.Where(f => returningIds.Contains(f.Id)).ToListAsync(ct);
+
+        // Stamp only lines that were still open when the receipt lock was acquired.
+        foreach (var line in returningLines)
         {
             line.ReturnedAt = now;
             line.ReturnCondition = condition;
@@ -321,16 +357,17 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
         receipt.Status = DeriveStatus(receipt, now);
         if (receipt.Status == IssueStatus.Returned) receipt.ReturnedAt = now;
 
+        var returnedCount = returningLines.Length;
         var openAfter = receipt.Lines.Count(l => l.ReturnedAt is null);
         await audit.LogAsync(db, AuditAction.Return, "IssueRecord", id.ToString(),
-            $"status=Issued, open={input.FileIds.Length}",
+            $"status={priorStatus}, open={openBefore}",
             $"status={receipt.Status}, open={openAfter}",
-            $"{input.FileIds.Length} file(s) returned against {receipt.ReceiptNumber}");
+            $"{returnedCount} file(s) returned against {receipt.ReceiptNumber}");
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
         await audit.AnnounceAsync(RealtimeChannels.Issues, "issue.returned", id.ToString(),
-            $"{input.FileIds.Length} file(s) returned against {receipt.ReceiptNumber}");
+            $"{returnedCount} file(s) returned against {receipt.ReceiptNumber}");
 
         return Result<IssueDto>.Ok((await fileRefs.EnrichAsync(new[] { ToDto(receipt) }, ct))[0]);
     }
