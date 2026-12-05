@@ -42,45 +42,86 @@ export function BulkImportPage() {
   const [folder, setFolder] = useState('bulk/Temp00432/');
   const [csv, setCsv] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
+  const [validating, setValidating] = useState(false);
+  const [committing, setCommitting] = useState(false);
   const { success, danger } = useFlash();
 
-  const { data: jobs, reload: reloadJobs } = useQuery(
+  const {
+    data: jobs,
+    loading: loadingJobs,
+    error: jobsError,
+    reload: reloadJobs,
+  } = useQuery(
     () => service.bulk.jobs(),
     [],
     [] as BulkImportJob[],
   );
-  const { data: job, reload: reloadJob } = useQuery(
+  const {
+    data: job,
+    loading: loadingJob,
+    error: jobError,
+    reload: reloadJob,
+  } = useQuery(
     () => (jobId ? service.bulk.job(jobId) : Promise.resolve(null)),
     [jobId],
     null as BulkImportJob | null,
   );
 
   const validate = async () => {
-    const result = await service.bulk.validateCsv(csv, folder);
-    if (!result.ok) {
-      danger(result.error);
-      return;
+    if (validating || committing) return;
+    setValidating(true);
+    try {
+      const result = await service.bulk.validateCsv(csv, folder);
+      if (!result.ok) {
+        danger(result.error);
+        return;
+      }
+      setJobId(result.value.id);
+      const duplicateText = result.value.duplicates
+        ? `, including ${result.value.duplicates} duplicate barcode(s)`
+        : '';
+      (result.value.accepted > 0 ? success : danger)(
+        `${result.value.rows.length} row(s) validated: ${result.value.accepted} accepted, ${result.value.rejected} rejected${duplicateText}. Review each row before committing.`,
+      );
+      // Validating stages a job, so it belongs at the top of the import history.
+      reloadJobs();
+    } catch (cause) {
+      danger(cause instanceof Error ? cause.message : 'Validation failed. Keep the CSV and try again.');
+    } finally {
+      setValidating(false);
     }
-    setJobId(result.value.id);
-    (result.value.accepted > 0 ? success : danger)(
-      `${result.value.rows.length} row(s) validated: ${result.value.accepted} accepted, ${result.value.rejected} rejected.`,
-    );
-    // Validating stages a job, so it belongs at the top of the import history.
-    reloadJobs();
   };
 
   const commit = async () => {
-    if (!job) return;
-    const result = await service.bulk.commit(job.id);
-    if (!result.ok) {
-      danger(result.error);
-      return;
+    if (!job || committing || validating) return;
+    setCommitting(true);
+    try {
+      const result = await service.bulk.commit(job.id);
+      if (!result.ok) {
+        danger(result.error);
+        return;
+      }
+      const duplicateText = result.value.duplicates
+        ? `, including ${result.value.duplicates} duplicate barcode(s)`
+        : '';
+      success(
+        `Committed ${result.value.accepted} registry row(s) from ${result.value.filename}. ${result.value.rejected} row(s) remain excluded${duplicateText}; review their row details.`,
+      );
+      // Committing flips the job status and writes registry rows, so both the
+      // open job and the history have to come back from the API.
+      reloadJob();
+      reloadJobs();
+    } catch (cause) {
+      reloadJob();
+      reloadJobs();
+      danger(
+        cause instanceof Error
+          ? `Commit failed: ${cause.message}. Check the job status before retrying.`
+          : 'Commit failed. Check the job status before retrying.',
+      );
+    } finally {
+      setCommitting(false);
     }
-    success(`Committed ${result.value.accepted} registry row(s) from ${result.value.filename}.`);
-    // Committing flips the job status and writes registry rows, so both the
-    // open job and the history have to come back from the API.
-    reloadJob();
-    reloadJobs();
   };
 
   const exportRows = (rows: BulkImportRow[], name: string) => {
@@ -148,8 +189,12 @@ export function BulkImportPage() {
             </Field>
 
             <div className="flex flex-wrap gap-2">
-              <Button onClick={validate} icon={<UploadSimple size={17} />}>
-                Validate batch
+              <Button
+                onClick={validate}
+                disabled={validating || committing || csv.trim().length === 0}
+                icon={<UploadSimple size={17} />}
+              >
+                {validating ? 'Validating…' : 'Validate batch'}
               </Button>
               <Button variant="ghost" onClick={() => setCsv(SAMPLE)}>
                 Load sample
@@ -171,7 +216,22 @@ export function BulkImportPage() {
         </Card>
 
         <div className="space-y-5">
-          {job ? (
+          {jobError ? (
+            <div role="alert">
+              <Card>
+                <p className="text-sm text-[var(--rr-danger)]">
+                  Could not load this batch: {jobError}
+                </p>
+                <Button className="mt-3" size="sm" variant="secondary" onClick={reloadJob}>
+                  Retry
+                </Button>
+              </Card>
+            </div>
+          ) : jobId && loadingJob ? (
+            <Card>
+              <p className="muted text-sm" role="status">Loading the selected batch…</p>
+            </Card>
+          ) : job ? (
             <Card padding={false} className="overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-base p-5">
                 <div>
@@ -186,10 +246,10 @@ export function BulkImportPage() {
                   </Button>
                   <Button
                     onClick={commit}
-                    disabled={job.status === 'Committed' || job.accepted === 0}
+                    disabled={job.status === 'Committed' || job.accepted === 0 || committing || validating}
                     icon={<CheckCircle size={17} />}
                   >
-                    Commit {job.accepted} row(s)
+                    {committing ? 'Committing…' : job.status === 'Committed' ? 'Committed' : `Commit ${job.accepted} row(s)`}
                   </Button>
                 </div>
               </div>
@@ -253,7 +313,14 @@ export function BulkImportPage() {
               <p className="text-sm font-semibold">Import history</p>
               <p className="muted mt-1 text-xs">Every validated and committed batch.</p>
             </div>
-            {jobs.length === 0 ? (
+            {jobsError ? (
+              <div className="space-y-3 p-5" role="alert">
+                <p className="text-sm text-[var(--rr-danger)]">Could not load import history: {jobsError}</p>
+                <Button size="sm" variant="secondary" onClick={reloadJobs}>Retry</Button>
+              </div>
+            ) : loadingJobs && jobs.length === 0 ? (
+              <p className="muted p-5 text-sm" role="status">Loading import history…</p>
+            ) : jobs.length === 0 ? (
               <div className="p-6">
                 <EmptyState
                   title="Nothing imported yet"
@@ -279,7 +346,11 @@ export function BulkImportPage() {
                     <div className="flex items-center gap-3 text-xs">
                       <span className="text-[var(--rr-success)]">{item.accepted} accepted</span>
                       <span className="text-[var(--rr-danger)]">{item.rejected} rejected</span>
-                      <Button variant="ghost" onClick={() => setJobId(item.id)}>
+                      <Button
+                        variant="ghost"
+                        disabled={validating || committing}
+                        onClick={() => setJobId(item.id)}
+                      >
                         Open
                       </Button>
                     </div>
