@@ -288,6 +288,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **Pass when** a keyboard-only user can open Review and Studio, select/reorder a page and return focus after dialogs. Check 200% zoom, 390px width, screen-reader cues and light/dark contrast. Dependencies FE-02/04/10.
 
+**FE-24.1 · Shared shell implemented.** The mobile navigation drawer is hidden from keyboard navigation while closed; when opened it receives focus, traps Tab, closes on Escape and restores focus to its trigger. Both mobile entry points expose expanded state and a control relationship. The data-source badge now announces Demo data, API down or Live API, including the healthy API state. Shared page transitions honor `prefers-reduced-motion`. See the FE-24.1 manual checklist in `docs/MANUAL-TEST-PLAN.md`. Studio page open/reorder controls, review-page action semantics, modal-stack edge cases and visual contrast/zoom verification remain open; FE-24 stays unchecked.
+
 ### [ ] FE-25 · P2 · Optional N8 archival handover
 
 Once deliverable and archive requirements are confirmed, show validator evidence, checksum/manifest and approved handover with immutable source lineage. Exercise missing output, failed validation and role-restricted access. Requires owner agreement on standard, retention and licensed dependencies.

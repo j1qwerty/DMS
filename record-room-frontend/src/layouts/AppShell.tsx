@@ -27,7 +27,12 @@ export function AppShell() {
       <div className="flex min-h-dvh">
         <Sidebar mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
         <div className="min-w-0 flex-1">
-          <Topbar dark={dark} setDark={setDark} onMenu={() => setMobileOpen(true)} />
+          <Topbar
+            dark={dark}
+            setDark={setDark}
+            onMenu={() => setMobileOpen(true)}
+            mobileMenuOpen={mobileOpen}
+          />
           <main className="mx-auto max-w-[1400px] px-3 pb-28 pt-5 sm:px-5 md:px-6 lg:px-8 lg:pb-10 lg:pt-7">
             <PageTransition>
               <SubNav />
@@ -36,7 +41,7 @@ export function AppShell() {
           </main>
         </div>
       </div>
-      <MobileTabBar onMore={() => setMobileOpen(true)} />
+      <MobileTabBar onMore={() => setMobileOpen(true)} moreOpen={mobileOpen} />
       <ScrollTop />
     </div>
   );

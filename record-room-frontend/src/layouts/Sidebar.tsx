@@ -14,6 +14,7 @@ import {
 } from '@phosphor-icons/react';
 import type { Icon } from '@phosphor-icons/react';
 import { cn } from '../lib/utils';
+import { useEffect, useRef } from 'react';
 import { useSession } from '../hooks/useService';
 import { can, type Permission } from '../services/permissions';
 import { useFeatures, type FeatureKey } from '../lib/features';
@@ -94,6 +95,55 @@ export function Sidebar({ mobileOpen, onClose }: { mobileOpen: boolean; onClose:
   const location = useLocation();
   const { user, signOut } = useSession();
   const features = useFeatures();
+  const sidebarRef = useRef<HTMLElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const sidebar = sidebarRef.current;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const timer = window.setTimeout(() => closeButtonRef.current?.focus(), 0);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !sidebar) return;
+      const focusable = Array.from(
+        sidebar.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!sidebar.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKeyDown);
+      previouslyFocused?.focus();
+    };
+  }, [mobileOpen]);
 
   const permitted = (item: NavItem) => {
     if (item.feature && !features[item.feature]) return false;
@@ -140,9 +190,14 @@ export function Sidebar({ mobileOpen, onClose }: { mobileOpen: boolean; onClose:
         />
       )}
       <aside
+        ref={sidebarRef}
+        id="primary-navigation"
+        role={mobileOpen ? 'dialog' : undefined}
+        aria-modal={mobileOpen ? true : undefined}
+        aria-label={mobileOpen ? 'Main navigation' : undefined}
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-[260px] max-w-[86vw] flex-col border-r border-base bg-[var(--rr-surface)] transition-transform duration-200 lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:translate-x-0',
-          mobileOpen ? 'translate-x-0' : '-translate-x-full',
+          'invisible fixed inset-y-0 left-0 z-50 flex w-[260px] max-w-[86vw] flex-col border-r border-base bg-[var(--rr-surface)] transition-transform duration-200 lg:visible lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:translate-x-0',
+          mobileOpen ? 'visible translate-x-0' : '-translate-x-full',
         )}
       >
         <div className="flex h-16 shrink-0 items-center justify-between px-4">
@@ -155,6 +210,8 @@ export function Sidebar({ mobileOpen, onClose }: { mobileOpen: boolean; onClose:
             <div className="text-[15px] font-bold leading-tight tracking-tight">{APP_NAME}</div>
           </Link>
           <button
+            ref={closeButtonRef}
+            type="button"
             onClick={onClose}
             className="focus-ring grid size-10 place-items-center rounded-lg hover:bg-[var(--rr-surface-2)] lg:hidden"
             aria-label="Close navigation"

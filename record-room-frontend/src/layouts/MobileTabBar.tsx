@@ -25,7 +25,7 @@ const tabs: Tab[] = [
 ];
 
 /** Thumb-reach navigation for phones; the full menu stays one tap away under "More". */
-export function MobileTabBar({ onMore }: { onMore: () => void }) {
+export function MobileTabBar({ onMore, moreOpen }: { onMore: () => void; moreOpen: boolean }) {
   const location = useLocation();
   const { allowed } = useSession();
   const features = useFeatures();
@@ -62,6 +62,8 @@ export function MobileTabBar({ onMore }: { onMore: () => void }) {
       <button
         type="button"
         onClick={onMore}
+        aria-expanded={moreOpen}
+        aria-controls="primary-navigation"
         className="focus-ring muted flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-semibold"
       >
         <DotsThree size={22} weight="bold" />

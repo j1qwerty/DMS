@@ -50,8 +50,10 @@ function DataSourceBadge() {
 
   return (
     <span
+      role="status"
+      aria-label={demo ? 'Demo data' : down ? 'API down' : 'Live API'}
       title={title}
-      className={`focus-ring inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-semibold ${
+      className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-semibold ${
         red
           ? 'border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_10%,transparent)] text-[var(--rr-danger)]'
           : 'border-none'
@@ -67,7 +69,9 @@ function DataSourceBadge() {
           }`}
         />
       </span>
-      <span>{demo ? 'Demo data' : down ? 'API down' : ''}</span>
+      <span className="hidden min-[380px]:inline">
+        {demo ? 'Demo data' : down ? 'API down' : 'Live API'}
+      </span>
     </span>
   );
 }
@@ -82,10 +86,12 @@ export function Topbar({
   dark,
   setDark,
   onMenu,
+  mobileMenuOpen,
 }: {
   dark: boolean;
   setDark: (value: boolean) => void;
   onMenu: () => void;
+  mobileMenuOpen: boolean;
 }) {
   const { back, goBack } = useBackTarget();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -118,10 +124,16 @@ export function Topbar({
           onClick={onMenu}
           className="focus-ring grid size-11 place-items-center rounded-lg hover:bg-[var(--rr-surface-2)] lg:hidden"
           aria-label="Open navigation"
+          aria-expanded={mobileMenuOpen}
+          aria-controls="primary-navigation"
         >
           <List size={22} />
         </button>
-        <Link to="/files" className="focus-ring flex items-center gap-2 rounded-lg lg:hidden">
+        <Link
+          to="/files"
+          aria-label="Record Room home"
+          className="focus-ring flex items-center gap-2 rounded-lg lg:hidden"
+        >
           <BrandMark size={30} />
           <span className="hidden text-[15px] font-bold tracking-tight min-[400px]:inline">
             {APP_SHORT}
