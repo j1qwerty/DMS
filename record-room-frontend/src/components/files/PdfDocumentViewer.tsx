@@ -96,7 +96,7 @@ function PdfViewerInner({
   const [rotation, setRotation] = useState(0);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
-  const [matchPage, setMatchPage] = useState<number | null>(null);
+  const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [pageSizeName, setPageSizeName] = useState<string>('A4');
   const [isLargeFormat, setIsLargeFormat] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -180,11 +180,12 @@ function PdfViewerInner({
   };
 
   const findNext = async (needle: string) => {
-    if (!pdf || !needle.trim()) return;
+    const normalizedNeedle = needle.trim();
+    if (!pdf || !normalizedNeedle || searching) return;
     setSearching(true);
-    setMatchPage(null);
+    setSearchMessage(null);
     try {
-      const target = needle.toLowerCase();
+      const target = normalizedNeedle.toLowerCase();
       const start = pageNumber;
       for (let offset = 0; offset < pdf.numPages; offset++) {
         const candidate = ((start - 1 + offset) % pdf.numPages) + 1;
@@ -195,10 +196,13 @@ function PdfViewerInner({
         );
         if (found) {
           setPageNumber(candidate);
-          setMatchPage(candidate);
+          setSearchMessage(`Found “${normalizedNeedle}” on page ${candidate}.`);
           return;
         }
       }
+      setSearchMessage(`No match for “${normalizedNeedle}” in this document.`);
+    } catch {
+      setSearchMessage('Could not search this document. Try again.');
     } finally {
       setSearching(false);
     }
@@ -352,7 +356,10 @@ function PdfViewerInner({
           <MagnifyingGlass size={14} className="muted" />
           <input
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setSearchMessage(null);
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault();
@@ -371,12 +378,12 @@ function PdfViewerInner({
           >
             {searching ? '…' : 'Find'}
           </button>
-          {(matchPage !== null || query.trim()) && (
+          {query.trim() && (
             <button
               type="button"
               onClick={() => {
                 setQuery('');
-                setMatchPage(null);
+                setSearchMessage(null);
               }}
               aria-label="Clear search"
               className="focus-ring m-1 rounded-md p-1 hover:bg-[var(--rr-surface-2)]"
@@ -385,6 +392,11 @@ function PdfViewerInner({
             </button>
           )}
         </div>
+        {searchMessage && (
+          <p role="status" className="basis-full px-1 text-xs muted">
+            {searchMessage}
+          </p>
+        )}
       </div>
 
       <div
@@ -430,11 +442,6 @@ function PdfViewerInner({
             }
           />
         </Document>
-        {matchPage !== null && (
-          <p role="status" className="muted px-2 py-1 text-center text-xs">
-            Found on page {matchPage}
-          </p>
-        )}
         {pdf && !query.trim() && numPages > 0 && (
           <p role="status" className="sr-only">
             Page {pageNumber} of {numPages}
