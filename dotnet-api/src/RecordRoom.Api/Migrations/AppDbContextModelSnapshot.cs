@@ -660,6 +660,65 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("ScanOcrJobs", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("DocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PagesImported")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RecordFileId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SourceSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("SourceVersion")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<int?>("TotalPages")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecordFileId", "DocumentId")
+                        .IsUnique()
+                        .HasFilter("[Status] IN ('Requested', 'Queued', 'Running')");
+
+                    b.HasIndex("RecordFileId", "DocumentId", "RequestedAt");
+
+                    b.ToTable("StudioPdfImportJobs", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.Employee", b =>
                 {
                     b.Property<int>("Id")
@@ -1751,6 +1810,15 @@ namespace RecordRoom.Api.Migrations
                     b.HasOne("RecordRoom.Api.Domain.FileScanPage", null)
                         .WithMany()
                         .HasForeignKey("ScanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportJob", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.RecordFile", null)
+                        .WithMany()
+                        .HasForeignKey("RecordFileId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

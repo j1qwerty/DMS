@@ -110,6 +110,7 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
         var name = SafeFileName(upload.FileName, extension);
         var key = Guid.NewGuid().ToString("N") + extension;
         var path = GetPath(key);
+        var pendingPath = Path.Combine(_rootPath, $".recordroom-write-{Guid.NewGuid():N}.tmp");
         Directory.CreateDirectory(_rootPath);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = ArrayPool<byte>.Shared.Rent(81920);
@@ -118,7 +119,7 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
         {
             await using (var input = upload.OpenReadStream())
             {
-                await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write,
+                await using (var output = new FileStream(pendingPath, FileMode.CreateNew, FileAccess.Write,
                     FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
                     while (true)
@@ -139,7 +140,7 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
             // closed first because Windows will not reopen the file while it is held.
             int? pageCount = null;
             int? dpi = null;
-            await using (var written = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            await using (var written = new FileStream(pendingPath, FileMode.Open, FileAccess.Read, FileShare.Read,
                 81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 if (type == "application/pdf")
@@ -156,17 +157,22 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
                 }
             }
 
+            // Only publish a complete, hashed and inspected blob. A crash during
+            // upload leaves a recognizable pending file instead of a valid-looking
+            // storage key that readers could mistake for a complete document.
+            File.Move(pendingPath, path);
+
             return Result<StoredDocument>.Ok(new StoredDocument(
                 key, name, type, size, Convert.ToHexString(hash.GetHashAndReset()), pageCount, dpi));
         }
         catch (DocumentTooLargeException)
         {
-            TryRemove(path);
+            TryRemove(pendingPath);
             return Result<StoredDocument>.Fail($"Documents must be {MaxUploadBytes / (1024 * 1024)} MiB or smaller.", "document");
         }
         catch
         {
-            TryRemove(path);
+            TryRemove(pendingPath);
             throw;
         }
         finally
@@ -196,18 +202,21 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
         var name = SafeFileName(fileName, extension);
         var key = Guid.NewGuid().ToString("N") + extension;
         var path = GetPath(key);
+        var pendingPath = Path.Combine(_rootPath, $".recordroom-write-{Guid.NewGuid():N}.tmp");
         Directory.CreateDirectory(_rootPath);
         try
         {
-            await File.WriteAllBytesAsync(path, bytes, ct);
+            await File.WriteAllBytesAsync(pendingPath, bytes, ct);
 
             int? pageCount = null;
             if (contentType == "application/pdf")
             {
-                await using var written = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                await using var written = new FileStream(pendingPath, FileMode.Open, FileAccess.Read, FileShare.Read,
                     81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
                 pageCount = await PdfPageCounter.TryCountAsync(written, ct);
             }
+
+            File.Move(pendingPath, path);
 
             return Result<StoredDocument>.Ok(new StoredDocument(
                 key, name, contentType, bytes.Length,
@@ -215,7 +224,7 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
         }
         catch
         {
-            TryRemove(path);
+            TryRemove(pendingPath);
             throw;
         }
     }

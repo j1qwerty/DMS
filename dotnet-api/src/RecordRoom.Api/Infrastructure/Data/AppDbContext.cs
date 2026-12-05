@@ -28,6 +28,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DocumentDerivative> Derivatives => Set<DocumentDerivative>();
     public DbSet<RecordFileDocument> FileDocuments => Set<RecordFileDocument>();
     public DbSet<DocumentOcrJob> DocumentOcrJobs => Set<DocumentOcrJob>();
+    public DbSet<StudioPdfImportJob> StudioPdfImportJobs => Set<StudioPdfImportJob>();
     public DbSet<BulkImportJob> BulkJobs => Set<BulkImportJob>();
     public DbSet<BulkImportRow> BulkRows => Set<BulkImportRow>();
     public DbSet<BarcodeJob> BarcodeJobs => Set<BarcodeJob>();
@@ -294,6 +295,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId })
                 .IsUnique()
                 .HasFilter("[Status] IN ('Queued', 'Running')");
+            e.HasOne<RecordFile>().WithMany().HasForeignKey(x => x.RecordFileId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<StudioPdfImportJob>(e =>
+        {
+            e.ToTable("StudioPdfImportJobs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.SourceSha256).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(24).IsRequired();
+            e.Property(x => x.Stage).HasMaxLength(32).IsRequired();
+            e.Property(x => x.FailureCode).HasMaxLength(64);
+            e.HasIndex(x => new { x.RecordFileId, x.DocumentId, x.RequestedAt });
+            e.HasIndex(x => new { x.RecordFileId, x.DocumentId })
+                .IsUnique()
+                .HasFilter("[Status] IN ('Requested', 'Queued', 'Running')");
             e.HasOne<RecordFile>().WithMany().HasForeignKey(x => x.RecordFileId)
                 .OnDelete(DeleteBehavior.Cascade);
         });

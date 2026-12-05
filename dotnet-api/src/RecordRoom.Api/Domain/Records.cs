@@ -102,6 +102,24 @@ public class DocumentOcrJob
     public string? FailureCode { get; set; }
 }
 
+/// <summary>Durable Studio PDF import request for one immutable attachment version.</summary>
+public class StudioPdfImportJob
+{
+    public Guid Id { get; set; }
+    public int RecordFileId { get; set; }
+    public long DocumentId { get; set; }
+    public int SourceVersion { get; set; }
+    public string SourceSha256 { get; set; } = string.Empty;
+    public string Status { get; set; } = "Queued";
+    public string Stage { get; set; } = "Queued";
+    public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+    public int? TotalPages { get; set; }
+    public int PagesImported { get; set; }
+    public string? FailureCode { get; set; }
+}
+
 /// <summary>
 /// One receipt can carry many files. Legacy <c>issue_file_tbl</c> was one row per
 /// file, which cannot express a part return; this shape can.

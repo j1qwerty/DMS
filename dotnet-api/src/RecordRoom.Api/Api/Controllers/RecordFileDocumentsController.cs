@@ -13,7 +13,10 @@ namespace RecordRoom.Api.Api.Controllers;
 [Authorize]
 [Produces("application/json")]
 [Tags("Record file documents")]
-public sealed class RecordFileDocumentsController(IRecordFileDocumentsService documents, IDocumentAccessAudit accessAudit) : ControllerBase
+public sealed class RecordFileDocumentsController(
+    IRecordFileDocumentsService documents,
+    IStudioPdfImportJobService studioImports,
+    IDocumentAccessAudit accessAudit) : ControllerBase
 {
     [Authorize(Policy = "perm:files.view")]
     [HttpGet]
@@ -31,6 +34,38 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
     public async Task<IResult> Upload(int fileId, [FromForm] IFormFile? document, CancellationToken ct,
         [FromQuery] bool importToStudio = false, [FromForm] Guid? uploadOperationId = null) =>
         ApiResults.FromResult(await documents.UploadAsync(fileId, document, ct, importToStudio, uploadOperationId));
+
+    [Authorize(Policy = "perm:digitization.upload")]
+    [HttpPost("{documentId:long}/studio-import/jobs")]
+    public async Task<IResult> RequestStudioImport(int fileId, long documentId, CancellationToken ct)
+    {
+        var result = await studioImports.RequestAsync(fileId, documentId, ct);
+        return result.IsSuccess
+            ? Results.Accepted(
+                $"/api/files/{fileId}/documents/{documentId}/studio-import/jobs/{result.Value.Id}",
+                ApiResponse<StudioPdfImportJobDto>.Ok(result.Value))
+            : ApiResults.FromResult(result);
+    }
+
+    [Authorize(Policy = "perm:files.view")]
+    [HttpGet("{documentId:long}/studio-import/jobs/latest")]
+    public async Task<IResult> LatestStudioImport(int fileId, long documentId, CancellationToken ct)
+    {
+        var job = await studioImports.LatestAsync(fileId, documentId, ct);
+        return job is null
+            ? Results.Ok(ApiResponse<StudioPdfImportJobDto?>.Ok(null))
+            : Results.Ok(ApiResponse<StudioPdfImportJobDto?>.Ok(job));
+    }
+
+    [Authorize(Policy = "perm:files.view")]
+    [HttpGet("{documentId:long}/studio-import/jobs/{jobId:guid}")]
+    public async Task<IResult> StudioImport(int fileId, long documentId, Guid jobId, CancellationToken ct)
+    {
+        var job = await studioImports.GetAsync(fileId, documentId, jobId, ct);
+        return job is null
+            ? Results.Ok(ApiResponse<StudioPdfImportJobDto?>.Ok(null))
+            : Results.Ok(ApiResponse<StudioPdfImportJobDto?>.Ok(job));
+    }
 
     [Authorize(Policy = "perm:files.view")]
     [HttpGet("{documentId:long}/content")]

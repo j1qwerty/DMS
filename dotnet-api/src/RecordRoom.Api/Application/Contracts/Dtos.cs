@@ -554,6 +554,22 @@ public sealed record DocumentOcrJobDto(
     int? ResultRevision,
     string? FailureCode);
 
+/// <summary>Import progress for the exact attachment version selected for Studio.</summary>
+public sealed record StudioPdfImportJobDto(
+    Guid Id,
+    int FileId,
+    long DocumentId,
+    int SourceVersion,
+    string SourceSha256,
+    string Status,
+    string Stage,
+    DateTime RequestedAt,
+    DateTime? StartedAt,
+    DateTime? FinishedAt,
+    int? TotalPages,
+    int PagesImported,
+    string? FailureCode);
+
 // Bulk ------------------------------------------------------------------------
 
 public sealed record BulkRowDto(int RowNo, string FileBarcode, string Subject, string ShelfBarcode, string Result, string Detail);
