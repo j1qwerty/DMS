@@ -112,6 +112,12 @@ export function Sidebar({ mobileOpen, onClose }: { mobileOpen: boolean; onClose:
     const sidebar = sidebarRef.current;
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const timer = window.setTimeout(() => closeButtonRef.current?.focus(), 0);
+    const desktopBreakpoint = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = () => {
+      if (desktopBreakpoint.matches) onCloseRef.current();
+    };
+    desktopBreakpoint.addEventListener('change', closeOnDesktop);
+    closeOnDesktop();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -144,8 +150,13 @@ export function Sidebar({ mobileOpen, onClose }: { mobileOpen: boolean; onClose:
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.clearTimeout(timer);
+      desktopBreakpoint.removeEventListener('change', closeOnDesktop);
       window.removeEventListener('keydown', onKeyDown);
-      previouslyFocused?.focus();
+      if (previouslyFocused?.isConnected && previouslyFocused.getClientRects().length > 0) {
+        previouslyFocused.focus();
+      } else {
+        sidebar?.querySelector<HTMLElement>('nav a[href]')?.focus();
+      }
     };
   }, [mobileOpen]);
 
