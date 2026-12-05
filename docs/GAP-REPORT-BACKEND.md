@@ -343,6 +343,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** an operator can see a failed job's safe reason and resume according to policy, alert/workload signals match known fixture runs, and the console cannot expose another user's protected source. Depends on BE-01/02/07B, coordinates FE-22.
 
+**Implemented observability slice, commit `482a620`.** Attachment and scan OCR logs now expose stable job IDs, bounded failure categories, queue age, duration, retry attempt/delay and page counters without OCR text or provider exception details. Startup logs report storage writability and OCR engine availability. `/api/health` reports stale running OCR-job count when measurable and `null` when the database/metric is unavailable (never a misleading zero). Windows x64 API project build passed with 0 errors and 2 existing nullable warnings. Health behavior and log redaction are manual-pending; no N7 job console or retry/cancel API was added.
+
 ### [ ] BE-18 · P0 · Put the actual production dependencies into verification
 
 **Observed.** `.github/workflows/ci.yml` runs frontend lint, typecheck, tests and build and the .NET build/tests. It does not run the frontend format gate, an isolated SQL API profile, browser integration or a required native OCR smoke. SQLite flow tests cannot demonstrate SQL FTS, row-claim behavior and column limits. `tests/api-contract.test.ts` skips if API is unreachable. In the disposable LocalDB run, the default DMS-only feature profile caused 9 failures across the 28 live frontend assertions. The all-features profile passed all 28.
@@ -418,6 +420,14 @@ The following implementation slices were reviewed on branch `v2c`, built, commit
 - API and frontend production builds: passed. Known 5,000+ fixture counts, aggregates, CSV interpretation and permission denial: manual pending. Date/scope filters and asynchronous or streamed full exports remain open; this commit reports a cap rather than claiming full export coverage.
 
 ## 10. Build-only implementation checkpoint (2026-12-05, continued)
+
+### 2026-12-05 batch 16: permission gates, movement conflicts, PDF identity and OCR signals
+
+- **BE-07** `fix(api): protect file registry read access` (`a462103`): added `files.view` to registry list, departments, count, ID and barcode reads. Wider authorization matrix and denied-role checks remain open.
+- **BE-08** `fix(api): report issue state conflicts accurately` (`2158883`): lock/claim conflicts now map to HTTP 409 with explicit issue/return conflict fields. SQL concurrency and UI conflict recovery remain manual-pending.
+- **BE-11** `fix(api): validate PDF page identity before build` (`0bb0c69`): source-set recheck now includes barcode and page number, preventing identity/page mutation during composition. Retry identity and full source lineage acceptance remain open.
+- **BE-17** `feat(api): expose safe OCR operations signals` (`482a620`): logs/readiness as described above. N7 console remains deferred.
+- API Windows x64 project build passed with 0 errors and 2 existing nullable warnings. No tests, HTTP harness, migration or browser checks were run. Exact manual steps are in `MANUAL-TEST-PLAN.md`.
 
 ### BE-04 scan OCR provenance, concurrency and correction protection — commit `feb38878dbc3530f504f5e724e2ddb51e0eb3242`
 

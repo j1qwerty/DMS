@@ -1,5 +1,19 @@
 # Manual verification plan
 
+## Batch 16 — commits and manual acceptance (build-only; 2026-12-05)
+
+Build evidence: `pnpm build` passed (5,274 modules). API project build passed using `dotnet build src/RecordRoom.Api/RecordRoom.Api.csproj -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch16-api` (0 errors, 2 existing nullable warnings). No tests, lint, format, HTTP harness or browser checks were run. The initial solution-level RID build was unsupported by the SDK; the project-level build is the successful evidence.
+
+| Commit | Implemented slice | Manual checks to run |
+|---|---|---|
+| `f40ccb9` `fix(frontend): align capability route gates` | FE-31 movement, route and palette capability alignment | Test issue-only / return-only / neither on `/movement`; check Locations with `recordRoom` on/off, Barcode with `barcode` on and `recordRoom` off, Create a file with/without `files.create`; compare route and palette visibility; exercise signed-out deep link preserving query/hash and malformed external return path; verify unresolved/revoked capabilities fail closed. |
+| `a462103` `fix(api): protect file registry read access` | BE-07 registry read policy | Test each registry read endpoint as authorized viewer, authenticated user without `files.view`, anonymous user, and role with only unrelated permissions; confirm barcode feature guard still applies. |
+| `2158883` `fix(api): report issue state conflicts accurately` | BE-08 HTTP conflict contract | Cause duplicate active-file claim, receipt-number contention and concurrent partial/full return; confirm issue/return conflicts return 409 with the specific conflict field while malformed input remains 400; check client refresh/retry messaging. |
+| `0bb0c69` `fix(api): validate PDF page identity before build` | BE-11 composition source recheck | Change source barcode/page identity during a controlled PDF build; confirm build is rejected and temporary output is removed; confirm ordinary approved-source build keeps page order, scan review state and pending derivative approval. |
+| `482a620` `feat(api): expose safe OCR operations signals` | BE-17 OCR metrics/logs | Check `/api/health` with healthy/unavailable DB and unavailable OCR tables: measured count should be numeric only when measurable and otherwise `null`; stale attachment/scan jobs alone count after configured age; healthy/failing OCR logs show safe categories, durations, retries/page counters, and omit OCR text, storage keys, tokens and provider details. |
+
+## Existing pushed commits
+
 This file tracks what to verify manually while implementation continues. The automated test suites and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation commit.
 
 ## Existing pushed commits

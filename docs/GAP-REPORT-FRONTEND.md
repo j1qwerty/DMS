@@ -445,6 +445,8 @@ These implementation slices were reviewed on `v2c`, build-checked, committed and
 - HTTP caller permissions come from login responses and `/api/auth/me`, with periodic/focus refresh and fail-closed error/retry UI. Direct routes, sidebar, mobile tabs and palette now apply permission/feature gates. Browser recents are scoped to account and API/local profile and cleared on account/session changes. Demo credentials display only in local mode.
 - Frontend production build passed. Role/revocation/error, direct API authorization and account-switch browser cases remain manual. API authorization remains the security boundary; these client guards are UX only.
 
+**FE-31 route/palette follow-up, commit `f40ccb9`.** `/movement` accepts either issue or return permission, `RequirePermission` supports an any-of guard, and palette visibility now follows route capabilities for Create a file, Barcodes and Locations designer. Deep-link return validation was already present. Frontend production build passed; role/feature combinations remain manual-pending.
+
 
 ## 2026-12-05 build-only implementation batch — `1884677de645be3982a557b6a2cf0821014e1278`
 
