@@ -114,7 +114,18 @@ function FileRecord({ fileId }: { fileId: string }) {
   // admin action); the UI follows the same rule instead of its own role check.
   const canDeleteScan = canEdit;
   const canDeleteDeliverable = canStudio;
-  const recentsScope = useMemo(() => recentScope(user, RECENT_PROFILE), [user?.id, user?.userName]);
+  const accountId = user?.id;
+  const accountName = user?.userName;
+  const recentsScope = useMemo(
+    () =>
+      recentScope(
+        accountId !== undefined && accountName !== undefined
+          ? { id: accountId, userName: accountName }
+          : null,
+        RECENT_PROFILE,
+      ),
+    [accountId, accountName],
+  );
 
   const [dialog, setDialog] = useState<Dialog>(null);
   const [removal, setRemoval] = useState<PendingRemoval | null>(null);

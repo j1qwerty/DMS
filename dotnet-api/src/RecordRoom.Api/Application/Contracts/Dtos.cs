@@ -357,7 +357,10 @@ public sealed record DeliverablePdfInput(string? FileName = null, string? Remark
 /// Body of POST /api/files/{fileId}/pdf/{derivativeId}/review — the reviewer's
 /// verdict on a freshly built deliverable. A rejection requires a reason.
 /// </summary>
-public sealed record DeliverableReviewInput(string Decision, string? Note = null);
+public sealed record DeliverableReviewInput(
+    string Decision,
+    string? Note = null,
+    string? ExpectedStatus = null);
 
 // Custody chain (§3.8) ---------------------------------------------------------
 

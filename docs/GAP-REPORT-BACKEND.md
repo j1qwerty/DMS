@@ -197,6 +197,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** a stale reorder, competing review or image edit cannot silently overwrite the later revision, failed replacement keeps the current workspace intact, and retry reports actual membership. Test with two clients and keep local adapter parity. Depends on BE-07 and coordinates BE-03B/04 and FE-11/12/13.
 
+**Implemented slice BE-09.1.** Deliverable review now requires the status shown to the reviewer. SQL Server serializes competing reviews on that deliverable row, and a stale review receives `409` with the current status. HTTP and in-memory adapters and both review entry points send the expected status. Workspace reorder and scan-image edit revisions remain open.
+
 ### [ ] BE-10 · P1 · Retry uploads against the same record and item
 
 **Observed.** `NewFilePage.submit` creates registry metadata before uploading attachments. Image entry points create a scan row before transfer. `RecordFileDocumentsService.UploadAsync` stores bytes, reads max version and saves a new row. Concurrent version collisions fail, and a lost response can be retried as a new version. `PrivateDocumentStore` already checks signature and size, and `FileScansService.AddDocumentAsync` enforces DPI for images whose metadata supplies it. DPI is unknown for some images and PDFs.

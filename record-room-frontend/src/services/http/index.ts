@@ -1012,11 +1012,21 @@ export const httpDigitizationService: ScanApi = {
     return result.ok ? ok(toDerivative(result.value)) : result;
   },
 
-  async reviewPdf(derivativeId, decision, note, fileId) {
+  async reviewPdf(
+    derivativeId,
+    decision,
+    note,
+    fileId,
+    expectedStatus = 'Pending approval',
+  ) {
     const fId = fileId ? toApiId(fileId, 'file') : 0;
     const dId = toApiId(derivativeId, 'derivative');
     const path = fId > 0 ? `/api/files/${fId}/pdf/${dId}/review` : `/api/derivatives/${dId}/review`;
-    const result = await attempt<Dto>('POST', path, { decision, note: note ?? '' });
+    const result = await attempt<Dto>('POST', path, {
+      decision,
+      expectedStatus,
+      note: note ?? '',
+    });
     return result.ok ? ok(toDerivative(result.value)) : result;
   },
 

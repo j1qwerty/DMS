@@ -936,9 +936,15 @@ export const scansService: ScanApi = {
     return ok(derivative);
   },
 
-  async reviewPdf(derivativeId, decision, note) {
+  async reviewPdf(derivativeId, decision, note, _fileId, expectedStatus = 'Pending approval') {
     const row = store.getState().derivatives.find((item) => item.id === derivativeId);
     if (!row) return err('Deliverable PDF not found.', 'derivativeId');
+    if (row.status !== expectedStatus) {
+      return err(
+        'This deliverable changed while you were reviewing it. Reload the latest status before deciding.',
+        'expectedStatus',
+      );
+    }
     if (row.status !== 'Pending approval') {
       return err(`This PDF was already ${row.status.toLowerCase()}.`, 'derivativeId');
     }

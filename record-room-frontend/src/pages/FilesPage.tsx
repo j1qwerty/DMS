@@ -118,7 +118,18 @@ export function FilesPage() {
   // E8: every registry search — from the topbar, the dashboard or the palette —
   // feeds the command palette's recent-searches list.
   const searched = params.get('q');
-  const recentsScope = useMemo(() => recentScope(user, RECENT_PROFILE), [user?.id, user?.userName]);
+  const accountId = user?.id;
+  const accountName = user?.userName;
+  const recentsScope = useMemo(
+    () =>
+      recentScope(
+        accountId !== undefined && accountName !== undefined
+          ? { id: accountId, userName: accountName }
+          : null,
+        RECENT_PROFILE,
+      ),
+    [accountId, accountName],
+  );
   useEffect(() => {
     pushRecentSearch(searched ?? '', recentsScope);
   }, [searched, recentsScope]);

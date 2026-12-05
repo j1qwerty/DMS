@@ -1286,23 +1286,28 @@ Write-Step 'Deliverable PDF review (round 4)'
 Assert-Equal 'Pending approval' $pdf.Data.data.status 'a fresh build awaits reviewer approval'
 Assert-True (-not $pdf.Data.data.reviewedBy) 'an unreviewed build has no reviewer yet'
 
-$empReview = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $employeeToken -Body @{
+$missingReviewStatus = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
     decision = 'Approved'
+}
+Assert-Equal 400 $missingReviewStatus.Status 'a review without the observed status is refused'
+
+$empReview = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $employeeToken -Body @{
+    decision = 'Approved'; expectedStatus = 'Pending approval'
 }
 Assert-Equal 403 $empReview.Status 'an employee cannot review a deliverable'
 
 $badDecision = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
-    decision = 'Maybe'
+    decision = 'Maybe'; expectedStatus = 'Pending approval'
 }
 Assert-Equal 400 $badDecision.Status 'an unknown review decision is refused'
 
 $rejectNoReason = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
-    decision = 'Rejected'
+    decision = 'Rejected'; expectedStatus = 'Pending approval'
 }
 Assert-Equal 400 $rejectNoReason.Status 'a rejection without a reason is refused'
 
 $reject = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
-    decision = 'Rejected'; note = 'Smoke test: page order needs a fix'
+    decision = 'Rejected'; note = 'Smoke test: page order needs a fix'; expectedStatus = 'Pending approval'
 }
 Assert-Equal 200 $reject.Status 'a reviewer can reject a build with a reason'
 Assert-Equal 'Rejected' $reject.Data.data.status 'the rejected build carries its status'
@@ -1310,14 +1315,21 @@ Assert-True ([bool]$reject.Data.data.reviewedBy) 'the rejection records the revi
 Assert-Equal 'Smoke test: page order needs a fix' $reject.Data.data.reviewNote 'the rejection keeps the reason'
 
 $reReview = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
-    decision = 'Approved'
+    decision = 'Approved'; expectedStatus = 'Rejected'
 }
 Assert-Equal 400 $reReview.Status 'an already reviewed build cannot be reviewed again'
+
+$staleReview = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
+    decision = 'Approved'; expectedStatus = 'Pending approval'
+}
+Assert-Equal 409 $staleReview.Status 'a review based on a stale pending status conflicts'
+Assert-Equal 'Rejected' $staleReview.Data.data.currentStatus 'the review conflict reports the current status'
+Assert-Equal 'expectedStatus' $staleReview.Data.errors[0].field 'the review conflict identifies its stale precondition'
 
 $rebuild = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf" -Token $admin -Body @{ }
 Assert-Equal 200 $rebuild.Status 'the deliverable can be rebuilt after a rejection'
 $approve = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$($rebuild.Data.data.id)/review" -Token $admin -Body @{
-    decision = 'Approved'
+    decision = 'Approved'; expectedStatus = 'Pending approval'
 }
 Assert-Equal 200 $approve.Status 'the fixed build is approved'
 Assert-Equal 'Approved' $approve.Data.data.status 'the approved build is the deliverable'
@@ -1326,7 +1338,7 @@ $history = Invoke-Api -Path "/api/files/$newFileId/pdf" -Token $admin
 Assert-True (@($history.Data.data).Count -ge 2) 'every build stays in the history'
 Assert-Equal 'Approved' @($history.Data.data)[0].status 'the history lists the newest build first'
 $foreignReview = Invoke-Api -Method POST -Path "/api/files/999999/pdf/$pdfId/review" -Token $admin -Body @{
-    decision = 'Approved'
+    decision = 'Approved'; expectedStatus = 'Pending approval'
 }
 Assert-Equal 404 $foreignReview.Status 'a derivative from another file is not reviewable here'
 

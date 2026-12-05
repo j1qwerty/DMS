@@ -438,6 +438,7 @@ export interface ScanApi {
     decision: 'Approved' | 'Rejected',
     note?: string,
     fileId?: string,
+    expectedStatus?: DocumentDerivative['status'],
   ): Promise<Result<DocumentDerivative>>;
   /** Removes one deliverable build and its bytes — destructive, confirm first. */
   removePdf(derivativeId: string, fileId?: string): Promise<Result<true>>;

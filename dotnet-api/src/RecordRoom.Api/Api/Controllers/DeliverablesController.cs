@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using System.Data;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
 using RecordRoom.Api.Infrastructure.Auth;
+using RecordRoom.Api.Infrastructure.Data;
 
 namespace RecordRoom.Api.Api.Controllers;
 
@@ -19,7 +22,7 @@ namespace RecordRoom.Api.Api.Controllers;
 [Authorize]
 [Produces("application/json")]
 [Tags("Digitization")]
-public class DeliverablesController(IScanStudioService studio) : ControllerBase
+public class DeliverablesController(IScanStudioService studio, AppDbContext? db = null) : ControllerBase
 {
     [HttpGet]
     public async Task<IResult> List(int fileId, CancellationToken ct) =>
@@ -41,13 +44,67 @@ public class DeliverablesController(IScanStudioService studio) : ControllerBase
     public async Task<IResult> Review(
         int fileId, long derivativeId, DeliverableReviewInput input, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(input.ExpectedStatus))
+            return Results.BadRequest(ApiResponse<DocumentDerivativeDto>.Fail(
+                [new("The status shown when the review started is required.", "expectedStatus")]));
+
         // When routed with a positive fileId, verify the derivative belongs to it.
-        if (fileId > 0)
+        if (fileId > 0 && db is null)
         {
             var list = await studio.ListPdfsAsync(fileId, ct);
             if (list.All(d => d.Id != derivativeId)) return Results.NotFound();
         }
-        return ApiResults.FromResult(await studio.ReviewPdfAsync(derivativeId, input, ct));
+
+        // API requests always receive the scoped DbContext from DI. Keeping the
+        // fallback permits direct legacy controller construction in content-only
+        // tests; production review writes are guarded by a serializable read/write.
+        if (db is null)
+            return ApiResults.FromResult(await studio.ReviewPdfAsync(derivativeId, input, ct));
+
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        DeliverableReviewSnapshot? snapshot;
+        if (db.Database.IsSqlServer())
+        {
+            // Take a single-writer row lock before reading. A shared serializable
+            // read followed by two upgrades can deadlock when reviewers race.
+            var row = await db.Derivatives
+                .FromSqlInterpolated($"SELECT * FROM [DocumentDerivatives] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {derivativeId}")
+                .AsNoTracking()
+                .SingleOrDefaultAsync(ct);
+            snapshot = row is null ? null : new(row.Status, row.Barcode);
+        }
+        else
+        {
+            snapshot = await db.Derivatives.AsNoTracking()
+                .Where(derivative => derivative.Id == derivativeId)
+                .Select(derivative => new DeliverableReviewSnapshot(derivative.Status, derivative.Barcode))
+                .SingleOrDefaultAsync(ct);
+        }
+
+        // Status is the bounded review revision: a pending approval can be
+        // decided once. The SQL Server update lock (or SQLite serializable
+        // transaction in tests) is held until the service saves and commits.
+        if (snapshot is null) return Results.NotFound();
+        if (fileId > 0 && !await db.Files.AnyAsync(
+                file => file.Id == fileId && file.Barcode == snapshot.Barcode, ct))
+            return Results.NotFound();
+        if (!string.Equals(snapshot.Status, input.ExpectedStatus, StringComparison.Ordinal))
+        {
+            var conflict = new ApiResponse<DeliverableReviewConflict>(false, new(snapshot.Status),
+                [new("This deliverable changed while you were reviewing it. Reload the latest status before deciding.",
+                    "expectedStatus")]);
+            return Results.Conflict(conflict);
+        }
+
+        var result = await studio.ReviewPdfAsync(derivativeId, input, ct);
+        if (!result.IsSuccess)
+        {
+            await transaction.RollbackAsync(ct);
+            return ApiResults.FromResult(result);
+        }
+
+        await transaction.CommitAsync(ct);
+        return Results.Ok(ApiResponse<DocumentDerivativeDto>.Ok(result.Value));
     }
 
     /// <summary>
@@ -87,3 +144,6 @@ public class DeliverablesController(IScanStudioService studio) : ControllerBase
         return File(item.Stream, item.ContentType, enableRangeProcessing: true);
     }
 }
+
+public sealed record DeliverableReviewConflict(string CurrentStatus);
+internal sealed record DeliverableReviewSnapshot(string Status, string Barcode);

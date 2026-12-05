@@ -56,7 +56,18 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const service = useService();
   const features = useFeatures();
   const { allowed, user } = useSession();
-  const scope = useMemo(() => recentScope(user, RECENT_PROFILE), [user?.id, user?.userName]);
+  const accountId = user?.id;
+  const accountName = user?.userName;
+  const scope = useMemo(
+    () =>
+      recentScope(
+        accountId !== undefined && accountName !== undefined
+          ? { id: accountId, userName: accountName }
+          : null,
+        RECENT_PROFILE,
+      ),
+    [accountId, accountName],
+  );
   const [term, setTerm] = useState('');
   const [deferred, setDeferred] = useState('');
   const [active, setActive] = useState(0);

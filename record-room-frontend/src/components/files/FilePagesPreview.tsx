@@ -213,7 +213,13 @@ export function FilePagesPreview({
     async (pdf: DocumentDerivative, decision: 'Approved' | 'Rejected', note = '') => {
       setBusy(true);
       try {
-        const result = await service.digitization.reviewPdf(pdf.id, decision, note, pdf.fileId);
+        const result = await service.digitization.reviewPdf(
+          pdf.id,
+          decision,
+          note,
+          pdf.fileId,
+          pdf.status,
+        );
         if (!result.ok) {
           danger(result.error);
           return;

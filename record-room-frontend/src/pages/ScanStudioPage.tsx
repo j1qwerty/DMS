@@ -607,7 +607,13 @@ export function ScanStudioPage() {
     note = '',
   ) => {
     await run(async () => {
-      const result = await service.digitization.reviewPdf(item.id, decision, note, fileId);
+      const result = await service.digitization.reviewPdf(
+        item.id,
+        decision,
+        note,
+        fileId,
+        item.status,
+      );
       if (result.ok) {
         success(`${item.filename} ${decision.toLowerCase()}.`);
         await reload();

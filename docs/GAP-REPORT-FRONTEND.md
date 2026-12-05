@@ -125,6 +125,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **Pass when** rapid Find, Copy all and version switches never present stale content, English and mixed-script queries still jump to the match, and a measured 100+ page fixture stays responsive with object URLs and the PDF worker cleaned up after close. Dependency FE-02; API delivery contract only if the measured full-blob cost warrants it.
 
+**Implemented slice FE-06.1.** Copy all reads sequentially, displays page progress, and can be cancelled. A bounded 24-page text cache limits retained text, and stale work cannot continue into a clipboard write. Explicit blank corrections suppress embedded text in Copy all while Find retains its existing embedded-text search. Large-document browser performance and download entitlement still need manual verification.
+
 ### [ ] FE-07 · P1 · Make version lineage and defaults explicit
 
 **Observed.** `FileDetailPage` merges uploads and builds, generates source-qualified keys, labels uploads Approved and chooses the newest approved item when available. If none is approved it falls back to the first version, including rejected-only history. It also accepts historical raw IDs with `find`, which can be ambiguous when the two ID spaces overlap. `actionsFor` already targets original or built sources, while `CompressModal` measures samples and a compressed build records the source and savings. The draft default is currently a UI decision.

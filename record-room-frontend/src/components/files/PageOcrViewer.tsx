@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type KeyboardEvent,
@@ -30,6 +31,7 @@ import { Button } from '../ui/Button';
 import { PageStepper } from './PageStepper';
 import { DocumentOcrRunStatus, OcrRunStatus } from './OcrRunStatus';
 import { useReaderWidth } from '../../hooks/useReaderWidth';
+import { PageTextCache, readPageTexts } from '../../lib/pageTextTasks';
 import { cn } from '../../lib/utils';
 import { RECENT_PROFILE, recentScope } from '../../lib/recent';
 import {
@@ -125,7 +127,18 @@ export function PageOcrViewer({
   const service = useService();
   const { success, danger } = useFlash();
   const { user } = useSession();
-  const recentsScope = useMemo(() => recentScope(user, RECENT_PROFILE), [user?.id, user?.userName]);
+  const accountId = user?.id;
+  const accountName = user?.userName;
+  const recentsScope = useMemo(
+    () =>
+      recentScope(
+        accountId !== undefined && accountName !== undefined
+          ? { id: accountId, userName: accountName }
+          : null,
+        RECENT_PROFILE,
+      ),
+    [accountId, accountName],
+  );
 
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -153,8 +166,15 @@ export function PageOcrViewer({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<OcrConflict | null>(null);
   const [saving, setSaving] = useState(false);
-  const [draftVersion, setDraftVersion] = useState(0);
-  const recoverableDraft = useMemo(() => readDocumentOcrDraft(draftKey), [draftKey, draftVersion]);
+  const [copyProgress, setCopyProgress] = useState<{
+    request: number;
+    docKey: string;
+    completed: number;
+    total: number;
+  } | null>(null);
+  const copyRequest = useRef(0);
+  const [, refreshDraft] = useReducer((version: number) => version + 1, 0);
+  const recoverableDraft = readDocumentOcrDraft(draftKey);
   const ocrRun = useDocumentOcrRun(attachment);
   const [mobilePaneChoice, setMobilePaneChoice] = useState<{
     view: string;
@@ -214,7 +234,7 @@ export function PageOcrViewer({
   }, [currentPage]);
 
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
-  const textCache = useRef(new Map<number, string>());
+  const textCache = useRef(new PageTextCache());
 
   // Blob lifecycle: one object URL per docKey, revoked on change/unmount.
   useEffect(() => {
@@ -241,6 +261,7 @@ export function PageOcrViewer({
     return () => {
       live = false;
       searchRequest.current += 1;
+      copyRequest.current += 1;
       if (created) URL.revokeObjectURL(created);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -327,12 +348,12 @@ export function PageOcrViewer({
     setEditTarget(null);
     setSaveError(null);
     setConflict(null);
-    setDraftVersion((version) => version + 1);
+    refreshDraft();
   };
 
   const discardStoredDraft = () => {
     removeDocumentOcrDraft(draftKey);
-    setDraftVersion((version) => version + 1);
+    refreshDraft();
   };
 
   const saveCorrection = async () => {
@@ -369,7 +390,7 @@ export function PageOcrViewer({
       setEditTarget(null);
       setSaveError(null);
       setConflict(null);
-      setDraftVersion((version) => version + 1);
+      refreshDraft();
       success(`OCR text saved for page ${editTarget.pageNo}.`);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not save the OCR correction.');
@@ -379,18 +400,37 @@ export function PageOcrViewer({
   };
 
   const copyAll = async () => {
-    const pages = [];
-    for (let page = 1; page <= numPages; page += 1) {
-      const saved = docOcr.pages[page];
-      const text = docOcr.correctedPages.includes(page)
-        ? (saved ?? '')
-        : saved !== undefined
-          ? saved
-          : await pdfTextOf(page);
-      if (text.length > 0) pages.push(`Page ${page}\n${text}`);
+    const request = ++copyRequest.current;
+    setCopyProgress({ request, docKey, completed: 0, total: numPages });
+    try {
+      const pages: string[] = [];
+      const completed = await readPageTexts(
+        numPages,
+        async (page) => {
+          const saved = docOcr.pages[page];
+          return docOcr.correctedPages.includes(page)
+            ? (saved ?? '')
+            : saved !== undefined
+              ? saved
+              : pdfTextOf(page);
+        },
+        () => copyRequest.current === request,
+        (page, text) => {
+          if (text.length > 0) pages.push(`Page ${page}\n${text}`);
+        },
+        (completed, total) => setCopyProgress({ request, docKey, completed, total }),
+      );
+      if (!completed || copyRequest.current !== request) return;
+      if (pages.length > 0) await copyText(pages.join('\n\n'));
+      else danger('No text is available to copy.');
+    } finally {
+      if (copyRequest.current === request) setCopyProgress(null);
     }
-    if (pages.length > 0) await copyText(pages.join('\n\n'));
-    else danger('No text is available to copy.');
+  };
+
+  const cancelCopyAll = () => {
+    copyRequest.current += 1;
+    setCopyProgress(null);
   };
 
   const resetSearch = () => {
@@ -449,6 +489,7 @@ export function PageOcrViewer({
     'focus-ring inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold hover:bg-[var(--rr-surface-2)]';
   const zoomClass =
     'focus-ring grid size-9 place-items-center hover:bg-[var(--rr-surface-2)] disabled:opacity-40';
+  const activeCopyProgress = copyProgress?.docKey === docKey ? copyProgress : null;
 
   return (
     <section
@@ -876,11 +917,30 @@ export function PageOcrViewer({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    disabled={!numPages || ocrLoading || (!!attachment && !snapshotReady)}
+                    disabled={
+                      !numPages ||
+                      ocrLoading ||
+                      (!!attachment && !snapshotReady) ||
+                      activeCopyProgress !== null
+                    }
                     onClick={() => void copyAll()}
                   >
-                    Copy all text
+                    {activeCopyProgress
+                      ? `Copying text · ${activeCopyProgress.completed}/${activeCopyProgress.total}`
+                      : 'Copy all text'}
                   </Button>
+                  {activeCopyProgress && (
+                    <>
+                      <p role="status" className="self-center text-xs muted">
+                        Reading page{' '}
+                        {Math.min(activeCopyProgress.completed + 1, activeCopyProgress.total)} of{' '}
+                        {activeCopyProgress.total}
+                      </p>
+                      <Button type="button" size="sm" variant="ghost" onClick={cancelCopyAll}>
+                        Cancel copy
+                      </Button>
+                    </>
+                  )}
                   {canEdit && ocrRun.supported && (
                     <Button
                       type="button"
