@@ -19,6 +19,7 @@ public class FilesController(IFilesService files) : ControllerBase
     /// Server-side filtering, sorting and paging. <c>collectionTotal</c> reports
     /// the legacy registry size so the UI can label the window honestly.
     /// </summary>
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet]
     public async Task<IResult> List(
         [FromQuery] string? search,
@@ -57,14 +58,17 @@ public class FilesController(IFilesService files) : ControllerBase
         return Results.Ok(ApiResponse<PagedResult<FileDto>>.Ok(await files.ListAsync(query, ct)));
     }
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("departments")]
     public async Task<IResult> Departments(CancellationToken ct) =>
         Results.Ok(ApiResponse<string[]>.Ok(await files.DepartmentsAsync(ct)));
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("count")]
     public async Task<IResult> Count(CancellationToken ct) =>
         Results.Ok(ApiResponse<int>.Ok(await files.CountAsync(ct)));
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{id:int}")]
     public async Task<IResult> Get(int id, CancellationToken ct)
     {
@@ -73,6 +77,7 @@ public class FilesController(IFilesService files) : ControllerBase
     }
 
     [RequireBarcodeFeature]
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("by-barcode/{barcode}")]
     public async Task<IResult> ByBarcode(string barcode, CancellationToken ct)
     {
