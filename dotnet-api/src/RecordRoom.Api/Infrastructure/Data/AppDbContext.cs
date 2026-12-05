@@ -23,6 +23,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     public DbSet<FileScanPage> ScanPages => Set<FileScanPage>();
+    public DbSet<ScanOcrJob> ScanOcrJobs => Set<ScanOcrJob>();
     public DbSet<MapUpload> Maps => Set<MapUpload>();
     public DbSet<DocumentDerivative> Derivatives => Set<DocumentDerivative>();
     public DbSet<RecordFileDocument> FileDocuments => Set<RecordFileDocument>();
@@ -196,12 +197,35 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Enhancement).HasMaxLength(200);
             e.Property(x => x.ProcessedStorageKey).HasMaxLength(80);
             e.Property(x => x.ProcessedBy).HasMaxLength(64);
+            e.Property(x => x.OcrRevision).IsConcurrencyToken();
             e.HasIndex(x => new { x.Barcode, x.PageNo, x.Version }).IsUnique();
             e.HasIndex(x => x.Status);
             // The studio lists pages in composition order.
             e.HasIndex(x => new { x.Barcode, x.OrderIndex });
             e.HasOne(x => x.RecordFile).WithMany(x => x.ScanPages).HasForeignKey(x => x.Barcode)
                 .HasPrincipalKey(x => x.Barcode).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<ScanOcrJob>(e =>
+        {
+            e.ToTable("ScanOcrJobs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.SourceRevision).HasMaxLength(64).IsRequired();
+            e.Property(x => x.SourceVariant).HasMaxLength(16).IsRequired();
+            e.Property(x => x.SourceStorageKey).HasMaxLength(80).IsRequired();
+            e.Property(x => x.Engine).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Languages).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Model).HasMaxLength(256).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(24).IsRequired();
+            e.Property(x => x.Stage).HasMaxLength(32).IsRequired();
+            e.Property(x => x.FailureCode).HasMaxLength(64);
+            e.HasIndex(x => new { x.ScanId, x.RequestedAt });
+            e.HasIndex(x => new { x.ScanId, x.SourceRevision, x.SourceVariant })
+                .IsUnique()
+                .HasFilter("[Status] IN ('Queued', 'Running')");
+            e.HasOne<FileScanPage>().WithMany().HasForeignKey(x => x.ScanId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<DocumentDerivative>(e =>

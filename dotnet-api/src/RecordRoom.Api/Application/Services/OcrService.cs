@@ -85,7 +85,11 @@ public sealed class OcrService(
             return Result<ScanOcrDto>.Fail("OCR text changed during recognition. The current text was kept.", "scanId");
 
         var before = string.IsNullOrWhiteSpace(page.OcrText) ? "no text" : $"{page.OcrText.Length} characters";
-        if (extraction.Found) page.OcrText = extraction.Text;
+        if (extraction.Found && !string.Equals(page.OcrText, extraction.Text, StringComparison.Ordinal))
+        {
+            page.OcrText = extraction.Text;
+            page.OcrRevision++;
+        }
         if (page.Status == PageStatus.Processing && failure is null)
         {
             var activeSibling = await db.ScanPages.AnyAsync(p =>
@@ -100,7 +104,15 @@ public sealed class OcrService(
             failure is not null ? "OCR failed; saved text kept" :
                 extraction.Found ? $"{extraction.Text.Length} characters via {extraction.Method}" : "no text found; saved text kept",
             $"OCR re-run for page {page.PageNo} of {page.Barcode} by {actor}: {extraction.Method}.", ct);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return Result<ScanOcrDto>.Fail("OCR text changed during recognition. The current text was kept.", "scanId");
+        }
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "page.processed", page.Id.ToString(),
             $"OCR updated for page {page.PageNo} of {page.Barcode}");
         if (failure is not null) return Result<ScanOcrDto>.Fail(failure, "ocr");

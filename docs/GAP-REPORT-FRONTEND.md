@@ -111,6 +111,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-04.1.** The Studio and workspace OCR inspectors show in-place recognition, result and failure feedback and preserve prior text on blank recognition. The Chrome Studio smoke exercised a rerun at 390px. Scan-level jobs still need the persisted status and recovery path used for attachments.
 
+**FE-04.2.** Studio page OCR now queues the persisted scan job, shows server stage and page counts in the adjacent OCR inspector, polls until terminal, reloads saved text after completion, and restores the latest active job when the page is reopened. It selects the processed source when one exists, otherwise the original. Local demo mode returns a deterministic immediate result. Manual verification is pending; explicit source-variant selection, shared job controls in `OcrPanel`, and a full Studio workspace visual redesign remain open.
+
 ### [ ] FE-05 · P0 · Protect OCR corrections and deliberate blanks
 
 **Observed.** `PageOcrViewer.saveCorrection` sends the current page number and a string draft without revision. The page stepper and Find hits are disabled during the edit. Source switching, route changes and panel closure have no dirty-draft protection. `savedText || embedded` and `copyAll` prefer a nonempty stored value, so a deliberately empty correction renders the earlier embedded text. `OcrPanel` uses an override keyed only by previous string equality.

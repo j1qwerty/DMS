@@ -46,6 +46,8 @@ import type {
   Role,
   Room,
   ScanResult,
+  ScanOcrJob,
+  ScanOcrSourceVariant,
   Section,
   Shelf,
   StorageStatus,
@@ -419,6 +421,13 @@ export interface ScanApi {
   duplicate(scanId: string): Promise<Result<FileScan>>;
   /** Re-runs OCR (PDF text layer, else raster + tesseract hin+eng) and stores the text. */
   runOcr(scanId: string): Promise<Result<ScanOcrResult>>;
+  queueOcrJob(
+    scanId: string,
+    expectedSourceRevision: string,
+    sourceVariant: ScanOcrSourceVariant,
+  ): Promise<Result<ScanOcrJob>>;
+  latestOcrJob(scanId: string): Promise<ScanOcrJob | null>;
+  ocrJob(scanId: string, jobId: string): Promise<ScanOcrJob | null>;
   /** The stored bytes; `processed` serves the enhanced copy when one exists. */
   scanBlob(scanId: string, variant?: 'original' | 'processed'): Promise<Blob>;
   /** Generated PDF deliverables of one file, newest first. */

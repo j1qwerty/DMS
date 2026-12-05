@@ -335,9 +335,37 @@ export interface FileScan {
   hasProcessed?: boolean;
   /** Extracted OCR text of the page; searchable through the registry search. */
   ocrText?: string;
+  ocrRevision?: number;
   /** Who last corrected the OCR text by hand, and when. */
   ocrEditedBy?: string;
   ocrEditedAt?: string;
+}
+
+export type ScanOcrJobStatus = 'Queued' | 'Running' | 'Completed' | 'Failed';
+export type ScanOcrSourceVariant = 'original' | 'processed';
+
+/** Persisted OCR execution snapshot for one scan revision and source variant. */
+export interface ScanOcrJob {
+  id: string;
+  scanId: string;
+  sourceRevision: string;
+  sourceVariant: ScanOcrSourceVariant;
+  engine: string;
+  languages: string;
+  model: string;
+  status: ScanOcrJobStatus;
+  stage: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  totalPages: number | null;
+  pagesCompleted: number;
+  savedPages: number;
+  blankPages: number;
+  failedPages: number;
+  skippedCorrections: number;
+  resultRevision: number | null;
+  failureCode: string | null;
 }
 
 /** A generated PDF deliverable built from a file's approved scan pages. */

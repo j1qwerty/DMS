@@ -34,12 +34,15 @@ public sealed class OcrTextExtractor(
     private bool Enabled => configuration.GetValue("Ocr:Enabled", true);
 
     public async Task<OcrExtraction> ExtractAsync(
-        byte[] blob, string contentType, CancellationToken ct = default, int? pageIndex = null)
+        byte[] blob, string contentType, CancellationToken ct = default, int? pageIndex = null,
+        string? engineName = null, string? languages = null)
     {
         if (!Enabled || blob.Length == 0) return new OcrExtraction("", "none");
         if (contentType != "application/pdf" && !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
             return new OcrExtraction("", "none");
-        var engine = await engines.GetAsync(ct);
+        var engine = engineName is null
+            ? await engines.GetAsync(ct)
+            : await engines.GetAsync(engineName, ct);
 
         if (contentType == "application/pdf")
         {
@@ -49,7 +52,7 @@ public sealed class OcrTextExtractor(
             foreach (var png in RenderPdfPages(blob, pageIndex))
             {
                 ct.ThrowIfCancellationRequested();
-                var text = await engine.RunAsync(png, ct);
+                var text = await engine.RunAsync(png, languages ?? engine.Languages, ct);
                 if (!string.IsNullOrWhiteSpace(text)) texts.Add(text.Trim());
             }
             return texts.Count == 0
@@ -59,7 +62,7 @@ public sealed class OcrTextExtractor(
 
         if (engine.IsAvailable || engine.Name == OcrEngineNames.Paddle)
         {
-            var text = await engine.RunAsync(blob, ct);
+            var text = await engine.RunAsync(blob, languages ?? engine.Languages, ct);
             return new OcrExtraction(text ?? "", text is null ? "none" : $"{engine.Name} {engine.Languages}");
         }
 

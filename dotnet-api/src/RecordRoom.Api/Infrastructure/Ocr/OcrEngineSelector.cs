@@ -11,13 +11,17 @@ public static class OcrEngineNames
 public interface IOcrEngineSelector
 {
     Task<IOcrEngine> GetAsync(CancellationToken ct = default);
+    Task<IOcrEngine> GetAsync(string engineName, CancellationToken ct = default) => GetAsync(ct);
 }
 
 public sealed class OcrEngineSelector(
     IFeatureSettingsService settings, IOcrEngine tesseract, PaddleOcrEngine paddle) : IOcrEngineSelector
 {
     public async Task<IOcrEngine> GetAsync(CancellationToken ct = default) =>
-        await settings.GetOcrEngineAsync(ct) == OcrEngineNames.Paddle ? paddle : tesseract;
+        await GetAsync(await settings.GetOcrEngineAsync(ct), ct);
+
+    public Task<IOcrEngine> GetAsync(string engineName, CancellationToken ct = default) =>
+        Task.FromResult(engineName == OcrEngineNames.Paddle ? (IOcrEngine)paddle : tesseract);
 }
 
 public sealed class OcrEngineException(string message, Exception? inner = null) : Exception(message, inner);

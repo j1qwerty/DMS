@@ -72,6 +72,7 @@ import {
   toReportDefinition,
   toRecordFileDocument,
   toDocumentOcrJob,
+  toScanOcrJob,
   toRoom,
   toScanResult,
   toStats,
@@ -995,6 +996,29 @@ export const httpDigitizationService: ScanApi = {
           ranAt: str(result.value.ranAt),
         })
       : result;
+  },
+
+  async queueOcrJob(scanId, expectedSourceRevision, sourceVariant) {
+    const result = await attempt<Dto>(
+      'POST',
+      `/api/scans/${toApiId(scanId, 'scan')}/ocr/jobs`,
+      { expectedSourceRevision, sourceVariant },
+    );
+    return result.ok ? ok(toScanOcrJob(result.value)) : result;
+  },
+
+  async latestOcrJob(scanId) {
+    const result = await get<Dto | null>(
+      `/api/scans/${toApiId(scanId, 'scan')}/ocr/jobs/latest`,
+    );
+    return result === null ? null : toScanOcrJob(result);
+  },
+
+  async ocrJob(scanId, jobId) {
+    const result = await get<Dto | null>(
+      `/api/scans/${toApiId(scanId, 'scan')}/ocr/jobs/${jobId}`,
+    );
+    return result === null ? null : toScanOcrJob(result);
   },
 
   async scanBlob(scanId, variant) {

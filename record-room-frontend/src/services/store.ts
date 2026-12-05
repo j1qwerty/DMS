@@ -41,6 +41,7 @@ import type {
   MovementEvent,
   RecordFile,
   Room,
+  ScanOcrJob,
 } from '../types';
 import type { InquiryRecord, MediaLinkRecord } from './impl/inquiries';
 
@@ -65,6 +66,7 @@ export interface DbShape {
   movements: MovementEvent[];
   audit: AuditEntry[];
   scanPages: FileScan[];
+  scanOcrJobs: ScanOcrJob[];
   /**
    * Round 4: locally built deliverable PDF rows. Their bytes live in the
    * IndexedDB document store; the rows persist here so the studio's history
@@ -96,6 +98,7 @@ export function createSeed(): DbShape {
     movements: structuredClone(movements),
     audit: structuredClone(auditLog),
     scanPages: structuredClone(fileScans),
+    scanOcrJobs: [],
     derivatives: [],
     maps: structuredClone(mapUploads),
     custodyEvents: structuredClone(custodyEvents),

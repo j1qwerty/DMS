@@ -21,6 +21,8 @@ public interface IOcrEngine
 
     /// <summary>OCRs one image; null when the engine failed or found nothing.</summary>
     Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default);
+    Task<string?> RunAsync(byte[] imageBytes, string languages, CancellationToken ct = default) =>
+        RunAsync(imageBytes, ct);
 
     /// <summary>What the operator should see on the OCR screen: is the engine usable, and if not, why.</summary>
     OcrEngineStatus Describe();
@@ -288,7 +290,10 @@ public sealed class TesseractOcrEngine(
         return new OcrEngineStatus(binaryFound, tessDataFound, tessData, missing, note);
     }
 
-    public async Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default)
+    public Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default) =>
+        RunAsync(imageBytes, Languages, ct);
+
+    public async Task<string?> RunAsync(byte[] imageBytes, string languages, CancellationToken ct = default)
     {
         if (imageBytes.Length == 0) return null;
 
@@ -303,7 +308,7 @@ public sealed class TesseractOcrEngine(
             var arguments = new List<string>();
             var tessData = TessDataDir;
             if (tessData is not null) arguments.Add($"--tessdata-dir \"{tessData}\"");
-            arguments.Add($"\"{inputPath}\" stdout -l {Languages} --psm 3");
+            arguments.Add($"\"{inputPath}\" stdout -l {languages} --psm 3");
 
             var info = new ProcessStartInfo
             {

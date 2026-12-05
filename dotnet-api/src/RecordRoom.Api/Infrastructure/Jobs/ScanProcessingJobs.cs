@@ -72,7 +72,10 @@ public class ScanProcessingJobs(
         if (db.Entry(page).State == EntityState.Detached || page.Status != PageStatus.Processing) return;
         if (!string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(page.OcrText)
             && page.OcrText == originalOcrText)
+        {
             page.OcrText = text;
+            page.OcrRevision++;
+        }
 
         // Recheck after OCR and the page reload: a reviewer may have approved
         // or retired a sibling while recognition was running.
@@ -194,6 +197,180 @@ public class ScanProcessingJobs(
         await foreach (var job in pending.AsAsyncEnumerable().WithCancellation(ct))
             queue.Enqueue<ScanProcessingJobs>(worker =>
                 worker.ReextractDocumentOcrJobAsync(job.DocumentId, job.Id, CancellationToken.None));
+    }
+
+    [Hangfire.DisableConcurrentExecution("recordroom-scan-ocr-jobs", 600)]
+    [AutomaticRetry(Attempts = 0)]
+    public async Task ProcessScanOcrJobAsync(long scanId, Guid jobId, CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var job = await db.ScanOcrJobs.FirstOrDefaultAsync(
+            candidate => candidate.Id == jobId && candidate.ScanId == scanId, ct);
+        if (job is null || job.Status is not ("Queued" or "Running")) return;
+
+        job.Status = "Running";
+        job.Stage = "Recognizing";
+        job.StartedAt ??= DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        var page = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(row => row.Id == scanId, ct);
+        string? failureCode = null;
+        OcrExtraction? extraction = null;
+        if (page is null)
+        {
+            failureCode = "source_missing";
+        }
+        else
+        {
+            var sourceKey = job.SourceVariant == "processed" ? page.ProcessedStorageKey : page.StorageKey;
+            if (!string.Equals(ScanRevision.Source(page), job.SourceRevision, StringComparison.Ordinal)
+                || !string.Equals(sourceKey, job.SourceStorageKey, StringComparison.Ordinal))
+            {
+                failureCode = "source_changed";
+            }
+            else if (!scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
+                         .GetValue("Ocr:Enabled", true))
+            {
+                failureCode = "engine_unavailable";
+            }
+            else
+            {
+                var selector = scope.ServiceProvider.GetRequiredService<IOcrEngineSelector>();
+                var engine = await selector.GetAsync(job.Engine, ct);
+                if (!engine.IsAvailable)
+                {
+                    failureCode = "engine_unavailable";
+                }
+                else
+                {
+                    var store = scope.ServiceProvider.GetRequiredService<IPrivateDocumentStore>();
+                    await using var stream = await store.OpenReadAsync(job.SourceStorageKey, ct);
+                    if (stream is null)
+                    {
+                        failureCode = "source_missing";
+                    }
+                    else
+                    {
+                        using var buffer = new MemoryStream();
+                        await stream.CopyToAsync(buffer, ct);
+                        try
+                        {
+                            var extractor = scope.ServiceProvider.GetRequiredService<OcrTextExtractor>();
+                            extraction = await extractor.ExtractAsync(buffer.ToArray(),
+                                job.SourceVariant == "processed" ? "image/png" : page.ContentType ?? "application/octet-stream",
+                                ct, job.SourceVariant == "processed" ? null : page.PageIndex,
+                                job.Engine, job.Languages);
+                        }
+                        catch (OcrEngineException ex)
+                        {
+                            logger.LogWarning(ex, "Scan OCR job {JobId} could not use engine {Engine}.", jobId, job.Engine);
+                            failureCode = "engine_failed";
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            logger.LogError(ex, "Scan OCR job {JobId} failed for scan {ScanId}.", jobId, scanId);
+                            failureCode = "recognition_failed";
+                        }
+                    }
+                }
+            }
+        }
+
+        if (failureCode is not null)
+        {
+            await FinishScanOcrFailureAsync(db, job, failureCode);
+            return;
+        }
+
+        await using var tx = await ScanRevision.BeginSourceWriteAsync(db, ct);
+        if (!await ScanRevision.LockSourceAsync(db, scanId, ct))
+        {
+            await tx.RollbackAsync(ct);
+            await FinishScanOcrFailureAsync(db, job, "source_busy");
+            return;
+        }
+
+        var currentPage = await db.ScanPages.FirstOrDefaultAsync(row => row.Id == scanId, ct);
+        if (currentPage is null
+            || !string.Equals(ScanRevision.Source(currentPage), job.SourceRevision, StringComparison.Ordinal)
+            || !string.Equals(job.SourceVariant == "processed" ? currentPage.ProcessedStorageKey : currentPage.StorageKey,
+                job.SourceStorageKey, StringComparison.Ordinal))
+        {
+            await tx.RollbackAsync(ct);
+            db.ChangeTracker.Clear();
+            job = await db.ScanOcrJobs.SingleAsync(row => row.Id == jobId, ct);
+            await FinishScanOcrFailureAsync(db, job, "source_changed");
+            return;
+        }
+
+        job.PagesCompleted = 1;
+        job.ResultRevision = currentPage.OcrRevision;
+        if (currentPage.OcrRevision != job.ExpectedTextRevision)
+        {
+            job.SkippedCorrections = 1;
+        }
+        else if (extraction!.Found)
+        {
+            if (!string.Equals(currentPage.OcrText, extraction.Text, StringComparison.Ordinal))
+            {
+                var before = string.IsNullOrWhiteSpace(currentPage.OcrText)
+                    ? "no text"
+                    : $"{currentPage.OcrText.Length} characters";
+                currentPage.OcrText = extraction.Text;
+                currentPage.OcrRevision++;
+                await scope.ServiceProvider.GetRequiredService<IAuditWriter>().LogAsync(
+                    db, AuditAction.Update, "FileScanPage", scanId.ToString(), before,
+                    $"{extraction.Text.Length} characters; revision={currentPage.OcrRevision}",
+                    $"OCR job {jobId} saved {job.SourceVariant} text for page {currentPage.PageNo} of {currentPage.Barcode}", ct);
+            }
+            job.SavedPages = 1;
+            job.ResultRevision = currentPage.OcrRevision;
+        }
+        else
+        {
+            job.BlankPages = 1;
+        }
+
+        job.Status = "Completed";
+        job.Stage = "Completed";
+        job.FinishedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        try
+        {
+            await scope.ServiceProvider.GetRequiredService<IAuditWriter>().AnnounceAsync(
+                RealtimeChannels.Digitization, "scan.ocr.job.updated", job.Id.ToString(),
+                $"Scan OCR job completed for scan {scanId}.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not announce scan OCR job {JobId} completion.", jobId);
+        }
+    }
+
+    public async Task RecoverScanOcrJobsAsync(CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var queue = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
+        var pending = db.ScanOcrJobs.AsNoTracking()
+            .Where(job => job.Status == "Queued" || job.Status == "Running")
+            .OrderBy(job => job.RequestedAt)
+            .Select(job => new { job.Id, job.ScanId });
+        await foreach (var job in pending.AsAsyncEnumerable().WithCancellation(ct))
+            queue.Enqueue<ScanProcessingJobs>(worker =>
+                worker.ProcessScanOcrJobAsync(job.ScanId, job.Id, CancellationToken.None));
+    }
+
+    private static async Task FinishScanOcrFailureAsync(AppDbContext db, ScanOcrJob job, string failureCode)
+    {
+        job.Status = "Failed";
+        job.Stage = "Failed";
+        job.FailureCode = failureCode;
+        job.FailedPages = 1;
+        job.FinishedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(CancellationToken.None);
     }
 
     private async Task<DocumentOcrPassOutcome> ProcessTrackedDocumentOcrAsync(

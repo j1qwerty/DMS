@@ -712,19 +712,73 @@ export const scansService: ScanApi = {
   },
 
   async runOcr(scanId) {
-    // The local demo has no OCR engine; the API deployment rasterizes pages
-    // and runs tesseract hin+eng. Here the pass returns what the page already
-    // carries, or synthesizes the same one-line description the PDF build
-    // uses, so the studio flow is complete in both modes.
     const row = store.getState().scanPages.find((item) => item.id === scanId);
     if (!row) return err('Scan page not found.', 'scanId');
+    const file = store.getState().files.find((item) => item.fileBarcode === row.fileBarcode);
+    const text = row.ocrText?.trim() || `Page ${row.pageNo} of ${file?.fileNumber ?? row.fileBarcode} (${row.documentSize}).`;
+    const nextRevision = text === row.ocrText ? (row.ocrRevision ?? 0) : (row.ocrRevision ?? 0) + 1;
+    store.update((draft) => {
+      const page = draft.scanPages.find((item) => item.id === scanId);
+      if (page) {
+        page.ocrText = text;
+        page.ocrRevision = nextRevision;
+      }
+    });
+    const result = {
+      scanId,
+      barcode: row.fileBarcode,
+      pageNo: row.pageNo,
+      version: row.version,
+      ocrText: text,
+      method: 'local demo',
+      ranAt: timestamp(),
+    };
+    return ok(result);
+  },
+
+  async queueOcrJob(scanId, expectedSourceRevision, sourceVariant) {
+    const row = store.getState().scanPages.find((item) => item.id === scanId);
+    if (!row) return err('Scan page not found.', 'scanId');
+    if (sourceRevisionOf(row) !== expectedSourceRevision)
+      return err('The scan source changed. Reload before requesting OCR.', 'expectedSourceRevision');
+    if (sourceVariant === 'processed' && !row.hasProcessed)
+      return err('The selected source has no processed scan.', 'sourceVariant');
+    if (sourceVariant === 'original' && !row.hasDocument)
+      return err('The selected source has no stored scan.', 'sourceVariant');
     const file = store.getState().files.find((item) => item.fileBarcode === row.fileBarcode);
     const text =
       row.ocrText?.trim() ||
       `Page ${row.pageNo} of ${file?.fileNumber ?? row.fileBarcode} (${row.documentSize}).`;
+    const now = timestamp();
+    const job = {
+      id: newId('scan-ocr-job'),
+      scanId,
+      sourceRevision: expectedSourceRevision,
+      sourceVariant,
+      engine: 'demo',
+      languages: 'hin+eng',
+      model: 'local demo',
+      status: 'Completed' as const,
+      stage: 'Completed',
+      requestedAt: now,
+      startedAt: now,
+      finishedAt: now,
+      totalPages: 1,
+      pagesCompleted: 1,
+      savedPages: 1,
+      blankPages: 0,
+      failedPages: 0,
+      skippedCorrections: 0,
+      resultRevision: (row.ocrRevision ?? 0) + 1,
+      failureCode: null,
+    };
     store.update((draft) => {
       const page = draft.scanPages.find((item) => item.id === scanId);
-      if (page) page.ocrText = text;
+      if (page) {
+        page.ocrText = text;
+        page.ocrRevision = job.resultRevision ?? 0;
+      }
+      draft.scanOcrJobs.push(job);
       log(draft, {
         action: 'Update',
         entity: 'FileScanPage',
@@ -734,15 +788,22 @@ export const scansService: ScanApi = {
         summary: `OCR re-run for page ${row.pageNo} of ${row.fileBarcode}: demo mode`,
       });
     });
-    return ok({
-      scanId,
-      barcode: row.fileBarcode,
-      pageNo: row.pageNo,
-      version: row.version,
-      ocrText: text,
-      method: 'demo',
-      ranAt: timestamp(),
-    });
+    return ok(job);
+  },
+
+  async latestOcrJob(scanId) {
+    return (
+      store
+        .getState()
+        .scanOcrJobs.filter((job) => job.scanId === scanId)
+        .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0] ?? null
+    );
+  },
+
+  async ocrJob(scanId, jobId) {
+    return store
+      .getState()
+      .scanOcrJobs.find((job) => job.scanId === scanId && job.id === jobId) ?? null;
   },
 
   async rotate(scanId, degrees, expectedSourceRevision) {

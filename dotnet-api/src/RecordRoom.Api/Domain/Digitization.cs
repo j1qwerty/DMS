@@ -52,8 +52,37 @@ public class FileScanPage
     /// data, and the registry search already covers it (§3.1).
     /// </summary>
     public string? OcrText { get; set; }
+    /// <summary>Optimistic revision for saved scan OCR text and correction writes.</summary>
+    public int OcrRevision { get; set; }
 
     public RecordFile? RecordFile { get; set; }
+}
+
+/// <summary>Durable OCR lifecycle for one immutable scan source and selected variant.</summary>
+public class ScanOcrJob
+{
+    public Guid Id { get; set; }
+    public long ScanId { get; set; }
+    public string SourceRevision { get; set; } = string.Empty;
+    public string SourceVariant { get; set; } = "original";
+    public string SourceStorageKey { get; set; } = string.Empty;
+    public string Engine { get; set; } = string.Empty;
+    public string Languages { get; set; } = string.Empty;
+    public string Model { get; set; } = string.Empty;
+    public int ExpectedTextRevision { get; set; }
+    public string Status { get; set; } = "Queued";
+    public string Stage { get; set; } = "Queued";
+    public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+    public int? TotalPages { get; set; } = 1;
+    public int PagesCompleted { get; set; }
+    public int SavedPages { get; set; }
+    public int BlankPages { get; set; }
+    public int FailedPages { get; set; }
+    public int SkippedCorrections { get; set; }
+    public int? ResultRevision { get; set; }
+    public string? FailureCode { get; set; }
 }
 
 /// <summary>

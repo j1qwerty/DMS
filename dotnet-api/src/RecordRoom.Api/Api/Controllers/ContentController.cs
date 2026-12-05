@@ -116,7 +116,7 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
 [Produces("application/json")]
 [Tags("Digitization")]
 public class ScansController(IFileScansService scans, IScanStudioService studio, IOcrService ocr,
-    RecordRoom.Api.Infrastructure.Data.AppDbContext db) : ControllerBase
+    RecordRoom.Api.Infrastructure.Data.AppDbContext db, IScanOcrJobService scanOcrJobs) : ControllerBase
 {
     [Authorize(Policy = "perm:digitization.upload")]
     [HttpPut("{scanId:long}/ocr/text")]
@@ -221,9 +221,48 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
     [HttpPost("{scanId:long}/ocr")]
     public async Task<IResult> RunOcr(long scanId, CancellationToken ct) =>
         ApiResults.FromResult(await ocr.RunAsync(scanId, ct));
+
+    [Authorize(Policy = "perm:studio.use")]
+    [HttpPost("{scanId:long}/ocr/jobs")]
+    public async Task<IResult> QueueScanOcr(long scanId, ScanOcrJobInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedSourceRevision))
+            return ApiResults.FromResult(Result<ScanOcrJobDto>.Fail(
+                "Reload the scan before requesting OCR.", "expectedSourceRevision"));
+        var result = await scanOcrJobs.QueueAsync(scanId, input, ct);
+        if (!result.IsSuccess && result.Errors.Any(error => error.Field == "expectedSourceRevision"))
+        {
+            var page = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(row => row.Id == scanId, ct);
+            if (page is null) return Results.NotFound();
+            return Results.Conflict(new ApiResponse<ScanOcrRevisionConflict>(false,
+                new(ScanRevision.Source(page)), result.Errors));
+        }
+        if (!result.IsSuccess) return ApiResults.FromResult(result);
+        return Results.Accepted($"/api/scans/{scanId}/ocr/jobs/{result.Value.Id}",
+            ApiResponse<ScanOcrJobDto>.Ok(result.Value));
+    }
+
+    [Authorize(Policy = "perm:studio.use")]
+    [HttpGet("{scanId:long}/ocr/jobs/latest")]
+    public async Task<IResult> LatestScanOcrJob(long scanId, CancellationToken ct)
+    {
+        var job = await scanOcrJobs.LatestAsync(scanId, ct);
+        return Results.Ok(ApiResponse<ScanOcrJobDto?>.Ok(job));
+    }
+
+    [Authorize(Policy = "perm:studio.use")]
+    [HttpGet("{scanId:long}/ocr/jobs/{jobId:guid}")]
+    public async Task<IResult> ScanOcrJob(long scanId, Guid jobId, CancellationToken ct)
+    {
+        var job = await scanOcrJobs.GetAsync(scanId, jobId, ct);
+        return job is null
+            ? Results.NotFound()
+            : Results.Ok(ApiResponse<ScanOcrJobDto>.Ok(job));
+    }
 }
 
 public sealed record ScanRevisionConflict(string? CurrentRevision);
+public sealed record ScanOcrRevisionConflict(string CurrentRevision);
 
 public sealed record ScanOcrTextInput(string? Text);
 

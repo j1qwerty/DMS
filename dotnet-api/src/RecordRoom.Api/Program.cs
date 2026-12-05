@@ -222,6 +222,7 @@ builder.Services.AddSingleton<RecordRoom.Api.Infrastructure.Ocr.PaddleOcrEngine>
 builder.Services.AddScoped<RecordRoom.Api.Infrastructure.Ocr.IOcrEngineSelector, RecordRoom.Api.Infrastructure.Ocr.OcrEngineSelector>();
 builder.Services.AddScoped<RecordRoom.Api.Infrastructure.Ocr.OcrTextExtractor>();
 builder.Services.AddScoped<IOcrService, OcrService>();
+builder.Services.AddScoped<IScanOcrJobService, ScanOcrJobService>();
 builder.Services.AddScoped<IReportsService, ReportsService>();
 builder.Services.AddScoped<RecordRoomJobs>();
 builder.Services.AddScoped<ScanProcessingJobs>();
@@ -386,6 +387,8 @@ app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJo
     job => job.QueueUnprocessedDocumentsAsync(0, CancellationToken.None));
 app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
     job => job.RecoverAttachmentOcrJobsAsync(CancellationToken.None));
+app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
+    job => job.RecoverScanOcrJobsAsync(CancellationToken.None));
 
 // ------------------------------------------------------------------ scheduling
 // Guarded by configuration: a test run or a read-only replica should not start

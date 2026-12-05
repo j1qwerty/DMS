@@ -340,6 +340,7 @@ public sealed class FileScansService(
 
         var before = string.IsNullOrWhiteSpace(page.OcrText) ? "no text" : $"{page.OcrText.Length} characters";
         page.OcrText = text ?? string.Empty;
+        page.OcrRevision++;
         var after = string.IsNullOrWhiteSpace(page.OcrText) ? "cleared" : $"{page.OcrText.Length} characters";
         await audit.LogAsync(db, AuditAction.Update, "FileScanPage", page.Id.ToString(), before, after,
             $"OCR text corrected by {current.User?.DisplayName ?? current.UserName} for page {page.PageNo} of {page.Barcode}", ct);

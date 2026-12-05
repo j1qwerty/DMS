@@ -454,6 +454,30 @@ public sealed record ScanOcrDto(
     string Method,
     DateTime RanAt);
 
+public sealed record ScanOcrJobInput(string? ExpectedSourceRevision, string? SourceVariant);
+
+public sealed record ScanOcrJobDto(
+    Guid Id,
+    long ScanId,
+    string SourceRevision,
+    string SourceVariant,
+    string Engine,
+    string Languages,
+    string Model,
+    string Status,
+    string Stage,
+    DateTime RequestedAt,
+    DateTime? StartedAt,
+    DateTime? FinishedAt,
+    int? TotalPages,
+    int PagesCompleted,
+    int SavedPages,
+    int BlankPages,
+    int FailedPages,
+    int SkippedCorrections,
+    int? ResultRevision,
+    string? FailureCode);
+
 // Uploads ---------------------------------------------------------------------
 
 public sealed record MapUploadDto(

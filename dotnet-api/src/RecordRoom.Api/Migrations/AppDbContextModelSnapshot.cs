@@ -539,6 +539,102 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("DocumentOcrJobs", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.ScanOcrJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("BlankPages")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Engine")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("ExpectedTextRevision")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("FailedPages")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Languages")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<int>("PagesCompleted")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ResultRevision")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("SavedPages")
+                        .HasColumnType("int");
+
+                    b.Property<long>("ScanId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SourceRevision")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("SourceStorageKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("SourceVariant")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<int?>("TotalPages")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SkippedCorrections")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScanId", "SourceRevision", "SourceVariant")
+                        .IsUnique()
+                        .HasFilter("[Status] IN ('Queued', 'Running')");
+
+                    b.HasIndex("ScanId", "RequestedAt");
+
+                    b.ToTable("ScanOcrJobs", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.Employee", b =>
                 {
                     b.Property<int>("Id")
@@ -693,6 +789,10 @@ namespace RecordRoom.Api.Migrations
 
                     b.Property<string>("OcrText")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("OcrRevision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
 
                     b.Property<int>("OrderIndex")
                         .HasColumnType("int");
@@ -1603,6 +1703,15 @@ namespace RecordRoom.Api.Migrations
                     b.HasOne("RecordRoom.Api.Domain.RecordFile", null)
                         .WithMany()
                         .HasForeignKey("RecordFileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.ScanOcrJob", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.FileScanPage", null)
+                        .WithMany()
+                        .HasForeignKey("ScanId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

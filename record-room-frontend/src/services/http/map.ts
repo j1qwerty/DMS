@@ -35,6 +35,9 @@ import type {
   ReportDefinition,
   Room,
   ScanResult,
+  ScanOcrJob,
+  ScanOcrJobStatus,
+  ScanOcrSourceVariant,
   Section,
   Shelf,
   StorageUnit,
@@ -379,6 +382,36 @@ export function toFileScan(dto: Record<string, unknown>): FileScan {
     enhancement: str(dto.enhancement) || undefined,
     hasProcessed: dto.hasProcessed === true,
     ocrText: dto.ocrText == null ? undefined : String(dto.ocrText),
+  };
+}
+
+export function toScanOcrJob(dto: Record<string, unknown>): ScanOcrJob {
+  const status = str(dto.status);
+  const variant = str(dto.sourceVariant);
+  return {
+    id: str(dto.id),
+    scanId: toId(dto.scanId as number),
+    sourceRevision: str(dto.sourceRevision),
+    sourceVariant: variant === 'processed' ? 'processed' : ('original' as ScanOcrSourceVariant),
+    engine: str(dto.engine),
+    languages: str(dto.languages),
+    model: str(dto.model),
+    status:
+      status === 'Queued' || status === 'Running' || status === 'Completed' || status === 'Failed'
+        ? (status as ScanOcrJobStatus)
+        : 'Failed',
+    stage: str(dto.stage),
+    requestedAt: str(dto.requestedAt),
+    startedAt: dto.startedAt == null ? null : str(dto.startedAt),
+    finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
+    totalPages: dto.totalPages == null ? null : num(dto.totalPages),
+    pagesCompleted: num(dto.pagesCompleted),
+    savedPages: num(dto.savedPages),
+    blankPages: num(dto.blankPages),
+    failedPages: num(dto.failedPages),
+    skippedCorrections: num(dto.skippedCorrections),
+    resultRevision: dto.resultRevision == null ? null : num(dto.resultRevision),
+    failureCode: dto.failureCode == null ? null : str(dto.failureCode),
   };
 }
 

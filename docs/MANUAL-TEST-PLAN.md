@@ -79,6 +79,21 @@ The frontend production build passed. Automated tests and browser checks were no
 
 The frontend production build passed. No automated tests, API harnesses, or browser checks were run under the owner’s current policy. Manual verification remains pending.
 
+### BE-01.2 / FE-04.2 — persisted scan OCR jobs and Studio progress
+
+The Windows x64 API build passed with 0 errors and 2 existing nullable warnings. The frontend production build passed. Automated tests, API harnesses and browser checks were not run under the owner’s current policy. Verify against a disposable database and API deployment:
+
+- **Queue and exact source:** As a Studio-authorized user, queue OCR on an original scan page, then a processed scan page. Confirm each response is accepted with a stable job ID and the matching source revision/variant. Reload the page and confirm the Studio shows the same active job and phase.
+- **Progress and text refresh:** Open the OCR inspector, queue a job, and confirm its status and page counter progress are visible beside the page. After completion, confirm saved text reloads. Blank recognition must keep the previous text and show a clear “no new text” result.
+- **Duplicate and stale source:** Submit concurrent requests for the same scan/revision/variant and verify they return the same active job. Change the image/source then request using the stale revision; confirm a conflict names the current revision and starts no job.
+- **Correction race:** While OCR is running, save a manual OCR correction. Confirm job completion reports a skipped correction and does not replace the saved text. Repeat with a deliberate blank correction.
+- **Authorization:** Read latest/exact status as a user with `studio.use`, then without it. Confirm unauthorized status reads and queue requests are denied. Confirm a missing scan/job returns not found.
+- **Recovery and compatibility:** Restart the API with a queued/running scan OCR job and confirm startup recovery resumes it. Confirm the legacy `POST /api/scans/{id}/ocr` route and existing OCR panel retain their synchronous behavior.
+
+## BE-01.2 implementation commit `PENDING` — persisted scan OCR job lifecycle
+
+API and frontend production builds passed. No tests, API harnesses, or browser checks were run. Use the detailed BE-01.2 / FE-04.2 cases above for manual verification.
+
 ### Implementation commit `ce8d29f` — FE-02.1 reader source/version clarity
 
 The frontend production build passed before commit. The build ran while separate FE-24 shell/layout edits were also present in the shared worktree; those files were excluded from this FE-02.1 commit. Manual verification remains pending under the current no-browser policy.
