@@ -246,6 +246,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **FE-19.2.** File detail and barcode API lookups now treat only HTTP 404 as a missing record. Readers and scanner callers surface permission and network failures, with retry feedback where the page owns a query. A barcode miss in barcode mode stays exact. The frontend gate passed 205 tests with 30 skips including the offline-only run's live suites. Broader endpoint consistency and reconnect replay remain open.
 
+**FE-19.3 implementation.** On an automatic SignalR reconnect, the client now restores its joined groups and then invalidates each active channel-backed query once so it can recover writes missed while disconnected. The existing notification matching remains channel-scoped. Entity-level event routing, burst coalescing and recovery after an exhausted reconnect sequence remain open; build passed and manual verification is pending.
+
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope
 
 **P0 observed.** `IssueReturnDeskPage.IssueSection.addScan` tries exact barcode lookup and falls back to the first result of a fuzzy registry search with page size 1. A failed lookup can add a different available file, and rapid async scans check the cart from a captured render. The HTTP barcode lookup currently translates every failure into null.

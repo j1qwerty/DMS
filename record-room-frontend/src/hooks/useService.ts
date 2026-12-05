@@ -114,9 +114,14 @@ export function useQuery<T>(
     if (channelKey.length === 0) return;
     const list = channelKey.split(',') as Channel[];
     void realtime.join(list);
-    return realtime.subscribe((notification) => {
+    const unsubscribeNotifications = realtime.subscribe((notification) => {
       if (notificationMatchesChannels(notification.channel, list)) setNonce((n) => n + 1);
     });
+    const unsubscribeReconnect = realtime.onReconnect(() => setNonce((n) => n + 1));
+    return () => {
+      unsubscribeNotifications();
+      unsubscribeReconnect();
+    };
   }, [channelKey]);
 
   // Local mode has no SignalR: the in-memory store publishes after every

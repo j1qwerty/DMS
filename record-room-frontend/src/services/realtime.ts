@@ -45,6 +45,7 @@ export function notificationMatchesChannels(
 }
 
 type Listener = (notification: Notification) => void;
+type ReconnectListener = () => void;
 
 const ALL: Channel[] = [
   'config',
@@ -63,6 +64,7 @@ class RealtimeClient {
   private connection: HubConnection | null = null;
   private starting: Promise<void> | null = null;
   private readonly listeners = new Set<Listener>();
+  private readonly reconnectListeners = new Set<ReconnectListener>();
   /** What is currently subscribed, so a re-subscribe is idempotent. */
   private joined = new Set<Channel>();
 
@@ -92,6 +94,12 @@ class RealtimeClient {
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** Runs after an automatic reconnect has restored the joined groups. */
+  onReconnect(listener: ReconnectListener): () => void {
+    this.reconnectListeners.add(listener);
+    return () => this.reconnectListeners.delete(listener);
   }
 
   /**
@@ -166,7 +174,10 @@ class RealtimeClient {
           // The server forgets group membership on a new connection, so re-join.
           const channels = [...this.joined];
           this.joined.clear();
-          void this.join(channels.length > 0 ? channels : ALL);
+          void this.join(channels.length > 0 ? channels : ALL).finally(() => {
+            if (this.connection !== connection) return;
+            for (const listener of this.reconnectListeners) listener();
+          });
         });
 
         connection.onclose(() => {
@@ -199,6 +210,7 @@ class RealtimeClient {
   /** Test seam: drops the connection so a suite can start from a clean slate. */
   async reset(): Promise<void> {
     this.listeners.clear();
+    this.reconnectListeners.clear();
     await this.disconnect();
   }
 

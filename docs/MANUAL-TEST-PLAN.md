@@ -191,3 +191,16 @@ Frontend production build passed. Automated tests and browser checks were not ru
 ## FE-13.2 implementation commit `9a4acf1760c13ef57fc58d985c6e55aac73073ab`
 
 The frontend production build passed. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the manual checks above; review queue paging and a combined per-file summary contract remain open.
+
+## FE-19.3 — recover channel-backed queries after automatic reconnect
+
+Frontend production build passed. Automated tests and browser checks were not run under the current policy. Verify manually with the API and SignalR hub:
+
+- **Reconnect refresh:** Open an API-backed page whose queries subscribe to a realtime channel and note the current rows. Disconnect only the hub connection while leaving HTTP API requests available. From another session, make a change that publishes on that channel. Restore the connection and wait for automatic reconnect. Confirm the client re-joins its prior groups and the active query reloads the missed change without a page refresh.
+- **Scoped query coverage:** Keep two channel-backed query views mounted on separate channels. After reconnect, confirm each active query refreshes once, and verify unaffected state such as OCR drafts remains intact.
+- **Normal notifications:** With the connection stable, make a single write. Confirm the existing matching-channel behavior still refreshes the relevant query and does not refetch an unrelated channel-backed view.
+- **Limit:** This change covers SignalR automatic reconnect. If automatic retries are exhausted and the client creates a fresh connection later, verify the existing wake/retry behavior separately; that recovery path is not covered by this slice.
+
+## FE-19.3 implementation commit `PENDING`
+
+The frontend production build passed. No automated tests or browser checks were run under the current policy. Follow the manual reconnect checks above; entity-scoped event routing and exhausted-retry recovery remain open.
