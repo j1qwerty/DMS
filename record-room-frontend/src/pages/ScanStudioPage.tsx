@@ -1648,6 +1648,45 @@ export function ScanStudioPage() {
                         )}
                       </div>
 
+                      <div className="border-t border-base px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold">
+                            Position {index + 1} of {scans.length}
+                          </span>
+                          <span className="muted shrink-0 text-[10px]">Page {scan.pageNo}</span>
+                        </div>
+                        <p className="muted mt-1 truncate text-[10px]" title={scan.filename}>
+                          {scan.filename}
+                        </p>
+                        <p className="mt-1 text-[10px] font-medium">Review: {scan.status}</p>
+                        {reorderMode && (
+                          <div className="mt-2 flex flex-wrap justify-end gap-1 border-t border-base pt-2">
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy || index === 0}
+                              aria-label={`Move page ${scan.pageNo} earlier`}
+                              title={`Move page ${scan.pageNo} earlier`}
+                              className="min-h-11"
+                              onClick={() => move(scan.id, scans[index - 1].id)}
+                            >
+                              Earlier
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy || index === scans.length - 1}
+                              aria-label={`Move page ${scan.pageNo} later`}
+                              title={`Move page ${scan.pageNo} later`}
+                              className="min-h-11"
+                              onClick={() => move(scan.id, scans[index + 1].id)}
+                            >
+                              Later
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+
                       {/* Number + status — glanceable without opening anything. */}
                       <div className="pointer-events-none absolute left-2 top-2 rounded-md bg-[var(--rr-surface)]/90 px-1.5 py-0.5 text-[11px] font-bold backdrop-blur">
                         {reorderMode ? `#${index + 1}` : `Page ${scan.pageNo}`}
@@ -1682,32 +1721,6 @@ export function ScanStudioPage() {
                         </button>
                       )}
 
-                      {reorderMode && (
-                        <div className="absolute inset-x-2 bottom-2 flex flex-wrap justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={busy || index === 0}
-                            aria-label={`Move page ${scan.pageNo} earlier`}
-                            title={`Move page ${scan.pageNo} earlier`}
-                            className="min-h-11"
-                            onClick={() => move(scan.id, scans[index - 1].id)}
-                          >
-                            Earlier
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={busy || index === scans.length - 1}
-                            aria-label={`Move page ${scan.pageNo} later`}
-                            title={`Move page ${scan.pageNo} later`}
-                            className="min-h-11"
-                            onClick={() => move(scan.id, scans[index + 1].id)}
-                          >
-                            Later
-                          </Button>
-                        </div>
-                      )}
                     </div>
                     );
                   })}
@@ -1917,8 +1930,8 @@ export function ScanStudioPage() {
       {lightboxScan && (
         <div className="flex min-h-[calc(100dvh-15rem)] flex-col overflow-hidden rounded-xl bg-slate-950 text-white">
           {/* Header bar: back to grid + page identity + pager + close */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/95 px-4 py-2.5">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col gap-2 border-b border-white/10 bg-slate-950/95 px-3 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={() => setLightboxId(null)}
@@ -1937,15 +1950,17 @@ export function ScanStudioPage() {
                 </button>
               )}
               <div className="min-w-0">
-                <p className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                  <span className="truncate max-w-xs">{lightboxScan.filename}</span>
+                <p className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold">
+                  <span className="max-w-[min(60vw,24rem)] truncate" title={lightboxScan.filename}>
+                    {lightboxScan.filename}
+                  </span>
                   <StatusBadge status={lightboxScan.status} />
                   {lightboxScan.enhancement && (
                     <Badge tone="info">{lightboxScan.enhancement}</Badge>
                   )}
                 </p>
-                <p className="muted text-[11px] text-white/60">
-                  Page {lightboxScan.pageNo} · v{lightboxScan.version} · position{' '}
+                <p className="muted text-[11px] text-white/70">
+                  Page {lightboxScan.pageNo} · version {lightboxScan.version} · composition position{' '}
                   {lightboxIndex + 1} of {scans.length}
                   {lightboxScan.dpi ? ` · ${lightboxScan.dpi} DPI` : ''}
                 </p>
@@ -1953,7 +1968,7 @@ export function ScanStudioPage() {
             </div>
 
             {/* Center page stepper */}
-            <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 p-1">
+            <div className="flex self-start items-center gap-1 rounded-lg border border-white/15 bg-white/5 p-1 sm:self-auto">
               <button
                 type="button"
                 onClick={() => stepLightbox(-1)}
@@ -1965,7 +1980,7 @@ export function ScanStudioPage() {
                 <ArrowLeft size={14} />
               </button>
               <span className="min-w-24 text-center text-xs font-semibold">
-                Page {lightboxIndex + 1} of {scans.length}
+                Position {lightboxIndex + 1} of {scans.length}
               </span>
               <button
                 type="button"
@@ -2092,14 +2107,14 @@ export function ScanStudioPage() {
           </div>
 
           {/* Body: page canvas + optional OCR panel */}
-          <div className="flex min-h-[55dvh] flex-1 overflow-hidden">
+          <div className="flex min-h-[min(68dvh,680px)] flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
             {/* The page image canvas with zoom & fit controls */}
             <div
               className={cn(
-                'relative min-w-0 flex-1 items-stretch',
+                'relative flex min-h-[34dvh] min-w-0 flex-1 items-stretch',
                 showOcr || (compareUrl && compareScanId === lightboxScan.id)
-                  ? 'hidden lg:flex'
-                  : 'flex',
+                  ? 'lg:flex-[1_1_0%]'
+                  : 'flex-1',
               )}
             >
               {lightboxPreviewUrl && !previewErrors[lightboxScan.id] ? (
@@ -2137,7 +2152,7 @@ export function ScanStudioPage() {
 
             {/* OCR on demand — only when asked for */}
             {showOcr && (
-              <div className="flex w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] lg:max-w-[38%] lg:w-96">
+              <div className="flex max-h-[34dvh] min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] lg:max-h-none lg:h-auto lg:w-96 lg:max-w-[38%]">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base px-3 py-2">
                   <div>
                     <p className="flex items-center gap-1.5 text-xs font-semibold">
@@ -2166,7 +2181,7 @@ export function ScanStudioPage() {
                     </button>
                   </div>
                 </div>
-                <div className="max-h-[55dvh] flex-1 space-y-3 overflow-y-auto p-3">
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
                   {ocrNotice?.scanId === lightboxScan.id && <OcrRunStatus {...ocrNotice} />}
                   {lightboxScan.ocrText?.trim() ? (
                     <p className="whitespace-pre-wrap break-words text-sm leading-6">
@@ -2186,7 +2201,7 @@ export function ScanStudioPage() {
 
             {/* original-vs-processed compare */}
             {compareUrl && compareScanId === lightboxScan.id && (
-              <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--rr-surface)] text-[var(--rr-text)]">
+              <div className="flex min-h-[34dvh] min-w-0 flex-1 flex-col overflow-hidden bg-[var(--rr-surface)] text-[var(--rr-text)]">
                 <div className="flex items-center justify-between border-b border-base px-3 py-2">
                   <p className="text-xs font-semibold">Compare</p>
                   <button
@@ -2198,7 +2213,7 @@ export function ScanStudioPage() {
                     <X size={12} />
                   </button>
                 </div>
-                <div className="grid flex-1 grid-cols-2 gap-2 overflow-hidden p-2">
+                <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-y-auto p-2 sm:grid-cols-2 sm:overflow-hidden">
                   <div className="flex min-h-0 flex-col">
                     <p className="muted mb-1 text-center text-[10px] font-semibold">Original</p>
                     <div className="grid min-h-0 flex-1 place-items-center overflow-hidden rounded-lg bg-[var(--rr-surface-2)]">
