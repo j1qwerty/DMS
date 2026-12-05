@@ -78,9 +78,35 @@ Frontend production build passed. Automated tests and browser checks were not ru
 - Enable the operating-system reduced-motion setting and navigate between pages. The shared page transition should not animate; with the setting off, the normal transition remains.
 - At 390px and 200% zoom, verify the topbar controls remain reachable and the navigation drawer fits within the viewport.
 
+### FE-24.2 — Studio page controls and Review links (commit hash pending)
+
+Frontend production build passed. Manual verification remains pending under the current no-browser policy.
+
+- In Studio, Tab to a page card’s Open page control and activate with Enter/Space; confirm the matching page opens. Repeat by tapping the card at 390px.
+- Enable Reorder. Move a middle page Earlier and Later with the visible controls using keyboard and touch; confirm the page order and page-specific accessible names/announcements. Save order and verify the saved sequence remains after refresh. Confirm the first/last page controls disable in the unavailable direction.
+- In Review at desktop width, navigate to each row’s Review/View link using Tab and activate with Enter. Confirm the file-number link still opens the record and the action link opens its review page. Repeat at mobile width and confirm read-only users see View wording.
+- Check at 1280×720 and 390×844, including focus visibility and that page/card controls remain reachable without drag gestures.
+
 ## Implementation commit `c51f2e9` — stale deliverable review and reader copy
 
 The BE-09.1 and FE-06.1 changes have successful API and frontend production builds. Automated suites and browsers were not run under the current manual-test policy.
 
 - **BE-09.1 deliverable review:** Open the same pending deliverable in two sessions. Approve it in the first, then reject it in the second using its old status. The second request should receive a conflict showing the current status. Confirm direct access still enforces the parent file.
 - **FE-06 reader copy:** Open a multi-page PDF in the OCR reader, use Copy all, and verify ordered page labels and text. Cancel during a long read and verify it stops before writing to the clipboard. Use a PDF with embedded text and an attachment with an explicit blank correction. Copy must omit the blank page's old embedded text while Find may still locate it in the PDF layer.
+
+## BE-08B.2 — safe file relocation and location deactivation
+
+The API build succeeded. Automated suites and browser checks remain deferred until all 53 approved items are implemented.
+
+- **Setup:** Start the API against a disposable SQL Server database with `recordRoom` enabled. Sign in as Admin. Create an Operational room, an Active section, an Active almirah and two Active shelves. Create or choose one Available file with no current shelf.
+- **Relocation wins:** Relocate the file to shelf A and wait for success. Attempt to change shelf A from Active to Inactive. The update should be refused with a `status` field error, shelf A should stay Active, and the file should remain assigned to it.
+- **Almirah guard:** While the file is still on shelf A, use `setUnitStatus` to mark its almirah Inactive. The update should be refused with a `status` field error. Confirm the almirah code, geometry and Active status are unchanged.
+- **Room guard:** While the file is still in the room, change the room status from Operational to Maintenance. The update should be refused with a `status` field error and the room should remain Operational.
+- **Deactivation wins:** With shelf B empty, change it from Active to Inactive and wait for success. Attempt to relocate the file to shelf B. The request should be refused with a `shelfId` field error; the file should remain on shelf A and no location movement should be recorded for the rejected attempt.
+- **Inactive ancestry:** On an empty hierarchy, set the room to Maintenance, or make a section or almirah inactive. Attempt to register or relocate a file onto a child shelf. The request should be refused with a `shelfId` field error and the file should remain unplaced or at its prior location.
+- **Concurrent run:** Repeat relocation to an empty Active shelf and deactivation of that same shelf from two sessions at the same time. Exactly one safe ordering should occur: if relocation commits first, deactivation is refused because the shelf is occupied; if deactivation commits first, relocation is refused because the destination is inactive. Confirm the file never ends up newly assigned to an inactive shelf.
+- **Audit/state:** Confirm a successful relocation has one movement/audit entry and a rejected operation has no file-placement or location-status mutation.
+
+## BE-08B.2 implementation commit `ea4041553c93078bdc0466a22a917914e21f5997`
+
+The API build passed with zero errors and two existing nullability warnings. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the BE-08B.2 manual checks above against a disposable SQL Server database.
