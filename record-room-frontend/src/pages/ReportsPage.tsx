@@ -8,12 +8,33 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Pagination } from '../components/ui/Pagination';
 import { RowSkeleton } from '../components/ui/Skeletons';
 import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
-import { exportReport } from '../services';
+import { dataSource, exportReport } from '../services';
 import { cn } from '../lib/utils';
 import type { ReportDefinition, ReportKey } from '../types';
 import type { ReportResult } from '../services/contracts';
 
 const PAGE_SIZE = 12;
+const API_CAPPED_REPORTS = new Set<ReportKey>(['movement-log', 'login-history']);
+
+function formatGeneratedAt(value: string): string {
+  // The local adapter's timestamp has no suffix, but is made from toISOString()
+  // and therefore represents UTC too. Make that explicit instead of letting the
+  // browser silently reinterpret it in each operator's local timezone.
+  const utcValue = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value)
+    ? `${value.replace(' ', 'T')}:00Z`
+    : value;
+  const date = new Date(utcValue);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'UTC',
+    timeZoneName: 'short',
+  }).format(date);
+}
 
 /**
  * Reports, redesigned: no card gallery — one tab per report, the table right
@@ -62,6 +83,8 @@ export function ReportsPage() {
 
   const rows = result ? result.rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
   const activeDefinition = definitions.find((def) => def.key === reportKey);
+  const hasApiLimit =
+    dataSource === 'api' && reportKey !== null && API_CAPPED_REPORTS.has(reportKey);
 
   return (
     <div className="space-y-5">
@@ -116,9 +139,22 @@ export function ReportsPage() {
             <p className="muted mt-0.5 truncate text-xs">
               {activeDefinition?.description ?? ''}
               {result
-                ? ` · ${result.rows.length} row(s) · generated ${new Date(result.generatedAt).toLocaleString()}`
+                ? ` · ${result.rows.length} row(s) · generated ${formatGeneratedAt(result.generatedAt)}`
                 : ''}
             </p>
+            {result ? (
+              <p className="muted mt-1 text-xs" role="note">
+                {dataSource === 'api'
+                  ? `The API returned ${result.rows.length.toLocaleString('en-IN')} row(s).`
+                  : `The local demo returned ${result.rows.length.toLocaleString('en-IN')} row(s).`}{' '}
+                {hasApiLimit
+                  ? 'This API report returns at most the latest 5,000 rows; additional matching rows may be outside this result. '
+                  : ''}
+                The table shows up to {PAGE_SIZE} rows per page; the count above covers the full
+                result returned to this view. The app has no configured display timezone; timestamps
+                here are shown in UTC.
+              </p>
+            ) : null}
           </div>
           {result && (
             <Badge tone="neutral">{result.definition.legacySource.split('·')[0].trim()}</Badge>

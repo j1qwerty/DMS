@@ -94,6 +94,20 @@ The Windows x64 API build passed with 0 errors and 2 existing nullable warnings.
 
 API and frontend production builds passed. No tests, API harnesses, or browser checks were run. Use the detailed BE-01.2 / FE-04.2 cases above for manual verification.
 
+### FE-23.2 — safe CSV values, report limits and UTC labels
+
+The frontend production build passed. No automated tests, harnesses or browser checks were run. Verify manually in API and local demo modes:
+
+- **Spreadsheet safety:** Export test rows whose text begins with `=`, `+`, `-`, and `@`, including leading spaces, tabs or control whitespace. Open in a spreadsheet and confirm each cell is treated as text. Confirm negative numeric values remain numeric and Hindi text, commas and quotes remain correctly represented.
+- **Report counts and page size:** Open each report and compare the returned row count with the displayed table. Confirm the table pages at 12 rows while the count represents the full result returned to the view.
+- **API cap:** Open Movement log and Login history in API mode with more than 5,000 possible matching rows. Confirm the notice says the API returns at most the latest 5,000 rows and other reports do not show this cap.
+- **Timestamp:** Compare report generation timestamps across API and local demo mode. Confirm the UTC suffix/label and the note that the app has no configured display timezone.
+- **Open limitation:** Confirm report export currently uses the local helper in API mode; API export authorization/source parity and paging remain open for a separate task.
+
+## FE-23.2 implementation commit `PENDING` — safe CSV and report scope labels
+
+The frontend production build passed. No automated tests, harnesses or browser checks were run; manual verification remains pending.
+
 ### Implementation commit `ce8d29f` — FE-02.1 reader source/version clarity
 
 The frontend production build passed before commit. The build ran while separate FE-24 shell/layout edits were also present in the shared worktree; those files were excluded from this FE-02.1 commit. Manual verification remains pending under the current no-browser policy.

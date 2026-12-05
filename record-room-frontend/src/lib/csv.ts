@@ -12,7 +12,14 @@ export type CsvValue = string | number | boolean | null | undefined;
 /** Quotes a cell only when CSV quoting rules require it. */
 export function escapeCsvCell(value: CsvValue): string {
   if (value === null || value === undefined) return '';
-  const text = String(value);
+  const raw = String(value);
+  // Excel and other spreadsheet apps may evaluate cells beginning with a
+  // formula marker. Prefix text cells (including cells with leading control
+  // whitespace) with an apostrophe; numeric values keep their numeric form.
+  const text =
+    typeof value === 'string' && /^[\s\u0000-\u001f\u007f\ufeff]*[=+\-@]/.test(value)
+      ? `'${raw}`
+      : raw;
   if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
 }
