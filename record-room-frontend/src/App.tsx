@@ -199,7 +199,14 @@ export function App() {
                 </RequirePermission>
               }
             />
-            <Route path="/movement" element={guarded(MovementPage, 'issue.return')} />
+            <Route
+              path="/movement"
+              element={
+                <RequirePermission anyOf={['issue.issue', 'issue.return']}>
+                  <MovementPage />
+                </RequirePermission>
+              }
+            />
             <Route
               path="/barcodes"
               element={

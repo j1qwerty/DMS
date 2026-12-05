@@ -38,10 +38,12 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
 export function RequirePermission({
   permission,
+  anyOf,
   children,
   fallback,
 }: {
-  permission: Permission;
+  permission?: Permission;
+  anyOf?: Permission[];
   children: ReactNode;
   fallback?: ReactNode;
 }) {
@@ -72,14 +74,18 @@ export function RequirePermission({
       );
     }
   }
-  if (can(user.role, permission)) return <>{children}</>;
+  const granted = anyOf
+    ? anyOf.some((candidate) => can(user.role, candidate))
+    : permission !== undefined && can(user.role, permission);
+  if (granted) return <>{children}</>;
+  const required = permission ?? anyOf?.join(' or ') ?? 'an applicable capability';
   return (
     <>
       {fallback ?? (
         <div className="surface-flat rounded-2xl p-6 text-sm">
           <p className="font-semibold">Not available for your role</p>
           <p className="muted mt-2 leading-6">
-            The <span className="font-mono text-xs">{permission}</span> capability is not granted to{' '}
+            The <span className="font-mono text-xs">{required}</span> capability is not granted to{' '}
             <span className="font-semibold">{user.role}</span>. Ask an administrator if you need it.
           </p>
         </div>

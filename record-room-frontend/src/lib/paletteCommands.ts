@@ -13,6 +13,7 @@ export interface PaletteCommand {
 export const PALETTE_COMMANDS: PaletteCommand[] = [
   { label: 'Registry', to: '/files', permission: 'files.view' },
   { label: 'Search the registry', to: '/search', permission: 'files.view' },
+  { label: 'Create a file', to: '/files/new', permission: 'files.create' },
   // { label: 'Overview dashboard', to: '/overview' }, — Overview hidden (round 6)
   { label: 'Issue desk', to: '/issue', permission: 'issue.issue' },
   { label: 'Return desk', to: '/return', permission: 'issue.return' },
@@ -25,12 +26,17 @@ export const PALETTE_COMMANDS: PaletteCommand[] = [
     label: 'Barcodes',
     to: '/barcodes',
     permission: 'barcodes.print',
-    features: ['recordRoom', 'barcode'],
+    features: ['barcode'],
   },
   { label: 'Scan desk', to: '/scan', permission: 'digitization.upload', features: ['barcode'] },
   { label: 'Maps', to: '/maps', permission: 'files.view', features: ['maps'] },
   { label: 'Employees', to: '/admin/employees', permission: 'employees.view' },
-  { label: 'Locations designer', to: '/admin/locations', permission: 'locations.view' },
+  {
+    label: 'Locations designer',
+    to: '/admin/locations',
+    permission: 'locations.view',
+    features: ['recordRoom'],
+  },
   { label: 'Logins', to: '/admin/users', permission: 'users.view' },
   { label: 'Audit trail', to: '/admin/audit', permission: 'audit.view' },
   { label: 'Settings', to: '/settings' },
