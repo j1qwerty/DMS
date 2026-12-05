@@ -68,6 +68,15 @@ Frontend production build passed. Manual verification remains pending under the 
 - Open a legacy bare-ID URL where an upload and build share the same ID, then an unavailable ID. Confirm neither is presented as an exact match: the default source is shown with a notice explaining ambiguity or missing history, and the selector exposes an explicit source choice.
 - Select a source after a fallback and confirm the URL updates to its source-qualified identifier. Check at 1280×720 and 390×844.
 
+### FE-07.2 — version rail lineage and review notes (commit hash pending)
+
+Frontend production build passed. Manual verification remains pending under the current no-browser policy.
+
+- Use a record with an uploaded original, a regular Studio build, a compressed copy with saved `compressedFrom` and `savedPercent`, and a build with a reviewer note. Confirm the rail shows the compressed source filename and savings only for the compressed copy, and shows the review note for its version.
+- Include a long reviewer note. Confirm the rail remains compact and the full note is available from its title/accessible text; selecting that version still shows the full review note in the reader context.
+- Switch among the original, regular build, and compressed copy. Confirm the highlighted version and source-qualified reader selection remain exact, and page count, date, status, and file size still appear.
+- Check the version rail at 1280×720 and 390×844, including its narrow-width overflow/scroll behavior.
+
 ### FE-24.1 — shared shell keyboard and responsive navigation (commit `ea6734e`)
 
 Frontend production build passed. Automated tests and browser checks were not run under the requested verification scope.

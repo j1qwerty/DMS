@@ -130,6 +130,25 @@ export function DocumentVersionRail({
                     {new Date(version.updatedAt).toLocaleDateString()}
                     {version.sizeBytes ? ` · ${formatDocumentSize(version.sizeBytes)}` : ''}
                   </span>
+                  {version.rawDeriv?.compressedFrom && (
+                    <span
+                      className="muted mt-1 block truncate text-xs"
+                      title={`Compressed from ${version.rawDeriv.compressedFrom}${version.rawDeriv.savedPercent === undefined ? '' : ` · ${version.rawDeriv.savedPercent}% smaller`}`}
+                    >
+                      Compressed from {version.rawDeriv.compressedFrom}
+                      {version.rawDeriv.savedPercent === undefined
+                        ? ''
+                        : ` · ${version.rawDeriv.savedPercent}% smaller`}
+                    </span>
+                  )}
+                  {version.reviewNote && (
+                    <span
+                      className="muted mt-1 block truncate text-xs"
+                      title={`Review note: ${version.reviewNote}`}
+                    >
+                      Review note: {version.reviewNote}
+                    </span>
+                  )}
                   {version.source === 'derivative' && version.status !== 'Approved' && (
                     <span className="mt-1.5 block">
                       <Badge tone={version.status === 'Rejected' ? 'danger' : 'warning'}>
