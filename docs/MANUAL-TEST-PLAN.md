@@ -90,7 +90,7 @@ The Windows x64 API build passed with 0 errors and 2 existing nullable warnings.
 - **Authorization:** Read latest/exact status as a user with `studio.use`, then without it. Confirm unauthorized status reads and queue requests are denied. Confirm a missing scan/job returns not found.
 - **Recovery and compatibility:** Restart the API with a queued/running scan OCR job and confirm startup recovery resumes it. Confirm the legacy `POST /api/scans/{id}/ocr` route and existing OCR panel retain their synchronous behavior.
 
-## BE-01.2 implementation commit `PENDING` — persisted scan OCR job lifecycle
+## BE-01.2 implementation commit `30ae25fa24efcc55c2dcb179d1205385f1efeb2a` — persisted scan OCR job lifecycle
 
 API and frontend production builds passed. No tests, API harnesses, or browser checks were run. Use the detailed BE-01.2 / FE-04.2 cases above for manual verification.
 
