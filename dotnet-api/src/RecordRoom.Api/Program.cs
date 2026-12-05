@@ -325,6 +325,21 @@ using (var scope = app.Services.CreateScope())
         "Document storage root: {Root} (override with FileStorage__RootPath; default App_Data/documents)",
         documentStore.RootPath);
 
+    var startupStorageWritable = documentStore.ProbeWritable();
+    var startupOcrAvailable = false;
+    try
+    {
+        startupOcrAvailable = (await scope.ServiceProvider.GetRequiredService<IOcrEngineSelector>()
+            .GetAsync()).Describe().Available;
+    }
+    catch
+    {
+        // Keep startup signals categorical; provider exceptions can include paths.
+    }
+    logger.LogInformation(
+        "OCR dependencies at startup: storageWritable {StorageWritable}, engineAvailable {EngineAvailable}.",
+        startupStorageWritable, startupOcrAvailable);
+
     if (app.Environment.IsProduction())
     {
         var configuredStorageRoot = app.Configuration["FileStorage:RootPath"];
@@ -334,7 +349,7 @@ using (var scope = app.Services.CreateScope())
         if (IsSameOrInside(app.Environment.ContentRootPath, documentStore.RootPath))
             throw new InvalidOperationException(
                 "Production document storage must be outside the API content root so deployments cannot erase documents.");
-        if (!documentStore.ProbeWritable())
+        if (!startupStorageWritable)
             throw new InvalidOperationException(
                 "The configured production document storage is not writable by the API process.");
     }
@@ -496,9 +511,9 @@ app.MapGet("/api/health", async (
     {
         ocrOk = (await ocrSelector.GetAsync()).Describe().Available;
     }
-    catch (Exception ex)
+    catch
     {
-        logger.LogWarning(ex, "Readiness OCR probe failed.");
+        logger.LogWarning("Readiness OCR probe failed with category engine_probe_failed.");
     }
     var ocrStatus = ocrOk ? "Available" : "Unavailable";
 
@@ -521,10 +536,29 @@ app.MapGet("/api/health", async (
 
     // Redis is optional; it is reported separately and does not block core readiness.
     var redisOk = cache.IsDistributed && cache.IsReachable;
+    var staleMinutes = Math.Clamp(app.Configuration.GetValue("Ocr:JobStaleMinutes", 15), 2, 1440);
+    var staleBefore = DateTime.UtcNow.AddMinutes(-staleMinutes);
+    int? stuckOcrJobs = null;
+    if (dbOk)
+    {
+        try
+        {
+            var staleAttachmentJobs = await db.DocumentOcrJobs.AsNoTracking().CountAsync(job =>
+                job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore));
+            var staleScanJobs = await db.ScanOcrJobs.AsNoTracking().CountAsync(job =>
+                job.Status == "Running" && (job.StartedAt == null || job.StartedAt <= staleBefore));
+            stuckOcrJobs = staleAttachmentJobs + staleScanJobs;
+        }
+        catch
+        {
+            // Null means the metric could not be measured; it must not look like zero.
+            logger.LogWarning("Readiness OCR job metric unavailable with category ocr_job_metric_unavailable.");
+        }
+    }
     var productionReady = dbOk && storageOk && persistentHangfire && workerConnected && ocrOk;
     var status = productionReady ? "Healthy" : "Degraded";
     var payload = new DeploymentHealthDto(status, dbStatus, redisOk, hangfireStatus, DateTime.UtcNow,
-        storageStatus, ocrStatus);
+        storageStatus, ocrStatus, stuckOcrJobs);
     return Results.Json(payload, statusCode: status == "Healthy" || !app.Environment.IsProduction()
         ? StatusCodes.Status200OK
         : StatusCodes.Status503ServiceUnavailable);
@@ -551,7 +585,8 @@ public sealed record DeploymentHealthDto(
     string Hangfire,
     DateTime At,
     string Storage,
-    string Ocr);
+    string Ocr,
+    int? StuckOcrJobs);
 
 /// <summary>Exposed so the integration tests can boot the real pipeline.</summary>
 public partial class Program;

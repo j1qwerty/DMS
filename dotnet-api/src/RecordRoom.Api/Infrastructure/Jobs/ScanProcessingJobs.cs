@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Diagnostics;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using RecordRoom.Api.Application.Contracts;
@@ -65,7 +66,8 @@ public class ScanProcessingJobs(
             {
                 // Best effort, exactly like the old inline pass: an OCR failure
                 // must never leave the page stuck or the job retrying forever.
-                logger.LogWarning(ex, "Background OCR failed for scan {ScanId}.", scanId);
+                logger.LogWarning("Background OCR failed for scan {ScanId} with category {FailureCategory}.",
+                    scanId, ClassifyOcrFailure(ex));
             }
         }
 
@@ -177,6 +179,9 @@ public class ScanProcessingJobs(
         if (claimed != 1) return;
 
         await db.Entry(job).ReloadAsync(ct);
+        var startedAt = DateTime.UtcNow;
+        var queueAgeMs = Math.Max(0, (startedAt - job.RequestedAt).TotalMilliseconds);
+        var timer = Stopwatch.StartNew();
 
         DocumentOcrPassOutcome? outcome = null;
         string? failureCode = null;
@@ -187,27 +192,29 @@ public class ScanProcessingJobs(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "OCR job {JobId} failed for document {DocumentId}.", jobId, documentId);
+            var category = ClassifyOcrFailure(ex);
+            logger.LogWarning("OCR job {JobId} attempt failed with category {FailureCategory}.", jobId, category);
             await db.Entry(job).ReloadAsync(CancellationToken.None);
             if (job.AttemptCount < 3)
             {
                 var delay = TimeSpan.FromSeconds(15 * Math.Pow(2, job.AttemptCount - 1));
                 job.Status = "Queued";
                 job.Stage = "Retry scheduled";
-                job.FailureCode = "processing_failed";
+                job.FailureCode = category;
                 job.HeartbeatAt = null;
                 job.NextAttemptAt = DateTime.UtcNow + delay;
                 job.FinishedAt = null;
                 await db.SaveChangesAsync(CancellationToken.None);
-                logger.LogInformation("OCR job {JobId} will retry at {RetryAt} (attempt {Attempt}/3).",
-                    jobId, job.NextAttemptAt, job.AttemptCount);
+                logger.LogInformation(
+                    "OCR job {JobId} retry scheduled with category {FailureCategory} (attempt {Attempt}/3, delaySeconds {DelaySeconds}, queueAgeMs {QueueAgeMs}, durationMs {DurationMs}).",
+                    jobId, category, job.AttemptCount, delay.TotalSeconds, queueAgeMs, timer.Elapsed.TotalMilliseconds);
                 return;
             }
-            failureCode = "processing_failed";
+            failureCode = category;
         }
-        catch (OperationCanceledException ex)
+        catch (OperationCanceledException)
         {
-            logger.LogWarning(ex, "OCR job {JobId} was interrupted for document {DocumentId}.", jobId, documentId);
+            logger.LogWarning("OCR job {JobId} was interrupted; recovery will use its persisted checkpoint.", jobId);
             throw;
         }
 
@@ -224,6 +231,11 @@ public class ScanProcessingJobs(
             job.ResultRevision = outcome.ResultRevision;
         }
         await db.SaveChangesAsync(CancellationToken.None);
+        timer.Stop();
+        logger.LogInformation(
+            "OCR job {JobId} completed lifecycle with status {Status}, category {FailureCategory}, queueAgeMs {QueueAgeMs}, durationMs {DurationMs}, attempt {Attempt}, pagesCompleted {PagesCompleted}.",
+            jobId, job.Status, job.FailureCode ?? "none", queueAgeMs, timer.Elapsed.TotalMilliseconds,
+            job.AttemptCount, job.PagesCompleted);
     }
 
     public async Task RecoverAttachmentOcrJobsAsync(CancellationToken ct = default)
@@ -262,10 +274,10 @@ public class ScanProcessingJobs(
                 tracked.LastEnqueuedAt = now;
                 await db.SaveChangesAsync(ct);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                logger.LogWarning(ex, "Could not reconcile OCR job {JobId} for document {DocumentId}.",
-                    job.Id, job.DocumentId);
+                logger.LogWarning("Could not dispatch OCR job {JobId}; category {FailureCategory}.",
+                    job.Id, "dispatch_failed");
                 db.ChangeTracker.Clear();
             }
         }
@@ -281,6 +293,10 @@ public class ScanProcessingJobs(
             candidate => candidate.Id == jobId && candidate.ScanId == scanId, ct);
         if (job is null || job.Status is not ("Queued" or "Running")) return;
 
+        var requestedAt = job.RequestedAt;
+        var startedAt = DateTime.UtcNow;
+        var queueAgeMs = Math.Max(0, (startedAt - requestedAt).TotalMilliseconds);
+        var timer = Stopwatch.StartNew();
         job.Status = "Running";
         job.Stage = "Recognizing";
         job.StartedAt ??= DateTime.UtcNow;
@@ -334,34 +350,34 @@ public class ScanProcessingJobs(
                                 ct, job.SourceVariant == "processed" ? null : page.PageIndex,
                                 job.Engine, job.Languages);
                         }
-                        catch (OcrEngineTimeoutException ex)
+                        catch (OcrEngineTimeoutException)
                         {
-                            logger.LogWarning(ex, "Scan OCR job {JobId} timed out for engine {Engine}.", jobId, job.Engine);
+                            logger.LogWarning("Scan OCR job {JobId} failed with category {FailureCategory}.", jobId, "engine_timeout");
                             failureCode = "engine_timeout";
                         }
-                        catch (OcrEngineDisabledException ex)
+                        catch (OcrEngineDisabledException)
                         {
-                            logger.LogWarning(ex, "Scan OCR job {JobId} is disabled by configuration.", jobId);
+                            logger.LogWarning("Scan OCR job {JobId} failed with category {FailureCategory}.", jobId, "engine_disabled");
                             failureCode = "engine_disabled";
                         }
-                        catch (OcrEngineException ex)
+                        catch (OcrEngineException)
                         {
-                            logger.LogWarning(ex, "Scan OCR job {JobId} could not use engine {Engine}.", jobId, job.Engine);
+                            logger.LogWarning("Scan OCR job {JobId} failed with category {FailureCategory}.", jobId, "engine_failed");
                             failureCode = "engine_failed";
                         }
-                        catch (OcrFormatException ex)
+                        catch (OcrFormatException)
                         {
-                            logger.LogWarning(ex, "Scan OCR job {JobId} received unreadable or unsupported input.", jobId);
+                            logger.LogWarning("Scan OCR job {JobId} failed with category {FailureCategory}.", jobId, "format_invalid");
                             failureCode = "format_invalid";
                         }
-                        catch (OcrResourceLimitException ex)
+                        catch (OcrResourceLimitException)
                         {
-                            logger.LogWarning(ex, "Scan OCR job {JobId} exceeded an OCR processing limit.", jobId);
+                            logger.LogWarning("Scan OCR job {JobId} failed with category {FailureCategory}.", jobId, "resource_limit");
                             failureCode = "resource_limit";
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            logger.LogError(ex, "Scan OCR job {JobId} failed for scan {ScanId}.", jobId, scanId);
+                            logger.LogWarning("Scan OCR job {JobId} failed with category {FailureCategory}.", jobId, "recognition_failed");
                             failureCode = "recognition_failed";
                         }
                     }
@@ -372,6 +388,10 @@ public class ScanProcessingJobs(
         if (failureCode is not null)
         {
             await FinishScanOcrFailureAsync(db, job, failureCode);
+            timer.Stop();
+            logger.LogWarning(
+                "Scan OCR job {JobId} ended with status Failed, category {FailureCategory}, queueAgeMs {QueueAgeMs}, durationMs {DurationMs}.",
+                jobId, failureCode, queueAgeMs, timer.Elapsed.TotalMilliseconds);
             return;
         }
 
@@ -438,6 +458,11 @@ public class ScanProcessingJobs(
         job.FinishedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        timer.Stop();
+        logger.LogInformation(
+            "Scan OCR job {JobId} completed with queueAgeMs {QueueAgeMs}, durationMs {DurationMs}, pagesCompleted {PagesCompleted}, savedPages {SavedPages}, blankPages {BlankPages}, failedPages {FailedPages}.",
+            jobId, queueAgeMs, timer.Elapsed.TotalMilliseconds, job.PagesCompleted, job.SavedPages,
+            job.BlankPages, job.FailedPages);
         try
         {
             await scope.ServiceProvider.GetRequiredService<IAuditWriter>().AnnounceAsync(
@@ -498,7 +523,8 @@ public class ScanProcessingJobs(
             buffer.ToArray(), doc.ContentType, ct, savePage: SavePageAsync,
             resumeAfterPage: job.PagesCompleted);
         if (error is not null)
-            logger.LogWarning(error, "OCR pass ended early for document {DocumentId}.", doc.Id);
+            logger.LogWarning("OCR pass ended early for job {JobId} with category {FailureCategory}.",
+                job.Id, ClassifyOcrFailure(error));
         var complete = error is null && job.PagesCompleted > 0
             && (job.TotalPages is null || job.PagesCompleted == job.TotalPages);
         return new(complete ? job.TotalPages ?? job.PagesCompleted : job.TotalPages,
@@ -556,6 +582,17 @@ public class ScanProcessingJobs(
         }
     }
 
+    private static string ClassifyOcrFailure(Exception exception) => exception switch
+    {
+        OcrEngineTimeoutException => "engine_timeout",
+        OcrEngineDisabledException => "engine_disabled",
+        OcrEngineException => "engine_unavailable",
+        OcrFormatException => "format_invalid",
+        OcrResourceLimitException => "resource_limit",
+        IOException => "source_unreadable",
+        _ => "processing_failed",
+    };
+
     private async Task<DocumentOcrPassOutcome> ProcessDocumentAsync(
         long documentId, bool rerun, CancellationToken ct)
     {
@@ -588,7 +625,8 @@ public class ScanProcessingJobs(
             (extracted, extractionError) = await extractor.ExtractPagesAsync(
                 bytes, doc.ContentType, ct, rerun ? null : saved);
             if (extractionError is not null)
-                logger.LogWarning(extractionError, "OCR failed for document {DocumentId}.", documentId);
+                logger.LogWarning("OCR failed for document {DocumentId} with category {FailureCategory}.",
+                    documentId, ClassifyOcrFailure(extractionError));
         }
 
         var studioPages = new List<(int Page, StoredDocument Document)>();
