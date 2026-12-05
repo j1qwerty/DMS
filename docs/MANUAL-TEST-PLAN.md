@@ -50,9 +50,9 @@ This file tracks what to verify manually while implementation continues. The aut
 
 Add one subsection per implementation commit after its successful build. Include commit hash, title, setup, actions, and expected results. Record any environment dependency such as SQL Server or an enabled feature flag.
 
-### FE-02.1 — reader source and version selector (commit hash pending)
+### Implementation commit `ce8d29f` — FE-02.1 reader source/version clarity
 
-Frontend production build passed. Manual verification remains pending under the current no-browser policy.
+The frontend production build passed before commit. The build ran while separate FE-24 shell/layout edits were also present in the shared worktree; those files were excluded from this FE-02.1 commit. Manual verification remains pending under the current no-browser policy.
 
 - Use a record with an uploaded PDF, a Studio PDF, and a compressed PDF. On Document, OCR, and Full page, open the source/version selector and confirm each option identifies its source kind, filename, and version/build. Select each one and confirm the reader header shows the same source and version.
 - Include duplicate filenames across an upload and Studio build. Confirm the source label distinguishes the options and the selected row remains visibly active in the version rail.
