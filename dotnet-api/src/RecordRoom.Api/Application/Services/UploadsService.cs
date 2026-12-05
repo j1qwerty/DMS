@@ -410,11 +410,14 @@ public sealed class BulkService(AppDbContext db, IAuditWriter audit, ICurrentUse
             var unit = shelf.StorageUnit!;
             var room = await db.Rooms.FirstOrDefaultAsync(r => r.Id == unit.RoomId, ct);
             var barcode = row.Barcode.Trim().ToUpperInvariant();
+            // Keep bulk-created public references aligned with manual registration.
+            // The entire barcode is backed by the unique Files.Barcode index.
+            var fileNumber = barcode;
 
             db.Files.Add(new RecordFile
             {
                 Barcode = barcode,
-                FileNumber = $"BULK/{now.Year}/{barcode[^4..]}",
+                FileNumber = fileNumber,
                 Subject = row.Subject.Trim(),
                 Department = "Unverified",
                 Year = now.Year,
@@ -441,7 +444,7 @@ public sealed class BulkService(AppDbContext db, IAuditWriter audit, ICurrentUse
                 new RecordFile
                 {
                     Barcode = barcode,
-                    FileNumber = $"BULK/{now.Year}/{barcode[^4..]}",
+                    FileNumber = fileNumber,
                     Subject = row.Subject.Trim(),
                     LocationDisplay = shelf.Code,
                 },

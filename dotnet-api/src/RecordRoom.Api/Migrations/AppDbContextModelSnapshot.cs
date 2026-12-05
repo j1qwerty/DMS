@@ -433,6 +433,9 @@ namespace RecordRoom.Api.Migrations
                     b.Property<bool>("IncludesOcrText")
                         .HasColumnType("bit");
 
+                    b.Property<string>("SourceLineageJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -465,6 +468,10 @@ namespace RecordRoom.Api.Migrations
                         .IsRequired()
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("TextLayerOutcome")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
 
                     b.Property<string>("Status")
                         .IsRequired()

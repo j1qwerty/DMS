@@ -357,7 +357,33 @@ public sealed record DocumentDerivativeDto(
     string? ReviewNote = null,
     string? CompressedFrom = null,
     string? CompressionLevel = null,
-    int? SavedPercent = null);
+    int? SavedPercent = null,
+    PdfDerivativeProvenanceDto? Provenance = null,
+    string? TextLayerOutcome = null);
+
+public sealed record PdfDerivativeProvenanceDto(
+    int SchemaVersion,
+    string Operation,
+    string SourceKind,
+    long? SourceId,
+    int? SourceVersion,
+    string? SourceSha256,
+    int? SourceOcrRevision,
+    string? SourceVariant,
+    long? ParentDerivativeId,
+    IReadOnlyList<PdfPageProvenanceDto> Pages);
+
+public sealed record PdfPageProvenanceDto(
+    int OutputPage,
+    long? ScanId,
+    int? ScanPageNo,
+    int? ScanVersion,
+    string? SourceVariant,
+    string? SourceSha256,
+    string? SourceSettings,
+    int? OcrRevision,
+    string TextSource,
+    string TextOutcome);
 
 /// <summary>Body of POST /api/files/{fileId}/pdf — builds the deliverable from approved pages.</summary>
 public sealed record DeliverablePdfInput(string? FileName = null, string? Remarks = null);

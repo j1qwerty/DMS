@@ -24,6 +24,7 @@ namespace RecordRoom.Api.Api.Controllers;
 [Tags("Digitization")]
 public class DeliverablesController(IScanStudioService studio, AppDbContext? db = null) : ControllerBase
 {
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet]
     public async Task<IResult> List(int fileId, CancellationToken ct) =>
         Results.Ok(ApiResponse<DocumentDerivativeDto[]>.Ok(await studio.ListPdfsAsync(fileId, ct)));
@@ -126,6 +127,10 @@ public class DeliverablesController(IScanStudioService studio, AppDbContext? db 
         return ApiResults.FromResult(await studio.DeletePdfAsync(derivativeId, ct));
     }
 
+    // Keep the established generic derivative route available to signed-in
+    // readers who hold files.view, while the nested overload validates parent
+    // ownership in ScanStudioService.
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{derivativeId:long}/content")]
     [HttpGet("/api/derivatives/{derivativeId:long}/content")]
     public async Task<IActionResult> Content(

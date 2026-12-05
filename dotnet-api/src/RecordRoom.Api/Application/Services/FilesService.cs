@@ -459,7 +459,10 @@ public sealed class FilesService(
         var file = new RecordFile
         {
             Barcode = barcode,
-            FileNumber = $"{input.Department.Trim().ToUpperInvariant()}/{input.Year}/{barcode[^4..]}",
+            // The complete barcode is already a stable, SQL-unique identity. Do not
+            // reduce it to the last four characters: that made new public references
+            // collide as the registry grew. Historical file numbers remain untouched.
+            FileNumber = barcode,
             Subject = input.Subject.Trim(),
             Department = input.Department.Trim(),
             Year = input.Year,

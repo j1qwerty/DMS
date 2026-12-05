@@ -8,7 +8,13 @@ using RecordRoom.Api.Application;
 
 namespace RecordRoom.Api.Infrastructure.Imaging;
 
-public sealed record PdfCompressionResult(byte[] Bytes, int PageCount, bool IncludesText);
+public sealed record PdfCompressionPageTextResult(int OutputPage, string TextSource, string TextOutcome);
+public sealed record PdfCompressionResult(
+    byte[] Bytes,
+    int PageCount,
+    bool IncludesText,
+    IReadOnlyList<PdfCompressionPageTextResult> Pages,
+    string TextLayerOutcome);
 
 /// <summary>
 /// Raster compression for scanned PDFs. Each image is re-encoded as JPEG and
@@ -19,7 +25,8 @@ public sealed record PdfCompressionResult(byte[] Bytes, int PageCount, bool Incl
 public static class PdfCompressionPipeline
 {
     private sealed record Level(double Scale, int JpegQuality);
-    private sealed record PageImage(byte[] Jpeg, float WidthPoints, float HeightPoints, string? Text);
+    private sealed record PageImage(
+        byte[] Jpeg, float WidthPoints, float HeightPoints, string? Text, string TextSource);
 
     static PdfCompressionPipeline()
     {
@@ -50,16 +57,20 @@ public static class PdfCompressionPipeline
             var includesText = pages.Any(page => !string.IsNullOrWhiteSpace(page.Text));
             try
             {
+                var pageResults = TextResults(pages, glyphFallback: false);
                 return Result<PdfCompressionResult>.Ok(
-                    new PdfCompressionResult(Compose(pages), pages.Count, includesText));
+                    new PdfCompressionResult(Compose(pages), pages.Count, includesText,
+                        pageResults, SummarizeTextOutcome(pageResults)));
             }
             catch (Exception ex) when (
                 includesText && ex.Message.Contains("glyph", StringComparison.OrdinalIgnoreCase))
             {
                 // Some deployments do not have a font for the source's script.
                 // Keep the compressed scan and report the lost text layer honestly.
+                var pageResults = TextResults(pages, glyphFallback: true);
                 return Result<PdfCompressionResult>.Ok(
-                    new PdfCompressionResult(Compose(pages, includeText: false), pages.Count, false));
+                    new PdfCompressionResult(Compose(pages, includeText: false), pages.Count, false,
+                        pageResults, SummarizeTextOutcome(pageResults)));
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -98,9 +109,11 @@ public static class PdfCompressionPipeline
                 throw new InvalidDataException($"PDF page {index + 1} could not be encoded.");
 
             string? text;
+            var textSource = "none";
             try
             {
                 text = reader.GetText()?.Trim();
+                if (!string.IsNullOrWhiteSpace(text)) textSource = "embedded_pdf";
             }
             catch
             {
@@ -109,13 +122,17 @@ public static class PdfCompressionPipeline
             if (string.IsNullOrWhiteSpace(text)
                 && savedText is not null
                 && savedText.TryGetValue(index + 1, out var fallbackText))
+            {
                 text = string.IsNullOrWhiteSpace(fallbackText) ? null : fallbackText.Trim();
+                if (text is not null) textSource = "saved_attachment_ocr";
+            }
 
             pages.Add(new PageImage(
                 jpeg,
                 (float)(width / level.Scale),
                 (float)(height / level.Scale),
-                string.IsNullOrWhiteSpace(text) ? null : text));
+                string.IsNullOrWhiteSpace(text) ? null : text,
+                string.IsNullOrWhiteSpace(text) ? "none" : textSource));
         }
         if (pages.Count != pageCount)
             throw new InvalidDataException("The compression pass did not preserve every page.");
@@ -140,6 +157,23 @@ public static class PdfCompressionPipeline
                 });
             }
         }).GeneratePdf();
+
+    private static IReadOnlyList<PdfCompressionPageTextResult> TextResults(
+        IReadOnlyList<PageImage> pages, bool glyphFallback) => pages.Select((page, index) =>
+            new PdfCompressionPageTextResult(
+                index + 1,
+                page.TextSource,
+                page.TextSource == "none" ? "no_text" : glyphFallback ? "glyph_fallback" : "included"))
+        .ToArray();
+
+    private static string SummarizeTextOutcome(IReadOnlyList<PdfCompressionPageTextResult> pages)
+    {
+        var included = pages.Count(page => page.TextOutcome == "included");
+        var hasText = pages.Any(page => page.TextSource != "none");
+        if (included == pages.Count && included > 0) return "searchable";
+        if (included > 0) return "partially_searchable";
+        return hasText ? "image_only_glyph_fallback" : "image_only_no_text";
+    }
 
     private static bool TryGetLevel(string? name, out Level level)
     {

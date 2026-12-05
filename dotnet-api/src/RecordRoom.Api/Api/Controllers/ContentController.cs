@@ -16,21 +16,25 @@ namespace RecordRoom.Api.Api.Controllers;
 [Tags("Digitization")]
 public class DigitizationController(IFileScansService scans) : ControllerBase
 {
+    [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("progress")]
     public async Task<IResult> Progress([FromQuery] string? search, CancellationToken ct) =>
         Results.Ok(ApiResponse<DigitizationProgressDto[]>.Ok(await scans.ProgressAsync(search, ct)));
 
     /// <summary>How many scan pages are waiting for review (dashboard badge).</summary>
+    [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("pending-review-count")]
     public async Task<IResult> Pending(CancellationToken ct) =>
         Results.Ok(ApiResponse<int>.Ok(await scans.PendingReviewCountAsync(ct)));
 
     /// <summary>The pending-review queue across files — the Digitization section itself.</summary>
+    [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("pending")]
     public async Task<IResult> Queue([FromQuery] string? search, CancellationToken ct) =>
         Results.Ok(ApiResponse<FileScanPageDto[]>.Ok(await scans.PendingAsync(search, ct)));
 
     /// <summary>The pending deliverable PDFs across files awaiting review.</summary>
+    [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("pending-pdfs")]
     public async Task<IResult> PendingPdfs([FromQuery] string? search, [FromServices] IScanStudioService studio, CancellationToken ct) =>
         Results.Ok(ApiResponse<DocumentDerivativeDto[]>.Ok(await studio.PendingPdfsAsync(search, ct)));
@@ -43,6 +47,7 @@ public class DigitizationController(IFileScansService scans) : ControllerBase
 [Tags("Files")]
 public class FileScansController(IFileScansService scans, IScanStudioService studio) : ControllerBase
 {
+    [Authorize(Policy = "perm:digitization.view")]
     [HttpGet]
     public async Task<IResult> List(int fileId, CancellationToken ct) =>
         Results.Ok(ApiResponse<FileScanPageDto[]>.Ok(await scans.ListByFileAsync(fileId, ct)));
@@ -131,6 +136,7 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
     public async Task<IResult> UploadDocument(long scanId, [FromForm] IFormFile? document, CancellationToken ct) =>
         ApiResults.FromResult(await scans.AddDocumentAsync(scanId, document, ct));
 
+    [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("{scanId:long}/content")]
     public async Task<IActionResult> Content(
         long scanId, [FromQuery] bool download = false,
@@ -242,7 +248,7 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
             ApiResponse<ScanOcrJobDto>.Ok(result.Value));
     }
 
-    [Authorize(Policy = "perm:studio.use")]
+    [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("{scanId:long}/ocr/jobs/latest")]
     public async Task<IResult> LatestScanOcrJob(long scanId, CancellationToken ct)
     {
@@ -250,7 +256,7 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
         return Results.Ok(ApiResponse<ScanOcrJobDto?>.Ok(job));
     }
 
-    [Authorize(Policy = "perm:studio.use")]
+    [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("{scanId:long}/ocr/jobs/{jobId:guid}")]
     public async Task<IResult> ScanOcrJob(long scanId, Guid jobId, CancellationToken ct)
     {
@@ -406,17 +412,17 @@ public class ReportsController(IReportsService reports) : ControllerBase
     {
         try
         {
-            return Results.Ok(ApiResponse<ReportResultDto>.Ok(reports.Build(key)));
+            return Results.Ok(ApiResponse<ReportScopeResult>.Ok(reports.BuildScoped(key)));
         }
         catch (ArgumentException ex)
         {
-            return Results.BadRequest(ApiResponse<ReportResultDto>.Fail([new FieldError(ex.Message, "key")]));
+            return Results.BadRequest(ApiResponse<ReportScopeResult>.Fail([new FieldError(ex.Message, "key")]));
         }
     }
 
     /// <summary>
-    /// Streams the CSV. Large exports should move to a Hangfire job that writes
-    /// to object storage; this path is fine for the row counts the UI shows now.
+    /// Builds a CSV from the same bounded report scope shown in the preview.
+    /// Large async exports remain a separate job workflow.
     /// </summary>
     [Authorize(Policy = "perm:reports.export")]
     [HttpGet("{key}/export")]
@@ -424,7 +430,10 @@ public class ReportsController(IReportsService reports) : ControllerBase
     {
         try
         {
-            var csv = reports.BuildCsv(key, out var rows);
+            var csv = reports.BuildCsv(key, out var rows, out var totalRows);
+            Response.Headers["X-Report-Row-Count"] = rows.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Response.Headers["X-Report-Total-Row-Count"] = totalRows.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Response.Headers["X-Report-Truncated"] = (rows < totalRows).ToString();
             var safe = key.Replace('/', '-');
             return Results.File(
                 System.Text.Encoding.UTF8.GetBytes(csv),

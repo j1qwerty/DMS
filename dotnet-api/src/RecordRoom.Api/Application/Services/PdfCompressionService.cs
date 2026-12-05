@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
@@ -25,6 +26,8 @@ public sealed class PdfCompressionService(
     ICurrentUserAccessor current,
     ILogger<PdfCompressionService> logger) : IPdfCompressionService
 {
+    private static readonly JsonSerializerOptions ProvenanceJsonOptions = new(JsonSerializerDefaults.Web);
+
     public async Task<Result<DocumentDerivativeDto>> CompressDocumentAsync(
         int fileId, long documentId, PdfCompressionInput input, CancellationToken ct = default)
     {
@@ -43,9 +46,16 @@ public sealed class PdfCompressionService(
         if (stream is null)
             return Result<DocumentDerivativeDto>.Fail("The source document could not be opened.", "documentId");
         var bytes = await ReadBytesAsync(stream, ct);
+        var sourceHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(source.Sha256)
+            && !string.Equals(sourceHash, source.Sha256, StringComparison.OrdinalIgnoreCase))
+            return Result<DocumentDerivativeDto>.Fail(
+                "The source document checksum changed; reload the source before compression.", "documentId");
         var savedText = await RecordFileDocumentsService.ReadSavedOcrAsync(source, documentStore, logger, ct);
         return await CompressAsync(file, source.OriginalFileName, bytes.LongLength, source.PageCount,
-            bytes, input, savedText, $"document {source.Id} v{source.Version}", ct);
+            bytes, input, savedText, $"document {source.Id} v{source.Version}",
+            "attachment", source.Id, source.Version, sourceHash, source.OcrRevision,
+            "original", null, null, ct);
     }
 
     public async Task<Result<DocumentDerivativeDto>> CompressDerivativeAsync(
@@ -68,8 +78,15 @@ public sealed class PdfCompressionService(
         if (stream is null)
             return Result<DocumentDerivativeDto>.Fail("The source document could not be opened.", "derivativeId");
         var bytes = await ReadBytesAsync(stream, ct);
+        var sourceHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(source.Sha256)
+            && !string.Equals(sourceHash, source.Sha256, StringComparison.OrdinalIgnoreCase))
+            return Result<DocumentDerivativeDto>.Fail(
+                "The source PDF checksum changed; reload the source before compression.", "derivativeId");
         return await CompressAsync(file, source.FileName, bytes.LongLength,
-            source.PageCount, bytes, input, null, $"derivative {source.Id}", ct);
+            source.PageCount, bytes, input, null, $"derivative {source.Id}",
+            "derivative", source.Id, null, sourceHash, null, "pdf", source.Id,
+            ScanStudioService.ReadProvenance(source.SourceLineageJson), ct);
     }
 
     private async Task<Result<DocumentDerivativeDto>> CompressAsync(
@@ -81,6 +98,14 @@ public sealed class PdfCompressionService(
         PdfCompressionInput input,
         IReadOnlyDictionary<int, string>? savedText,
         string sourceVersion,
+        string sourceKind,
+        long sourceId,
+        int? sourceVersionNumber,
+        string? sourceSha256,
+        int? sourceOcrRevision,
+        string sourceVariant,
+        long? parentDerivativeId,
+        PdfDerivativeProvenanceDto? inheritedProvenance,
         CancellationToken ct)
     {
         if (sourceSize <= 0)
@@ -123,6 +148,33 @@ public sealed class PdfCompressionService(
             PageCount = compressed.Value.PageCount,
             SourceVersions = $"compressed from {sourceVersion} ({level})",
             IncludesOcrText = compressed.Value.IncludesText,
+            SourceLineageJson = JsonSerializer.Serialize(new PdfDerivativeProvenanceDto(
+                1,
+                "compression",
+                sourceKind,
+                sourceId,
+                sourceVersionNumber,
+                sourceSha256,
+                sourceOcrRevision,
+                sourceVariant,
+                parentDerivativeId,
+                compressed.Value.Pages.Select(page =>
+                {
+                    var origin = inheritedProvenance?.Pages
+                        .FirstOrDefault(item => item.OutputPage == page.OutputPage);
+                    return new PdfPageProvenanceDto(
+                        page.OutputPage,
+                        origin?.ScanId,
+                        origin?.ScanPageNo,
+                        origin?.ScanVersion,
+                        origin?.SourceVariant,
+                        origin?.SourceSha256,
+                        origin?.SourceSettings,
+                        origin?.OcrRevision ?? sourceOcrRevision,
+                        page.TextSource,
+                        page.TextOutcome);
+                }).ToArray()), ProvenanceJsonOptions),
+            TextLayerOutcome = compressed.Value.TextLayerOutcome,
             CreatedAt = DateTime.UtcNow,
             CreatedBy = current.User?.DisplayName ?? current.UserName,
             CompressedFrom = sourceName,

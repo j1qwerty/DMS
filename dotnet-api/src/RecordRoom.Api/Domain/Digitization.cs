@@ -106,6 +106,10 @@ public class DocumentDerivative
     /// <summary>Which scan versions the deliverable was built from ("scanId:v2, scanId:v1"), for provenance.</summary>
     public string SourceVersions { get; set; } = string.Empty;
     public bool IncludesOcrText { get; set; }
+    /// <summary>Structured immutable source and per-page text-layer provenance for newly built PDFs.</summary>
+    public string? SourceLineageJson { get; set; }
+    /// <summary>Searchability result for this PDF build; historical rows may be unknown.</summary>
+    public string? TextLayerOutcome { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public string CreatedBy { get; set; } = string.Empty;
 

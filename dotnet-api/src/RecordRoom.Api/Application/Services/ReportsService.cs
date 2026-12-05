@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using CsvHelper;
 using Microsoft.EntityFrameworkCore;
 using RecordRoom.Api.Application.Contracts;
@@ -14,13 +15,29 @@ public interface IReportsService
 {
     ReportDefinitionDto[] Definitions();
     ReportResultDto Build(string key);
-    /// <summary>Streams the CSV so a large export never buffers in memory.</summary>
+    ReportScopeResult BuildScoped(string key);
+    /// <summary>Serializes the explicitly bounded report result as CSV.</summary>
     string BuildCsv(string key, out int rowCount);
+    string BuildCsv(string key, out int rowCount, out int totalRowCount);
     byte[] BuildCsvBytes(string key);
 }
 
+public sealed record ReportScopeResult(
+    string Key,
+    string Title,
+    string[] Columns,
+    object[][] Rows,
+    DateTime GeneratedAt,
+    int RowCount,
+    int TotalRowCount,
+    bool IsTruncated);
+
 public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IReportsService
 {
+    private static readonly Regex SpreadsheetFormulaPrefix = new(
+        @"^[\s\u0000-\u001f\u007f\ufeff]*[=+\-@]",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly ReportDefinitionDto[] Defs =
     [
         new("issue-register", "Issue register",
@@ -89,57 +106,80 @@ public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IRepo
 
     private static object[][] Rows(string key, AppDbContext db) => key switch
     {
-        "issue-register" => db.Issues.AsNoTracking().Include(i => i.Lines)
-            .OrderByDescending(i => i.IssuedAt).ToList()
+        "issue-register" => db.Issues.AsNoTracking()
+            .OrderByDescending(i => i.IssuedAt).ThenByDescending(i => i.Id).Take(5000)
+            .Select(i => new
+            {
+                i.ReceiptNumber, i.IssuedAt, i.BorrowerName, i.BorrowerEmployeeCode,
+                i.Department, i.Purpose, i.DueAt, i.Status,
+                OpenFiles = i.Lines.Count(l => l.ReturnedAt == null),
+            }).ToList()
             .Select(i => new object[]
             {
                 i.ReceiptNumber, Stamp(i.IssuedAt), i.BorrowerName, i.BorrowerEmployeeCode,
-                i.Department, i.Purpose, Stamp(i.DueAt), i.Status.ToString(),
-                i.Lines.Count(l => l.ReturnedAt is null),
+                i.Department, i.Purpose, Stamp(i.DueAt), i.Status.ToString(), i.OpenFiles,
             }).ToArray(),
 
-        "return-register" => db.Issues.AsNoTracking().Include(i => i.Lines)
+        "return-register" => db.Issues.AsNoTracking()
             .Where(i => i.Lines.Any(l => l.ReturnedAt != null))
-            .OrderByDescending(i => i.IssuedAt).ToList()
+            .OrderByDescending(i => i.IssuedAt).ThenByDescending(i => i.Id).Take(5000)
+            .Select(i => new
+            {
+                i.ReceiptNumber, i.BorrowerName, i.ReturnedAt, i.Status,
+                ReturnedFiles = i.Lines.Count(l => l.ReturnedAt != null),
+                OpenFiles = i.Lines.Count(l => l.ReturnedAt == null),
+            }).ToList()
             .Select(i => new object[]
             {
                 i.ReceiptNumber, i.BorrowerName,
                 i.ReturnedAt.HasValue ? Stamp(i.ReturnedAt.Value) : "partial",
-                i.Lines.Count(l => l.ReturnedAt != null),
-                i.Lines.Count(l => l.ReturnedAt is null),
+                i.ReturnedFiles, i.OpenFiles,
                 i.Status.ToString(),
             }).ToArray(),
 
         "movement-log" => db.Movements.AsNoTracking()
-            .OrderByDescending(m => m.At).Take(5000).ToList()
+            .OrderByDescending(m => m.At).ThenByDescending(m => m.Id).Take(5000)
+            .Select(m => new { m.At, m.Kind, m.Barcode, m.Subject, m.From, m.To, m.Actor, m.Detail }).ToList()
             .Select(m => new object[]
             {
                 Stamp(m.At), m.Kind.ToString(), m.Barcode, m.Subject, m.From, m.To, m.Actor, m.Detail,
             }).ToArray(),
 
-        "file-registry" => db.Files.AsNoTracking().Include(f => f.Shelf)
-            .OrderBy(f => f.Barcode).ToList()
+        "file-registry" => db.Files.AsNoTracking()
+            .OrderBy(f => f.Barcode).ThenBy(f => f.Id).Take(5000)
+            .Select(f => new
+            {
+                f.Barcode, f.FileNumber, f.Subject, f.Department, f.Year, f.Status,
+                ShelfCode = f.Shelf == null ? string.Empty : f.Shelf.Code,
+                f.ShelfBarcode, f.LastMovementAt,
+            }).ToList()
             .Select(f => new object[]
             {
                 f.Barcode, f.FileNumber, f.Subject, f.Department, f.Year, f.Status.ToString(),
-                f.Shelf?.Code ?? string.Empty, f.ShelfBarcode, Stamp(f.LastMovementAt),
+                f.ShelfCode, f.ShelfBarcode, Stamp(f.LastMovementAt),
             }).ToArray(),
 
         "digitization-progress" => db.Files.AsNoTracking()
             .Where(f => f.ScanPages.Any())
-            .OrderBy(f => f.Barcode).ToList()
+            .OrderBy(f => f.Barcode).ThenBy(f => f.Id).Take(5000)
+            .Select(f => new
+            {
+                f.FileNumber, f.Barcode, f.Department, f.Year, f.Status,
+                Pages = f.ScanPages.Count(),
+                Approved = f.ScanPages.Count(p => p.Status == PageStatus.Approved),
+                Rejected = f.ScanPages.Count(p => p.Status == PageStatus.Rejected),
+                Pending = f.ScanPages.Count(p => p.Status == PageStatus.PendingReview),
+            }).ToList()
             .Select(f => new object[]
             {
                 f.FileNumber, f.Barcode, f.Department, f.Year,
-                f.ScanPages.Count,
-                f.ScanPages.Count(p => p.Status == PageStatus.Approved),
-                f.ScanPages.Count(p => p.Status == PageStatus.Rejected),
-                f.ScanPages.Count(p => p.Status == PageStatus.PendingReview),
+                f.Pages, f.Approved, f.Rejected, f.Pending,
                 Display.Record(f.Status),
             }).ToArray(),
 
         "login-history" => db.LoginHistory.AsNoTracking()
-            .OrderByDescending(e => e.LoginAt).Take(5000).ToList()
+            .OrderByDescending(e => e.LoginAt).ThenByDescending(e => e.Id).Take(5000)
+            .Select(e => new { e.LoginAt, e.LogoutAt, e.UserName, e.Role, e.Channel, e.Ip, e.UserAgent, e.Outcome, e.Detail }).ToList()
             .Select(e => new object[]
             {
                 Stamp(e.LoginAt), e.LogoutAt.HasValue ? Stamp(e.LogoutAt.Value) : "-",
@@ -147,30 +187,41 @@ public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IRepo
             }).ToArray(),
 
         "location-occupancy" => db.Shelves.AsNoTracking()
-            .Include(s => s.StorageUnit!).ThenInclude(u => u.Section!).ThenInclude(s => s.Room!)
-            .OrderBy(s => s.Code).ToList()
+            .OrderBy(s => s.Code).ThenBy(s => s.Id).Take(5000)
+            .Select(s => new
+            {
+                Room = s.StorageUnit!.Section!.Room!.Code,
+                Section = s.StorageUnit.Section.Name,
+                Almirah = s.StorageUnit.Code,
+                s.Code, s.Barcode, s.Status, s.Occupied, s.Capacity,
+            }).ToList()
             .Select(s => new object[]
             {
-                s.StorageUnit!.Section!.Room!.Code, s.StorageUnit.Section.Name,
-                s.StorageUnit.Code, s.Code, s.Barcode, s.Status.ToString(),
+                s.Room, s.Section, s.Almirah, s.Code, s.Barcode, s.Status.ToString(),
                 s.Occupied, s.Capacity, Math.Max(0, s.Capacity - s.Occupied),
             }).ToArray(),
 
-        "overdue-files" => db.Issues.AsNoTracking().Include(i => i.Lines)
+        "overdue-files" => db.Issues.AsNoTracking()
             .Where(i => i.Status == IssueStatus.Overdue)
-            .OrderBy(i => i.DueAt).ToList()
+            .OrderBy(i => i.DueAt).ThenBy(i => i.Id).Take(5000)
+            .Select(i => new
+            {
+                i.ReceiptNumber, i.BorrowerName, i.BorrowerEmployeeCode, i.Department,
+                i.DueAt, i.IssuedBy,
+                OpenFiles = i.Lines.Count(l => l.ReturnedAt == null),
+            }).ToList()
             .Select(i => new object[]
             {
                 i.ReceiptNumber, i.BorrowerName, i.BorrowerEmployeeCode, i.Department,
                 Stamp(i.DueAt),
                 Math.Max(0, (int)(DateTime.UtcNow - i.DueAt).TotalDays),
-                i.Lines.Count(l => l.ReturnedAt is null), i.IssuedBy,
+                i.OpenFiles, i.IssuedBy,
             }).ToArray(),
 
         _ => [],
     };
 
-    public ReportResultDto Build(string key)
+    public ReportScopeResult BuildScoped(string key)
     {
         var definition = Defs.FirstOrDefault(d => d.Key == key)
             ?? throw new ArgumentException($"Unknown report '{key}'.", nameof(key));
@@ -178,13 +229,38 @@ public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IRepo
         var columns = definition.Columns;
         if (!flags.BarcodeEnabled)
             (columns, rows) = BarcodeColumns.Strip(columns, rows);
-        return new ReportResultDto(definition.Key, definition.Title, columns,
-            rows, DateTime.UtcNow, rows.Length);
+        var totalRowCount = key switch
+        {
+            "movement-log" => db.Movements.Count(),
+            "login-history" => db.LoginHistory.Count(),
+            "file-registry" => db.Files.Count(),
+            "digitization-progress" => db.Files.Count(file => file.ScanPages.Any()),
+            "issue-register" => db.Issues.Count(),
+            "return-register" => db.Issues.Count(issue => issue.Lines.Any(line => line.ReturnedAt != null)),
+            "location-occupancy" => db.Shelves.Count(),
+            "overdue-files" => db.Issues.Count(issue => issue.Status == IssueStatus.Overdue),
+            _ => 0,
+        };
+        return new ReportScopeResult(definition.Key, definition.Title, columns, rows,
+            DateTime.UtcNow, rows.Length, totalRowCount, rows.Length < totalRowCount);
+    }
+
+    public ReportResultDto Build(string key)
+    {
+        var result = BuildScoped(key);
+        return new ReportResultDto(result.Key, result.Title, result.Columns, result.Rows,
+            result.GeneratedAt, result.RowCount);
     }
 
     public string BuildCsv(string key, out int rowCount)
     {
-        var result = Build(key);
+        var csv = BuildCsv(key, out rowCount, out _);
+        return csv;
+    }
+
+    public string BuildCsv(string key, out int rowCount, out int totalRowCount)
+    {
+        var result = BuildScoped(key);
         using var buffer = new MemoryStream();
         // RFC 4180 with a UTF-8 BOM so Excel keeps non-ASCII place names.
         using (var writer = new StreamWriter(buffer, new UTF8Encoding(true), leaveOpen: true))
@@ -194,14 +270,19 @@ public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IRepo
             csv.NextRecord();
             foreach (var row in result.Rows)
             {
-                foreach (var cell in row) csv.WriteField(cell?.ToString() ?? string.Empty);
+                foreach (var cell in row)
+                    csv.WriteField(cell is string text ? NeutralizeFormula(text) : cell);
                 csv.NextRecord();
             }
         }
 
         rowCount = result.RowCount;
+        totalRowCount = result.TotalRowCount;
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
+
+    private static string NeutralizeFormula(string value) =>
+        SpreadsheetFormulaPrefix.IsMatch(value) ? $"'{value}" : value;
 
     public byte[] BuildCsvBytes(string key) => Encoding.UTF8.GetBytes(BuildCsv(key, out _));
 }

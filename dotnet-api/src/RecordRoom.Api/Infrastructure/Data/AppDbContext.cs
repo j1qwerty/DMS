@@ -238,6 +238,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Sha256).HasMaxLength(64);
             e.Property(x => x.CreatedBy).HasMaxLength(64);
             e.Property(x => x.SourceVersions).HasMaxLength(1000);
+            e.Property(x => x.TextLayerOutcome).HasMaxLength(40);
             // Round 4: reviewer sign-off on a built deliverable.
             e.Property(x => x.Status).HasMaxLength(32);
             e.Property(x => x.ReviewedBy).HasMaxLength(64);

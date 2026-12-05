@@ -15,6 +15,7 @@ namespace RecordRoom.Api.Api.Controllers;
 [Tags("Record file documents")]
 public sealed class RecordFileDocumentsController(IRecordFileDocumentsService documents) : ControllerBase
 {
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet]
     public async Task<IResult> List(int fileId, CancellationToken ct)
     {
@@ -31,6 +32,7 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
         [FromQuery] bool importToStudio = false) =>
         ApiResults.FromResult(await documents.UploadAsync(fileId, document, ct, importToStudio));
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{documentId:long}/content")]
     public async Task<IActionResult> Content(int fileId, long documentId, [FromQuery] bool download = false, CancellationToken ct = default)
     {
@@ -53,6 +55,7 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
     public async Task<IResult> Delete(int fileId, long documentId, CancellationToken ct) =>
         ApiResults.FromResult(await documents.DeleteAsync(fileId, documentId, ct));
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{documentId:long}/ocr")]
     public async Task<IResult> Ocr(int fileId, long documentId, CancellationToken ct)
     {
@@ -60,6 +63,7 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
         return map is null ? Results.NotFound() : Results.Ok(ApiResponse<Dictionary<int, string>>.Ok(map));
     }
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{documentId:long}/ocr/snapshot")]
     public async Task<IResult> OcrSnapshot(int fileId, long documentId, CancellationToken ct)
     {
@@ -84,6 +88,7 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
             : ApiResults.FromResult(result);
     }
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{documentId:long}/ocr/jobs/latest")]
     public async Task<IResult> LatestOcrJob(int fileId, long documentId, CancellationToken ct)
     {
@@ -93,6 +98,7 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
             : Results.Ok(ApiResponse<DocumentOcrJobDto?>.Ok(job));
     }
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{documentId:long}/ocr/jobs/{jobId:guid}")]
     public async Task<IResult> OcrJob(int fileId, long documentId, Guid jobId, CancellationToken ct)
     {

@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using System.Data;
+using System.Security.Cryptography;
+using System.Text.Json;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -82,6 +84,8 @@ public sealed class ScanStudioService(
     IFileRefs fileRefs,
     ILogger<ScanStudioService> logger) : IScanStudioService
 {
+    private static readonly JsonSerializerOptions ProvenanceJsonOptions = new(JsonSerializerDefaults.Web);
+
     static ScanStudioService()
     {
         QuestPDF.Settings.License = LicenseType.Community;
@@ -492,7 +496,15 @@ public sealed class ScanStudioService(
         d.Id, file.Id, d.Barcode, d.Kind, d.FileName, d.SizeBytes, d.Sha256,
         d.PageCount, d.SourceVersions, d.IncludesOcrText, d.CreatedAt, d.CreatedBy, file.FileNumber,
         d.Status, d.ReviewedBy, d.ReviewedAt, d.ReviewNote,
-        d.CompressedFrom, d.CompressionLevel, d.SavedPercent);
+        d.CompressedFrom, d.CompressionLevel, d.SavedPercent,
+        ReadProvenance(d.SourceLineageJson), d.TextLayerOutcome);
+
+    internal static PdfDerivativeProvenanceDto? ReadProvenance(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return JsonSerializer.Deserialize<PdfDerivativeProvenanceDto>(json, ProvenanceJsonOptions); }
+        catch (JsonException) { return null; }
+    }
 
     public async Task<Result<DocumentDerivativeDto>> BuildPdfAsync(int fileId, DeliverablePdfInput input, CancellationToken ct)
     {
@@ -508,6 +520,7 @@ public sealed class ScanStudioService(
                 "No approved scan pages are available to build from. Review the Studio pages first.", "fileId");
 
         var sheets = new List<(byte[] Bytes, string? Text, string Size)>();
+        var provenancePages = new List<PdfPageProvenanceDto>(sources.Count);
         var blockers = new List<string>();
         foreach (var page in sources)
         {
@@ -533,9 +546,19 @@ public sealed class ScanStudioService(
                     blockers.Add(BuildSourceBlocker(page, "has empty scan bytes."));
                     continue;
                 }
-                sheets.Add((memory.ToArray(),
-                    string.IsNullOrWhiteSpace(page.OcrText) ? null : page.OcrText,
-                    page.DocumentSize));
+                var bytes = memory.ToArray();
+                var sourceVariant = !string.IsNullOrWhiteSpace(page.ProcessedStorageKey)
+                    && string.Equals(key, page.ProcessedStorageKey, StringComparison.Ordinal)
+                        ? "processed"
+                        : "original";
+                var text = string.IsNullOrWhiteSpace(page.OcrText) ? null : page.OcrText;
+                sheets.Add((bytes, text, page.DocumentSize));
+                provenancePages.Add(new(
+                    sheets.Count, page.Id, page.PageNo, page.Version, sourceVariant,
+                    Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
+                    $"size={page.DocumentSize};dpi={page.Dpi?.ToString() ?? "unknown"};enhancement={page.Enhancement ?? "none"}",
+                    page.OcrRevision,
+                    text is null ? "none" : "saved_scan_ocr", text is null ? "no_text" : "pending"));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -547,10 +570,16 @@ public sealed class ScanStudioService(
             return Result<DocumentDerivativeDto>.Fail(string.Join(" ", blockers), "fileId");
 
         var includesOcr = sheets.Any(s => !string.IsNullOrWhiteSpace(s.Text));
+        var textOutcome = "image_only_no_text";
         byte[] pdf;
         try
         {
             pdf = Compose(sheets);
+            provenancePages = provenancePages.Select(page => page with
+            {
+                TextOutcome = page.TextSource == "none" ? "no_text" : "included",
+            }).ToList();
+            textOutcome = SummarizeTextOutcome(provenancePages);
         }
         catch (Exception ex) when (ex.Message.Contains("glyph", StringComparison.OrdinalIgnoreCase))
         {
@@ -562,6 +591,11 @@ public sealed class ScanStudioService(
                 "OCR text could not be shaped for {Barcode}; building without the text layer.", file.Barcode);
             includesOcr = false;
             pdf = Compose(sheets, includeText: false);
+            provenancePages = provenancePages.Select(page => page with
+            {
+                TextOutcome = page.TextSource == "none" ? "no_text" : "glyph_fallback",
+            }).ToList();
+            textOutcome = SummarizeTextOutcome(provenancePages);
         }
         catch (Exception ex)
         {
@@ -631,8 +665,12 @@ public sealed class ScanStudioService(
                 Sha256 = stored.Value.Sha256,
                 PageCount = stored.Value.PageCount ?? sheets.Count,
                 // Keep lineage tied to exactly the approved sheets actually rendered.
-                SourceVersions = string.Join(", ", sources.Select(p => $"#{p.Id}:v{p.Version}")),
+                SourceVersions = $"Structured lineage v1; pages={sources.Count}",
                 IncludesOcrText = includesOcr,
+                SourceLineageJson = JsonSerializer.Serialize(new PdfDerivativeProvenanceDto(
+                    1, "studio_build", "approved_scan_pages", null, null, null, null, null, null, provenancePages),
+                    ProvenanceJsonOptions),
+                TextLayerOutcome = textOutcome,
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = current.User?.DisplayName ?? current.UserName,
                 Status = "Pending approval",
@@ -677,10 +715,22 @@ public sealed class ScanStudioService(
             && pair.First.StorageKey == pair.Second.StorageKey
             && pair.First.Sha256 == pair.Second.Sha256
             && pair.First.OcrText == pair.Second.OcrText
+            && pair.First.OcrRevision == pair.Second.OcrRevision
+            && pair.First.Dpi == pair.Second.Dpi
+            && pair.First.Enhancement == pair.Second.Enhancement
             && pair.First.DocumentSize == pair.Second.DocumentSize);
 
     private static string BuildSourceBlocker(FileScanPage page, string blocker) =>
         $"Cannot build PDF: approved scan #{page.Id} (sheet {page.PageNo}, version {page.Version}) {blocker}";
+
+    private static string SummarizeTextOutcome(IReadOnlyList<PdfPageProvenanceDto> pages)
+    {
+        var included = pages.Count(page => page.TextOutcome == "included");
+        var hasText = pages.Any(page => page.TextSource != "none");
+        if (included == pages.Count && included > 0) return "searchable";
+        if (included > 0) return "partially_searchable";
+        return hasText ? "image_only_glyph_fallback" : "image_only_no_text";
+    }
 
     public async Task<Result<DocumentDerivativeDto>> ReviewPdfAsync(
         long derivativeId, DeliverableReviewInput input, CancellationToken ct)
