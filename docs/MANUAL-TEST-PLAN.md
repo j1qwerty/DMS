@@ -61,7 +61,7 @@ The frontend production build passed. Automated tests, harnesses and browser che
 - **Movement extent:** Prepare more than the API's 1,000-event or demo's 300-event window. Confirm the notice names the mode-specific latest-event limit and that counts and page navigation cover only the returned matching set. Filter below the cap and confirm the search and count remain consistent with the stated window.
 - **Custody rules:** Record intake, reconcile counted quantity, make multiple partial returns and sign off. Confirm returned counts, remaining quantities and sign-off status remain accurate across pages.
 
-## FE-20 implementation commit `PENDING` — exact scans and paged custody scope
+## FE-20 implementation commit `9b5642c9a3563373c0b759361e552e52d33b606a` — exact scans and paged custody scope
 
 The frontend production build passed. No automated tests, API harnesses, or browser checks were run under the owner’s current policy. Follow the FE-20 cases above in API and local demo modes; manual verification remains pending.
 
