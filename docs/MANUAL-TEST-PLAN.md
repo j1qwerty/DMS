@@ -159,3 +159,7 @@ Implementation is recorded in the frontend gap report. Automated tests and brows
 ## FE-22.1 implementation commit `44eb57c64b578ee001c8d42b9137d2d51312e76c`
 
 Frontend production build passed. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the FE-22.1 manual checks above; paging and retrieval beyond the existing API/local caps remain open.
+
+## BE-09.2 implementation commit `1ed26d04c136ef40b82e8187f38d2a7e224b4fff`
+
+The API project build for Windows x64 passed with zero errors and two existing nullability warnings. Automated tests and browser checks were not run. The implementation is pushed to `v2c`; use the detailed BE-09.2 steps above for manual verification.
