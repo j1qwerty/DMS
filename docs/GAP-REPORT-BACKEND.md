@@ -93,6 +93,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-02.2.** Attachment jobs now persist attempt count, heartbeat, next retry and last enqueue time. Startup and minutely reconciliation retry durable dispatch-pending work and reclaim stale running jobs while leaving fresh heartbeats alone. Transient failures get at most two bounded retries; missing source, disabled/unavailable engine, unreadable source and OCR failures get explicit terminal codes. Per-page checkpoints refresh the heartbeat. API build passed; no tests or SQL harnesses were run. Startup, outage, stale-lease and failure-code behavior remains for manual verification; upload/import recovery is still separate under BE-03/10.
 
+**BE-02.3 implementation, commit `bb885b3`.** Attachment workers now make one conditional database update to claim only an eligible queued/due job or a stale-running job, atomically incrementing its attempt and heartbeat before reloading it. This closes the simultaneous worker read/claim race and avoids executing an early retry. API build passed; SQL concurrency, restart, and checkpoint scenarios remain for manual verification.
+
 ### [ ] BE-03 · P0 · Commit each page and refresh saved text as it lands
 
 **Observed.** `ScanProcessingJobs.ProcessDocumentAsync` reads the whole blob into memory, calls `OcrTextExtractor.ExtractPagesAsync` and saves the returned map once, after optional Studio rasterization. `ExtractPagesAsync` returns successes accumulated before its first exception and does not reach later pages. Rerun retries recalculate everything. The attachment extraction route defaults to all PDF pages. `Ocr:MaxPdfPages` is applied to `RenderPdfPages` in the other extraction route. An unavailable engine has different semantics by route.
@@ -140,6 +142,10 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Use per-page saved text rows from BE-03 with an index over source ID, page, display text and applicable visibility. Backfill attachment pages and preserve scan search. Use the same match plan to produce record hits and match origin. Give records an exact code lookup and a deterministic sort with an ID tie-break. Match registered permissions and decide intended search visibility for rejected, pending and historical versions before enabling those hits. Share backfill/delete/revision tests with BE-03/04. A page result/snippet view is N3.
 
 **Pass when** text found only in a standalone attachment returns its record, updates and clears are indexed, prior deleted content disappears, and restricted pages produce no match hints. Verify full-text and no-FTS paths for Hindi/English, mixed multiword input, prefix/exact lookup and paging. Requires real SQL Server with FTS installed for the FTS lane. Depends on BE-03/04/07, feeds FE-16.
+
+**BE-06 attachment OCR search continuation.** Registry search now includes persisted attachment `OcrPagesJson` for the newest version of each record. SQL Server full-text search uses an auto-tracked `RecordFileDocuments` index when all search-source indexes are present; the no-FTS path uses the same paged record query with substring matching. `MatchedVia` evaluates OCR source matches using that same engine and newest-version rule. This closes the stored-JSON search path, but does not yet normalize legacy sidecar-only OCR into page rows, add page snippets, or complete BE-06 visibility/permission and SQL Server coverage requirements.
+
+**BE-06.1 implementation, commit `bb885b3`.** The backend production build passed after fixing one search-flag scope error found by that build. No SQL Server/FTS execution or tests were run. The manual plan covers exact source version, correction/clear, stale older-version removal, full-text and LIKE paths.
 
 ### [ ] BE-07 · P0 · Enforce document and review permissions at reads and mutations
 

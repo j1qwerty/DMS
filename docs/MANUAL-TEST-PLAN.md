@@ -372,3 +372,21 @@ Routed source context, scan-to-Studio return navigation, 200% zoom, and cross-br
 Documentation commit adds `dotnet-api/PRODUCTION-DEPENDENCY-CHECKLIST.md` and updates `dotnet-api/README.md`. No build or verification command was needed because this slice changes documentation only. No environment or production system was accessed.
 
 Manual staging checks described by the checklist: review secrets and production settings through the secret manager; verify `/api/health` on the listener and proxy with all required dependencies available; verify sanitized 503 behavior when required dependencies are absent; perform non-sensitive native OCR/PDF/font smoke checks; prove queued work survives restart; record OS/runtime/artifact and fixture checksums. Do not use production records. SQL full-text search, backup/restore, least privilege, multi-instance settings and performance require separate evidence.
+
+## Batch 12 — recoverable upload, registry navigation and OCR search/claim
+
+### Frontend commit `655633ca97379ed2949827eb658292c2bf50793d`
+
+Message: `fix(frontend): recover uploads and registry position`. `pnpm build` passed. No tests, lint, formatting, harness or browser checks were run.
+
+- **FE-11:** Register a record with multiple PDFs and image scans. Force a transfer failure for one PDF and one image while allowing other items to complete. Confirm each outcome is listed separately, successful items have no retry, image retry targets the same scan/page, and PDF retry detects an already-created same-name version after a lost response. Try repeated filenames and confirm an ambiguous result asks for review. Reload during an active batch to document that the current recovery list is in-memory only.
+- **FE-17:** On `/files`, set search/filters/sort, navigate to page 3, scroll down and open a record. Use browser Back and Forward; confirm the exact registry history entry/query and scroll position return. Change the query and ensure a different history entry does not reuse the previous position. Test a short result page and delayed load.
+
+### Backend commit `bb885b36a561d811bcfa16d0351b191b53e71faa`
+
+Message: `fix(api): claim OCR work and search attachment text`. `dotnet build -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch12-api-retry` passed with 0 errors and the two existing nullable warnings. No tests or SQL/HTTP harness were run.
+
+- **BE-02:** Dispatch two workers for the same eligible attachment job; confirm only one conditional claim increments the attempt. Dispatch before `NextAttemptAt` and confirm no processing begins early. Stop/restart after an OCR page checkpoint with persistent Hangfire and confirm a stale attempt resumes, while a fresh heartbeat remains untouched. Simulate dispatch outage and restore it; verify reconciliation retries and saved text/manual corrections are preserved.
+- **BE-06:** On SQL Server with full-text installed, apply migrations, search an authorized record by a phrase present only in the newest standalone attachment OCR, and confirm `matchedVia` is OCR. Correct/clear that text and confirm only the new content matches. Add a newer version and confirm an older version's OCR is not a hit. Repeat with `Search__UseFullText=false`; preserve scan OCR and metadata search behavior. Check migration behavior on SQL Server without full-text installed and with the catalog/index already present.
+
+These are implementation slices; build success is not manual acceptance. BE-02 SQL contention/restart and BE-06 FTS behavior need staging evidence. BE-06 legacy sidecar-only text, snippets and permission coverage remain open; FE-11 durable reload recovery/server staging remains open; FE-17 direct-route and palette gates remain open.

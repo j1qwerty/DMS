@@ -175,6 +175,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **Pass when** an upload mixture of successful and failed files retries only failures against the same record, a reload during PDF import shows the pending work, a replacement conflict preserves the existing set, and build errors name the blocking pages. Dependencies FE-03/12/28 and BE-03B/09/10/11.
 
+**FE-11.1 implementation, commit `655633c`.** Registration now keeps a per-selected-attachment result and retry action after the record is created. Scan retries reuse the existing scan ID/page when available; PDF retry checks for an already persisted new same-name version and asks for review when the result is ambiguous. The queue is still in-memory and reload recovery, server-side staging and build preflight remain open.
+
 ### [ ] FE-12 · P0 · Keep pending Studio order through background refresh
 
 **Observed.** `ScanStudioPage.reload` directly reads four endpoints with `Promise.all`, then waits for previews before applying data. It overwrites `scans` and calls `setOrderDirty(false)` on every successful reload. Any received `document.ocr.processed` event triggers reload and processing scans or pending import poll every three seconds. That can erase an unsaved reorder before Save is clicked. Preview loading starts up to 240 concurrent tasks and subsequent pages are excluded. The cache signature uses version, processed flag, enhancement and filename. Grid styling applies an additional 90° rotation for both `rotated 90` and `rotated 270` to the already processed preview; the lightbox does not apply that extra transform. `studioDraft.ts` stores naming metadata rather than an editable snapshot.
@@ -251,6 +253,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 **FE-17.1 implementation.** Registry search, status, department, record kind, file type, e-office, location, area, sort/direction, page and page size now parse from a bounded URL schema. Search edits replace the current history entry; filter, sort, and page changes create navigable history entries. Selection is scoped to the current URL query, and failed reads expose Retry while export, relocation, and selection are disabled. Command-palette registry searches preserve existing filters and reset the page. Direct-route capability parity and restoring scroll position when returning to a record remain open. Production build passed; manual checks remain pending.
 
 **FE-17.2 presentation.** Registry pagination now labels API totals as measured and local-demo totals as an estimated demo registry size. Dashboard cards show the same source distinction; demo map coverage is based on the local sample and says so, while API coverage shows the measured shelf-assigned numerator, denominator, and UTC measurement time. Frontend production build passed; manual label and count verification remains pending.
+
+**FE-17.3 implementation, commit `655633c`.** AppShell keeps a bounded in-memory scroll position per `/files` history key and exact query and restores it on browser Back after page content is available. Direct-route permission parity and command-palette permission filtering remain open.
 
 ### [ ] FE-18 · P3 · Optional N6 saved search filters
 
