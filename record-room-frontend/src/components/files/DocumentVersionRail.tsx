@@ -71,12 +71,14 @@ export function DocumentVersionRail({
   onSelect,
   actionsFor,
   draftHref,
+  selectionPrompt,
 }: {
   versions: UnifiedDocumentVersion[];
   selectedKey: string;
   onSelect: (key: string) => void;
   actionsFor: (version: UnifiedDocumentVersion) => VersionActions;
   draftHref?: string;
+  selectionPrompt?: string;
 }) {
   return (
     <aside
@@ -94,6 +96,11 @@ export function DocumentVersionRail({
         >
           <PencilSimple size={15} /> Resume Studio draft
         </Link>
+      )}
+      {!selectedKey && selectionPrompt && (
+        <p role="status" className="muted border-b border-base px-4 py-3 text-xs leading-4">
+          {selectionPrompt}
+        </p>
       )}
       <ul className="divide-y divide-[var(--rr-border)] lg:max-h-[calc(100dvh-16rem)] lg:overflow-y-auto">
         {versions.map((version) => {

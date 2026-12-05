@@ -314,16 +314,20 @@ function FileRecord({ fileId }: { fileId: string }) {
     explicitVersion ??
     (picked && picked !== 'workspace' && versionsLoading
       ? undefined
-      : (allVersions.find((version) => version.status === 'Approved') ?? allVersions[0]));
+      : allVersions.find((version) => version.status === 'Approved'));
   const fallbackVersionLabel = selectedVersion
     ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel}`
     : 'no available source';
   const sourceFallbackNotice = unresolvedPickedSource
     ? legacyVersionMatches.length > 1
-      ? `This source identifier matches multiple versions. Showing ${fallbackVersionLabel}; choose the intended source.`
+      ? selectedVersion
+        ? `This source identifier matches multiple versions. Showing ${fallbackVersionLabel}; choose the intended source.`
+        : 'This source identifier matches multiple versions. Choose the intended source to review it.'
       : selectedVersion
         ? `This source is no longer available. Showing ${fallbackVersionLabel}; choose another source.`
-        : 'This source is no longer available, and no replacement PDF is currently attached.'
+        : allVersions.length > 0
+          ? 'This source is no longer available. Choose an available version to review it.'
+          : 'This source is no longer available, and no replacement PDF is currently attached.'
     : null;
   const selectedMap =
     maps.find((row) => row.id === picked) ?? maps.find((row) => row.hasDocument) ?? maps[0];
@@ -544,7 +548,10 @@ function FileRecord({ fileId }: { fileId: string }) {
   };
   const canSeeWorkspace = tab === 'ocr' && scanPages.length > 0;
   const workspaceSelected =
-    canSeeWorkspace && (picked === 'workspace' || !selectedVersion || !!params.get('page'));
+    canSeeWorkspace &&
+    (picked === 'workspace' ||
+      (!picked && !selectedVersion && allVersions.length === 0) ||
+      !!params.get('page'));
   const studioTabParams = new URLSearchParams({ return: readerReturnHref() });
   const workspacePageId = params.get('page');
   if (tab === 'ocr' && workspaceSelected && workspacePageId) {
@@ -561,6 +568,11 @@ function FileRecord({ fileId }: { fileId: string }) {
           onChange={(event) => pick(event.target.value)}
           className="focus-ring h-9 min-w-0 max-w-full rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs outline-none sm:max-w-64"
         >
+          {!selectedKey && !workspaceSelected && (
+            <option value="" disabled>
+              Select a version to review
+            </option>
+          )}
           {allVersions.map((version) => (
             <option key={documentVersionKey(version)} value={documentVersionKey(version)}>
               {documentVersionSourceLabel(version)} · {version.filename} · {version.versionLabel}
@@ -677,13 +689,18 @@ function FileRecord({ fileId }: { fileId: string }) {
             ? 'Could not load PDF versions'
             : sourceFallbackNotice
               ? 'Requested source unavailable'
-              : 'No PDF attached'
+              : allVersions.length > 0
+                ? 'No approved PDF source selected'
+                : 'No PDF attached'
       }
       description={
         sourceFallbackNotice ??
         (versionsLoading
           ? 'Opening the document history.'
-          : versionsError || 'Upload a complete PDF, or add individual pages in Studio.'
+          : versionsError ||
+            (allVersions.length > 0
+              ? 'Available versions are rejected or awaiting approval. Choose a version to inspect it intentionally.'
+              : 'Upload a complete PDF, or add individual pages in Studio.')
         )
       }
       action={
@@ -698,8 +715,11 @@ function FileRecord({ fileId }: { fileId: string }) {
           >
             Retry
           </Button>
-        ) : !versionsLoading && tab !== 'preview' ? (
-          uploadPdf
+        ) : !versionsLoading ? (
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {(allVersions.length > 0 || sourceFallbackNotice) && tab !== 'scan' && versionSelect}
+            {tab !== 'preview' && uploadPdf}
+          </div>
         ) : undefined
       }
     />
@@ -837,6 +857,18 @@ function FileRecord({ fileId }: { fileId: string }) {
                 draftHref={draft ? `${base}/studio` : undefined}
               />
             )}
+          </div>
+        ) : allVersions.length > 0 && !versionsLoading && !versionsError ? (
+          <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+            <div className="min-w-0">{noVersion}</div>
+            <DocumentVersionRail
+              versions={allVersions}
+              selectedKey={selectedKey}
+              onSelect={pick}
+              actionsFor={actionsFor}
+              draftHref={draft ? `${base}/studio` : undefined}
+              selectionPrompt="No approved PDF is selected. Choose a version to inspect it intentionally."
+            />
           </div>
         ) : (
           noVersion
