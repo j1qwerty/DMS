@@ -95,10 +95,27 @@ const previewSignature = (page: FileScan) =>
 const MAX_PREVIEW_LOADS = 4;
 const MAX_CACHED_PREVIEWS = 32;
 
+function getReaderReturnPath(candidate: string | null, fileId: string | undefined): string | null {
+  if (!candidate || !fileId) return null;
+  try {
+    const url = new URL(candidate, window.location.origin);
+    const readerPaths = new Set([
+      `/files/${fileId}/scan`,
+      `/files/${fileId}/ocr`,
+      `/files/${fileId}/preview`,
+    ]);
+    if (url.origin !== window.location.origin || !readerPaths.has(url.pathname)) return null;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+
 export function ScanStudioPage() {
   const { fileId } = useParams<{ fileId: string }>();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const readerReturnPath = getReaderReturnPath(params.get('return'), fileId);
   const { allowed, user } = useSession();
   const { success, danger } = useFlash();
   const canUploadPages = allowed('digitization.upload');
@@ -1427,6 +1444,16 @@ export function ScanStudioPage() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {readerReturnPath && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<ArrowLeft size={15} />}
+                    onClick={() => navigate(readerReturnPath)}
+                  >
+                    Return to reader
+                  </Button>
+                )}
                 {canUploadPages && (
                   <Button
                     size="sm"
@@ -1900,6 +1927,15 @@ export function ScanStudioPage() {
               >
                 ← Back to Studio
               </button>
+              {readerReturnPath && (
+                <button
+                  type="button"
+                  onClick={() => navigate(readerReturnPath)}
+                  className="focus-ring inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--rr-accent-fill)] px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+                >
+                  <ArrowLeft size={14} /> Return to reader
+                </button>
+              )}
               <div className="min-w-0">
                 <p className="flex flex-wrap items-center gap-2 text-xs font-semibold">
                   <span className="truncate max-w-xs">{lightboxScan.filename}</span>

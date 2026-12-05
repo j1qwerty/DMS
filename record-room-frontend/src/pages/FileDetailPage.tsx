@@ -527,9 +527,30 @@ function FileRecord({ fileId }: { fileId: string }) {
     const query = next.toString();
     return `${base}/${destination}${query ? `?${query}` : ''}`;
   };
+  const readerReturnHref = () => {
+    const destination = tab === 'ocr' ? 'ocr' : 'scan';
+    const next = new URLSearchParams();
+    const workspacePageId = params.get('page');
+    if (tab === 'ocr' && (picked === 'workspace' || workspacePageId)) {
+      next.set('v', 'workspace');
+      if (workspacePageId) next.set('page', workspacePageId);
+    } else {
+      if (selectedKey) next.set('v', selectedKey);
+      if (pageNumber > 1) next.set('p', String(pageNumber));
+      if (tab === 'scan' && ocrOpen) next.set('text', '1');
+    }
+    const query = next.toString();
+    return `${base}/${destination}${query ? `?${query}` : ''}`;
+  };
   const canSeeWorkspace = tab === 'ocr' && scanPages.length > 0;
   const workspaceSelected =
     canSeeWorkspace && (picked === 'workspace' || !selectedVersion || !!params.get('page'));
+  const studioTabParams = new URLSearchParams({ return: readerReturnHref() });
+  const workspacePageId = params.get('page');
+  if (tab === 'ocr' && workspaceSelected && workspacePageId) {
+    studioTabParams.set('page', workspacePageId);
+  }
+  const studioTabHref = `${base}/studio?${studioTabParams.toString()}`;
   const versionSelect = (
     <div className="min-w-0">
       <label className="flex min-w-0 items-center gap-2 text-xs font-semibold">
@@ -560,9 +581,13 @@ function FileRecord({ fileId }: { fileId: string }) {
 
   const actionsFor = (version: UnifiedDocumentVersion) => {
     const { rawDoc, rawDeriv } = version;
+    const studioParams = new URLSearchParams({
+      source: documentVersionKey(version),
+      return: readerReturnHref(),
+    });
     return {
       studioHref: canStudio
-        ? `${base}/studio?source=${encodeURIComponent(documentVersionKey(version))}`
+        ? `${base}/studio?${studioParams.toString()}`
         : undefined,
       onCompress: canCompress
         ? () => setCompressing({ fileId: file.id, source: version.source, id: version.id })
@@ -789,7 +814,7 @@ function FileRecord({ fileId }: { fileId: string }) {
       >
         {tabLink(versionHref('scan', ocrOpen), 'Document', FileText, tab === 'scan')}
         {tabLink(versionHref('ocr'), 'OCR', TextAaIcon, tab === 'ocr')}
-        {canStudio && tabLink(`${base}/studio`, 'Studio', PencilSimple, tab === 'studio')}
+        {canStudio && tabLink(studioTabHref, 'Studio', PencilSimple, tab === 'studio')}
         {tabLink(`${base}/details`, 'Details', InfoIcon, tab === 'details')}
         {mapsEnabled && tabLink(`${base}/map`, 'Map', MapTrifold, tab === 'map')}
       </nav>
