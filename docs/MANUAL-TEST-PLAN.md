@@ -50,6 +50,23 @@ This file tracks what to verify manually while implementation continues. The aut
 
 Add one subsection per implementation commit after its successful build. Include commit hash, title, setup, actions, and expected results. Record any environment dependency such as SQL Server or an enabled feature flag.
 
+### FE-02.1 — reader source and version selector (commit hash pending)
+
+Frontend production build passed. Manual verification remains pending under the current no-browser policy.
+
+- Use a record with an uploaded PDF, a Studio PDF, and a compressed PDF. On Document, OCR, and Full page, open the source/version selector and confirm each option identifies its source kind, filename, and version/build. Select each one and confirm the reader header shows the same source and version.
+- Include duplicate filenames across an upload and Studio build. Confirm the source label distinguishes the options and the selected row remains visibly active in the version rail.
+- Open page 2 of an older uploaded PDF, move between Document, OCR, and Full page, and confirm the source and page remain selected. In OCR, choose “Studio workspace · individual scans” and confirm the workspace scan selection is still available.
+- Repeat at 1280×720 and 390×844, then at 200% browser zoom. Check the selector remains reachable and its selected value remains legible.
+
+### FE-24.1 · shared shell keyboard and responsive navigation
+
+- At a phone viewport, tab to either navigation entry point and confirm its expanded state and `primary-navigation` relationship are announced. Open the drawer; focus should move to Close navigation. Tab and Shift+Tab should stay within the drawer, Escape and the close control should dismiss it, and focus should return to the opener.
+- Close the drawer and tab through the page; no drawer link or control should receive focus. Repeat at desktop width and confirm the persistent sidebar remains reachable.
+- With API mode healthy, verify the shell announces “Live API”; check “Demo data” and “API down” in their corresponding configurations. The status is text at narrow widths and available to a screen reader.
+- Enable the operating-system reduced-motion setting and navigate between pages. The shared page transition should not animate; with the setting off, the normal transition remains.
+- At 390px and 200% zoom, verify the topbar controls remain reachable and the navigation drawer fits within the viewport.
+
 ## Implementation commit `c51f2e9` — stale deliverable review and reader copy
 
 The BE-09.1 and FE-06.1 changes have successful API and frontend production builds. Automated suites and browsers were not run under the current manual-test policy.

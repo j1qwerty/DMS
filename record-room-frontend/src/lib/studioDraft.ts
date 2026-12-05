@@ -61,6 +61,13 @@ export interface UnifiedDocumentVersion {
   rawDeriv?: DocumentDerivative;
 }
 
+export function documentVersionSourceLabel(
+  version: Pick<UnifiedDocumentVersion, 'source' | 'rawDeriv'>,
+): string {
+  if (version.rawDeriv?.compressedFrom) return 'Compressed PDF';
+  return version.source === 'document' ? 'Uploaded PDF' : 'Studio PDF';
+}
+
 export function documentVersionKey(version: Pick<UnifiedDocumentVersion, 'source' | 'id'>): string {
   return `${version.source}:${version.id}`;
 }

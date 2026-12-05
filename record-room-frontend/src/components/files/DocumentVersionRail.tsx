@@ -1,7 +1,11 @@
 import { ArrowsDownUp, FilePdf, PencilSimple, Trash } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import { describePageCount, formatDocumentSize } from '../../lib/document';
-import { documentVersionKey, type UnifiedDocumentVersion } from '../../lib/studioDraft';
+import {
+  documentVersionKey,
+  documentVersionSourceLabel,
+  type UnifiedDocumentVersion,
+} from '../../lib/studioDraft';
 import { cn } from '../../lib/utils';
 import { Badge } from '../ui/Badge';
 import { RowMenu, menuItemClass } from './RowMenu';
@@ -95,11 +99,7 @@ export function DocumentVersionRail({
         {versions.map((version) => {
           const key = documentVersionKey(version);
           const selected = key === selectedKey;
-          const source = version.rawDeriv?.compressedFrom
-            ? 'Compressed PDF'
-            : version.source === 'document'
-              ? 'Upload'
-              : 'Studio PDF';
+          const source = documentVersionSourceLabel(version);
           const pageCount = version.pageCount ? describePageCount(version.pageCount) : '';
           const meta = [source, version.versionLabel, pageCount].filter(Boolean).join(' · ');
           return (

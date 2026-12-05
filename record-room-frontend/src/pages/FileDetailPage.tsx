@@ -43,6 +43,7 @@ import {
 import { ScanStudioPage } from './ScanStudioPage';
 import {
   documentVersionKey,
+  documentVersionSourceLabel,
   getStudioDraft,
   type UnifiedDocumentVersion,
 } from '../lib/studioDraft';
@@ -512,19 +513,19 @@ function FileRecord({ fileId }: { fileId: string }) {
     canSeeWorkspace && (picked === 'workspace' || !selectedVersion || !!params.get('page'));
   const versionSelect = (
     <label className="flex min-w-0 items-center gap-2 text-xs font-semibold">
-      <span className="muted shrink-0">Version</span>
+      <span className="muted shrink-0">Source and version</span>
       <select
-        aria-label="Document version"
+        aria-label="Document source and version"
         value={workspaceSelected ? 'workspace' : selectedKey}
         onChange={(event) => pick(event.target.value)}
         className="focus-ring h-9 min-w-0 max-w-full rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs outline-none sm:max-w-64"
       >
         {allVersions.map((version) => (
           <option key={documentVersionKey(version)} value={documentVersionKey(version)}>
-            {version.filename} · {version.versionLabel}
+            {documentVersionSourceLabel(version)} · {version.filename} · {version.versionLabel}
           </option>
         ))}
-        {canSeeWorkspace && <option value="workspace">Studio workspace</option>}
+        {canSeeWorkspace && <option value="workspace">Studio workspace · individual scans</option>}
       </select>
     </label>
   );
