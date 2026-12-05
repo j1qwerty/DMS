@@ -68,7 +68,7 @@ Frontend production build passed. Manual verification remains pending under the 
 - Open a legacy bare-ID URL where an upload and build share the same ID, then an unavailable ID. Confirm neither is presented as an exact match: the default source is shown with a notice explaining ambiguity or missing history, and the selector exposes an explicit source choice.
 - Select a source after a fallback and confirm the URL updates to its source-qualified identifier. Check at 1280×720 and 390×844.
 
-### FE-07.2 — version rail lineage and review notes (commit hash pending)
+### Implementation commit `746c30f` — FE-07.2 version rail metadata
 
 Frontend production build passed. Manual verification remains pending under the current no-browser policy.
 
