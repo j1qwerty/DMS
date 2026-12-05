@@ -388,3 +388,32 @@ The live TypeScript suites passed all 28 tests (24 adapter contract and 4 realti
 
 Reviewed routed DMS and Studio components, shared async service and permission behavior, review, registry/search, digitization/custody, physical desk, room and barcode flows, settings/admin, report and support pages, targeted API seams, tests and CI. Parity against PHP remains unverified because the legacy code and schema are absent from this checkout. No application code was changed. Items that describe behavior under load, user concurrency or a larger dataset include acceptance checks for later implementation.
 
+## 9. Build-only implementation checkpoint (2026-12-05)
+
+These implementation slices were reviewed on `v2c`, build-checked, committed and pushed. Manual/browser and automated acceptance checks remain pending until all 53 owner-approved tasks are implemented. Use the commit-matched cases in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); no tests or browser checks were run for these commits.
+
+### FE-03 attachment OCR reconnect and state recovery — commit `8c242345f075bcd7f29c795891d9f2cd89aaba03`
+
+- The OCR hook rejoins the digitization feed, refreshes the selected attachment's persisted job on completion/reconnect, polls active runs, scopes errors and submission locks to the source, and distinguishes the initial status-loading state from “no job”.
+- Frontend production build passed. Reconnect/reload/source-switch and final text refresh checks remain manual. Deterministic local attachment jobs remain outside the current adapter contract.
+
+### FE-22 import recovery and commit idempotency — commit `8c242345f075bcd7f29c795891d9f2cd89aaba03`
+
+- Bulk import job selection is encoded as `?job=`, missing links show an unavailable state, and Validate/Commit requests are synchronously locked with form controls. After every commit result, the page waits for an authoritative status read before allowing retry; a failed read keeps commit disabled until explicit status retry. HTTP 404 is distinguished from transport/API errors.
+- Frontend production build passed. Lost-response, double-submit, 404 and status-read failure cases remain manual.
+
+### FE-24 shared review, modal and touch accessibility — commit `8c242345f075bcd7f29c795891d9f2cd89aaba03`
+
+- Review table/card breakpoint moved to extra-large widths; review controls and Studio selection actions have 44px targets and clearer names. The page zoom and reject flows now use the shared modal stack and focus management.
+- Frontend production build passed. Keyboard, focus, nested modal, 200% zoom and real narrow-screen behavior remain manual; visual acceptance has not been claimed.
+
+### FE-27 route and maintainer documentation — commit `8c242345f075bcd7f29c795891d9f2cd89aaba03`
+
+- README/spec links and route lists were aligned with `App.tsx`; stale route references and test counts were corrected. CI now includes `pnpm format:check`, and documentation distinguishes offline skipped live contract scenarios from actual API execution.
+- Frontend production build passed. Link/route comparison and GitHub workflow behavior remain manual; FE-27 remains acceptance-pending.
+
+### FE-31 live capability/session guards — commit `8c242345f075bcd7f29c795891d9f2cd89aaba03`
+
+- HTTP caller permissions come from login responses and `/api/auth/me`, with periodic/focus refresh and fail-closed error/retry UI. Direct routes, sidebar, mobile tabs and palette now apply permission/feature gates. Browser recents are scoped to account and API/local profile and cleared on account/session changes. Demo credentials display only in local mode.
+- Frontend production build passed. Role/revocation/error, direct API authorization and account-switch browser cases remain manual. API authorization remains the security boundary; these client guards are UX only.
+

@@ -367,3 +367,32 @@ The product baseline is `0ef29d9`. Source inspection covered controllers, API se
 - Live frontend contract/API suites passed all 28 assertions with the all-features profile. In default seeded DMS-only mode, 19 passed and 9 failed on disabled physical/barcode flows. Coverage must name the feature profile explicitly.
 - The isolated LocalDB/browser fixture reproduced a readable original PDF importing as three all-black Studio images. The pixel findings and regression criteria are recorded in BE-00B.
 - SQL Server FTS, end-to-end OCR progress and restart, simultaneous SQL writes, production deployment/restore, and performance at collection size still need dedicated checks. The test passes validate existing paths and do not close the audit cards.
+
+## 9. Build-only implementation checkpoint (2026-12-05)
+
+The following implementation slices were reviewed on branch `v2c`, built, committed and pushed. This checkpoint deliberately does not mark acceptance checks verified: owner-directed API tests, HTTP harnesses, database migration exercises, and browser checks remain deferred until all 53 approved tasks are implemented. See the exact manual cases under the matching commit in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md).
+
+### BE-07 read-access policies — commit `b44377317f1920c23764ab22ee3ab005f607cd12`
+
+- Added `digitization.view` to digitization queue, scan list/content and scan-job status reads.
+- Added `files.view` to attachment list/content/OCR/job reads and derivative list/content, including the generic derivative content alias.
+- Preserved existing upload, review, delete and OCR mutation policies. Parent/source scoping stays in the services.
+- API Windows x64 project build: passed, 0 errors, 2 pre-existing nullable warnings. Authorization and cross-parent checks: manual pending. BE-07 remains open for full matrix and mutation-path verification.
+
+### BE-11B structured PDF lineage and text-layer outcomes — commit `b44377317f1920c23764ab22ee3ab005f607cd12`
+
+- Added nullable derivative provenance JSON and text-layer outcome fields with an EF migration; legacy rows stay unknown.
+- Studio builds persist ordered scan IDs/pages/versions, selected original or processed variant, source-page SHA-256, image settings, OCR revision, and page-level text inclusion outcome. Stale-source equality now includes OCR revision, DPI and enhancement.
+- Compression records source hash/type/version, parent derivative, text source/outcome per page, and inherited upstream scan lineage when compressing a derivative. Font fallback reports image-only rather than claiming searchable text.
+- API Windows x64 project build: passed, 0 errors, 2 pre-existing nullable warnings. SQL migration, multilingual searchability, page ordering, glyph fallback and immutable-rebuild acceptance: manual pending. Larger build-job staging remains an open BE-11B extension if representative documents exceed request budgets.
+
+### BE-13C new file-number collision reduction — commit `b44377317f1920c23764ab22ee3ab005f607cd12`
+
+- Manual and bulk API creation, plus local adapters, now use the entire normalized unique barcode as the public file number instead of the last four characters. Historical values are unchanged; ambiguous legacy references remain rejected.
+- API build: passed, 0 errors, 2 pre-existing nullable warnings. API/local, barcode-disabled issue lookup and historical ambiguity checks: manual pending.
+
+### BE-15B bounded report scope and CSV safety — commit `b44377317f1920c23764ab22ee3ab005f607cd12`
+
+- Report previews and CSV exports now use a 5,000-row bound, SQL projections and deterministic tie-break ordering. Results expose returned rows, exact matching total and truncation; CSV responses include matching count headers. Existing `reports.export` policy is unchanged.
+- Server CSV serialization prefixes formula-like **string** values after leading control/whitespace with an apostrophe, matching FE-23; numeric cells remain numeric. The frontend/local report contract exposes true totals and cap state.
+- API and frontend production builds: passed. Known 5,000+ fixture counts, aggregates, CSV interpretation and permission denial: manual pending. Date/scope filters and asynchronous or streamed full exports remain open; this commit reports a cap rather than claiming full export coverage.
