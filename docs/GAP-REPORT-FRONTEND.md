@@ -274,6 +274,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **Pass when** an unavailable engine shows what staff can do, double-clicking Validate/Commit cannot create duplicates, a partial import result identifies affected rows, and audit supports older rows with the intended role. Dependencies FE-31 and BE-05/10/15/17.
 
+**FE-22.1 implementation.** The audit page now identifies when a list reaches its existing result cap (300 audit/file-view rows, 500 API login rows or 250 local-demo login rows), states that CSV exports include only those returned rows, and tells staff how to narrow the query. The API login notice also states its one-year retention window. Paging and older-row retrieval still require a backend contract; Validate/Commit guards and engine availability details remain open.
+
 ### [ ] FE-23 · P1 · Render first report results and make CSV scope explicit
 
 **Observed.** `ReportsPage.build` calls `setActive(key)`, awaits the service, then compares the result against the previous render's captured `active`. A first or new tab request is cached without being rendered; clicking it again goes through the cached branch. A failure leaves the “active with no result” skeleton condition true. The export promise has no local catch or busy state. Some live reports cap at 5,000 rows. `lib/csv.ts` quotes delimiters but does not guard formula-like spreadsheet values used by registry, custody and import exports.

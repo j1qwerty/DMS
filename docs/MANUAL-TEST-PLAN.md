@@ -144,6 +144,6 @@ Implementation is recorded in the frontend gap report. Automated tests and brows
 - **Below the cap:** Apply a search returning fewer rows than the tab limit. Confirm the cap notice is absent and the list/export contain all returned matches.
 - **Filter recovery:** Use a narrow actor/summary search or action filter to reduce a capped result set. Confirm the notice disappears once fewer than the cap are returned and the export tracks the refined rows.
 
-## FE-22.1 implementation commit `PENDING`
+## FE-22.1 implementation commit `44eb57c64b578ee001c8d42b9137d2d51312e76c`
 
-Frontend production build passed. No automated tests or browser checks were run under the current policy. Follow the FE-22.1 manual checks above; paging and retrieval beyond the existing API/local caps remain open.
+Frontend production build passed. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the FE-22.1 manual checks above; paging and retrieval beyond the existing API/local caps remain open.
