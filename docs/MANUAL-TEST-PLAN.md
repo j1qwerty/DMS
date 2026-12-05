@@ -50,7 +50,7 @@ This file tracks what to verify manually while implementation continues. The aut
 
 Add one subsection per implementation commit after its successful build. Include commit hash, title, setup, actions, and expected results. Record any environment dependency such as SQL Server or an enabled feature flag.
 
-## Implementation commit `6922e0c`
+## Implementation commit `c51f2e9` — stale deliverable review and reader copy
 
 The BE-09.1 and FE-06.1 changes have successful API and frontend production builds. Automated suites and browsers were not run under the current manual-test policy.
 
