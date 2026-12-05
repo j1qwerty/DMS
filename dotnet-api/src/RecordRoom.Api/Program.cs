@@ -414,6 +414,12 @@ if (app.Configuration.GetValue("Hangfire:EnableScheduling", true))
         pruneCron,
         new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
+    recurring.AddOrUpdate<ScanProcessingJobs>(
+        "reconcile-attachment-ocr-jobs",
+        job => job.ReconcileAttachmentOcrJobsAsync(CancellationToken.None),
+        Cron.Minutely(),
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
     app.Logger.LogInformation(
         "Hangfire recurring jobs scheduled: overdue receipts '{OverdueCron}', audit retention '{PruneCron}' (UTC).",
         overdueCron,

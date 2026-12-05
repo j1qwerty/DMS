@@ -91,6 +91,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Attachment implementation.** Startup requeues persisted queued and running attachment jobs through the existing Hangfire attachment lock. An interrupted invocation can resume at the next uncommitted page. The cancellation-and-resume test passed. A periodic stale-job sweep, scan job recovery, and multi-worker lease and SQL interruption checks remain open.
 
+**BE-02.2.** Attachment jobs now persist attempt count, heartbeat, next retry and last enqueue time. Startup and minutely reconciliation retry durable dispatch-pending work and reclaim stale running jobs while leaving fresh heartbeats alone. Transient failures get at most two bounded retries; missing source, disabled/unavailable engine, unreadable source and OCR failures get explicit terminal codes. Per-page checkpoints refresh the heartbeat. API build passed; no tests or SQL harnesses were run. Startup, outage, stale-lease and failure-code behavior remains for manual verification; upload/import recovery is still separate under BE-03/10.
+
 ### [ ] BE-03 · P0 · Commit each page and refresh saved text as it lands
 
 **Observed.** `ScanProcessingJobs.ProcessDocumentAsync` reads the whole blob into memory, calls `OcrTextExtractor.ExtractPagesAsync` and saves the returned map once, after optional Studio rasterization. `ExtractPagesAsync` returns successes accumulated before its first exception and does not reach later pages. Rerun retries recalculate everything. The attachment extraction route defaults to all PDF pages. `Ocr:MaxPdfPages` is applied to `RenderPdfPages` in the other extraction route. An unavailable engine has different semantics by route.

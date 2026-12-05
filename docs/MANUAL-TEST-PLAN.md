@@ -94,6 +94,22 @@ The Windows x64 API build passed with 0 errors and 2 existing nullable warnings.
 
 API and frontend production builds passed. No tests, API harnesses, or browser checks were run. Use the detailed BE-01.2 / FE-04.2 cases above for manual verification.
 
+### BE-02.2 — attachment OCR dispatch reconciliation and recovery
+
+The API production build passed with 0 errors and 2 existing nullable warnings. Tests and SQL/API harnesses were not run. Verify against a disposable SQL Server database with Hangfire scheduling enabled:
+
+- **Dispatch outage:** Persist an attachment OCR job, then simulate a queue dispatch failure. Confirm the job remains durable in `Queued` / `Dispatch pending` rather than appearing terminal. Restore Hangfire and confirm the minutely reconciliation queues the same job ID.
+- **Restart recovery:** Stop the API/worker after enqueue and restart it. Confirm startup reconciliation resumes the persisted job and uses the next uncommitted page checkpoint.
+- **Fresh heartbeat:** Keep a job processing and confirm its heartbeat advances after each saved page. Run reconciliation while the heartbeat is fresh; confirm it does not add another active worker invocation.
+- **Stale lease:** Stop a worker after a committed page and wait for configured `Ocr:JobStaleMinutes`. Confirm reconciliation requeues the job, resumes after the last committed page, and preserves manual corrections.
+- **Bounded retry:** Cause transient processing exceptions. Confirm attempts progress to three total, retry due times use the recorded 15s/30s delays, then the job enters a terminal failure state without an unbounded retry loop.
+- **Distinct terminal outcomes:** Separately test deleted/missing blob, disabled engine, unavailable engine, unreadable/encrypted PDF, and OCR engine failure. Confirm the safe failure codes differ, prior OCR text is retained, and a new job can be requested after the cause is corrected.
+- **Boundary:** Confirm a normal attachment upload/import path still behaves as before; import/upload resumability is outside this BE-02.2 slice.
+
+## BE-02.2 implementation commit `PENDING` — attachment OCR recovery
+
+The API production build passed; no automated tests or harnesses were run. Manual verification remains pending.
+
 ### FE-23.2 — safe CSV values, report limits and UTC labels
 
 The frontend production build passed. No automated tests, harnesses or browser checks were run. Verify manually in API and local demo modes:

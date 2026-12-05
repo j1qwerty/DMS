@@ -158,16 +158,13 @@ public sealed class RecordFileDocumentsService(
         {
             backgroundJobs.Enqueue<ScanProcessingJobs>(worker =>
                 worker.ReextractDocumentOcrJobAsync(documentId, job.Id, CancellationToken.None));
+            job.LastEnqueuedAt = DateTime.UtcNow;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Could not queue OCR job {JobId} for document {DocumentId}.", job.Id, documentId);
-            job.Status = "Failed";
-            job.Stage = "Failed";
-            job.FailureCode = "dispatch_failed";
-            job.FinishedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-            return Result<DocumentOcrJobDto>.Fail("Could not queue OCR. Try again.", "ocr");
+            job.Stage = "Dispatch pending";
+            job.FailureCode = "dispatch_pending";
         }
 
         await audit.LogAsync(db, AuditAction.Update, "RecordFileDocument", document.Id.ToString(),

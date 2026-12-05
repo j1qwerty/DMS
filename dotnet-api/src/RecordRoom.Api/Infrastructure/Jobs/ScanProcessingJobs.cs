@@ -148,10 +148,18 @@ public class ScanProcessingJobs(
         // continue an interrupted attempt, while a duplicate that acquires the
         // lock after completion sees the terminal state and exits.
         if (job is null || job.Status is not ("Queued" or "Running")) return;
+        var configuration = scope.ServiceProvider
+            .GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+        var staleMinutes = Math.Clamp(configuration.GetValue("Ocr:JobStaleMinutes", 15), 2, 1440);
+        if (job.Status == "Running" && job.HeartbeatAt > DateTime.UtcNow.AddMinutes(-staleMinutes)) return;
 
         job.Status = "Running";
         job.Stage = "Processing";
         job.StartedAt ??= DateTime.UtcNow;
+        job.AttemptCount++;
+        job.HeartbeatAt = DateTime.UtcNow;
+        job.NextAttemptAt = null;
+        job.FailureCode = null;
         await db.SaveChangesAsync(ct);
 
         DocumentOcrPassOutcome? outcome = null;
@@ -164,6 +172,21 @@ public class ScanProcessingJobs(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "OCR job {JobId} failed for document {DocumentId}.", jobId, documentId);
+            await db.Entry(job).ReloadAsync(CancellationToken.None);
+            if (job.AttemptCount < 3)
+            {
+                var delay = TimeSpan.FromSeconds(15 * Math.Pow(2, job.AttemptCount - 1));
+                job.Status = "Queued";
+                job.Stage = "Retry scheduled";
+                job.FailureCode = "processing_failed";
+                job.HeartbeatAt = null;
+                job.NextAttemptAt = DateTime.UtcNow + delay;
+                job.FinishedAt = null;
+                await db.SaveChangesAsync(CancellationToken.None);
+                logger.LogInformation("OCR job {JobId} will retry at {RetryAt} (attempt {Attempt}/3).",
+                    jobId, job.NextAttemptAt, job.AttemptCount);
+                return;
+            }
             failureCode = "processing_failed";
         }
         catch (OperationCanceledException ex)
@@ -176,6 +199,8 @@ public class ScanProcessingJobs(
         job.Stage = job.Status;
         job.FailureCode = failureCode;
         job.FinishedAt = DateTime.UtcNow;
+        job.HeartbeatAt = DateTime.UtcNow;
+        job.NextAttemptAt = null;
         if (outcome is not null)
         {
             job.TotalPages = outcome.TotalPages ?? job.TotalPages;
@@ -187,16 +212,47 @@ public class ScanProcessingJobs(
 
     public async Task RecoverAttachmentOcrJobsAsync(CancellationToken ct = default)
     {
+        await ReconcileAttachmentOcrJobsAsync(startupRecovery: true, ct);
+    }
+
+    public async Task ReconcileAttachmentOcrJobsAsync(CancellationToken ct = default) =>
+        await ReconcileAttachmentOcrJobsAsync(startupRecovery: false, ct);
+
+    private async Task ReconcileAttachmentOcrJobsAsync(bool startupRecovery, CancellationToken ct)
+    {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var queue = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
+        var configuration = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+        var now = DateTime.UtcNow;
+        var staleMinutes = Math.Clamp(configuration.GetValue("Ocr:JobStaleMinutes", 15), 2, 1440);
+        var dispatchMinutes = Math.Clamp(configuration.GetValue("Ocr:JobDispatchRetryMinutes", 2), 1, 60);
+        var staleBefore = now.AddMinutes(-staleMinutes);
+        var dispatchBefore = now.AddMinutes(-dispatchMinutes);
         var pending = db.DocumentOcrJobs.AsNoTracking()
-            .Where(job => job.Status == "Queued" || job.Status == "Running")
+            .Where(job =>
+                (job.Status == "Queued" && (job.NextAttemptAt == null || job.NextAttemptAt <= now)
+                    && (startupRecovery || job.LastEnqueuedAt == null || job.LastEnqueuedAt <= dispatchBefore))
+                || (job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore)))
             .OrderBy(job => job.RequestedAt)
             .Select(job => new { job.Id, job.DocumentId });
         await foreach (var job in pending.AsAsyncEnumerable().WithCancellation(ct))
-            queue.Enqueue<ScanProcessingJobs>(worker =>
-                worker.ReextractDocumentOcrJobAsync(job.DocumentId, job.Id, CancellationToken.None));
+        {
+            try
+            {
+                queue.Enqueue<ScanProcessingJobs>(worker =>
+                    worker.ReextractDocumentOcrJobAsync(job.DocumentId, job.Id, CancellationToken.None));
+                var tracked = await db.DocumentOcrJobs.SingleAsync(row => row.Id == job.Id, ct);
+                tracked.LastEnqueuedAt = now;
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not reconcile OCR job {JobId} for document {DocumentId}.",
+                    job.Id, job.DocumentId);
+                db.ChangeTracker.Clear();
+            }
+        }
     }
 
     [Hangfire.DisableConcurrentExecution("recordroom-scan-ocr-jobs", 600)]
@@ -389,6 +445,10 @@ public class ScanProcessingJobs(
 
         using var buffer = new MemoryStream();
         await stream.CopyToAsync(buffer, ct);
+        if (!scopedServices.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
+                .GetValue("Ocr:Enabled", true))
+            return new(job.TotalPages, job.PagesCompleted, doc.OcrRevision, "engine_disabled");
+
         var (_, error) = await extractor.ExtractPagesAsync(
             buffer.ToArray(), doc.ContentType, ct, savePage: SavePageAsync,
             resumeAfterPage: job.PagesCompleted);
@@ -397,7 +457,12 @@ public class ScanProcessingJobs(
         var complete = error is null && job.PagesCompleted > 0
             && (job.TotalPages is null || job.PagesCompleted == job.TotalPages);
         return new(complete ? job.TotalPages ?? job.PagesCompleted : job.TotalPages,
-            job.PagesCompleted, job.ResultRevision ?? doc.OcrRevision, complete ? null : "ocr_failed");
+            job.PagesCompleted, job.ResultRevision ?? doc.OcrRevision, complete ? null : error switch
+            {
+                OcrEngineException => "engine_unavailable",
+                null => "source_unreadable",
+                _ => "ocr_failed",
+            });
 
         async Task SavePageAsync(int page, string text, CancellationToken cancellationToken)
         {
@@ -422,6 +487,7 @@ public class ScanProcessingJobs(
                 }
                 job.PagesCompleted = page;
                 job.ResultRevision = doc.OcrRevision;
+                job.HeartbeatAt = DateTime.UtcNow;
                 try
                 {
                     await db.SaveChangesAsync(cancellationToken);

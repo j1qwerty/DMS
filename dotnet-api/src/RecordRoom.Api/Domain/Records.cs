@@ -89,6 +89,10 @@ public class DocumentOcrJob
     public string Stage { get; set; } = "Queued";
     public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
     public DateTime? StartedAt { get; set; }
+    public DateTime? HeartbeatAt { get; set; }
+    public DateTime? LastEnqueuedAt { get; set; }
+    public DateTime? NextAttemptAt { get; set; }
+    public int AttemptCount { get; set; }
     public DateTime? FinishedAt { get; set; }
     public int? TotalPages { get; set; }
     public int PagesCompleted { get; set; }

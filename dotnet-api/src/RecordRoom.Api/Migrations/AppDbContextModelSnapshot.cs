@@ -487,6 +487,11 @@ namespace RecordRoom.Api.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("AttemptCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<long>("DocumentId")
                         .HasColumnType("bigint");
 
@@ -495,6 +500,15 @@ namespace RecordRoom.Api.Migrations
                         .HasColumnType("nvarchar(64)");
 
                     b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("HeartbeatAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastEnqueuedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("NextAttemptAt")
                         .HasColumnType("datetime2");
 
                     b.Property<int>("PagesCompleted")
