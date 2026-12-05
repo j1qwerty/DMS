@@ -1,7 +1,9 @@
 # Record Room — product overview
 
-Snapshot: 2026-11-19 (docs reorganised — the outstanding v2 scope is consolidated
-in `docs/FINAL-SCOPE.md`; the master build spec is `docs/PRD.md`).
+Snapshot: 2026-12-05. The current implementation and acceptance status is in
+`docs/GAP-REPORT-FRONTEND.md` and `docs/GAP-REPORT-BACKEND.md`; this overview
+and `docs/FINAL-SCOPE.md` retain earlier planning context. The master build
+spec is `docs/PRD.md`.
 
 A web-based physical record management, file tracking, digitization and
 document access platform — a Document Management System ("Documents" surface)
@@ -40,24 +42,22 @@ permanent identity that is separate from its location.
 - Digital document storage: signed URLs, SHA-256 checksums, encrypted at rest,
   48 MiB ceiling, page counts for PDFs (`docs/scanned-document-storage.md`).
 - Digitization: page scans, per-page versioning, approve/reject with reasons
-  (`docs/scanned-document-storage.md`, `docs/TODO.md` §3a).
-- OCR + full-text search; SQL Server FTS is the planned search plan
-  (`docs/FINAL-SCOPE.md` §1, item 1).
-- Reports/dashboards, alerts, audit log, role matrix (v1 read-only — the
-  editable matrix is v2, `docs/FINAL-SCOPE.md` §1, item 3).
-- Server monolith + background worker (`docs/ARCHITECTURE.md`); production
-  authorization and the live deployment (`.NET 10 API`, SQL Server) are
-  tracked in `dotnet-api/` (`docs/TODO-DMS-RECORDROOM.md`).
+  (`docs/scanned-document-storage.md`, `dotnet-api/README.md`).
+- OCR + full-text search; see the backend gap report for source-specific jobs,
+  search coverage, and remaining acceptance checks.
+- Reports/dashboards, alerts, audit log, and an editable permission matrix;
+  see the backend gap report for authorization acceptance status.
+- Server monolith + background worker (`docs/ARCHITECTURE.md`); deployment
+  setup is in `dotnet-api/README.md` and
+  `dotnet-api/PRODUCTION-DEPENDENCY-CHECKLIST.md`.
 - Bulk import with two-phase validate → commit and reconciliation sessions
   (`docs/Recordroom-features.md` Part 2 / Stage 11).
 
 ## Phasing
 
-- Phase 1 (done — current build): Documents + Record Room v1. Tracker:
-  `docs/TODO.md`; parity with the legacy app: `docs/LEGACY-GAP-REPORT.md`;
-  checklist: `docs/QA.md`.
-- Phase 2 (in progress): v2 digitization engine + platform hardening — the
-  outstanding work is consolidated in `docs/FINAL-SCOPE.md`.
+- Current scope covers the existing DMS and feature-gated Record Room flows.
+  Implementation and open acceptance work is tracked in the two gap reports;
+  `docs/QA.md` remains the general QA reference.
 - Phases 3–4 (later — legacy roadmap): mobile camera scanner/PWA, RFID for
   high-volume movement, CCVT/CCTV event linking, automated reconciliation,
   permission-filtered AI search, semantic search with multiple embedding
@@ -81,9 +81,10 @@ permanent identity that is separate from its location.
   succeed before the URL is stored).
 - Design system: Tailwind v4, one muted teal accent, cool grey foundation,
   Pretext for text measurement, local `PretextMasonry` component
-  (`docs/FRONTEND-SPEC.md`; findings now in `docs/TODO.md` §4).
+  (`docs/FRONTEND-SPEC.md`).
 
 ## Status
 
-v1 is complete and green (`docs/TODO.md`, `docs/LEGACY-GAP-REPORT.md` — all
-closed). v2 work is tracked in one file: `docs/FINAL-SCOPE.md`.
+The earlier `docs/TODO.md` and `docs/LEGACY-GAP-REPORT.md` trackers are not in
+this checkout. Use `docs/GAP-REPORT-FRONTEND.md` and
+`docs/GAP-REPORT-BACKEND.md` for current findings and implementation evidence.

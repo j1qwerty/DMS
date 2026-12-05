@@ -5,12 +5,12 @@ record-room app; the frontend (`../record-room-frontend/`) is its only client.
 
 ## Running it
 
-Requires .NET 10 SDK and a reachable SQL Server (Express is fine). Default
-connection string targets `localhost` with Windows integrated security and
-creates the `RecordRoom` database on first run.
+Requires .NET 10 SDK and a reachable SQL Server (Express is fine). The
+development connection string targets `127.0.0.1` with Windows integrated
+security and creates the `RecordRoom` database on first run.
 
 ```bash
-cd src/RecordRoom.Api
+cd dotnet-api/src/RecordRoom.Api
 ASPNETCORE_ENVIRONMENT=Development App__DemoMode=true dotnet run --urls http://localhost:5199
 ```
 
@@ -22,12 +22,16 @@ $env:App__DemoMode = 'true'
 dotnet run --urls http://localhost:5199
 ```
 
-The defaults are Production-safe: demo registry seeding is off, and demo auth
-requires both `ASPNETCORE_ENVIRONMENT=Development` and `App__DemoMode=true`.
+Run the commands from the repository root. Demo registry data is seeded only
+when `App:DemoMode=true` and the registry is empty. Demo accounts, PIN login,
+and OTP/recovery previews require both `ASPNETCORE_ENVIRONMENT=Development`
+and `App__DemoMode=true`; production does not create shared demo accounts.
 
-On startup the API applies EF migrations and, if the registry is empty, seeds
-the demo dataset (3 rooms, 14 files, 3 batches, 4 receipts, 8 employees,
-5 logins). Swagger is at `/swagger`, health at `/api/health`.
+On startup the API applies EF migrations. With demo mode enabled, it seeds the
+demo registry when empty (3 rooms, 14 files, 3 batches, 4 receipts, 8
+employees); Development demo auth also creates the demo logins. Swagger is at
+`/swagger`, readiness at `/api/health`, and anonymous client configuration at
+`/api/config`.
 
 ### Demo logins
 
@@ -257,18 +261,29 @@ are unreachable.
 
 ### OCR text is stored, not re-derived
 
-The tesseract (hin+eng) pass runs **once**, when a scan's document is attached
-(`FileScanPages.OcrText`), or when someone explicitly re-runs OCR
-(`POST /api/scans/{id}/ocr`). Reads never re-OCR: the registry search matches
-the stored column, and the studio shows the stored text; the deliverable PDF
-embeds it once at build time as the invisible text layer.
+OCR results are persisted and reads never re-run recognition. The scan endpoint
+`POST /api/scans/{scanId}/ocr/jobs` accepts an exact source revision and
+variant, returns `202` with a job snapshot, and exposes the latest or exact job
+at `/api/scans/{scanId}/ocr/jobs/latest` and
+`/api/scans/{scanId}/ocr/jobs/{jobId}`. Attachment OCR uses the parallel
+`POST /api/files/{fileId}/documents/{documentId}/ocr/jobs` route, with matching
+latest and exact job reads. The synchronous `POST /api/scans/{scanId}/ocr` and
+the boolean attachment
+`POST /api/files/{fileId}/documents/{documentId}/ocr` route remains a
+compatibility endpoint; new clients should use the job routes. Saved text is
+returned by the source read routes and is used by search and Studio; the
+deliverable PDF snapshots it as an invisible text layer when built.
 
 ## Barcode switch and product config
 
 The product is a Document Management System; the record room (physical files, rooms, barcodes)
 is an additional section. `Features:BarcodeEnabled` turns the barcode part on or off (default on).
 
-`GET /api/config` (anonymous) returns `{ "appName": "Document Management System", "features": { "barcode": true } }`.
+`GET /api/config` is anonymous and returns the product name, feature flags,
+whether runtime feature settings are editable, demo-mode state, and OCR
+availability. The response follows `AppConfigDto` in
+`src/RecordRoom.Api/Application/Contracts/Dtos.cs`; it is not just the barcode
+flag.
 The frontend reads it at startup, so changing the setting needs no frontend rebuild.
 
 When it is **off**:

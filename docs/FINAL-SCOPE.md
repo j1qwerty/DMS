@@ -1,18 +1,19 @@
-# Record Room — final scope (v2 outstanding work)
+# Record Room — historical final-scope plan
 
-Snapshot: 2026-11-19 (docs reorganised; see `docs/OVERVIEW.md` for the product
-overview). This file is the **single home of the outstanding v2 scope**: what
-remains to finish, in priority order, plus what is still waiting on the user.
-V1 is the shipped build — trackers: `docs/TODO.md`, `docs/QA.md`.
+Historical planning snapshot: 2026-11-19. This file preserves the tender
+criteria and earlier scope decisions; its outstanding-work tables and shipped
+feature lists are no longer a current status tracker. For verified findings,
+implementation checkpoints, and open acceptance work, use
+`GAP-REPORT-FRONTEND.md` and `GAP-REPORT-BACKEND.md`. General QA guidance is in
+`QA.md`.
 
-Sources folded in: `docs/WORK-PLAN.md`, root `TEMP-TODO.md` (moved to
-`docs/ignore/`), `docs/V2-EDITABLE-PERMISSIONS.md` design (moved to
+Sources folded in: `docs/WORK-PLAN.md`, `docs/ignore/TEMP-TODO.md`,
+`docs/ignore/V2-EDITABLE-PERMISSIONS.md` design (moved to
 `docs/ignore/` — superseded; its core design is the §1, item 3 rollout
 summary),
-`docs/Recordroom-features.md` (Parts 2–4, library shortlist),
-`docs/IMPLEMENTATION-TODO.md` Stage 8 (moved to `docs/ignore/` — the deferred
-backend plan is subsumed by §1), `docs/TODO-DMS-RECORDROOM.md` (phases 1–2
-done).
+`Recordroom-features.md` (Parts 2–4, library shortlist),
+`docs/ignore/IMPLEMENTATION-TODO.md` Stage 8 (the deferred backend plan),
+`TODO-DMS-RECORDROOM.md` (historical tracker).
 
 Legend: `[x]` done · `[ ]` open · **(P)** blocked on a user decision ·
 **(G)** hard gate that can stop sequencing.
@@ -45,11 +46,10 @@ Full library shortlist, do-not-adopt list and risks: `docs/Recordroom-features.m
 
 ### 1.1 What has already shipped as v2 (context — no action)
 
-Per the round-3/round-4 notes folded from root `TEMP-TODO.md` (now in
-`docs/ignore/`):
+Per the round-3/round-4 notes folded from `docs/ignore/TEMP-TODO.md`:
 
 - Scan studio reachable via `studio.use` (granted to all four roles by default,
-  revocable) — `docs/TODO.md` §3a (2026-11-18)
+  revocable)
 - Hindi OCR pipeline (PDF text layer first, else rasterize + tesseract eng+hin,
   tessdata shipped in repo) — round 3
 - Custody register + "Return…" partial counts (6 of 10, repeatable) +
@@ -78,13 +78,14 @@ Per the round-3/round-4 notes folded from root `TEMP-TODO.md` (now in
 - [ ] **D2 — verify scan auto-submit with the gun simulator.** Code is in
   `record-room-frontend/src/hooks/useScanAutoSubmit.ts` (wired into the
   issue-desk scan input); human typing/paste deliberately not auto-submitted.
-- [ ] Barcode-gun simulator script — `scripts/barcode-gun.ahk` — **priority or
-  later is still open** (`docs/TODO.md` §1 item 3).
+- [ ] Barcode-gun simulator script — `scripts/barcode-gun.ahk` — priority or
+  later remains an owner choice.
 
 ## 3. Verification to do
 
-Per `docs/TODO.md` §0–§5, `docs/WORK-PLAN.md` (v1 definition of done, v2 DoD),
-`docs/QA.md` (production gates):
+This historical verification list is superseded by the dated evidence and
+remaining acceptance checks in both gap reports. `docs/WORK-PLAN.md` and
+`docs/QA.md` provide additional planning and QA context:
 
 - [ ] `dotnet build` + `dotnet test` (unit + SQLite round-4 flow tests) +
       `pwsh dotnet-api/scripts/test-api.ps1`
@@ -126,9 +127,9 @@ Moved out of `docs/` (superseded/duplicated by the files above or by the code) �
   `docs/PRD.md` §8
 - `docs/PRETEX-MASONRY-REFERENCE.md` — superseded by the
   `@chenglou/pretext` clarification in `docs/OVERVIEW.md`
-- `docs/IMPLEMENTATION-TODO.md` — completion log; superseded by
-  `docs/WORK-PLAN.md` / `docs/TODO.md` / this file
+- `docs/ignore/IMPLEMENTATION-TODO.md` — historical completion log; superseded
+  by the work plan and current gap reports
 - `docs/VALIDATION-REPORT.md`, `docs/PERFORMANCE-AND-UX-REVIEW.md` — stale
-  delivery reports; findings live in `docs/TODO.md` and the app
-- root `TEMP-TODO.md` — folded into this file (v2 priority order, rounds 3–4
+  delivery reports; findings are recorded in the current gap reports
+- `docs/ignore/TEMP-TODO.md` — folded into this file (v2 priority order, rounds 3–4
   scope notes, verification list now in §3)
