@@ -230,6 +230,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 
 **Pass when** Back from a record returns to page 3 with the same query/filter/order and Forward reopens the correct record, a network failure keeps recovery clear, and late search results cannot feed a stale bulk action. Dependencies FE-19 and FE-31.
 
+**FE-17.1 implementation.** Registry search, status, department, record kind, file type, e-office, location, area, sort/direction, page and page size now parse from a bounded URL schema. Search edits replace the current history entry; filter, sort, and page changes create navigable history entries. Selection is scoped to the current URL query, and failed reads expose Retry while export, relocation, and selection are disabled. Command-palette registry searches preserve existing filters and reset the page. Direct-route capability parity and restoring scroll position when returning to a record remain open. Production build passed; manual checks remain pending.
+
 ### [ ] FE-18 · P3 · Optional N6 saved search filters
 
 After FE-17, allow a named filter to reopen its exact bounded query. Scope state to the account and deployment, or keep it server-side if approved. Confirm shared-terminal storage policy and test incompatible saved-filter versions.

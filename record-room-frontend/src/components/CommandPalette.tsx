@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   ClockCounterClockwise,
@@ -53,6 +53,8 @@ function matchContext(file: RecordFile, term: string): string {
  */
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const service = useService();
   const features = useFeatures();
   const { allowed, user } = useSession();
@@ -142,12 +144,21 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   // Keep the highlight inside the list when results shrink under the cursor.
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
 
+  const openRegistrySearch = (search: string) => {
+    const params = location.pathname === '/files'
+      ? new URLSearchParams(searchParams)
+      : new URLSearchParams();
+    params.set('q', search);
+    params.delete('page');
+    navigate(`/files?${params.toString()}`);
+  };
+
   const run = (item: Item | undefined) => {
     if (!item) {
       // Nothing matched: the typed term still becomes a registry search.
       if (searching) {
         pushRecentSearch(deferred, scope);
-        navigate(`/files?q=${encodeURIComponent(deferred)}`);
+        openRegistrySearch(deferred);
         onClose();
       }
       return;
@@ -156,7 +167,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       navigate(`/files/${item.file.id}`);
     } else if (item.kind === 'search') {
       pushRecentSearch(item.term, scope);
-      navigate(`/files?q=${encodeURIComponent(item.term)}`);
+      openRegistrySearch(item.term);
     } else {
       navigate(item.to);
     }

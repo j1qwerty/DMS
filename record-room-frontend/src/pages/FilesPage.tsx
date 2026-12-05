@@ -98,6 +98,85 @@ const DEFAULT_QUERY: FileQuery = {
   pageSize: 10,
 };
 
+const FILE_TYPES: FileType[] = ['Letter', 'File', 'Register', 'Map', 'Drawing', 'Report'];
+const SORT_FIELDS: Array<NonNullable<FileQuery['sort']>> = [
+  'fileNumber',
+  'subject',
+  'year',
+  'department',
+  'lastMovement',
+  'shelf',
+];
+
+function positiveInteger(value: string | null, fallback: number, max: number): number {
+  if (!value || !/^\d+$/.test(value)) return fallback;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= max ? parsed : fallback;
+}
+
+function fileQueryFromParams(params: URLSearchParams): FileQuery {
+  const status = params.get('status') as FileStatus | null;
+  const kind = params.get('kind') as RecordKind | null;
+  const fileType = params.get('type') as FileType | null;
+  const eOfficeStatus = params.get('office') as FileQuery['eOfficeStatus'] | null;
+  const sort = params.get('sort') as NonNullable<FileQuery['sort']> | null;
+  return {
+    ...DEFAULT_QUERY,
+    search: params.get('q') || undefined,
+    status: status && STATUSES.includes(status) ? status : 'All',
+    department: params.get('department') || 'All',
+    recordKind: kind && ['File', 'Map'].includes(kind) ? kind : 'All',
+    fileType: fileType && FILE_TYPES.includes(fileType) ? fileType : 'All',
+    eOfficeStatus:
+      eOfficeStatus && ['Linked', 'Not linked'].includes(eOfficeStatus) ? eOfficeStatus : 'All',
+    roomId: params.get('room') || undefined,
+    sectionId: params.get('section') || undefined,
+    shelfId: params.get('shelf') || undefined,
+    area: params.get('area') || undefined,
+    sort: sort && SORT_FIELDS.includes(sort) ? sort : DEFAULT_QUERY.sort,
+    direction: params.get('dir') === 'desc' ? 'desc' : 'asc',
+    page: positiveInteger(params.get('page'), DEFAULT_QUERY.page ?? 1, 1_000_000),
+    pageSize: [10, 25, 50].includes(Number(params.get('size')))
+      ? Number(params.get('size'))
+      : DEFAULT_QUERY.pageSize,
+  };
+}
+
+function fileQueryToParams(query: FileQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  const values: Array<[string, string | undefined]> = [
+    ['q', query.search || undefined],
+    ['status', query.status && query.status !== 'All' ? query.status : undefined],
+    [
+      'department',
+      query.department && query.department !== 'All' ? query.department : undefined,
+    ],
+    ['kind', query.recordKind && query.recordKind !== 'All' ? query.recordKind : undefined],
+    ['type', query.fileType && query.fileType !== 'All' ? query.fileType : undefined],
+    [
+      'office',
+      query.eOfficeStatus && query.eOfficeStatus !== 'All' ? query.eOfficeStatus : undefined,
+    ],
+    ['room', query.roomId],
+    ['section', query.sectionId],
+    ['shelf', query.shelfId],
+    ['area', query.area],
+    ['sort', query.sort && query.sort !== DEFAULT_QUERY.sort ? query.sort : undefined],
+    ['dir', query.direction && query.direction !== 'asc' ? query.direction : undefined],
+    ['page', query.page && query.page > 1 ? String(query.page) : undefined],
+    [
+      'size',
+      query.pageSize && query.pageSize !== DEFAULT_QUERY.pageSize
+        ? String(query.pageSize)
+        : undefined,
+    ],
+  ];
+  for (const [key, value] of values) {
+    if (value) params.set(key, value);
+  }
+  return params;
+}
+
 export function FilesPage() {
   const service = useService();
   const { allowed, user } = useSession();
@@ -105,19 +184,13 @@ export function FilesPage() {
   const { barcode } = useFeatures();
 
   // Dashboard shortcuts link here with ?status=Missing or ?q=...
-  const [params] = useSearchParams();
-  const [query, setQuery] = useState<FileQuery>(() => {
-    const status = params.get('status') as FileStatus | null;
-    return {
-      ...DEFAULT_QUERY,
-      status: status && STATUSES.includes(status) ? status : 'All',
-      search: params.get('q') ?? undefined,
-    };
-  });
+  const [params, setParams] = useSearchParams();
+  const query = fileQueryFromParams(params);
+  const queryParamKey = params.toString();
 
   // E8: every registry search — from the topbar, the dashboard or the palette —
   // feeds the command palette's recent-searches list.
-  const searched = params.get('q');
+  const searched = query.search;
   const accountId = user?.id;
   const accountName = user?.userName;
   const recentsScope = useMemo(
@@ -136,17 +209,19 @@ export function FilesPage() {
   const [showFilters, setShowFilters] = useState(false);
   // Bulk selection (E4). Selection is page-local: it only matches ids the
   // current result actually shows, so paging or filtering implicitly prunes it.
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selection, setSelection] = useState<{ scope: string; ids: Set<string> } | null>(null);
+  const selected = selection?.scope === queryParamKey ? selection.ids : new Set<string>();
+  const setSelected = (ids: Set<string>) => setSelection({ scope: queryParamKey, ids });
   const [bulkMoving, setBulkMoving] = useState(false);
   const [editingEOfficeFile, setEditingEOfficeFile] = useState<RecordFile | null>(null);
 
-  const toggleOne = (id: string, checked: boolean) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+  const toggleOne = (id: string, checked: boolean) => {
+    if (loading || error) return;
+    const next = new Set(selected);
+    if (checked) next.add(id);
+    else next.delete(id);
+    setSelected(next);
+  };
 
   // Column show/hide (E5), persisted per browser.
   const [hiddenColumns, setHiddenColumns] = useState<Set<ColumnKey>>(loadHiddenColumns);
@@ -166,6 +241,7 @@ export function FilesPage() {
   const {
     data: result,
     loading,
+    error,
     reload,
   } = useQuery(
     () => service.files.list(query),
@@ -181,6 +257,7 @@ export function FilesPage() {
   const allOnPageSelected = result.items.length > 0 && selectedRows.length === result.items.length;
 
   const togglePage = () => {
+    if (loading || error) return;
     if (allOnPageSelected) {
       setSelected(new Set());
     } else {
@@ -214,10 +291,11 @@ export function FilesPage() {
 
   const collectionTotal = result.collectionTotal ?? REGISTRY_TOTAL;
 
-  const patch = (next: Partial<FileQuery>) => {
+  const patch = (next: Partial<FileQuery>, replace = false) => {
     // A new query means new rows; page-local selection would go stale.
     setSelected(new Set());
-    setQuery((current) => ({ ...current, ...next, page: next.page ?? 1 }));
+    const nextQuery = { ...query, ...next, page: next.page ?? 1 };
+    setParams(fileQueryToParams(nextQuery), { replace });
   };
 
   const activeFilters = [
@@ -236,7 +314,7 @@ export function FilesPage() {
 
   const clearAll = () => {
     setSelected(new Set());
-    setQuery((current) => ({ ...DEFAULT_QUERY, pageSize: current.pageSize }));
+    setParams(fileQueryToParams({ ...DEFAULT_QUERY, pageSize: query.pageSize }));
   };
 
   const exportCsv = (files: RecordFile[], fileNameSuffix: string) => {
@@ -298,6 +376,7 @@ export function FilesPage() {
           <>
             <Button
               variant="ghost"
+              disabled={loading || Boolean(error) || result.items.length === 0}
               onClick={() => exportCsv(result.items, new Date().toISOString().slice(0, 10))}
               icon={<DownloadSimple size={17} />}
             >
@@ -345,6 +424,20 @@ export function FilesPage() {
 
         {/* Search + filters */}
         <div className="space-y-3 border-b border-base p-3 sm:p-4">
+          {error ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--rr-danger)]/30 bg-[var(--rr-danger)]/5 p-3"
+              role="alert"
+            >
+              <p className="text-sm text-[var(--rr-danger)]">
+                Could not load these registry results: {error}
+                {result.items.length > 0 ? ' Last successful results are still shown below.' : ''}
+              </p>
+              <Button size="sm" variant="secondary" onClick={reload}>
+                Retry
+              </Button>
+            </div>
+          ) : null}
           <div className="flex gap-2">
             <div className="relative min-w-0 flex-1">
               <MagnifyingGlass
@@ -354,7 +447,7 @@ export function FilesPage() {
               <input
                 type="search"
                 value={query.search ?? ''}
-                onChange={(event) => patch({ search: event.target.value })}
+                onChange={(event) => patch({ search: event.target.value }, true)}
                 placeholder={barcode ? 'File number, barcode or subject' : 'File number or subject'}
                 aria-label="Search documents"
                 className="focus-ring h-11 w-full rounded-lg border border-base bg-[var(--rr-surface)] pl-10 pr-3 text-base outline-none placeholder:text-[var(--rr-muted)] sm:text-sm"
@@ -566,6 +659,7 @@ export function FilesPage() {
             {allowed('files.edit') && (
               <Button
                 variant="ghost"
+                disabled={loading || Boolean(error)}
                 onClick={() => setBulkMoving(true)}
                 icon={<ArrowRight size={16} />}
               >
@@ -574,6 +668,7 @@ export function FilesPage() {
             )}
             <Button
               variant="ghost"
+              disabled={loading || Boolean(error)}
               icon={<DownloadSimple size={16} />}
               onClick={() => {
                 exportCsv(selectedRows, 'selected');
@@ -591,6 +686,23 @@ export function FilesPage() {
         {loading && result.items.length === 0 ? (
           <div className="p-4 sm:p-6">
             <TableSkeleton rows={10} columns={[1.7, 1.5, 3, 1.3, 0.8, 1.2]} />
+          </div>
+        ) : error && result.items.length === 0 ? (
+          <div className="p-4 sm:p-6">
+            <EmptyState
+              title="Could not load documents"
+              description="The query did not return a page of registry results. Retry the same filters, or clear them to start over."
+              action={
+                <div className="flex gap-2">
+                  <Button variant="secondary" onClick={reload}>Retry</Button>
+                  {anythingSet ? (
+                    <Button variant="ghost" onClick={clearAll}>
+                      Clear filters
+                    </Button>
+                  ) : null}
+                </div>
+              }
+            />
           </div>
         ) : result.items.length === 0 ? (
           <div className="p-4 sm:p-6">
@@ -643,6 +755,7 @@ export function FilesPage() {
                           aria-label="Select every row on this page"
                           checked={allOnPageSelected}
                           onChange={togglePage}
+                          disabled={loading || Boolean(error)}
                           className="size-4 accent-[var(--rr-accent)]"
                         />
                       </th>
@@ -673,6 +786,7 @@ export function FilesPage() {
                               aria-label={`Select ${file.fileNumber}`}
                               checked={selected.has(file.id)}
                               onChange={(event) => toggleOne(file.id, event.target.checked)}
+                              disabled={loading || Boolean(error)}
                               className="mt-1 size-4 accent-[var(--rr-accent)]"
                             />
                           </td>
@@ -775,6 +889,7 @@ export function FilesPage() {
                           aria-label={`Select ${file.fileNumber}`}
                           checked={selected.has(file.id)}
                           onChange={(event) => toggleOne(file.id, event.target.checked)}
+                          disabled={loading || Boolean(error)}
                           className="mt-1 size-4 shrink-0 accent-[var(--rr-accent)]"
                         />
                         <div className="min-w-0">

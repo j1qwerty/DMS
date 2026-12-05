@@ -65,6 +65,20 @@ The frontend production build passed. Automated tests, harnesses and browser che
 
 The frontend production build passed. No automated tests, API harnesses, or browser checks were run under the owner’s current policy. Follow the FE-20 cases above in API and local demo modes; manual verification remains pending.
 
+### FE-17 — URL-backed registry filters and navigation
+
+The frontend production build passed. Automated tests and browser checks were not run under the current policy. Verify manually in API and local demo modes:
+
+- **Filter URL and refresh:** Apply search, status, department, record kind, type, e-office, room/section/shelf, area, sort/direction, page and page size. Confirm the URL contains only supported values, refresh preserves the same result query and page, and invalid status/kind/type/sort/page values fall back safely.
+- **History navigation:** Open a record from page 3 of a filtered registry. Use Back and Forward and confirm the same filters, sort and page are restored before reopening the record.
+- **Command-palette search:** From `/files` with multiple filters active, launch a search from the palette. Confirm the search term replaces `q`, the other filters remain, and page resets to 1. From another route, confirm the palette search opens a fresh registry query.
+- **Top-bar search and typing:** Change the registry search field and confirm URL state updates without removing other filters; verify query typing replaces one history entry rather than producing one Back step per character.
+- **Failure recovery:** Interrupt the registry read. Confirm a retryable error is shown, not “no matches,” and selection, export and relocation remain disabled until a successful read. Retry and confirm the current URL query is retained.
+
+## FE-17 implementation commit `PENDING` — URL-backed registry state
+
+The frontend production build passed. No automated tests, API harnesses, or browser checks were run under the owner’s current policy. Manual verification remains pending.
+
 ### Implementation commit `ce8d29f` — FE-02.1 reader source/version clarity
 
 The frontend production build passed before commit. The build ran while separate FE-24 shell/layout edits were also present in the shared worktree; those files were excluded from this FE-02.1 commit. Manual verification remains pending under the current no-browser policy.

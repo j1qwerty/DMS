@@ -80,11 +80,6 @@ const MapsPage = lazy(() => import('./admin/MapsPage').then((m) => ({ default: m
 const AuditPage = lazy(() => import('./admin/AuditPage').then((m) => ({ default: m.AuditPage })));
 
 /** Re-mounts the search page when the top-bar query changes so its input follows the URL. */
-function KeyedFilesPage() {
-  const [params] = useSearchParams();
-  return <FilesPage key={`${params.get('q') ?? ''}|${params.get('status') ?? ''}`} />;
-}
-
 function KeyedSearchPage() {
   const [params] = useSearchParams();
   return <SearchPage key={params.get('q') ?? ''} />;
@@ -154,7 +149,7 @@ export function App() {
                 </RequireFeature>
               }
             />
-            <Route path="/files" element={<KeyedFilesPage />} />
+            <Route path="/files" element={<FilesPage />} />
             <Route path="/files/new" element={guarded(NewFilePage, 'files.create')} />
             <Route path="/files/:fileId" element={<FileDetailPage />} />
             <Route path="/files/:fileId/details" element={<FileDetailPage />} />
