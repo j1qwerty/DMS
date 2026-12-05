@@ -5,39 +5,45 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Field, FormGrid, TextArea } from '../components/ui/Field';
 import { useFlash, useQuery, useService } from '../hooks/useService';
+import { dataSource } from '../services';
 import type { InquiryRecord } from '../services/impl/inquiries';
 
-/**
- * Support and inquiry.
- *
- * Stored in the local snapshot, not in a browser-side database. This project
- * does not use Firebase (`AGENTS.md`), so the inquiry list is a placeholder
- * until `dotnet-api/` exposes a real endpoint — see `docs/OVERVIEW.md` (Phasing).
- */
 export function SupportPage() {
   const service = useService();
   const [form, setForm] = useState({ name: '', email: '', department: '', message: '' });
+  const [submitting, setSubmitting] = useState(false);
   const { success, danger } = useFlash();
 
-  const { data: submitted, reload } = useQuery(
-    () => service.inquiries.list(),
-    [],
-    [] as InquiryRecord[],
-  );
+  const {
+    data: submitted,
+    loading,
+    error,
+    reload,
+  } = useQuery(() => service.inquiries.list(), [], [] as InquiryRecord[]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const result = await service.inquiries.save(form);
-    if (!result.ok) {
-      danger(result.error);
-      return;
+    if (submitting) return;
+
+    setSubmitting(true);
+    try {
+      const result = await service.inquiries.save(form);
+      if (!result.ok) {
+        danger(result.error);
+        return;
+      }
+      success(
+        dataSource === 'api'
+          ? `Inquiry saved on the server at ${result.value.createdAt}.`
+          : `Inquiry saved to the local demo dataset at ${result.value.createdAt}.`,
+      );
+      setForm({ name: '', email: '', department: '', message: '' });
+      reload();
+    } catch (cause) {
+      danger(cause instanceof Error ? cause.message : 'Inquiry could not be submitted. Try again.');
+    } finally {
+      setSubmitting(false);
     }
-    success(
-      `Inquiry saved locally at ${result.value.createdAt}. It will not survive a dataset reset.`,
-    );
-    setForm({ name: '', email: '', department: '', message: '' });
-    // The "submitted in this session" list is a query result, not local state.
-    reload();
   };
 
   return (
@@ -47,7 +53,11 @@ export function SupportPage() {
       </div>
       <PageHeader
         title="Send an implementation inquiry"
-        description="Inquiries are captured in this browser for now."
+        description={
+          dataSource === 'api'
+            ? 'Inquiries are stored by the server. The current API makes the general inquiry list available to authenticated users.'
+            : 'Demo inquiries are kept in the local demo dataset and may be reset with that dataset.'
+        }
       />
 
       <div className="grid gap-5 xl:grid-cols-[1fr_.7fr]">
@@ -92,8 +102,8 @@ export function SupportPage() {
                 placeholder="What needs to change in the workflow?"
               />
             </Field>
-            <Button type="submit" icon={<PaperPlaneTilt size={17} />}>
-              Submit inquiry
+            <Button type="submit" icon={<PaperPlaneTilt size={17} />} disabled={submitting}>
+              {submitting ? 'Submitting…' : 'Submit inquiry'}
             </Button>
           </form>
         </Card>
@@ -105,17 +115,37 @@ export function SupportPage() {
               <p className="text-sm font-semibold">Data handling note</p>
             </div>
             <p className="muted mt-4 text-sm leading-7">
-              Nothing here leaves the browser. No third-party SDK, no browser-side database, and no
-              credential of any kind is shipped in this bundle. File scans and PDFs belong in
-              approved object storage on the backend, never in a browser database.
+              {dataSource === 'api'
+                ? 'The server stores submitted inquiries. Its current authenticated endpoint returns the general inquiry collection to signed-in users.'
+                : 'In demo mode, inquiry records stay in the local dataset. No third-party SDK or browser-side database is used.'}{' '}
+              File scans and PDFs belong in approved object storage on the backend, never in a browser
+              database.
             </p>
           </Card>
 
           <Card>
-            <p className="text-sm font-semibold">Submitted in this session</p>
-            {submitted.length === 0 ? (
-              <p className="muted mt-3 text-xs">Nothing submitted yet.</p>
-            ) : (
+            <p className="text-sm font-semibold">
+              {dataSource === 'api' ? 'Server inquiry list' : 'Local demo inquiries'}
+            </p>
+            {loading && submitted.length === 0 ? (
+              <p className="muted mt-3 text-xs" role="status">
+                Loading inquiries…
+              </p>
+            ) : null}
+            {error ? (
+              <div className="mt-3 space-y-2" role="alert">
+                <p className="text-xs text-[var(--rr-danger)]">
+                  Could not load inquiries: {error}
+                </p>
+                <Button type="button" variant="secondary" size="sm" onClick={reload}>
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+            {!loading && !error && submitted.length === 0 ? (
+              <p className="muted mt-3 text-xs">No inquiries are available.</p>
+            ) : null}
+            {submitted.length > 0 ? (
               <ul className="mt-4 space-y-3">
                 {submitted.map((item) => (
                   <li key={item.id} className="rounded-xl bg-[var(--rr-bg)] p-3">
@@ -130,7 +160,7 @@ export function SupportPage() {
                   </li>
                 ))}
               </ul>
-            )}
+            ) : null}
           </Card>
         </div>
       </div>
