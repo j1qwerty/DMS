@@ -709,6 +709,8 @@ public sealed class ScanStudioService(
     private static bool SameBuildSources(IReadOnlyList<FileScanPage> before, IReadOnlyList<FileScanPage> after) =>
         before.Count == after.Count && before.Zip(after).All(pair =>
             pair.First.Id == pair.Second.Id
+            && pair.First.Barcode == pair.Second.Barcode
+            && pair.First.PageNo == pair.Second.PageNo
             && pair.First.Version == pair.Second.Version
             && pair.First.Status == pair.Second.Status
             && pair.First.OrderIndex == pair.Second.OrderIndex
