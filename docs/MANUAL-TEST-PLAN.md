@@ -201,6 +201,6 @@ Frontend production build passed. Automated tests and browser checks were not ru
 - **Normal notifications:** With the connection stable, make a single write. Confirm the existing matching-channel behavior still refreshes the relevant query and does not refetch an unrelated channel-backed view.
 - **Limit:** This change covers SignalR automatic reconnect. If automatic retries are exhausted and the client creates a fresh connection later, verify the existing wake/retry behavior separately; that recovery path is not covered by this slice.
 
-## FE-19.3 implementation commit `PENDING`
+## FE-19.3 implementation commit `bc3dc794633f6d38b9607ef5a90dc024e2e46741` — build passed
 
 The frontend production build passed. No automated tests or browser checks were run under the current policy. Follow the manual reconnect checks above; entity-scoped event routing and exhausted-retry recovery remain open.
