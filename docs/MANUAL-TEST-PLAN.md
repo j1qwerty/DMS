@@ -134,3 +134,16 @@ Implementation is recorded in the frontend gap report. Automated tests and brows
 ## FE-30.1 implementation commit `153179248b7eb49f9402eb1c770ad1ca073de376`
 
 Frontend production build passed. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the FE-30.1 manual checks above before treating the role-scope acceptance as verified.
+
+## FE-22.1 — disclose bounded audit results and exports
+
+Implementation is recorded in the frontend gap report. Automated tests and browser checks were not run under the current policy. Verify manually in API and local demo modes:
+
+- **Audit groups and file views:** Prepare more than 300 matching rows for a group and for file views. Open each tab. Confirm a scope notice appears at the 300-row cap, identifies the visible set as newest matches, and says CSV export includes only returned rows. Export and confirm it contains those displayed rows.
+- **Login history caps:** Prepare more than 500 API login-history entries (or more than 250 local demo entries) matching one search/outcome. Confirm the notice reports the mode-specific cap, explains CSV scope and, in API mode, states the 365-day retention window. Export and confirm it contains the visible rows.
+- **Below the cap:** Apply a search returning fewer rows than the tab limit. Confirm the cap notice is absent and the list/export contain all returned matches.
+- **Filter recovery:** Use a narrow actor/summary search or action filter to reduce a capped result set. Confirm the notice disappears once fewer than the cap are returned and the export tracks the refined rows.
+
+## FE-22.1 implementation commit `PENDING`
+
+Frontend production build passed. No automated tests or browser checks were run under the current policy. Follow the FE-22.1 manual checks above; paging and retrieval beyond the existing API/local caps remain open.

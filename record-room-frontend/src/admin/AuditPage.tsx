@@ -7,7 +7,7 @@ import { Badge } from '../components/ui/Badge';
 import { SelectInput, TextInput } from '../components/ui/Field';
 import { EmptyState } from '../components/ui/EmptyState';
 import { useQuery, useService, useSession } from '../hooks/useService';
-import { AUDIT_ACTIONS, auditRowsToCsv } from '../services';
+import { AUDIT_ACTIONS, auditRowsToCsv, dataSource } from '../services';
 import { downloadCsv, slugify, toCsv } from '../lib/csv';
 import type { AuditAction, AuditEntry, LoginHistoryEntry, LoginOutcome } from '../types';
 
@@ -88,6 +88,12 @@ export function AuditPage() {
     [search, tab, canSeeViews],
     EMPTY_ENTRIES,
   );
+
+  const visibleCount =
+    tab === 'views' ? views.length : tab === 'logins' ? logins.length : entries.length;
+  const visibleLimit = tab === 'logins' ? (dataSource === 'api' ? 500 : 250) : 300;
+  const loading =
+    tab === 'views' ? loadingViews : tab === 'logins' ? loadingLogins : loadingEntries;
 
   const exportAudit = () => {
     const rows = tab === 'views' ? views : entries;
@@ -235,6 +241,21 @@ export function AuditPage() {
             {tab === 'views' && 'Who opened which record, and when'}
           </p>
         </div>
+
+        {!loading && visibleCount >= visibleLimit ? (
+          <p
+            className="border-b border-base bg-accent-soft px-4 py-2 text-xs leading-5"
+            role="status"
+          >
+            Showing the newest {visibleLimit} matching{' '}
+            {tab === 'logins' ? 'login records' : 'audit records'}. CSV export includes these rows
+            only. Refine the search or action filter to narrow the
+            results; this view has no date filter.
+            {tab === 'logins' && dataSource === 'api'
+              ? ' The API retains login history for up to 365 days.'
+              : ''}
+          </p>
+        ) : null}
 
         {tab === 'views' ? (
           <ViewTable entries={views} loading={loadingViews} />
