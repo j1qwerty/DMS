@@ -412,3 +412,28 @@ Message: `fix(frontend): restore focus when navigation expands`. Included in the
 - Enable reduced motion and navigate; verify shared transitions stay still, then turn it off and confirm normal transitions return.
 
 Manual acceptance remains outstanding. These are implementation commits only; do not treat build success as feature acceptance.
+
+## Batch 14 — reader context, OCR resource limits and Studio import records
+
+### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`
+
+Message: `fix(frontend): preserve reader context through studio`. `pnpm build` passed; no tests, lint, formatting, API harness, or browser checks were run.
+
+- Open an uploaded PDF v2 on page 2, select Studio from its version action, then choose Return to reader. Confirm v2/page 2 returns.
+- From Workspace OCR choose a specific scan page, open Studio, reorder pages, then Return to reader. Confirm the stable scan ID remains selected.
+- Open the file's Studio tab while reading an older uploaded PDF; return and confirm the selected version/page is restored.
+- Open Studio with malformed, external-origin or other-record `return` values and confirm no unsafe return link appears.
+- Use Return to reader from the scan lightbox and confirm navigation works without first closing it.
+- Remaining FE-02 manual acceptance: narrow layout, 200% zoom, cross-browser and route/back-forward behavior.
+
+### API commit `ba6ed3b3d5261b3738f21550d0635cc68aea4830`
+
+Message: `fix(api): bound document processing and track imports`. API production build passed with 0 errors and two existing nullable warnings. Frontend production build also passed with this API slice in the shared build; no tests or runtime checks were run.
+
+- **BE-12 storage publication:** interrupt a pending write and confirm the normal blob key is not exposed until completion; inspect recognizable `.recordroom-write-*.tmp` remnants. Verify complete hashes and read behavior for a concurrent reader/deletion.
+- **BE-12 processing bounds:** exercise PDFs with 10, 11 and configured-maximum-plus-one pages; images at and above 25 million pixels; inputs at and above 48 MiB; and a slow OCR provider. Confirm explicit resource-limit or timeout outcomes rather than a successful blank result. Verify configured page/time limits clamp at 100 pages/600 seconds.
+- **BE-03B request record:** apply the migration, request import for one PDF, inspect exact source document/version/SHA/page count, repeat while active and confirm the same job ID, then read latest and exact job endpoints. Confirm non-PDF/mismatched IDs are refused and request/read permissions are distinct.
+- Confirm creating an import request does not alter OCR job/text or scan review status. Requests currently remain `AwaitingProcessor`; no Studio processor or imported-page progress is delivered yet.
+- **Environment/manual:** verify disk ACL/capacity and backup/restore on Windows and Linux staging; no production data was used.
+
+Implementation records are not final acceptance. BE-12 temp-file cleanup/orphan reconciliation and BE-03B worker/checkpoint/UI integration remain open.

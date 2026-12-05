@@ -93,6 +93,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-02.2 implementation.** `PdfDocumentViewer` now reports a found page or a true no-match beside the search controls, clears old feedback when the query changes, blocks duplicate searches while one is active, and catches text-layer search errors with retry guidance. It preserves case-insensitive wraparound search. The remaining routed source/context layout, Studio return link and responsive/200% zoom acceptance stay open.
 
+**FE-02.3 implementation, commit `63be29c`.** Reader → Studio links now carry a same-record validated return path with the selected attachment version/page or exact workspace scan ID. Studio returns to that reader context from the grid or exact-scan lightbox; OCR workspace selection is stable through scan reorder. Shared-layout consolidation and responsive/200% zoom acceptance remain open.
+
 ### [ ] FE-03 · P0 · Show attachment rerun progress and updated saved text
 
 **Observed.** `PageOcrViewer.rerunOcr` waits only for `files.rerunDocumentOcr`, which returns `Result<true>` in `contracts.ts` and `http/index.ts`. It shows a queue toast and ends the busy state as soon as the HTTP request returns. The reader queries a text-only map while the text panel or Find is open. It has no job ID, progress, failure or resumed-run state. The current implementation observes a refresh when the digitization channel invalidates the saved map, and the local adapter explicitly reports that attachment rerun requires the API. Chrome API-backed verification returned HTTP 200 with `data: true`, displayed a toast and re-enabled the button without showing progress. At 390×844 the rerun control was y=1000px, below the preview and initial viewport.

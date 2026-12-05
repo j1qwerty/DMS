@@ -113,6 +113,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** an import interrupted between page storage and commit resumes without duplicate pages, two deliberate appends remain distinct, failed OCR leaves the imported pages editable, and changing text on one source never silently replaces a different source's corrections. Test retry, change of source, intentional repeat, and Studio refresh. Depends on BE-01/02 and BE-09, links FE-11/15.
 
+**BE-03B.1 implementation, commit `ba6ed3b`.** Added a durable `StudioPdfImportJob` snapshot tied to file/document/version/hash/page count, with idempotent active request plus latest/exact reads under separate upload/read policies. New requests remain `Requested / AwaitingProcessor`; this deliberately keeps import intent separate but is not yet connected to a processor. Page checkpoints, imported scan lineage, resume, and UI status remain open.
+
 ### [ ] BE-04 · P0 · Preserve manual OCR corrections and reject stale writes
 
 **Observed.** `RecordFileDocumentsService.SaveOcrPageAsync` writes `OcrPagesJson` and increments `OcrRevision`, retrying without a client precondition. Existing PDF rows with unknown page count permit any positive page number. `ProcessDocumentAsync` compares text with its initial snapshot on rerun, so a manual correction made before rerun can be overwritten, including a deliberately empty value. `OcrService.RunAsync` verifies changed scan type/key/text after a reload but `FileScanPage` has no EF concurrency token to protect the final write. `FileScansService.SaveOcrTextAsync` already audits scan corrections and permits deliberate clear. The attachment correction publishes a notification without a durable audit event.
@@ -256,6 +258,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Bring large PDFs, images and A0 onto a shared resource budget for pages, pixels, bytes and concurrent workers, using bounded reads or temporary files where supported. Reconcile database/blob writes and removals after interruption without deleting still-referenced originals. Check storage ACL/root, capacity and same-point SQL/blob backup and restore. Keep existing active reads/byte range semantics. Coordinate direct range-loading work with FE-06 after permission and token handling are tested.
 
 **Pass when** crash after blob write, failed delete, low storage, prolonged active read and absent content each produce recoverable, diagnosable results, and a restore recovers readable originals/derivatives with matching hashes. Run on Windows and the Linux target. Coordinates BE-02/16.
+
+**BE-12.1 implementation, commit `ba6ed3b`.** Stored uploads now write to a uniquely named pending file, inspect/hash it, and atomically move to its normal key only after completion. OCR applies a 48 MiB input cap, 10-page default PDF cap (configurable to at most 100), 25M source-image pixel cap, and 120-second default processing timeout (capped at 600); fixed A4 raster dimensions remain bounded. Dimension probing is header-only for supported PNG/GIF/JPEG and unknown dimensions fail closed. Resource-limit errors remain explicit instead of becoming valid empty OCR text. Database/blob orphan reconciliation, pending-temp cleanup after process crash, low-storage behavior, ACL, cross-platform restore and shared volume coordination remain open.
 
 ## 6. Scale, audit and production operation
 
