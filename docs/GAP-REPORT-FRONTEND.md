@@ -175,7 +175,7 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **Pass when** an upload mixture of successful and failed files retries only failures against the same record, a reload during PDF import shows the pending work, a replacement conflict preserves the existing set, and build errors name the blocking pages. Dependencies FE-03/12/28 and BE-03B/09/10/11.
 
-**FE-11.1 implementation, commit `655633c`.** Registration now keeps a per-selected-attachment result and retry action after the record is created. Scan retries reuse the existing scan ID/page when available; PDF retry checks for an already persisted new same-name version and asks for review when the result is ambiguous. The queue is still in-memory and reload recovery, server-side staging and build preflight remain open.
+**FE-11.1 implementation, commit `655633c`, extended by `03cac89`.** Registration keeps a per-selected-attachment result and retry action after the record is created. PDF retries now send a stable record-scoped operation GUID; a matching replay returns the original version instead of creating a duplicate. Scan retries reuse the existing scan ID/page when available. Ambiguous server responses remain visible for review. The outcome list is still in-memory and reload recovery, server-side staging and build preflight remain open.
 
 ### [ ] FE-12 · P0 · Keep pending Studio order through background refresh
 
@@ -333,9 +333,11 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **Pass when** a keyboard-only user can open Review and Studio, select/reorder a page and return focus after dialogs. Check 200% zoom, 390px width, screen-reader cues and light/dark contrast. Dependencies FE-02/04/10.
 
-**FE-24.1 · Shared shell implemented.** The mobile navigation drawer is hidden from keyboard navigation while closed; when opened it receives focus, traps Tab, closes on Escape and restores focus to its trigger. Both mobile entry points expose expanded state and a control relationship. The data-source badge now announces Demo data, API down or Live API, including the healthy API state. Shared page transitions honor `prefers-reduced-motion`. See the FE-24.1 manual checklist in `docs/MANUAL-TEST-PLAN.md`. Studio page open/reorder controls, review-page action semantics, modal-stack edge cases and visual contrast/zoom verification remain open; FE-24 stays unchecked.
+**FE-24.1 · Shared shell implemented.** The mobile navigation drawer is hidden from keyboard navigation while closed; when opened it receives focus, traps Tab, closes on Escape, and restores focus to its trigger. Resizing to the desktop breakpoint closes the drawer and returns focus to the persistent sidebar if the mobile trigger is no longer visible. Both mobile entry points expose expanded state and a control relationship. The data-source badge now announces Demo data, API down or Live API, including the healthy API state. Shared page transitions honor `prefers-reduced-motion`. See the FE-24.1 manual checklist in `docs/MANUAL-TEST-PLAN.md`. Studio page open/reorder controls, review-page action semantics, modal-stack edge cases and visual contrast/zoom verification remain open; FE-24 stays unchecked.
 
 **FE-24.2 · Studio and review actions.** Studio card open controls remain real focusable buttons; reorder mode now explicitly advertises Earlier/Later controls, gives them 44px minimum touch targets and page-specific accessible names, and announces the resulting position. Review queue rows no longer use click-only navigation; desktop and mobile expose descriptive Review/View links, with View wording for read-only users. Build passed; manual checks remain pending.
+
+**FE-24.3 implementation, commit `9d7c836`.** When a mobile navigation drawer is open and the viewport crosses the 1024px desktop breakpoint, the drawer closes. Cleanup returns focus to the opener if visible, otherwise to the persistent sidebar. Screen-reader, breakpoint and keyboard acceptance remain pending.
 
 ### [ ] FE-25 · P2 · Optional N8 archival handover
 

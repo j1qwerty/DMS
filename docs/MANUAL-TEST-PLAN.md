@@ -186,6 +186,7 @@ Frontend production build passed. Automated tests and browser checks were not ru
 
 - At a phone viewport, tab to either navigation entry point and confirm its expanded state and `primary-navigation` relationship are announced. Open the drawer; focus should move to Close navigation. Tab and Shift+Tab should stay within the drawer, Escape and the close control should dismiss it, and focus should return to the opener.
 - Close the drawer and tab through the page; no drawer link or control should receive focus. Repeat at desktop width and confirm the persistent sidebar remains reachable.
+- Open the drawer at a phone width, focus a drawer control, then widen the viewport across the desktop breakpoint. Confirm the drawer closes, the mobile dialog state ends, and focus moves to a visible sidebar link instead of remaining on the hidden mobile trigger.
 - With API mode healthy, verify the shell announces “Live API”; check “Demo data” and “API down” in their corresponding configurations. The status is text at narrow widths and available to a screen reader.
 - Enable the operating-system reduced-motion setting and navigate between pages. The shared page transition should not animate; with the setting off, the normal transition remains.
 - At 390px and 200% zoom, verify the topbar controls remain reachable and the navigation drawer fits within the viewport.
@@ -390,3 +391,24 @@ Message: `fix(api): claim OCR work and search attachment text`. `dotnet build -r
 - **BE-06:** On SQL Server with full-text installed, apply migrations, search an authorized record by a phrase present only in the newest standalone attachment OCR, and confirm `matchedVia` is OCR. Correct/clear that text and confirm only the new content matches. Add a newer version and confirm an older version's OCR is not a hit. Repeat with `Search__UseFullText=false`; preserve scan OCR and metadata search behavior. Check migration behavior on SQL Server without full-text installed and with the catalog/index already present.
 
 These are implementation slices; build success is not manual acceptance. BE-02 SQL contention/restart and BE-06 FTS behavior need staging evidence. BE-06 legacy sidecar-only text, snippets and permission coverage remain open; FE-11 durable reload recovery/server staging remains open; FE-17 direct-route and palette gates remain open.
+
+## Batch 13 — retry-safe document upload, access audit and drawer focus
+
+### Cross-stack commit `03cac89e101e29e2f1e88038d0655f8350650cfb`
+
+Message: `fix(api): make uploads retry-safe and audit access`. Frontend `pnpm build` and API `dotnet build -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch13-api` passed. API: 0 errors, the same two nullable warnings. No tests, lint, formatting, HTTP harness, or browser checks were run.
+
+- **BE-10 / FE-11 PDF retry:** Migrate a SQL test/staging database. Upload a PDF with an operation GUID; repeat the identical request/key and confirm it returns the same document ID/version with one visible version and no retained duplicate blob. Reuse the key with different bytes, filename, or import mode and confirm conflict with no new visible version. Use the key under another record and confirm operation scope is record-local. In New File, force a lost response then Retry this item and confirm the same version is recognized. Test distinct simultaneous keys; safe version allocation is still an open gap.
+- **BE-15 attachment/scan/map/derivative reads:** Open and download exact attachment versions, map bytes, scan original and processed bytes, and nested/generic derivative bytes. Confirm one `DocumentAccess` audit record per actor/source/access mode within two minutes, no filename/text/storage key/token leakage, and distinct open vs download events. Missing and unauthorized content must not produce a successful-byte access event. Range requests should not flood audit rows.
+- **BE-15 session attribution:** Create two successful sessions for one user and one for another user. Sign each out and confirm only the login-history row with that user/session ID receives `LogoutAt`; confirm the logout audit points to the login-history row and does not store the JWT `jti`. Upgrade a database with old rows whose nullable `SessionId` is empty.
+- **Limits:** audit persistence is best-effort; legacy sessions lack IDs; JWT revocation remains under BE-16A; page-scan upload idempotency, orphan cleanup, and distinct-version allocation remain open.
+
+### Frontend commit `9d7c8361e01ffdd185bbde8b708151b39d226081`
+
+Message: `fix(frontend): restore focus when navigation expands`. Included in the same successful frontend production build above. No tests or browser checks were run.
+
+- At phone width, open the mobile drawer and verify focus enters/traps it, Escape restores focus to the opener, and closed drawer links cannot receive focus.
+- Reopen it and resize across 1024px; confirm it closes, the hidden trigger does not retain focus, and focus moves to a persistent sidebar link.
+- Enable reduced motion and navigate; verify shared transitions stay still, then turn it off and confirm normal transitions return.
+
+Manual acceptance remains outstanding. These are implementation commits only; do not treat build success as feature acceptance.

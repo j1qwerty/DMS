@@ -221,6 +221,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** a mixed image/PDF registration can retry only failed items against the same file, a disconnect after commit yields one version, parallel deliberate versions remain distinct, and a rejected upload leaves no visible ready scan or leaked blob. Depends on BE-02/12 and FE-11.
 
+**BE-10.1 implementation, commit `03cac89`.** A document upload accepts a record-scoped operation GUID. A matching replay returns the committed document version and removes its duplicate temporary blob; reusing that key with different content or upload mode returns a conflict. The registration UI reuses the same key and the local adapter follows the same rule. Frontend and API builds passed. Page-scan idempotency, distinct concurrent version allocation, upload/page limits and orphan cleanup remain open.
+
 ### [ ] BE-10B · P2 · Amend registry metadata with authorization and history (N11)
 
 **Observed.** `FilesController` and `FilesApi` support creating a record, relocating it, and setting its e-office reference. They expose no metadata amendment for errors in a record subject or description. `BulkService.CommitAsync` initializes department as `Unverified` and records a verification note.
@@ -298,6 +300,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Record authenticated document open/download by exact source/version and actor, with a distinct access action and a throttle for range/subrequests. Cover map, original, processed and derivative content through a shared audited operation where appropriate. Link logout and token invalidation (BE-16A) to the requesting session. Continue auditing correction/review/engine decisions, using stable IDs and keeping content and secrets out of general logs. Validate retention against the approved policy.
 
 **Pass when** detail versus byte access is distinguishable, reloading a PDF through range requests does not flood events, permission-denied reads do not record successful access, and signing out never closes a different user/session. Tests cover repeated download and two simultaneous users. Coordinates FE-19/23.
+
+**BE-15.1 implementation, commit `03cac89`.** Successful byte reads now record a separate `DocumentAccess` action for attachment version, scan ID/variant/source revision, map, or derivative ID. A two-minute actor/source/mode dedupe limits repeated range reads. Logout updates the exact successful login-history row identified by the authenticated user and JWT `jti`, and the audit event links to that login row without logging the token identifier. Frontend and API builds passed. Audit writes are best-effort; existing login history has no session ID, JWT revocation is BE-16A, and multi-user/range acceptance remains open.
 
 ### [ ] BE-15B · P1 · Make report scope, totals and export limits visible
 
