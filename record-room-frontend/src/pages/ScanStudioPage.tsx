@@ -514,6 +514,7 @@ export function ScanStudioPage() {
           fileId,
           scans.map((scan) => scan.id),
           stagedIds,
+          scans[0]?.workspaceRevision ?? '',
         );
         if (!replaced.ok)
           throw new Error(replaced.error ?? 'The workspace replacement could not be confirmed.');
@@ -664,7 +665,11 @@ export function ScanStudioPage() {
 
   const lightboxRotate = async (degrees: 90 | 270) => {
     if (!lightboxScan) return;
-    const result = await service.digitization.rotate(lightboxScan.id, degrees);
+    const result = await service.digitization.rotate(
+      lightboxScan.id,
+      degrees,
+      lightboxScan.sourceRevision ?? '',
+    );
     if (result.ok) {
       patch(lightboxScan.id, () => result.value);
       await reload();
@@ -673,7 +678,11 @@ export function ScanStudioPage() {
 
   const lightboxEnhance = async (operation: string) => {
     if (!lightboxScan) return;
-    const result = await service.digitization.enhance(lightboxScan.id, operation);
+    const result = await service.digitization.enhance(
+      lightboxScan.id,
+      operation,
+      lightboxScan.sourceRevision ?? '',
+    );
     if (result.ok) {
       patch(lightboxScan.id, () => result.value);
       await reload();
@@ -744,7 +753,10 @@ export function ScanStudioPage() {
 
   const lightboxRevert = async () => {
     if (!lightboxScan) return;
-    const result = await service.digitization.revert(lightboxScan.id);
+    const result = await service.digitization.revert(
+      lightboxScan.id,
+      lightboxScan.sourceRevision ?? '',
+    );
     if (result.ok) {
       patch(lightboxScan.id, () => result.value);
       await reload();
@@ -821,6 +833,7 @@ export function ScanStudioPage() {
         const result = await service.digitization.reorder(
           fileId,
           scans.map((row) => row.id),
+          scans[0]?.workspaceRevision ?? '',
         );
         if (result.ok) {
           scansRef.current = result.value;

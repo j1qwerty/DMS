@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
@@ -74,15 +75,39 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
     /// <summary>Scan studio (§3.4): persists the composition order of the file's pages.</summary>
     [Authorize(Policy = "perm:studio.use")]
     [HttpPut("order")]
-    public async Task<IResult> Order(int fileId, ScanOrderInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await studio.ReorderAsync(fileId, input, ct));
+    public async Task<IResult> Order(int fileId, ScanOrderInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+            return ApiResults.FromResult(Result<FileScanPageDto[]>.Fail(
+                "Reload the workspace before saving its order.", "expectedWorkspaceRevision"));
+        var result = await studio.ReorderAsync(fileId, input, ct);
+        if (!result.IsSuccess && result.Errors.Any(error => error.Field == "expectedWorkspaceRevision"))
+        {
+            var latest = await scans.ListByFileAsync(fileId, ct);
+            var revision = latest.FirstOrDefault()?.WorkspaceRevision;
+            return Results.Conflict(new ApiResponse<ScanRevisionConflict>(false, new(revision), result.Errors));
+        }
+        return ApiResults.FromResult(result);
+    }
 
     [Authorize(Policy = "perm:studio.use")]
     [Authorize(Policy = "perm:digitization.review")]
     [HttpPost("replace-workspace")]
-    public async Task<IResult> ReplaceWorkspace(int fileId, ScanWorkspaceReplaceInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await studio.ReplaceWorkspaceAsync(
-            fileId, input.PreviousScanIds ?? [], input.StagedScanIds ?? [], ct));
+    public async Task<IResult> ReplaceWorkspace(int fileId, ScanWorkspaceReplaceInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+            return ApiResults.FromResult(Result<FileScanPageDto[]>.Fail(
+                "Reload the workspace before replacing its pages.", "expectedWorkspaceRevision"));
+        var result = await studio.ReplaceWorkspaceAsync(
+            fileId, input.PreviousScanIds ?? [], input.StagedScanIds ?? [], input.ExpectedWorkspaceRevision, ct);
+        if (!result.IsSuccess && result.Errors.Any(error => error.Field == "expectedWorkspaceRevision"))
+        {
+            var latest = await scans.ListByFileAsync(fileId, ct);
+            return Results.Conflict(new ApiResponse<ScanRevisionConflict>(false,
+                new(latest.FirstOrDefault()?.WorkspaceRevision), result.Errors));
+        }
+        return ApiResults.FromResult(result);
+    }
 }
 
 [ApiController]
@@ -90,7 +115,8 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
 [Authorize]
 [Produces("application/json")]
 [Tags("Digitization")]
-public class ScansController(IFileScansService scans, IScanStudioService studio, IOcrService ocr) : ControllerBase
+public class ScansController(IFileScansService scans, IScanStudioService studio, IOcrService ocr,
+    RecordRoom.Api.Infrastructure.Data.AppDbContext db) : ControllerBase
 {
     [Authorize(Policy = "perm:digitization.upload")]
     [HttpPut("{scanId:long}/ocr/text")]
@@ -134,20 +160,51 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
     /// <summary>Writes a rotated processed copy; the original blob is never touched.</summary>
     [Authorize(Policy = "perm:studio.use")]
     [HttpPost("{scanId:long}/rotate")]
-    public async Task<IResult> Rotate(long scanId, ScanRotateInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await studio.RotateAsync(scanId, input, ct));
+    public async Task<IResult> Rotate(long scanId, ScanRotateInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedSourceRevision))
+            return ApiResults.FromResult(Result<FileScanPageDto>.Fail(
+                "Reload the page before changing its processed image.", "expectedSourceRevision"));
+        var result = await studio.RotateAsync(scanId, input, ct);
+        return await SourceConflictOrResult(scanId, result, ct);
+    }
 
     /// <summary>Applies deskew / despeckle / binarize / crop / contrast as the processed copy.</summary>
     [Authorize(Policy = "perm:studio.use")]
     [HttpPost("{scanId:long}/enhance")]
-    public async Task<IResult> Enhance(long scanId, ScanEnhanceInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await studio.EnhanceAsync(scanId, input, ct));
+    public async Task<IResult> Enhance(long scanId, ScanEnhanceInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedSourceRevision))
+            return ApiResults.FromResult(Result<FileScanPageDto>.Fail(
+                "Reload the page before changing its processed image.", "expectedSourceRevision"));
+        var result = await studio.EnhanceAsync(scanId, input, ct);
+        return await SourceConflictOrResult(scanId, result, ct);
+    }
 
     /// <summary>Drops the processed copy and serves the original again.</summary>
     [Authorize(Policy = "perm:studio.use")]
     [HttpDelete("{scanId:long}/enhancement")]
-    public async Task<IResult> Revert(long scanId, CancellationToken ct) =>
-        ApiResults.FromResult(await studio.RevertAsync(scanId, ct));
+    public async Task<IResult> Revert(long scanId, [FromQuery] string? expectedSourceRevision, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSourceRevision))
+            return ApiResults.FromResult(Result<FileScanPageDto>.Fail(
+                "Reload the page before reverting its processed image.", "expectedSourceRevision"));
+        var result = await studio.RevertAsync(scanId, expectedSourceRevision, ct);
+        return await SourceConflictOrResult(scanId, result, ct);
+    }
+
+    private async Task<IResult> SourceConflictOrResult(
+        long scanId, Result<FileScanPageDto> result, CancellationToken ct)
+    {
+        if (!result.IsSuccess && result.Errors.Any(error => error.Field == "expectedSourceRevision"))
+        {
+            var page = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(scan => scan.Id == scanId, ct);
+            if (page is null) return Results.NotFound();
+            return Results.Conflict(new ApiResponse<ScanRevisionConflict>(false,
+                new(ScanRevision.Source(page)), result.Errors));
+        }
+        return ApiResults.FromResult(result);
+    }
 
     /// <summary>Duplicates a page as its next version (insert-after semantics).</summary>
     [Authorize(Policy = "perm:studio.use")]
@@ -165,6 +222,8 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
     public async Task<IResult> RunOcr(long scanId, CancellationToken ct) =>
         ApiResults.FromResult(await ocr.RunAsync(scanId, ct));
 }
+
+public sealed record ScanRevisionConflict(string? CurrentRevision);
 
 public sealed record ScanOcrTextInput(string? Text);
 

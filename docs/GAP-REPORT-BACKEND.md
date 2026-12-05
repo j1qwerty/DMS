@@ -199,7 +199,9 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** a stale reorder, competing review or image edit cannot silently overwrite the later revision, failed replacement keeps the current workspace intact, and retry reports actual membership. Test with two clients and keep local adapter parity. Depends on BE-07 and coordinates BE-03B/04 and FE-11/12/13.
 
-**Implemented slice BE-09.1.** Deliverable review now requires the status shown to the reviewer. SQL Server serializes competing reviews on that deliverable row, and a stale review receives `409` with the current status. HTTP and in-memory adapters and both review entry points send the expected status. Workspace reorder and scan-image edit revisions remain open.
+**Implemented slice BE-09.1.** Deliverable review now requires the status shown to the reviewer. SQL Server serializes competing reviews on that deliverable row, and a stale review receives `409` with the current status. HTTP and in-memory adapters and both review entry points send the expected status. The workspace and source edits were completed in BE-09.2 below.
+
+**Implemented slice BE-09.2.** The scan list returns opaque workspace and per-source revisions. Reorder and workspace replacement require the workspace revision; reorder also requires a complete permutation. Both serialize against each other, and stale requests return `409` with the current revision while replacement retains its exact current and staged membership checks. Rotate, enhance, and revert require the page's source revision and serialize competing writes to that scan; stale operations return `409` with the current revision. The HTTP and local adapters and Studio controls carry the same preconditions.
 
 ### [ ] BE-10 · P1 · Retry uploads against the same record and item
 

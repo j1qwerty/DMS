@@ -74,7 +74,8 @@ public sealed class FileScansService(
         Dpi: p.Dpi,
         Enhancement: p.Enhancement,
         HasProcessed: !string.IsNullOrWhiteSpace(p.ProcessedStorageKey),
-        OcrText: p.OcrText);
+        OcrText: p.OcrText,
+        SourceRevision: ScanRevision.Source(p));
 
     public async Task<FileScanPageDto[]> ListByFileAsync(int fileId, CancellationToken ct = default)
     {
@@ -85,7 +86,11 @@ public sealed class FileScansService(
             .Where(p => p.Barcode == file.Barcode)
             .OrderBy(p => p.OrderIndex).ThenBy(p => p.PageNo).ThenBy(p => p.Version)
             .ToListAsync(ct);
-        return await fileRefs.EnrichAsync(rows.Select(p => ToPage(p, fileId)).ToArray(), ct);
+        var revision = ScanRevision.Workspace(rows);
+        return await fileRefs.EnrichAsync(rows.Select(p => ToPage(p, fileId) with
+        {
+            WorkspaceRevision = revision,
+        }).ToArray(), ct);
     }
 
     public async Task<DigitizationProgressDto[]> ProgressAsync(string? search, CancellationToken ct = default)

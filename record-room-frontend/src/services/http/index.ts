@@ -928,47 +928,51 @@ export const httpDigitizationService: ScanApi = {
     );
   },
   // -------------------------------------------------- scan studio (§3.4)
-  async reorder(fileId, scanIds) {
+  async reorder(fileId, scanIds, expectedWorkspaceRevision) {
     const result = await attempt<Dto[]>(
       'PUT',
       `/api/files/${toApiId(fileId, 'file')}/scans/order`,
       {
         scanIds: scanIds.map((id) => toApiId(id, 'scan')),
+        expectedWorkspaceRevision,
       },
     );
     return result.ok ? ok(result.value.map((dto) => toFileScan({ ...dto, fileId }))) : result;
   },
 
-  async replaceWorkspace(fileId, previousScanIds, stagedScanIds) {
+  async replaceWorkspace(fileId, previousScanIds, stagedScanIds, expectedWorkspaceRevision) {
     const result = await attempt<Dto[]>(
       'POST',
       `/api/files/${toApiId(fileId, 'file')}/scans/replace-workspace`,
       {
         previousScanIds: previousScanIds.map((id) => toApiId(id, 'scan')),
         stagedScanIds: stagedScanIds.map((id) => toApiId(id, 'scan')),
+        expectedWorkspaceRevision,
       },
     );
     return result.ok ? ok(result.value.map((dto) => toFileScan({ ...dto, fileId }))) : result;
   },
 
-  async rotate(scanId, degrees) {
+  async rotate(scanId, degrees, expectedSourceRevision) {
     const result = await attempt<Dto>('POST', `/api/scans/${toApiId(scanId, 'scan')}/rotate`, {
       degrees,
+      expectedSourceRevision,
     });
     return result.ok ? ok(toFileScan(result.value)) : result;
   },
 
-  async enhance(scanId, operation) {
+  async enhance(scanId, operation, expectedSourceRevision) {
     const result = await attempt<Dto>('POST', `/api/scans/${toApiId(scanId, 'scan')}/enhance`, {
       operation,
+      expectedSourceRevision,
     });
     return result.ok ? ok(toFileScan(result.value)) : result;
   },
 
-  async revert(scanId) {
+  async revert(scanId, expectedSourceRevision) {
     const result = await attempt<Dto>(
       'DELETE',
-      `/api/scans/${toApiId(scanId, 'scan')}/enhancement`,
+      `/api/scans/${toApiId(scanId, 'scan')}/enhancement?expectedSourceRevision=${encodeURIComponent(expectedSourceRevision)}`,
     );
     return result.ok ? ok(toFileScan(result.value)) : result;
   },

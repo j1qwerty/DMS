@@ -772,7 +772,9 @@ public sealed class Round4FlowTests
         var file = await h.CreateFileAsync("RF-00001039");
         var scan = await h.Scans.AddAsync(file.Id, new ScanAddInput("scan.png", 1, "A4"));
         Assert.True((await h.Scans.AddDocumentAsync(scan.Value.Id, PngFile("scan.png"))).IsSuccess);
-        var transformed = await h.Studio.EnhanceAsync(scan.Value.Id, new ScanEnhanceInput("deskew"));
+        var sourceRevision = (await h.Scans.ListByFileAsync(file.Id)).Single().SourceRevision;
+        var transformed = await h.Studio.EnhanceAsync(scan.Value.Id,
+            new ScanEnhanceInput("deskew", sourceRevision));
         Assert.True(transformed.IsSuccess);
 
         var result = await h.ManualOcr.RunAsync(scan.Value.Id);
@@ -791,7 +793,9 @@ public sealed class Round4FlowTests
         var file = await h.CreateFileAsync("RF-00001040");
         var scan = await h.Scans.AddAsync(file.Id, new ScanAddInput("scan.png", 1, "A4"));
         Assert.True((await h.Scans.AddDocumentAsync(scan.Value.Id, PngFile("scan.png"))).IsSuccess);
-        Assert.True((await h.Studio.EnhanceAsync(scan.Value.Id, new ScanEnhanceInput("deskew"))).IsSuccess);
+        var sourceRevision = (await h.Scans.ListByFileAsync(file.Id)).Single().SourceRevision;
+        Assert.True((await h.Studio.EnhanceAsync(scan.Value.Id,
+            new ScanEnhanceInput("deskew", sourceRevision))).IsSuccess);
         var row = await h.Db.ScanPages.FindAsync(scan.Value.Id);
         row!.OcrText = "keep current text";
         await h.Db.SaveChangesAsync();
@@ -968,7 +972,8 @@ public sealed class Round4FlowTests
 
         var reversed = scanIds.ToArray();
         Array.Reverse(reversed);
-        var order = await h.Studio.ReorderAsync(file.Id, new ScanOrderInput(reversed));
+        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).First().WorkspaceRevision;
+        var order = await h.Studio.ReorderAsync(file.Id, new ScanOrderInput(reversed, workspaceRevision));
         Assert.True(order.IsSuccess, string.Join("; ", order.Errors.Select(e => e.Message)));
 
         var build = await h.Studio.BuildPdfAsync(file.Id, new DeliverablePdfInput(null));
@@ -1178,13 +1183,14 @@ public sealed class Round4FlowTests
         h.Db.ScanPages.AddRange(old, staged);
         await h.Db.SaveChangesAsync();
 
-        var stale = await h.Studio.ReplaceWorkspaceAsync(file.Id, [], [staged.Id]);
+        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).First().WorkspaceRevision;
+        var stale = await h.Studio.ReplaceWorkspaceAsync(file.Id, [], [staged.Id], workspaceRevision);
         Assert.False(stale.IsSuccess);
         Assert.Equal(2, await h.Db.ScanPages.CountAsync(p => p.Barcode == file.Barcode));
 
         old.Status = PageStatus.Approved;
         await h.Db.SaveChangesAsync();
-        var refused = await h.Studio.ReplaceWorkspaceAsync(file.Id, [old.Id], [staged.Id]);
+        var refused = await h.Studio.ReplaceWorkspaceAsync(file.Id, [old.Id], [staged.Id], workspaceRevision);
         Assert.False(refused.IsSuccess);
         Assert.Contains("Approved scans", refused.Errors[0].Message);
         Assert.Equal(2, await h.Db.ScanPages.CountAsync(p => p.Barcode == file.Barcode));
@@ -1226,8 +1232,9 @@ public sealed class Round4FlowTests
         h.Db.ScanPages.AddRange(oldOne, oldTwo, stagedOne, stagedTwo);
         await h.Db.SaveChangesAsync();
 
+        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).First().WorkspaceRevision;
         var result = await h.Studio.ReplaceWorkspaceAsync(
-            file.Id, [oldOne.Id, oldTwo.Id], [stagedOne.Id, stagedTwo.Id]);
+            file.Id, [oldOne.Id, oldTwo.Id], [stagedOne.Id, stagedTwo.Id], workspaceRevision);
 
         Assert.True(result.IsSuccess, string.Join("; ", result.Errors.Select(error => error.Message)));
         Assert.Equal(new[] { stagedOne.Id, stagedTwo.Id }, result.Value.Select(page => page.Id).Order().ToArray());

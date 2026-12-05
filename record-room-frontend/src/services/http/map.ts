@@ -373,6 +373,8 @@ export function toFileScan(dto: Record<string, unknown>): FileScan {
     pageCount: dto.pageCount == null ? undefined : num(dto.pageCount),
     pageIndex: dto.pageIndex == null ? undefined : num(dto.pageIndex),
     orderIndex: num(dto.orderIndex),
+    workspaceRevision: dto.workspaceRevision ? str(dto.workspaceRevision) : undefined,
+    sourceRevision: dto.sourceRevision ? str(dto.sourceRevision) : undefined,
     dpi: dto.dpi == null ? undefined : num(dto.dpi),
     enhancement: str(dto.enhancement) || undefined,
     hasProcessed: dto.hasProcessed === true,

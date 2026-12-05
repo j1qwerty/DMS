@@ -308,7 +308,9 @@ public sealed record FileScanPageDto(
     int? Dpi = null,
     string? Enhancement = null,
     bool HasProcessed = false,
-    string? OcrText = null);
+    string? OcrText = null,
+    string? SourceRevision = null,
+    string? WorkspaceRevision = null);
 
 public sealed record ScanAddInput(string FileName, int PageNo, string? DocumentSize = null, string? Note = null);
 public sealed record PageReviewInput(string Decision, string Note = "");
@@ -317,16 +319,17 @@ public sealed record PageReviewInput(string Decision, string Note = "");
 public sealed record PageSetReviewInput(long[] ScanIds, string Decision, string Note = "");
 
 /// <summary>Body of PUT /api/files/{fileId}/scans/order: the studio's persisted page order.</summary>
-public sealed record ScanOrderInput(long[] ScanIds);
+public sealed record ScanOrderInput(long[] ScanIds, string? ExpectedWorkspaceRevision = null);
 
 /// <summary>Current workspace page ids and successfully staged replacement page ids.</summary>
-public sealed record ScanWorkspaceReplaceInput(long[] PreviousScanIds, long[] StagedScanIds);
+public sealed record ScanWorkspaceReplaceInput(
+    long[] PreviousScanIds, long[] StagedScanIds, string? ExpectedWorkspaceRevision = null);
 
 /// <summary>Body of POST /api/scans/{id}/rotate.</summary>
-public sealed record ScanRotateInput(int Degrees);
+public sealed record ScanRotateInput(int Degrees, string? ExpectedSourceRevision = null);
 
 /// <summary>Body of POST /api/scans/{id}/enhance. Operation: deskew | despeckle | binarize | crop | contrast.</summary>
-public sealed record ScanEnhanceInput(string Operation);
+public sealed record ScanEnhanceInput(string Operation, string? ExpectedSourceRevision = null);
 
 /// <summary>A generated deliverable (PDF built from the file's ordered approved pages).</summary>
 public sealed record DocumentDerivativeDto(

@@ -401,19 +401,20 @@ export interface ScanApi {
   // -------------------------------------------------- scan studio (§3.4)
 
   /** Persists the composition order: OrderIndex follows the scan-id sequence. */
-  reorder(fileId: string, scanIds: string[]): Promise<Result<FileScan[]>>;
+  reorder(fileId: string, scanIds: string[], expectedWorkspaceRevision: string): Promise<Result<FileScan[]>>;
   /** Atomically replaces the current workspace with staged pages. */
   replaceWorkspace(
     fileId: string,
     previousScanIds: string[],
     stagedScanIds: string[],
+    expectedWorkspaceRevision: string,
   ): Promise<Result<FileScan[]>>;
   /** Writes a rotated processed copy (quarter turns); the original is kept. */
-  rotate(scanId: string, degrees: 90 | 180 | 270): Promise<Result<FileScan>>;
+  rotate(scanId: string, degrees: 90 | 180 | 270, expectedSourceRevision: string): Promise<Result<FileScan>>;
   /** Applies deskew / despeckle / binarize / crop / contrast as the processed copy. */
-  enhance(scanId: string, operation: string): Promise<Result<FileScan>>;
+  enhance(scanId: string, operation: string, expectedSourceRevision: string): Promise<Result<FileScan>>;
   /** Drops the processed copy and serves the original again. */
-  revert(scanId: string): Promise<Result<FileScan>>;
+  revert(scanId: string, expectedSourceRevision: string): Promise<Result<FileScan>>;
   /** Duplicates a page as its next version (insert-after semantics). */
   duplicate(scanId: string): Promise<Result<FileScan>>;
   /** Re-runs OCR (PDF text layer, else raster + tesseract hin+eng) and stores the text. */

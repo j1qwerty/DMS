@@ -622,23 +622,31 @@ describe('scan studio: order, corrections, deliverable PDF', () => {
 
   it('reorders pages and refuses foreign scan ids', async () => {
     const file = firstFile();
-    const page = store.getState().scanPages.find((row) => row.fileBarcode === file.fileBarcode);
-    if (!page) return; // seed always has scan pages; guard keeps the test honest
-    const result = await scansService.reorder(file.id, [page.id]);
+    const pages = await scansService.list(file.id);
+    if (pages.length === 0) return; // seed always has scan pages; guard keeps the test honest
+    const revision = pages[0].workspaceRevision ?? '';
+    const result = await scansService.reorder(file.id, pages.map((page) => page.id).reverse(), revision);
     expect(result.ok).toBe(true);
-    const bad = await scansService.reorder(file.id, ['scan-does-not-exist']);
+    const bad = await scansService.reorder(file.id, ['scan-does-not-exist'], revision);
     expect(bad.ok).toBe(false);
   });
 
   it('rotates, enhances and reverts a page, keeping the label honest', async () => {
     const file = firstFile();
-    const page = store.getState().scanPages.find((row) => row.fileBarcode === file.fileBarcode);
+    const [page] = await scansService.list(file.id);
     if (!page) return;
-    const rotated = await scansService.rotate(page.id, 90);
+    const rotated = await scansService.rotate(page.id, 90, page.sourceRevision ?? '');
     expect(rotated.ok && rotated.value.enhancement).toBe('rotated 90\u00b0');
-    const enhanced = await scansService.enhance(page.id, 'deskew');
+    const enhanced = await scansService.enhance(
+      page.id,
+      'deskew',
+      rotated.ok ? rotated.value.sourceRevision ?? '' : '',
+    );
     expect(enhanced.ok && enhanced.value.enhancement).toBe('deskewed');
-    const reverted = await scansService.revert(page.id);
+    const reverted = await scansService.revert(
+      page.id,
+      enhanced.ok ? enhanced.value.sourceRevision ?? '' : '',
+    );
     expect(reverted.ok && reverted.value.hasProcessed).toBe(false);
     const invalid = await scansService.rotate(page.id, 45);
     expect(invalid.ok).toBe(false);

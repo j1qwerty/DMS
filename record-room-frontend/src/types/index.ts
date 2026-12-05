@@ -323,6 +323,10 @@ export interface FileScan {
   pageIndex?: number;
   /** Composition order inside the file; the studio reorders freely. */
   orderIndex?: number;
+  /** Opaque precondition for saving a changed composition order. */
+  workspaceRevision?: string;
+  /** Opaque precondition for editing this page's processed source. */
+  sourceRevision?: string;
   /** Horizontal resolution read at upload; the DPI gate's evidence. */
   dpi?: number;
   /** Label of the applied enhancement, e.g. "deskewed" or "rotated 90°". */

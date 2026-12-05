@@ -116,6 +116,18 @@ The API build succeeded. Automated suites and browser checks remain deferred unt
 - **Concurrent run:** Repeat relocation to an empty Active shelf and deactivation of that same shelf from two sessions at the same time. Exactly one safe ordering should occur: if relocation commits first, deactivation is refused because the shelf is occupied; if deactivation commits first, relocation is refused because the destination is inactive. Confirm the file never ends up newly assigned to an inactive shelf.
 - **Audit/state:** Confirm a successful relocation has one movement/audit entry and a rejected operation has no file-placement or location-status mutation.
 
+## BE-09.2 — workspace reorder and source edit revisions
+
+The API build passed for Windows x64 with zero errors and two existing nullability warnings. Automated tests and browser checks remain deferred under the current policy; the implementation commit hash will be recorded below after commit.
+
+- **Setup:** Start the API against a disposable SQL Server database. Sign in with Studio and digitization review permissions. Open a file with at least three stored scan pages in two independent browser sessions and wait for both page lists to load.
+- **Competing reorder:** In session A, reorder pages and save. In session B, reorder its stale list and save without refreshing. The second request must return HTTP 409 with the latest workspace revision and leave the saved order unchanged. Refresh session B, reorder again, and confirm it succeeds.
+- **Membership change:** Load the workspace in session A. In session B add or remove a page, then try saving the stale order or replacing the workspace in A. Expect HTTP 409, the new membership preserved, and no omitted page moved or removed. Refresh and verify replacement still requires the exact previous and staged page sets plus the current workspace revision.
+- **Competing source edits:** Open one page in both sessions. Rotate or enhance it in A. Submit an enhancement or revert from B using the old page state. Expect HTTP 409 with the latest source revision; the processed image and audit record must reflect only A's successful operation. Refresh B and verify a new operation using the refreshed revision succeeds.
+- **Fresh-source cycle:** Rotate a stored page, confirm the response contains a new source revision, then revert using that revision. Confirm the processed copy is removed and a further stale revert is rejected. The original scan bytes must remain available throughout.
+- **Adapter parity:** With the in-memory adapter, reorder using the list's workspace revision and edit a page using its source revision. Repeat each operation with its prior revision and confirm a conflict error; reload and verify retry succeeds.
+- **Audit and state:** Confirm each successful reorder or source change has one audit entry, rejected stale writes have no mutation, and a refresh displays the latest order and processed image.
+
 ## BE-08B.2 implementation commit `ea4041553c93078bdc0466a22a917914e21f5997`
 
 The API build passed with zero errors and two existing nullability warnings. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the BE-08B.2 manual checks above against a disposable SQL Server database.

@@ -35,11 +35,26 @@ function decorate(row: FileScan, fileId: string, fileNumber?: string): FileScan 
   return { ...row, fileId, fileNumber: fileNumber ?? row.fileNumber };
 }
 
+function sourceRevisionOf(row: FileScan): string {
+  return row.sourceRevision ?? '1';
+}
+
+function workspaceRevisionOf(rows: FileScan[]): string {
+  return rows
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.orderIndex ?? a.pageNo) - (b.orderIndex ?? b.pageNo) || a.id.localeCompare(b.id),
+    )
+    .map((row) => `${row.id}:${row.orderIndex ?? row.pageNo}`)
+    .join('|');
+}
+
 export const scansService: ScanApi = {
   async list(fileId) {
     const file = await filesService.get(fileId);
     if (!file) return [];
-    return store
+    const rows = store
       .getState()
       .scanPages.filter((row) => row.fileBarcode === file.fileBarcode)
       .sort(
@@ -49,6 +64,12 @@ export const scansService: ScanApi = {
           a.version - b.version,
       )
       .map((row) => decorate(row, file.id, file.fileNumber));
+    const workspaceRevision = workspaceRevisionOf(rows);
+    return rows.map((row) => ({
+      ...row,
+      sourceRevision: sourceRevisionOf(row),
+      workspaceRevision,
+    }));
   },
 
   async add(fileId, input) {
@@ -583,14 +604,22 @@ export const scansService: ScanApi = {
   // the HTTP adapter is the one that stores real processed copies, because
   // the API runs the OpenCV pipeline. Originals are never touched either way.
 
-  async reorder(fileId, scanIds) {
+  async reorder(fileId, scanIds, expectedWorkspaceRevision) {
     const file = await filesService.get(fileId);
     if (!file) return err('File not found.', 'fileId');
     if (scanIds.length === 0) return err('Give the page order as a list of scan ids.', 'scanIds');
     const known = store.getState().scanPages.filter((row) => row.fileBarcode === file.fileBarcode);
+    const currentWorkspaceRevision = workspaceRevisionOf(known);
+    if (currentWorkspaceRevision !== expectedWorkspaceRevision) {
+      return err('The workspace changed. Reload the latest pages before saving the order.', 'expectedWorkspaceRevision');
+    }
     const knownIds = new Set(known.map((row) => row.id));
-    if (scanIds.some((id) => !knownIds.has(id))) {
-      return err('Every scan id must belong to this file.', 'scanIds');
+    if (
+      new Set(scanIds).size !== scanIds.length ||
+      scanIds.length !== known.length ||
+      scanIds.some((id) => !knownIds.has(id))
+    ) {
+      return err('The order must include every current page exactly once.', 'scanIds');
     }
     store.update((draft) => {
       scanIds.forEach((scanId, index) => {
@@ -609,7 +638,7 @@ export const scansService: ScanApi = {
     return ok(await scansService.list(fileId));
   },
 
-  async replaceWorkspace(fileId, previousScanIds, stagedScanIds) {
+  async replaceWorkspace(fileId, previousScanIds, stagedScanIds, expectedWorkspaceRevision) {
     const role = session.role();
     if (!can(role, 'studio.use') || !can(role, 'digitization.review')) {
       return err('Studio workspace replacement requires studio and review access.', 'permission');
@@ -641,6 +670,12 @@ export const scansService: ScanApi = {
       return err('Every scan id must belong to this file.', 'scanIds');
     }
     const existing = state.scanPages.filter((row) => row.fileBarcode === file.fileBarcode);
+    if (workspaceRevisionOf(existing) !== expectedWorkspaceRevision) {
+      return err(
+        'The workspace changed. Reload the latest pages before replacing them.',
+        'expectedWorkspaceRevision',
+      );
+    }
     if (
       existing.length !== requestedIds.size ||
       existing.some((row) => !requestedIds.has(row.id))
@@ -710,16 +745,20 @@ export const scansService: ScanApi = {
     });
   },
 
-  async rotate(scanId, degrees) {
+  async rotate(scanId, degrees, expectedSourceRevision) {
     const row = store.getState().scanPages.find((item) => item.id === scanId);
     if (!row) return err('Scan page not found.', 'scanId');
     if (![90, 180, 270].includes(degrees))
       return err('Rotation must be 90, 180 or 270 degrees.', 'degrees');
+    if (sourceRevisionOf(row) !== expectedSourceRevision)
+      return err('The page source changed. Reload before editing it.', 'expectedSourceRevision');
+    const nextSourceRevision = String(Number(sourceRevisionOf(row)) + 1);
     store.update((draft) => {
       const page = draft.scanPages.find((item) => item.id === scanId);
       if (page) {
         page.enhancement = `rotated ${degrees}°`;
         page.hasProcessed = true;
+        page.sourceRevision = nextSourceRevision;
       }
       log(draft, {
         action: 'Update',
@@ -730,10 +769,10 @@ export const scansService: ScanApi = {
         summary: `Page ${row.pageNo} of ${row.fileBarcode} rotated (original kept)`,
       });
     });
-    return ok({ ...row, enhancement: `rotated ${degrees}°`, hasProcessed: true });
+    return ok({ ...row, enhancement: `rotated ${degrees}°`, hasProcessed: true, sourceRevision: nextSourceRevision });
   },
 
-  async enhance(scanId, operation) {
+  async enhance(scanId, operation, expectedSourceRevision) {
     const labels: Record<string, string> = {
       deskew: 'deskewed',
       despeckle: 'despeckled',
@@ -745,11 +784,15 @@ export const scansService: ScanApi = {
     if (!label) return err('Unknown enhancement operation.', 'operation');
     const row = store.getState().scanPages.find((item) => item.id === scanId);
     if (!row) return err('Scan page not found.', 'scanId');
+    if (sourceRevisionOf(row) !== expectedSourceRevision)
+      return err('The page source changed. Reload before editing it.', 'expectedSourceRevision');
+    const nextSourceRevision = String(Number(sourceRevisionOf(row)) + 1);
     store.update((draft) => {
       const page = draft.scanPages.find((item) => item.id === scanId);
       if (page) {
         page.enhancement = label;
         page.hasProcessed = true;
+        page.sourceRevision = nextSourceRevision;
       }
       log(draft, {
         action: 'Update',
@@ -760,18 +803,22 @@ export const scansService: ScanApi = {
         summary: `Page ${row.pageNo} of ${row.fileBarcode} ${label} (original kept)`,
       });
     });
-    return ok({ ...row, enhancement: label, hasProcessed: true });
+    return ok({ ...row, enhancement: label, hasProcessed: true, sourceRevision: nextSourceRevision });
   },
 
-  async revert(scanId) {
+  async revert(scanId, expectedSourceRevision) {
     const row = store.getState().scanPages.find((item) => item.id === scanId);
     if (!row) return err('Scan page not found.', 'scanId');
     if (!row.hasProcessed) return err('This page has no processed copy to revert.', 'scanId');
+    if (sourceRevisionOf(row) !== expectedSourceRevision)
+      return err('The page source changed. Reload before editing it.', 'expectedSourceRevision');
+    const nextSourceRevision = String(Number(sourceRevisionOf(row)) + 1);
     store.update((draft) => {
       const page = draft.scanPages.find((item) => item.id === scanId);
       if (page) {
         page.enhancement = undefined;
         page.hasProcessed = false;
+        page.sourceRevision = nextSourceRevision;
       }
       log(draft, {
         action: 'Update',
@@ -782,7 +829,7 @@ export const scansService: ScanApi = {
         summary: `Page ${row.pageNo} of ${row.fileBarcode} reverted to the original scan`,
       });
     });
-    return ok({ ...row, enhancement: undefined, hasProcessed: false });
+    return ok({ ...row, enhancement: undefined, hasProcessed: false, sourceRevision: nextSourceRevision });
   },
 
   async duplicate(scanId) {
