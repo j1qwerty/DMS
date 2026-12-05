@@ -197,6 +197,7 @@ export function PageOcrViewer({
     [attachment?.fileId, attachment?.id, needsOcr],
     null,
     needsOcr ? ['digitization'] : [],
+    attachment?.id ? [attachment.id] : undefined,
   );
   const snapshotReady = loadedDocOcr !== null;
   const docOcr = loadedDocOcr ?? EMPTY_OCR;
@@ -954,6 +955,19 @@ export function PageOcrViewer({
                 )}
                 <DocumentOcrRunStatus job={ocrRun.job} submitting={ocrRun.submitting} />
                 {ocrRun.submitError && <OcrRunStatus label={ocrRun.submitError} error />}
+                {editMode && canEdit && attachment && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={
+                      ocrRun.loading || ocrRun.error !== null || ocrRun.active || ocrRun.submitting
+                    }
+                    onClick={() => void ocrRun.start()}
+                  >
+                    Re-run document OCR
+                  </Button>
+                )}
                 {ocrRun.error && (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="muted text-xs" role="status">
@@ -1018,19 +1032,6 @@ export function PageOcrViewer({
                         Cancel copy
                       </Button>
                     </>
-                  )}
-                  {canEdit && ocrRun.supported && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={
-                        ocrRun.loading || ocrRun.error !== null || ocrRun.active || ocrRun.submitting
-                      }
-                      onClick={() => void ocrRun.start()}
-                    >
-                      Re-run OCR
-                    </Button>
                   )}
                 </div>
               )}

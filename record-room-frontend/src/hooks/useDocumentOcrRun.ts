@@ -56,9 +56,12 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
         reload();
     });
     const unsubscribeReconnect = realtime.onReconnect(reload);
+    const refreshWhenOnline = () => reload();
+    window.addEventListener('online', refreshWhenOnline);
     return () => {
       unsubscribeNotification();
       unsubscribeReconnect();
+      window.removeEventListener('online', refreshWhenOnline);
     };
   }, [supported, fileId, documentId, reload]);
 
