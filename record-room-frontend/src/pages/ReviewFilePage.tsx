@@ -7,7 +7,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { FilePagesPreview } from '../components/files/FilePagesPreview';
 import { StatusBadge } from '../components/ui/Flash';
 import { useQuery, useService, useSession } from '../hooks/useService';
-import type { ReviewFileGroup } from '../services/contracts';
+import { groupPendingByFile } from '../lib/reviewGroup';
 
 /**
  * One file's review surface — the page the review queue opens (round 5,
@@ -30,14 +30,39 @@ export function ReviewFilePage() {
     reload: reloadFile,
   } = useQuery(() => service.files.get(fileId), [fileId], null, ['files']);
 
-  const { data: groups, reload: reloadGroups } = useQuery(
-    () => service.digitization.pendingByFile({}),
+  const {
+    data: scanRows,
+    loading: loadingScans,
+    error: scanError,
+    reload: reloadScans,
+  } = useQuery(
+    () => (fileId ? service.digitization.list(fileId) : Promise.resolve([])),
+    [fileId],
     [],
-    [] as ReviewFileGroup[],
+    ['digitization'],
+  );
+  const {
+    data: pdfRows,
+    loading: loadingPdfs,
+    error: pdfError,
+    reload: reloadPdfs,
+  } = useQuery(
+    () => (fileId ? service.digitization.listPdfs(fileId) : Promise.resolve([])),
+    [fileId],
+    [],
     ['digitization'],
   );
 
-  const group = groups.find((row) => row.fileId === fileId) ?? null;
+  const reviewLoading = loadingScans || loadingPdfs;
+  const reviewError = scanError || pdfError;
+  const group =
+    file && !reviewError
+      ? (groupPendingByFile(
+          scanRows.filter((row) => row.status === 'Pending review'),
+          pdfRows.filter((row) => row.status === 'Pending approval'),
+          [file],
+        )[0] ?? null)
+      : null;
 
   if (!loading && fileError) {
     return (
@@ -105,7 +130,29 @@ export function ReviewFilePage() {
         </Link>
       </div>
 
-      {!loading && !group ? (
+      {reviewError ? (
+        <Card>
+          <EmptyState
+            title="Could not load review status"
+            description={reviewError}
+            action={
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  reloadScans();
+                  reloadPdfs();
+                }}
+              >
+                Retry
+              </Button>
+            }
+          />
+        </Card>
+      ) : loading || reviewLoading ? (
+        <Card>
+          <p className="muted text-sm" role="status">Loading this file’s review status…</p>
+        </Card>
+      ) : !group ? (
         <Card>
           <EmptyState
             title="Review complete"
@@ -139,7 +186,8 @@ export function ReviewFilePage() {
           canReview={canReview}
           pendingPdfs={group?.pdfs ?? []}
           onReviewed={() => {
-            reloadGroups();
+            reloadScans();
+            reloadPdfs();
             reloadFile();
           }}
         />
