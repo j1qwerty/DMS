@@ -109,6 +109,7 @@ export interface LoginResult {
 
 export interface AuthApi {
   signIn(userName: string, password: string): Promise<Result<AppUser>>;
+  refreshCapabilities(): Promise<Result<Permission[]>>;
   requestOtp(userName: string): Promise<Result<OtpChallenge>>;
   signInWithOtp(userName: string, otp: string): Promise<Result<AppUser>>;
   signInWithPin(userName: string, pin: string): Promise<Result<AppUser>>;
@@ -663,6 +664,12 @@ export interface ReportResult {
   columns: string[];
   rows: Array<Array<string | number>>;
   generatedAt: string;
+  /** Number of rows returned in this bounded result. */
+  rowCount?: number;
+  /** Total rows matching the report's current scope, when the API can count them. */
+  totalRowCount?: number;
+  /** True when the returned rows are only the leading portion of the scope. */
+  isTruncated?: boolean;
 }
 
 export interface ReportsApi {

@@ -874,6 +874,9 @@ export function PageOcrViewer({
             </div>
             {ocrRun.supported && (
               <div className="shrink-0 space-y-2 px-3 pt-3">
+                {ocrRun.loading && !ocrRun.job && (
+                  <OcrRunStatus label="Checking the latest OCR run…" active />
+                )}
                 <DocumentOcrRunStatus job={ocrRun.job} submitting={ocrRun.submitting} />
                 {ocrRun.submitError && <OcrRunStatus label={ocrRun.submitError} error />}
                 {ocrRun.error && (
@@ -946,7 +949,9 @@ export function PageOcrViewer({
                       type="button"
                       size="sm"
                       variant="ghost"
-                      disabled={ocrRun.active || ocrRun.submitting}
+                      disabled={
+                        ocrRun.loading || ocrRun.error !== null || ocrRun.active || ocrRun.submitting
+                      }
                       onClick={() => void ocrRun.start()}
                     >
                       Re-run OCR

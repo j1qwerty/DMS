@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { dataSource } from '../services';
+import { realtime } from '../services/realtime';
 import type { DocumentOcrJob } from '../types';
 import { useQuery, useService } from './useService';
 
@@ -8,9 +9,10 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
   const fileId = attachment?.fileId;
   const documentId = attachment?.id;
   const supported = dataSource === 'api' && !!fileId && !!documentId;
+  const sourceKey = fileId && documentId ? JSON.stringify([fileId, documentId]) : '';
   const {
-    data: latest,
-    loading,
+    data: latestResponse,
+    loading: queryLoading,
     error,
     reload,
   } = useQuery(
@@ -19,12 +21,16 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
         ? service.files.latestDocumentOcrJob(fileId, documentId)
         : Promise.resolve(null),
     [supported, fileId, documentId],
-    null,
+    undefined as DocumentOcrJob | null | undefined,
   );
+  const latest = latestResponse ?? null;
+  const loading = queryLoading || (latestResponse === undefined && !error);
   const [accepted, setAccepted] = useState<DocumentOcrJob | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const inFlight = useRef(false);
+  const [submittingSource, setSubmittingSource] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<{ sourceKey: string; message: string } | null>(null);
+  const inFlight = useRef(new Set<string>());
+  const submitting = submittingSource === sourceKey;
+  const visibleSubmitError = submitError?.sourceKey === sourceKey ? submitError.message : null;
   const acceptedForSource =
     accepted?.fileId === fileId && accepted?.documentId === documentId ? accepted : null;
   const job =
@@ -35,6 +41,27 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
       : latest;
   const active = job?.status === 'Queued' || job?.status === 'Running';
 
+  // Rejoin the digitization feed after reconnect and refresh this attachment's
+  // persisted job when its completion event arrives. Active runs still poll so
+  // page counts advance even though the server only announces final text saves.
+  useEffect(() => {
+    if (!supported || !fileId || !documentId) return;
+    void realtime.join(['digitization']);
+    const unsubscribeNotification = realtime.subscribe((notification) => {
+      if (
+        notification.channel === 'digitization' &&
+        notification.action === 'document.ocr.processed' &&
+        notification.entityId === documentId
+      )
+        reload();
+    });
+    const unsubscribeReconnect = realtime.onReconnect(reload);
+    return () => {
+      unsubscribeNotification();
+      unsubscribeReconnect();
+    };
+  }, [supported, fileId, documentId, reload]);
+
   useEffect(() => {
     if (!active || loading) return;
     const next = window.setTimeout(reload, error ? 5000 : 1250);
@@ -42,22 +69,38 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
   }, [active, error, loading, reload]);
 
   const start = async () => {
-    if (!supported || !fileId || !documentId || inFlight.current || active) return;
-    inFlight.current = true;
-    setSubmitting(true);
+    if (!supported || !fileId || !documentId || inFlight.current.has(sourceKey) || active) return;
+    const requestedSourceKey = sourceKey;
+    inFlight.current.add(requestedSourceKey);
+    setSubmittingSource(requestedSourceKey);
     setSubmitError(null);
     try {
       const result = await service.files.requestDocumentOcrJob(fileId, documentId);
       if (result.ok) setAccepted(result.value);
-      else setSubmitError(result.error);
+      else setSubmitError({ sourceKey: requestedSourceKey, message: result.error });
     } catch {
-      setSubmitError('OCR could not be started. Check the connection and retry.');
+      setSubmitError({
+        sourceKey: requestedSourceKey,
+        message: 'OCR could not be started. Check the connection and retry.',
+      });
     } finally {
-      inFlight.current = false;
-      setSubmitting(false);
+      inFlight.current.delete(requestedSourceKey);
+      setSubmittingSource((current) =>
+        current === requestedSourceKey ? null : current,
+      );
       reload();
     }
   };
 
-  return { job, active, loading, error, submitError, submitting, supported, reload, start };
+  return {
+    job,
+    active,
+    loading,
+    error,
+    submitError: visibleSubmitError,
+    submitting,
+    supported,
+    reload,
+    start,
+  };
 }

@@ -9,7 +9,7 @@ import {
 import { Modal } from './ui/Modal';
 import { StatusBadge } from './ui/Flash';
 import { useQuery, useService, useSession } from '../hooks/useService';
-import { useFeatures } from '../lib/features';
+import { useFeatureLoadState, useFeatures } from '../lib/features';
 import { visiblePaletteCommands } from '../lib/paletteCommands';
 import {
   getRecentFiles,
@@ -57,7 +57,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const [searchParams] = useSearchParams();
   const service = useService();
   const features = useFeatures();
+  const featureState = useFeatureLoadState();
+  const featuresReady = import.meta.env.VITE_API_MODE !== 'http' || featureState.status === 'ready';
   const { allowed, user } = useSession();
+  const canSearchFiles = allowed('files.view');
   const accountId = user?.id;
   const accountName = user?.userName;
   const scope = useMemo(
@@ -92,24 +95,34 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const searching = deferred.length >= 2;
   const { data: page } = useQuery(
     () =>
-      searching
+      searching && canSearchFiles
         ? service.files.list({ search: deferred, pageSize: 8 })
         : Promise.resolve(EMPTY_PAGE),
-    [deferred, searching],
+    [deferred, searching, canSearchFiles],
     EMPTY_PAGE,
   );
 
-  const recentFiles = useMemo(() => (open ? getRecentFiles(scope) : []), [open, scope]);
-  const recentSearches = useMemo(() => (open ? getRecentSearches(scope) : []), [open, scope]);
+  const recentFiles = useMemo(
+    () => (open && canSearchFiles ? getRecentFiles(scope) : []),
+    [open, scope, canSearchFiles],
+  );
+  const recentSearches = useMemo(
+    () => (open && canSearchFiles ? getRecentSearches(scope) : []),
+    [open, scope, canSearchFiles],
+  );
   const commands = useMemo(
     () =>
-      visiblePaletteCommands(features, allowed, searching ? deferred : '').map((command) => ({
+      visiblePaletteCommands(
+        featuresReady ? features : { barcode: false, recordRoom: false, maps: false, support: false },
+        allowed,
+        searching ? deferred : '',
+      ).map((command) => ({
         key: `nav:${command.to}`,
         kind: 'nav' as const,
         label: command.label,
         to: command.to,
       })),
-    [features, allowed, deferred, searching],
+    [features, featuresReady, allowed, deferred, searching],
   );
 
   const items = useMemo<Item[]>(() => {

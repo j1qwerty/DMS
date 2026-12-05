@@ -9,6 +9,10 @@ const widths = { md: 'sm:max-w-xl', lg: 'sm:max-w-3xl', xl: 'sm:max-w-5xl' };
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+type ModalFocusFrame = { dialog: HTMLDivElement; previouslyFocused: HTMLElement | null };
+const modalStack: ModalFocusFrame[] = [];
+let bodyOverflowBeforeModals = '';
+
 /**
  * Dialog on desktop, bottom sheet on phones.
  *
@@ -56,21 +60,37 @@ export function Modal({
     if (!open) return;
     const dialog = dialogRef.current;
     const previouslyFocused = document.activeElement as HTMLElement | null;
+    if (dialog) {
+      if (modalStack.length === 0) {
+        bodyOverflowBeforeModals = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+      }
+      modalStack.push({ dialog, previouslyFocused });
+    }
 
     // Focus dialog only if focus is not already inside it (e.g. an autoFocus input)
     const timer = setTimeout(() => {
-      if (dialog && !dialog.contains(document.activeElement)) {
+      if (
+        dialog &&
+        modalStack[modalStack.length - 1]?.dialog === dialog &&
+        !dialog.contains(document.activeElement)
+      ) {
         dialog.focus();
       }
     }, 0);
 
     const onKey = (event: KeyboardEvent) => {
+      if (!dialog || modalStack[modalStack.length - 1]?.dialog !== dialog) return;
       if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
         onCloseRef.current();
         return;
       }
-      if (event.key !== 'Tab' || !dialog) return;
-      const focusable = dialog.querySelectorAll<HTMLElement>(FOCUSABLE);
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (element) => element.getClientRects().length > 0,
+      );
       if (focusable.length === 0) {
         event.preventDefault();
         return;
@@ -90,14 +110,29 @@ export function Modal({
       }
     };
     window.addEventListener('keydown', onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
       clearTimeout(timer);
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = previous;
-      // Give the opener (a row button, a menu item) its focus back.
-      previouslyFocused?.focus();
+      const frameIndex = modalStack.findIndex((frame) => frame.dialog === dialog);
+      const wasTop = frameIndex === modalStack.length - 1;
+      if (frameIndex >= 0) modalStack.splice(frameIndex, 1);
+      const topDialog = modalStack[modalStack.length - 1]?.dialog;
+      if (modalStack.length === 0) document.body.style.overflow = bodyOverflowBeforeModals;
+      if (!wasTop) return;
+      // A nested dialog can outlive its parent. Keep focus inside the surviving top dialog.
+      if (topDialog) {
+        if (previouslyFocused?.isConnected && topDialog.contains(previouslyFocused)) {
+          previouslyFocused.focus();
+        } else {
+          topDialog.focus();
+        }
+      } else if (
+        previouslyFocused?.isConnected &&
+        previouslyFocused !== document.body &&
+        previouslyFocused !== document.documentElement
+      ) {
+        previouslyFocused.focus();
+      }
     };
   }, [open]);
 

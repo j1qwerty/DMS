@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { session } from '../services/impl/session';
 import { useDb } from '../hooks/useService';
+import { useSession } from '../hooks/useService';
 import { can, type Permission } from '../services/permissions';
 import type { AppUser } from '../types';
 
@@ -44,12 +45,32 @@ export function RequirePermission({
   children: ReactNode;
   fallback?: ReactNode;
 }) {
-  useDb();
+  const { user, capabilities, refreshCapabilities } = useSession();
   const location = useLocation();
-  const user = useSessionUser();
   if (!user) {
     const from = `${location.pathname}${location.search}${location.hash}`;
     return <Navigate to="/login" replace state={{ from }} />;
+  }
+
+  if (import.meta.env.VITE_API_MODE === 'http') {
+    if (capabilities.userId !== user.id || capabilities.status === 'loading') {
+      return <div className="surface-flat rounded-2xl p-6 text-sm" role="status">Checking your permissions…</div>;
+    }
+    if (capabilities.status === 'error') {
+      return (
+        <div className="surface-flat rounded-2xl p-6 text-sm" role="alert">
+          <p className="font-semibold">Access could not be verified.</p>
+          <p className="muted mt-2 leading-6">{capabilities.error ?? 'Reconnect to the API and try again.'}</p>
+          <button
+            type="button"
+            className="focus-ring mt-3 rounded-lg border border-base px-3 py-2 font-semibold"
+            onClick={() => void refreshCapabilities()}
+          >
+            Retry access check
+          </button>
+        </div>
+      );
+    }
   }
   if (can(user.role, permission)) return <>{children}</>;
   return (

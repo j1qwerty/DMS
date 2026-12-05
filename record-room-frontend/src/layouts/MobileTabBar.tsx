@@ -3,7 +3,7 @@ import { Archive, ClipboardText, DotsThree, Files, ScanSmiley } from '@phosphor-
 import type { Icon } from '@phosphor-icons/react';
 import { cn } from '../lib/utils';
 import { useSession } from '../hooks/useService';
-import { useFeatures, type FeatureKey } from '../lib/features';
+import { useFeatureLoadState, useFeatures, type FeatureKey } from '../lib/features';
 import type { Permission } from '../services/permissions';
 
 interface Tab {
@@ -18,9 +18,9 @@ interface Tab {
 }
 
 const tabs: Tab[] = [
-  { label: 'Documents', to: '/files', icon: Files },
-  { label: 'Scan', to: '/scan', icon: ScanSmiley, barcode: 'on' },
-  { label: 'Digitization', to: '/digitization', icon: Archive, barcode: 'off' },
+  { label: 'Documents', to: '/files', icon: Files, permission: 'files.view' },
+  { label: 'Scan', to: '/scan', icon: ScanSmiley, permission: 'digitization.upload', barcode: 'on' },
+  { label: 'Digitization', to: '/digitization', icon: Archive, permission: 'digitization.view', barcode: 'off' },
   { label: 'Issue', to: '/issue', icon: ClipboardText, permission: 'issue.issue' },
 ];
 
@@ -29,11 +29,13 @@ export function MobileTabBar({ onMore, moreOpen }: { onMore: () => void; moreOpe
   const location = useLocation();
   const { allowed } = useSession();
   const features = useFeatures();
+  const featureState = useFeatureLoadState();
+  const featuresReady = import.meta.env.VITE_API_MODE !== 'http' || featureState.status === 'ready';
   const visible = tabs.filter(
     (tab) =>
       (!tab.permission || allowed(tab.permission)) &&
-      (!tab.feature || features[tab.feature]) &&
-      (tab.barcode === undefined || (tab.barcode === 'on') === features.barcode),
+      (!tab.feature || (featuresReady && features[tab.feature])) &&
+      (tab.barcode === undefined || (featuresReady && (tab.barcode === 'on') === features.barcode)),
   );
 
   return (

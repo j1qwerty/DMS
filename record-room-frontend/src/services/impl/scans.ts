@@ -466,6 +466,7 @@ export const scansService: ScanApi = {
       pageCount: result.pageCount,
       sourceVersions: `compressed ${target.source} ${target.id} (${level})`,
       includesOcrText: false,
+      textLayerOutcome: 'unknown',
       createdAt: timestamp(),
       createdBy: session.actorName(),
       status: 'Pending approval',
@@ -1023,6 +1024,26 @@ export const scansService: ScanApi = {
       pageCount: pages.length,
       sourceVersions: pages.map((row) => `#${row.id}:v${row.version}`).join(', '),
       includesOcrText: pages.some((row) => !!row.ocrText?.trim()),
+      textLayerOutcome: pages.some((row) => !!row.ocrText?.trim())
+        ? 'searchable'
+        : 'image_only_no_text',
+      provenance: {
+        schemaVersion: 1,
+        operation: 'studio_build',
+        sourceKind: 'approved_scan_pages',
+        pages: pages.map((row, index) => ({
+          outputPage: index + 1,
+          scanId: row.id,
+          scanPageNo: row.pageNo,
+          scanVersion: row.version,
+          sourceVariant: row.hasProcessed ? 'processed' : 'original',
+          sourceSha256: row.sha256,
+          sourceSettings: `size=${row.documentSize}; enhancement=${row.enhancement ?? 'none'}`,
+          ocrRevision: row.ocrRevision,
+          textSource: row.ocrText?.trim() ? 'saved_scan_ocr' : 'none',
+          textOutcome: row.ocrText?.trim() ? 'included' : 'no_text',
+        })),
+      },
       createdAt: timestamp(),
       createdBy: session.actorName(),
       // A fresh build waits for reviewer sign-off before it is the deliverable.

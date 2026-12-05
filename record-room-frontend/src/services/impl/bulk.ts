@@ -204,7 +204,8 @@ export const bulkService: BulkApi = {
           id: newId('file'),
           fileBarcode: barcode,
           rfId: barcode,
-          fileNumber: `BULK/${new Date().getFullYear()}/${barcode.slice(-4)}`,
+          // Match manual registration and the API's SQL-unique identity.
+          fileNumber: barcode,
           subject: row.subject.trim(),
           department: 'Unverified',
           year: new Date().getFullYear(),

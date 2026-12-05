@@ -30,7 +30,7 @@ import type {
   UsersApi,
   AuditApi,
 } from '../contracts';
-import type { RolePermissionMatrix } from '../permissions-matrix';
+import { PERMISSIONS, type Permission, type RolePermissionMatrix } from '../permissions-matrix';
 import type { Features } from '../../lib/features';
 import { err, ok } from '../contracts';
 import { groupPendingByFile } from '../../lib/reviewGroup';
@@ -97,11 +97,13 @@ import type {
 } from '../impl/inquiries';
 import { session } from '../impl/session';
 import { permissionsStore } from '../permissionsStore';
+import { clearRecentData, recentScope } from '../../lib/recent';
 
 type Dto = Record<string, unknown>;
 
 const list = <T>(value: unknown, map: (dto: Dto) => T): T[] =>
   Array.isArray(value) ? (value as Dto[]).map(map) : [];
+let capabilityRequestSequence = 0;
 
 // ------------------------------------------------------------------- auth
 
@@ -115,11 +117,62 @@ export const httpAuthService: AuthApi = {
     if (!result.ok) return result;
 
     const data = result.value;
+    capabilityRequestSequence++;
     setToken(str(data.token));
     const user = toAppUser(data.user as Dto);
+    const previous = session.get();
+    if (previous && (previous.id !== user.id || previous.userName !== user.userName))
+      clearRecentData(recentScope(previous));
+    permissionsStore.setCallerPermissions(
+      user.id,
+      user.role,
+      Array.isArray(data.permissions) ? data.permissions.map(String) : [],
+    );
     session.set(user);
-    void httpUsersService.permissionsMatrix().catch(() => undefined);
     return ok(user);
+  },
+
+  async refreshCapabilities() {
+    const user = session.get();
+    if (!user) return err<Permission[]>('Sign in before refreshing permissions.');
+    const requestSequence = ++capabilityRequestSequence;
+    permissionsStore.beginCallerLoad(user.id, user.role);
+    try {
+      const body = await get<{ user?: Dto; permissions?: unknown }>('/api/auth/me');
+      if (requestSequence !== capabilityRequestSequence)
+        return err<Permission[]>('A newer permissions check replaced this result.');
+      if (session.get()?.id !== user.id)
+        return err<Permission[]>('The signed-in account changed. Sign in again.');
+      if (!body.user || !Array.isArray(body.permissions))
+        throw new Error('The API did not return the signed-in user permissions.');
+      const currentUser = toAppUser(body.user);
+      if (currentUser.id !== user.id) {
+        setToken(null);
+        permissionsStore.clearCaller();
+        session.set(null);
+        return err<Permission[]>('The signed-in account changed. Sign in again.');
+      }
+      if (currentUser.userName !== user.userName) clearRecentData(recentScope(user));
+      if (
+        currentUser.userName !== user.userName ||
+        currentUser.displayName !== user.displayName ||
+        currentUser.role !== user.role ||
+        currentUser.active !== user.active
+      )
+        session.set(currentUser);
+      const permissions = body.permissions
+        .map(String)
+        .filter((permission): permission is Permission =>
+          PERMISSIONS.includes(permission as Permission),
+        );
+      permissionsStore.setCallerPermissions(currentUser.id, currentUser.role, permissions);
+      return ok(permissions);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not verify your permissions.';
+      if (requestSequence === capabilityRequestSequence && session.get()?.id === user.id)
+        permissionsStore.setCallerError(user.id, user.role, message);
+      return err<Permission[]>(message);
+    }
   },
 
   async requestOtp(userName) {
@@ -139,8 +192,17 @@ export const httpAuthService: AuthApi = {
   async signInWithOtp(userName, otp) {
     const result = await attempt<Dto>('POST', '/api/auth/otp/verify', { userName, otp });
     if (!result.ok) return result;
+    capabilityRequestSequence++;
     setToken(str(result.value.token));
     const user = toAppUser(result.value.user as Dto);
+    const previous = session.get();
+    if (previous && (previous.id !== user.id || previous.userName !== user.userName))
+      clearRecentData(recentScope(previous));
+    permissionsStore.setCallerPermissions(
+      user.id,
+      user.role,
+      Array.isArray(result.value.permissions) ? result.value.permissions.map(String) : [],
+    );
     session.set(user);
     return ok(user);
   },
@@ -148,8 +210,17 @@ export const httpAuthService: AuthApi = {
   async signInWithPin(userName, pin) {
     const result = await attempt<Dto>('POST', '/api/auth/pin', { userName, pin });
     if (!result.ok) return result;
+    capabilityRequestSequence++;
     setToken(str(result.value.token));
     const user = toAppUser(result.value.user as Dto);
+    const previous = session.get();
+    if (previous && (previous.id !== user.id || previous.userName !== user.userName))
+      clearRecentData(recentScope(previous));
+    permissionsStore.setCallerPermissions(
+      user.id,
+      user.role,
+      Array.isArray(result.value.permissions) ? result.value.permissions.map(String) : [],
+    );
     session.set(user);
     return ok(user);
   },
@@ -186,15 +257,22 @@ export const httpAuthService: AuthApi = {
     // never be gated on a round trip: the route guard redirects as soon as the
     // session becomes null.
     setToken(null);
+    capabilityRequestSequence++;
+    clearRecentData(recentScope(session.get()));
+    permissionsStore.clearCaller();
     session.set(null);
 
     await notified;
   },
 
   currentUser: () => session.get(),
-  setCurrentUser: (user) => session.set(user),
+  setCurrentUser(user) {
+    if (user) permissionsStore.beginCallerLoad(user.id, user.role);
+    else permissionsStore.clearCaller();
+    session.set(user);
+  },
 
-  demoPassword: 'Demo@12345',
+  demoPassword: '',
 };
 
 const str = (value: unknown): string =>
@@ -1124,8 +1202,9 @@ export const httpBulkService: BulkApi = {
   async job(id) {
     try {
       return toBulkJob(await get<Dto>(`/api/bulk/jobs/${id}`));
-    } catch {
-      return null;
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 404) return null;
+      throw cause;
     }
   },
 
@@ -1195,6 +1274,9 @@ export const httpReportsService: ReportsApi = {
       columns: (Array.isArray(dto.columns) ? (dto.columns as unknown[]) : []).map(str),
       rows: (Array.isArray(dto.rows) ? (dto.rows as unknown[][]) : []).map((row) => row.map(str)),
       generatedAt: str(dto.generatedAt),
+      rowCount: num(dto.rowCount),
+      totalRowCount: num(dto.totalRowCount),
+      isTruncated: dto.isTruncated === true,
     };
   },
 };

@@ -31,6 +31,18 @@ function scopedKey(base: string, scope: RecentScope | null): string | null {
   return `${base}:${encodeURIComponent(scope.profile)}:${encodeURIComponent(scope.account)}`;
 }
 
+/** Removes the signed-in account's history when leaving a shared browser session. */
+export function clearRecentData(scope: RecentScope | null): void {
+  try {
+    const files = scopedKey(FILE_KEY, scope);
+    const searches = scopedKey(SEARCH_KEY, scope);
+    if (files) localStorage.removeItem(files);
+    if (searches) localStorage.removeItem(searches);
+  } catch {
+    // A blocked store must not prevent sign-out.
+  }
+}
+
 /** Drops the unsafe, unscoped keys once the scoped format is installed. */
 export function clearLegacyRecents(): void {
   try {

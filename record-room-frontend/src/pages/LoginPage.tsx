@@ -13,6 +13,7 @@ import { BrandMark } from '../layouts/Sidebar';
 import { DecorativeSpines } from '../components/ShelfSpines';
 import { APP_NAME } from '../lib/brand';
 import { useService } from '../hooks/useService';
+import { dataSource } from '../services';
 import { session } from '../services/impl/session';
 import { safeReturnPath } from '../layouts/returnPath';
 
@@ -34,6 +35,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = safeReturnPath((location.state as { from?: unknown } | null)?.from);
+  const showDemoAccounts = dataSource === 'local';
 
   const [userName, setUserName] = useState('');
   const [password, setPassword] = useState('');
@@ -186,28 +188,30 @@ export function LoginPage() {
             Forgot your password? Ask a system administrator to reset it for you.
           </p>
 
-          <div className="mt-8 rounded-xl border border-dashed border-base p-4">
-            <p className="text-[13px] font-semibold">Demo accounts</p>
-            <p className="muted mt-1 text-xs leading-5">
-              Tap one to fill the form. Password:{' '}
-              <span className="mono font-medium text-[var(--rr-text)]">
-                {service.auth.demoPassword}
-              </span>
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {DEMO_ACCOUNTS.map((account) => (
-                <button
-                  key={account.userName}
-                  type="button"
-                  onClick={() => fillDemo(account.userName)}
-                  className="focus-ring min-h-10 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-left text-[13px] hover:bg-[var(--rr-surface-2)]"
-                >
-                  <span className="font-semibold">{account.userName}</span>
-                  <span className="muted ml-1.5 text-xs">{account.role}</span>
-                </button>
-              ))}
+          {showDemoAccounts && (
+            <div className="mt-8 rounded-xl border border-dashed border-base p-4">
+              <p className="text-[13px] font-semibold">Demo accounts</p>
+              <p className="muted mt-1 text-xs leading-5">
+                Tap one to fill the local demo form. Password:{' '}
+                <span className="mono font-medium text-[var(--rr-text)]">
+                  {service.auth.demoPassword}
+                </span>
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {DEMO_ACCOUNTS.map((account) => (
+                  <button
+                    key={account.userName}
+                    type="button"
+                    onClick={() => fillDemo(account.userName)}
+                    className="focus-ring min-h-10 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-left text-[13px] hover:bg-[var(--rr-surface-2)]"
+                  >
+                    <span className="font-semibold">{account.userName}</span>
+                    <span className="muted ml-1.5 text-xs">{account.role}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </main>
     </div>

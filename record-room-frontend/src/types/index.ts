@@ -382,6 +382,10 @@ export interface DocumentDerivative {
   /** Which scan versions the deliverable was built from, for provenance. */
   sourceVersions: string;
   includesOcrText: boolean;
+  /** Machine-readable text-layer outcome for newly generated PDFs; absent for legacy rows. */
+  textLayerOutcome?: string;
+  /** Exact source and per-output-page text provenance for newly generated PDFs. */
+  provenance?: PdfDerivativeProvenance;
   createdAt: string;
   createdBy: string;
   /**
@@ -396,6 +400,32 @@ export interface DocumentDerivative {
   compressedFrom?: string;
   compressionLevel?: string;
   savedPercent?: number;
+}
+
+export interface PdfDerivativeProvenance {
+  schemaVersion: number;
+  operation: string;
+  sourceKind: string;
+  sourceId?: number | string;
+  sourceVersion?: number;
+  sourceSha256?: string;
+  sourceOcrRevision?: number;
+  sourceVariant?: string;
+  parentDerivativeId?: number | string;
+  pages: PdfPageProvenance[];
+}
+
+export interface PdfPageProvenance {
+  outputPage: number;
+  scanId?: number | string;
+  scanPageNo?: number;
+  scanVersion?: number;
+  sourceVariant?: string;
+  sourceSha256?: string;
+  sourceSettings?: string;
+  ocrRevision?: number;
+  textSource: string;
+  textOutcome: string;
 }
 
 export type CustodyDirection = 'Intake' | 'Return';

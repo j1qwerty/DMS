@@ -101,7 +101,7 @@ export function ReviewFilePage() {
           <button
             type="button"
             onClick={() => navigate('/review')}
-            className="focus-ring muted mb-2 inline-flex items-center gap-1.5 text-xs font-semibold hover:text-[var(--rr-text)]"
+          className="focus-ring muted mb-2 inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-xs font-semibold hover:text-[var(--rr-text)]"
           >
             <ArrowLeft size={14} /> Review queue
           </button>
@@ -124,7 +124,7 @@ export function ReviewFilePage() {
         </div>
         <Link
           to="/review"
-          className="focus-ring inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)]"
+          className="focus-ring inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)]"
         >
           Back to queue
         </Link>
@@ -169,7 +169,7 @@ export function ReviewFilePage() {
                 </Button>
                 <Link
                   to={`/files/${fileId}`}
-                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)]"
+                  className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)]"
                 >
                   Open the file page
                 </Link>

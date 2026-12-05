@@ -29,8 +29,11 @@ the physical files behind the documents: issue / return / movement, rooms and
 shelves, and barcodes. It is built for ~25 lakh files.
 
 v2 (digitization engine, custody chain, permission-matrix hardening) is in
-progress — the single home of the outstanding scope is
-[`docs/FINAL-SCOPE.md`](docs/FINAL-SCOPE.md). Product overview:
+progress. Its current implementation findings are tracked in the
+[frontend gap report](docs/GAP-REPORT-FRONTEND.md) and
+[backend gap report](docs/GAP-REPORT-BACKEND.md); manual verification steps for
+build-passing commits are in the [manual test plan](docs/MANUAL-TEST-PLAN.md).
+Product overview:
 [`docs/OVERVIEW.md`](docs/OVERVIEW.md).
 
 Barcode features belong to the Record Room section only and can be switched off with
@@ -41,22 +44,22 @@ API changes still to do, is tracked in `docs/TODO-DMS-RECORDROOM.md`.
 
 | Path | Status |
 |---|---|
-| `record-room-frontend/` | Complete React + TypeScript frontend, API-backed in `http` mode |
-| `jhs_digitization-og-php-app/` | Legacy CodeIgniter PHP app — reference-only, do not edit |
+| `record-room-frontend/` | React + TypeScript frontend, API-backed in `http` mode |
+| `jhs_digitization-og-php-app/` | Legacy CodeIgniter PHP reference source when present — reference-only, do not edit |
 | `dotnet-api/` | .NET 10 + SQL Server backend implementing the frontend service contract |
 | `docs/` | Overview, final scope, PRD, feature inventory, architecture, data model, frontend spec, QA, security, gap report; `docs/docs-og/` and `docs/skills/` kept; superseded docs in `docs/ignore/` |
 
 ## Where to start
 
 1. `docs/OVERVIEW.md` — product overview: scope, physical hierarchy, identifiers and barcodes
-2. `docs/FINAL-SCOPE.md` — the outstanding v2 scope in one place (sequence, gates, waiting on user)
+2. `docs/FINAL-SCOPE.md` — product scope and sequencing background
 3. `docs/PRD.md` — master build spec (records, permissions and handover; implementation plan)
 4. `docs/Recordroom-features.md` — feature inventory + verified v2 library shortlist + sequencing
 5. `docs/ARCHITECTURE.md`, `docs/DATA-MODEL.md`, `docs/FRONTEND-SPEC.md`
-6. `docs/LEGACY-GAP-REPORT.md` — legacy-vs-frontend feature audit and status (all gaps closed)
-7. `docs/TODO.md`, `docs/WORK-PLAN.md` — day-to-day tracker + v1/v2 living plan
-8. `docs/QA.md`, `docs/SECURITY.md`, `docs/scanned-document-storage.md`, `docs/BARCODE-SWITCH.md`
-9. `docs/TODO-DMS-RECORDROOM.md` — DMS/Record Room delivery status (phases 1–2 done)
+6. `docs/GAP-REPORT-FRONTEND.md` and `docs/GAP-REPORT-BACKEND.md` — approved implementation findings and dependencies
+7. `docs/MANUAL-TEST-PLAN.md` — manual checks organized by implementation commit
+8. `docs/WORK-PLAN.md`, `docs/TODO-DMS-RECORDROOM.md` — product history and delivery planning
+9. `docs/QA.md`, `docs/SECURITY.md`, `docs/scanned-document-storage.md`, `docs/BARCODE-SWITCH.md`
 10. `docs/TASTE-SKILL-REFERENCE.md` — design taste reference used for the frontend
 
 Stale/superseded docs moved to `docs/ignore/` — review and delete at leisure.
@@ -73,11 +76,15 @@ Design system: `docs/skills/design.md`; workflow prefs: `docs/skills/react-pnpm-
   The in-memory adapter persists to `localStorage` and publishes to React on
   every write, so a change on the issue desk appears on the movement log, the
   audit trail and the dashboard in the same tick.
-- Routes: `/login`, `/`, `/search`, `/rooms`, `/rooms/:roomId`, `/files`,
-  `/files/new`, `/files/:fileId`, `/issue`, `/return`, `/movement`,
-  `/barcodes`, `/scan`, `/digitization`, `/digitization/:batchId`, `/reports`,
-  `/support`, `/settings`, and `/admin/{users,employees,locations,bulk-import,maps,media,audit}`
-  under their own administration layout.
+- Routes: `/login`; protected app routes `/`, `/search`, `/rooms`,
+  `/rooms/:roomId`, `/files`, `/files/new`, `/files/:fileId` (with details,
+  scan, preview, OCR, Studio and map subpaths), `/issue`, `/return`,
+  `/movement`, `/barcodes`, `/scan`, `/digitization`, `/review`,
+  `/review/:fileId`, `/custody` (redirects to the custody tab in Digitization),
+  `/maps`, `/reports`, `/support`, and `/settings`; administration routes are
+  `/admin/users`, `/admin/employees`, `/admin/departments`, `/admin/locations`,
+  `/admin/bulk-import`, `/admin/maps`, and `/admin/audit`. Feature and
+  permission guards apply to protected routes. `/` redirects to `/files`.
 - Setup: Node 22 + pnpm 10.15.0 — `corepack enable && corepack prepare
   pnpm@10.15.0 --activate && pnpm install && pnpm dev`. Full command and
   verify reference lives in `AGENTS.md`.
@@ -86,13 +93,14 @@ Design system: `docs/skills/design.md`; workflow prefs: `docs/skills/react-pnpm-
 
 ## Legacy app
 
-`jhs_digitization-og-php-app/` is the original CodeIgniter 3 system (auth,
+`jhs_digitization-og-php-app/`, when present in the checkout, is the original CodeIgniter 3 system (auth,
 employee/digitization uploads with page versioning, file registry with barcode
 checks, room→section→almirah→shelf hierarchy, single + multi-file issue/return,
 reports/Excel exports, PDF stitching, OTP mobile API, ~14k `file_tbl` rows in
 the shipped SQL dump). Keep it untouched; consult its controllers, models and
-SQL before re-implementing any behaviour. Details in
-`docs/LEGACY-GAP-REPORT.md`.
+SQL before re-implementing any behaviour. The current checkout's implementation
+findings are in `docs/GAP-REPORT-FRONTEND.md` and
+`docs/GAP-REPORT-BACKEND.md`.
 
 ## Legacy live project
 

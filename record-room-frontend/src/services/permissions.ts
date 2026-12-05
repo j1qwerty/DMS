@@ -10,6 +10,7 @@
 
 import type { Role } from '../types';
 import { MATRIX_V1, permissionsStore } from './permissionsStore';
+import { session } from './impl/session';
 
 export const PERMISSIONS = [
   'files.view',
@@ -41,6 +42,13 @@ export { MATRIX_V1 };
 
 export function can(role: Role | undefined, permission: Permission): boolean {
   if (!role) return false;
+  if (import.meta.env.VITE_API_MODE === 'http') {
+    const user = session.get();
+    if (!user || user.role !== role) return false;
+    const caller = permissionsStore.getCaller();
+    if (caller.userId !== user.id || caller.status !== 'ready') return false;
+    return permissionsStore.hasCallerPermission(role, permission);
+  }
   if (role === 'Admin') return true;
   return permissionsStore.get()[role].includes(permission);
 }

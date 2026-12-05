@@ -294,9 +294,20 @@ export const reportsService: ReportsApi = {
         columns: definition.columns.filter((_, index) => keep[index]),
         rows: rows.map((row) => row.filter((_, index) => keep[index])),
         generatedAt: timestamp(),
+        rowCount: rows.length,
+        totalRowCount: rows.length,
+        isTruncated: false,
       };
     }
-    return { definition, columns: definition.columns, rows, generatedAt: timestamp() };
+    return {
+      definition,
+      columns: definition.columns,
+      rows,
+      generatedAt: timestamp(),
+      rowCount: rows.length,
+      totalRowCount: rows.length,
+      isTruncated: false,
+    };
   },
 };
 

@@ -17,7 +17,7 @@ import { cn } from '../lib/utils';
 import { useEffect, useRef } from 'react';
 import { useSession } from '../hooks/useService';
 import { can, type Permission } from '../services/permissions';
-import { useFeatures, type FeatureKey } from '../lib/features';
+import { useFeatureLoadState, useFeatures, type FeatureKey } from '../lib/features';
 import { APP_NAME } from '../lib/brand';
 
 interface NavItem {
@@ -46,20 +46,22 @@ const groups: Array<{ title: string; items: NavItem[] }> = [
     items: [
       // Overview hidden for this deployment (round 6); kept commented so it can return.
       // { label: 'Overview', to: '/overview', icon: Gauge },
-      { label: 'Documents', to: '/files', icon: Files, also: ['/search', '/maps'] },
-      { label: 'Digitization', to: '/digitization', icon: Archive, also: ['/custody'] },
+      { label: 'Documents', to: '/files', icon: Files, also: ['/search', '/maps'], permission: 'files.view' },
+      { label: 'Digitization', to: '/digitization', icon: Archive, also: ['/custody'], permission: 'digitization.view' },
       { label: 'Review', to: '/review', icon: ListChecks, permission: 'digitization.view' },
       {
         label: 'Issue & return',
         to: '/issue',
         icon: ClipboardText,
         also: ['/return', '/movement', '/scan'],
+        anyOf: ['issue.issue', 'issue.return'],
       },
       {
         label: 'Rooms & shelves',
         to: '/rooms',
         icon: Stack,
         also: ['/barcodes'],
+        permission: 'locations.view',
         feature: 'recordRoom',
       },
       { label: 'Reports', to: '/reports', icon: ChartBar, permission: 'reports.view' },
@@ -95,6 +97,8 @@ export function Sidebar({ mobileOpen, onClose }: { mobileOpen: boolean; onClose:
   const location = useLocation();
   const { user, signOut } = useSession();
   const features = useFeatures();
+  const featureState = useFeatureLoadState();
+  const featuresReady = import.meta.env.VITE_API_MODE !== 'http' || featureState.status === 'ready';
   const sidebarRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
@@ -146,7 +150,7 @@ export function Sidebar({ mobileOpen, onClose }: { mobileOpen: boolean; onClose:
   }, [mobileOpen]);
 
   const permitted = (item: NavItem) => {
-    if (item.feature && !features[item.feature]) return false;
+    if (item.feature && (!featuresReady || !features[item.feature])) return false;
     if (item.anyOf) return item.anyOf.some((permission) => can(user?.role, permission));
     return !item.permission || can(user?.role, item.permission);
   };

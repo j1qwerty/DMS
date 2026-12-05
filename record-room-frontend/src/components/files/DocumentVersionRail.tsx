@@ -102,6 +102,7 @@ export function DocumentVersionRail({
           const source = documentVersionSourceLabel(version);
           const pageCount = version.pageCount ? describePageCount(version.pageCount) : '';
           const meta = [source, version.versionLabel, pageCount].filter(Boolean).join(' · ');
+          const derivative = version.rawDeriv;
           return (
             <li
               key={key}
@@ -110,54 +111,90 @@ export function DocumentVersionRail({
                 selected ? 'border-l-[var(--rr-accent)] bg-accent-soft' : 'border-l-transparent',
               )}
             >
-              <button
-                type="button"
-                aria-current={selected ? 'true' : undefined}
-                onClick={() => onSelect(key)}
-                className="focus-ring flex min-w-0 flex-1 items-start gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-[var(--rr-surface-2)]"
-              >
-                <FilePdf
-                  size={19}
-                  weight={selected ? 'fill' : 'regular'}
-                  className={cn('mt-0.5 shrink-0', selected ? 'text-accent' : 'muted')}
-                />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold" title={version.filename}>
-                    {version.filename}
+              <div className="min-w-0 flex-1">
+                <button
+                  type="button"
+                  aria-current={selected ? 'true' : undefined}
+                  onClick={() => onSelect(key)}
+                  className="focus-ring flex w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-[var(--rr-surface-2)]"
+                >
+                  <FilePdf
+                    size={19}
+                    weight={selected ? 'fill' : 'regular'}
+                    className={cn('mt-0.5 shrink-0', selected ? 'text-accent' : 'muted')}
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold" title={version.filename}>
+                      {version.filename}
+                    </span>
+                    <span className="muted mt-0.5 block text-xs">{meta}</span>
+                    <span className="muted mt-0.5 block text-xs">
+                      {new Date(version.updatedAt).toLocaleDateString()}
+                      {version.sizeBytes ? ` · ${formatDocumentSize(version.sizeBytes)}` : ''}
+                    </span>
+                    {version.rawDeriv?.compressedFrom && (
+                      <span
+                        className="muted mt-1 block truncate text-xs"
+                        title={`Compressed from ${version.rawDeriv.compressedFrom}${version.rawDeriv.savedPercent === undefined ? '' : ` · ${version.rawDeriv.savedPercent}% smaller`}`}
+                      >
+                        Compressed from {version.rawDeriv.compressedFrom}
+                        {version.rawDeriv.savedPercent === undefined
+                          ? ''
+                          : ` · ${version.rawDeriv.savedPercent}% smaller`}
+                      </span>
+                    )}
+                    {derivative && (
+                      <span className="muted mt-1 block text-xs">
+                        {textLayerLabel(derivative.textLayerOutcome, derivative.includesOcrText)}
+                      </span>
+                    )}
+                    {version.reviewNote && (
+                      <span
+                        className="muted mt-1 block truncate text-xs"
+                        title={`Review note: ${version.reviewNote}`}
+                      >
+                        Review note: {version.reviewNote}
+                      </span>
+                    )}
+                    {version.source === 'derivative' && version.status !== 'Approved' && (
+                      <span className="mt-1.5 block">
+                        <Badge tone={version.status === 'Rejected' ? 'danger' : 'warning'}>
+                          {version.status}
+                        </Badge>
+                      </span>
+                    )}
                   </span>
-                  <span className="muted mt-0.5 block text-xs">{meta}</span>
-                  <span className="muted mt-0.5 block text-xs">
-                    {new Date(version.updatedAt).toLocaleDateString()}
-                    {version.sizeBytes ? ` · ${formatDocumentSize(version.sizeBytes)}` : ''}
-                  </span>
-                  {version.rawDeriv?.compressedFrom && (
-                    <span
-                      className="muted mt-1 block truncate text-xs"
-                      title={`Compressed from ${version.rawDeriv.compressedFrom}${version.rawDeriv.savedPercent === undefined ? '' : ` · ${version.rawDeriv.savedPercent}% smaller`}`}
-                    >
-                      Compressed from {version.rawDeriv.compressedFrom}
-                      {version.rawDeriv.savedPercent === undefined
-                        ? ''
-                        : ` · ${version.rawDeriv.savedPercent}% smaller`}
+                </button>
+                {derivative?.provenance && (
+                  <details className="muted px-2.5 pb-2 text-xs">
+                    <summary className="focus-ring inline-flex cursor-pointer rounded-sm font-medium">
+                      Source and text provenance
+                    </summary>
+                    <span className="mt-1 block break-all">
+                      {provenanceSourceLabel(derivative.provenance)}
+                      {derivative.provenance.sourceSha256
+                        ? ` · SHA-256 ${derivative.provenance.sourceSha256}`
+                        : ''}
                     </span>
-                  )}
-                  {version.reviewNote && (
-                    <span
-                      className="muted mt-1 block truncate text-xs"
-                      title={`Review note: ${version.reviewNote}`}
-                    >
-                      Review note: {version.reviewNote}
-                    </span>
-                  )}
-                  {version.source === 'derivative' && version.status !== 'Approved' && (
-                    <span className="mt-1.5 block">
-                      <Badge tone={version.status === 'Rejected' ? 'danger' : 'warning'}>
-                        {version.status}
-                      </Badge>
-                    </span>
-                  )}
-                </span>
-              </button>
+                    <ul className="mt-1 space-y-1 pl-3">
+                      {derivative.provenance.pages.map((page) => (
+                        <li key={page.outputPage}>
+                          Output page {page.outputPage}
+                          {page.scanId === undefined ? '' : ` · scan #${page.scanId}`}
+                          {page.scanVersion === undefined ? '' : ` v${page.scanVersion}`}
+                          {page.scanPageNo === undefined ? '' : ` · sheet ${page.scanPageNo}`}
+                          {page.sourceVariant ? ` · ${page.sourceVariant}` : ''}
+                          {page.sourceSettings ? ` · ${page.sourceSettings}` : ''}
+                          {page.ocrRevision === undefined
+                            ? ''
+                            : ` · OCR revision ${page.ocrRevision}`}
+                          {` · ${page.textSource} → ${page.textOutcome}`}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
               <DocumentVersionActions filename={version.filename} {...actionsFor(version)} />
             </li>
           );
@@ -165,4 +202,30 @@ export function DocumentVersionRail({
       </ul>
     </aside>
   );
+}
+
+function textLayerLabel(outcome: string | undefined, includesText: boolean): string {
+  switch (outcome) {
+    case 'searchable':
+      return 'Searchable text included';
+    case 'partially_searchable':
+      return 'Text included on some pages';
+    case 'image_only_glyph_fallback':
+      return 'Image only · text omitted after font fallback';
+    case 'image_only_no_text':
+      return 'Image only · no source text available';
+    case 'unknown':
+      return 'Searchability not measured in demo mode';
+    default:
+      return includesText ? 'Searchable text included' : 'Searchability not recorded';
+  }
+}
+
+function provenanceSourceLabel(
+  provenance: NonNullable<NonNullable<UnifiedDocumentVersion['rawDeriv']>['provenance']>,
+): string {
+  if (provenance.sourceKind === 'approved_scan_pages') return 'Approved Studio scan pages';
+  const version = provenance.sourceVersion === undefined ? '' : ` v${provenance.sourceVersion}`;
+  const id = provenance.sourceId === undefined ? '' : ` #${provenance.sourceId}`;
+  return `${provenance.sourceKind}${id}${version}`;
 }

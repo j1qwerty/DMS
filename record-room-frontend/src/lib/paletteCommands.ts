@@ -11,23 +11,23 @@ export interface PaletteCommand {
 
 /** Destinations and the same built-in client gates used by shell navigation. */
 export const PALETTE_COMMANDS: PaletteCommand[] = [
-  { label: 'Registry', to: '/files' },
-  { label: 'Search the registry', to: '/search' },
+  { label: 'Registry', to: '/files', permission: 'files.view' },
+  { label: 'Search the registry', to: '/search', permission: 'files.view' },
   // { label: 'Overview dashboard', to: '/overview' }, — Overview hidden (round 6)
-  { label: 'Issue desk', to: '/issue' },
-  { label: 'Return desk', to: '/return' },
-  { label: 'Movement log', to: '/movement' },
-  { label: 'Digitization worklist', to: '/digitization' },
+  { label: 'Issue desk', to: '/issue', permission: 'issue.issue' },
+  { label: 'Return desk', to: '/return', permission: 'issue.return' },
+  { label: 'Movement log', to: '/movement', anyOf: ['issue.issue', 'issue.return'] },
+  { label: 'Digitization worklist', to: '/digitization', permission: 'digitization.view' },
   { label: 'Review queue', to: '/review', permission: 'digitization.view' },
   { label: 'Reports', to: '/reports', permission: 'reports.view' },
-  { label: 'Locations', to: '/rooms', features: ['recordRoom'] },
+  { label: 'Locations', to: '/rooms', permission: 'locations.view', features: ['recordRoom'] },
   {
     label: 'Barcodes',
     to: '/barcodes',
     permission: 'barcodes.print',
     features: ['recordRoom', 'barcode'],
   },
-  { label: 'Scan desk', to: '/scan', features: ['barcode'] },
+  { label: 'Scan desk', to: '/scan', permission: 'digitization.upload', features: ['barcode'] },
   { label: 'Maps', to: '/maps', permission: 'files.view', features: ['maps'] },
   { label: 'Employees', to: '/admin/employees', permission: 'employees.view' },
   { label: 'Locations designer', to: '/admin/locations', permission: 'locations.view' },

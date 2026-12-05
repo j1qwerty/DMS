@@ -1,5 +1,6 @@
 import { useFeatures } from '../lib/features';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { CheckCircle, Paperclip, UploadSimple, WarningCircle } from '@phosphor-icons/react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
@@ -38,13 +39,35 @@ export function BulkImportPage() {
   const fileIdLabel = barcode ? 'Barcode' : 'File ID';
   const shelfIdLabel = barcode ? 'Shelf barcode' : 'Shelf ID';
   const service = useService();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [folder, setFolder] = useState('bulk/Temp00432/');
   const [csv, setCsv] = useState('');
-  const [jobId, setJobId] = useState<string | null>(null);
+  const jobId = searchParams.get('job');
   const [validating, setValidating] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [reconcilingJobId, setReconcilingJobId] = useState<string | null>(null);
+  const [reconciledJob, setReconciledJob] = useState<{
+    id: string;
+    value: BulkImportJob | null;
+  } | null>(null);
+  const [reconciliationError, setReconciliationError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  const actionInFlight = useRef(false);
   const { success, danger } = useFlash();
+
+  const selectJob = (id: string | null) => {
+    setReconciledJob(null);
+    setReconciliationError(null);
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (id) next.set('job', id);
+      else next.delete('job');
+      return next;
+    });
+  };
 
   const {
     data: jobs,
@@ -56,6 +79,24 @@ export function BulkImportPage() {
     [],
     [] as BulkImportJob[],
   );
+
+  const refreshAuthoritativeJob = async (id: string): Promise<BulkImportJob | null | undefined> => {
+    setReconcilingJobId(id);
+    setReconciliationError(null);
+    try {
+      const latest = await service.bulk.job(id);
+      setReconciledJob({ id, value: latest });
+      reloadJob();
+      reloadJobs();
+      return latest;
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not refresh the batch status.';
+      setReconciliationError({ id, message });
+      return undefined;
+    } finally {
+      setReconcilingJobId((current) => (current === id ? null : current));
+    }
+  };
   const {
     data: job,
     loading: loadingJob,
@@ -66,9 +107,13 @@ export function BulkImportPage() {
     [jobId],
     null as BulkImportJob | null,
   );
+  const displayedJob = reconciledJob?.id === jobId ? reconciledJob.value : job;
+  const displayedReconciliationError =
+    reconciliationError?.id === jobId ? reconciliationError.message : null;
 
   const validate = async () => {
-    if (validating || committing) return;
+    if (actionInFlight.current || validating || committing) return;
+    actionInFlight.current = true;
     setValidating(true);
     try {
       const result = await service.bulk.validateCsv(csv, folder);
@@ -76,7 +121,7 @@ export function BulkImportPage() {
         danger(result.error);
         return;
       }
-      setJobId(result.value.id);
+      selectJob(result.value.id);
       const duplicateText = result.value.duplicates
         ? `, including ${result.value.duplicates} duplicate barcode(s)`
         : '';
@@ -88,17 +133,30 @@ export function BulkImportPage() {
     } catch (cause) {
       danger(cause instanceof Error ? cause.message : 'Validation failed. Keep the CSV and try again.');
     } finally {
+      actionInFlight.current = false;
       setValidating(false);
     }
   };
 
   const commit = async () => {
-    if (!job || committing || validating) return;
+    if (
+      !displayedJob ||
+      displayedJob.status === 'Committed' ||
+      displayedReconciliationError ||
+      reconcilingJobId === jobId ||
+      actionInFlight.current ||
+      committing ||
+      validating
+    )
+      return;
+    const jobToCommit = displayedJob;
+    actionInFlight.current = true;
     setCommitting(true);
     try {
-      const result = await service.bulk.commit(job.id);
+      const result = await service.bulk.commit(jobToCommit.id);
       if (!result.ok) {
         danger(result.error);
+        await refreshAuthoritativeJob(jobToCommit.id);
         return;
       }
       const duplicateText = result.value.duplicates
@@ -109,17 +167,16 @@ export function BulkImportPage() {
       );
       // Committing flips the job status and writes registry rows, so both the
       // open job and the history have to come back from the API.
-      reloadJob();
-      reloadJobs();
+      await refreshAuthoritativeJob(jobToCommit.id);
     } catch (cause) {
-      reloadJob();
-      reloadJobs();
       danger(
         cause instanceof Error
           ? `Commit failed: ${cause.message}. Check the job status before retrying.`
           : 'Commit failed. Check the job status before retrying.',
       );
+      await refreshAuthoritativeJob(jobToCommit.id);
     } finally {
+      actionInFlight.current = false;
       setCommitting(false);
     }
   };
@@ -164,6 +221,7 @@ export function BulkImportPage() {
               <TextInput
                 id="bulk-folder"
                 value={folder}
+                disabled={validating || committing}
                 onChange={(event) => setFolder(event.target.value)}
                 className="font-mono"
               />
@@ -182,6 +240,7 @@ export function BulkImportPage() {
               <TextArea
                 id="bulk-csv"
                 value={csv}
+                disabled={validating || committing}
                 onChange={(event) => setCsv(event.target.value)}
                 className="min-h-52 font-mono text-xs"
                 placeholder={SAMPLE}
@@ -196,10 +255,10 @@ export function BulkImportPage() {
               >
                 {validating ? 'Validating…' : 'Validate batch'}
               </Button>
-              <Button variant="ghost" onClick={() => setCsv(SAMPLE)}>
+              <Button variant="ghost" disabled={validating || committing} onClick={() => setCsv(SAMPLE)}>
                 Load sample
               </Button>
-              <Button variant="ghost" onClick={() => setCsv('')}>
+              <Button variant="ghost" disabled={validating || committing} onClick={() => setCsv('')}>
                 Clear
               </Button>
             </div>
@@ -231,33 +290,69 @@ export function BulkImportPage() {
             <Card>
               <p className="muted text-sm" role="status">Loading the selected batch…</p>
             </Card>
-          ) : job ? (
+          ) : jobId && !displayedJob ? (
+            <Card>
+              <p className="text-sm font-semibold">This staged batch is unavailable.</p>
+              <p className="muted mt-1 text-xs">
+                It may have been removed or this link may be incomplete. Select a batch from history or validate the CSV again.
+              </p>
+              <Button className="mt-3" size="sm" variant="secondary" onClick={() => selectJob(null)}>
+                Return to import history
+              </Button>
+            </Card>
+          ) : displayedJob ? (
             <Card padding={false} className="overflow-hidden">
+              {displayedReconciliationError && (
+                <div className="border-b border-base bg-accent-soft p-4" role="alert">
+                  <p className="text-sm font-semibold">Batch status could not be confirmed.</p>
+                  <p className="muted mt-1 text-xs">{displayedReconciliationError}</p>
+                  <Button
+                    className="mt-3"
+                    size="sm"
+                    variant="secondary"
+                    disabled={reconcilingJobId === jobId}
+                    onClick={() => void refreshAuthoritativeJob(jobId!)}
+                  >
+                    {reconcilingJobId === jobId ? 'Checking status…' : 'Retry status check'}
+                  </Button>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-base p-5">
                 <div>
-                  <p className="text-sm font-semibold">{job.filename}</p>
+                  <p className="text-sm font-semibold">{displayedJob.filename}</p>
                   <p className="muted mt-1 text-xs">
-                    {job.folder} · {job.createdAt} · {job.status}
+                    {displayedJob.folder} · {displayedJob.createdAt} · {displayedJob.status}
                   </p>
                 </div>
                 <div className="flex gap-2">
-                  <Button variant="ghost" onClick={() => exportRows(job.rows, job.filename)}>
+                  <Button variant="ghost" onClick={() => exportRows(displayedJob.rows, displayedJob.filename)}>
                     Export result
                   </Button>
                   <Button
                     onClick={commit}
-                    disabled={job.status === 'Committed' || job.accepted === 0 || committing || validating}
+                    disabled={
+                      displayedJob.status === 'Committed' ||
+                      displayedJob.accepted === 0 ||
+                      committing ||
+                      validating ||
+                      reconcilingJobId === jobId ||
+                      !!displayedReconciliationError
+                    }
                     icon={<CheckCircle size={17} />}
                   >
-                    {committing ? 'Committing…' : job.status === 'Committed' ? 'Committed' : `Commit ${job.accepted} row(s)`}
+                    {committing || reconcilingJobId === jobId
+                      ? 'Confirming status…'
+                      : displayedJob.status === 'Committed'
+                        ? 'Committed'
+                        : `Commit ${displayedJob.accepted} row(s)`}
                   </Button>
                 </div>
               </div>
 
               <div className="grid grid-cols-3 divide-x divide-[var(--rr-border)] border-b border-base">
-                <Stat label="Accepted" value={job.accepted} tone="text-[var(--rr-success)]" />
-                <Stat label="Rejected" value={job.rejected} tone="text-[var(--rr-danger)]" />
-                <Stat label="Duplicates" value={job.duplicates} tone="text-[var(--rr-warning)]" />
+                <Stat label="Accepted" value={displayedJob.accepted} tone="text-[var(--rr-success)]" />
+                <Stat label="Rejected" value={displayedJob.rejected} tone="text-[var(--rr-danger)]" />
+                <Stat label="Duplicates" value={displayedJob.duplicates} tone="text-[var(--rr-warning)]" />
               </div>
 
               <div className="overflow-x-auto">
@@ -273,7 +368,7 @@ export function BulkImportPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--rr-border)]">
-                    {job.rows.map((row) => (
+                    {displayedJob.rows.map((row) => (
                       <tr key={row.rowNo} className="hover:bg-[var(--rr-bg)]">
                         <td className="px-5 py-3 text-xs muted">{row.rowNo}</td>
                         <td className="px-5 py-3 font-mono text-xs">{row.fileBarcode}</td>
@@ -349,7 +444,7 @@ export function BulkImportPage() {
                       <Button
                         variant="ghost"
                         disabled={validating || committing}
-                        onClick={() => setJobId(item.id)}
+                        onClick={() => selectJob(item.id)}
                       >
                         Open
                       </Button>

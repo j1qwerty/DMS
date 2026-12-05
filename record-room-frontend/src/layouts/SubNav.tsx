@@ -1,7 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import { useSession } from '../hooks/useService';
-import { useFeatures, type FeatureKey } from '../lib/features';
+import { useFeatureLoadState, useFeatures, type FeatureKey } from '../lib/features';
 import type { Permission } from '../services/permissions';
 
 interface Tab {
@@ -35,15 +35,15 @@ const GROUPS: Group[] = [
         to: '/issue',
         permission: ['issue.issue', 'issue.return'],
       },
-      { label: 'Movement log', to: '/movement' },
-      { label: 'Scan a barcode', to: '/scan', barcode: true },
+      { label: 'Movement log', to: '/movement', permission: 'issue.return' },
+      { label: 'Scan a barcode', to: '/scan', permission: 'digitization.upload', barcode: true },
     ],
   },
   {
     title: 'Record room · Rooms & shelves',
     match: ['/rooms', '/barcodes'],
     tabs: [
-      { label: 'Rooms', to: '/rooms', feature: 'recordRoom' },
+      { label: 'Rooms', to: '/rooms', permission: 'locations.view', feature: 'recordRoom' },
       { label: 'Barcode labels', to: '/barcodes', permission: 'barcodes.print', barcode: true },
     ],
   },
@@ -53,12 +53,14 @@ export function SubNav() {
   const { pathname } = useLocation();
   const { allowed } = useSession();
   const features = useFeatures();
+  const featureState = useFeatureLoadState();
+  const featuresReady = import.meta.env.VITE_API_MODE !== 'http' || featureState.status === 'ready';
   const group = GROUPS.find((item) => item.match.some((prefix) => pathname.startsWith(prefix)));
   if (!group) return null;
   const tabs = group.tabs.filter(
     (tab) =>
-      (!tab.barcode || features.barcode) &&
-      (!tab.feature || features[tab.feature]) &&
+      (!tab.barcode || (featuresReady && features.barcode)) &&
+      (!tab.feature || (featuresReady && features[tab.feature])) &&
       (!tab.permission ||
         (Array.isArray(tab.permission)
           ? tab.permission.some((permission) => allowed(permission))

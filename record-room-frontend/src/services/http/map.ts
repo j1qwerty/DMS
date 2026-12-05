@@ -631,6 +631,8 @@ export function toDerivative(dto: Record<string, unknown>): DocumentDerivative {
     pageCount: num(dto.pageCount),
     sourceVersions: str(dto.sourceVersions),
     includesOcrText: dto.includesOcrText === true,
+    textLayerOutcome: str(dto.textLayerOutcome) || undefined,
+    provenance: toDerivativeProvenance(dto.provenance),
     createdAt: str(dto.createdAt),
     createdBy: str(dto.createdBy),
     status: (str(dto.status) || 'Pending approval') as DocumentDerivative['status'],
@@ -640,5 +642,37 @@ export function toDerivative(dto: Record<string, unknown>): DocumentDerivative {
     compressedFrom: str(dto.compressedFrom) || undefined,
     compressionLevel: str(dto.compressionLevel) || undefined,
     savedPercent: dto.savedPercent == null ? undefined : num(dto.savedPercent),
+  };
+}
+
+function toDerivativeProvenance(value: unknown): DocumentDerivative['provenance'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const dto = value as Record<string, unknown>;
+  const pages = Array.isArray(dto.pages) ? dto.pages : [];
+  return {
+    schemaVersion: num(dto.schemaVersion),
+    operation: str(dto.operation),
+    sourceKind: str(dto.sourceKind),
+    sourceId: dto.sourceId == null ? undefined : num(dto.sourceId),
+    sourceVersion: dto.sourceVersion == null ? undefined : num(dto.sourceVersion),
+    sourceSha256: str(dto.sourceSha256) || undefined,
+    sourceOcrRevision: dto.sourceOcrRevision == null ? undefined : num(dto.sourceOcrRevision),
+    sourceVariant: str(dto.sourceVariant) || undefined,
+    parentDerivativeId: dto.parentDerivativeId == null ? undefined : num(dto.parentDerivativeId),
+    pages: pages.map((item): NonNullable<DocumentDerivative['provenance']>['pages'][number] => {
+      const page = item as Record<string, unknown>;
+      return {
+        outputPage: num(page.outputPage),
+        scanId: page.scanId == null ? undefined : num(page.scanId),
+        scanPageNo: page.scanPageNo == null ? undefined : num(page.scanPageNo),
+        scanVersion: page.scanVersion == null ? undefined : num(page.scanVersion),
+        sourceVariant: str(page.sourceVariant) || undefined,
+        sourceSha256: str(page.sourceSha256) || undefined,
+        sourceSettings: str(page.sourceSettings) || undefined,
+        ocrRevision: page.ocrRevision == null ? undefined : num(page.ocrRevision),
+        textSource: str(page.textSource) || 'unknown',
+        textOutcome: str(page.textOutcome) || 'unknown',
+      };
+    }),
   };
 }

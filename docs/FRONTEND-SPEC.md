@@ -21,13 +21,14 @@ deleted.
 
 ### Core
 
-- `/` dashboard
+- `/` redirects to `/files`; the overview/dashboard is intentionally hidden
 - `/search` record search and locate
 - `/rooms` room explorer
 - `/rooms/:roomId` visual room detail, section drill-down
 - `/files` file registry (filter, sort, page, export)
 - `/files/new` create file
-- `/files/:fileId` file detail, relocation, movement history
+- `/files/:fileId` file detail, relocation, movement history (details, scan,
+  preview, OCR, Studio and map subpaths render the selected file workspace)
 
 ### Operations
 
@@ -39,8 +40,10 @@ deleted.
 
 ### Digitization
 
-- `/digitization` employee batch list
-- `/digitization/:batchId` batch detail with page review
+- `/digitization` digitization worklist and custody tab
+- `/review` review queue
+- `/review/:fileId` one file's scan/build review
+- `/custody` redirect to `/digitization?tab=custody` for older links
 - `/reports` reports and exports
 
 ### Administration (own layout)
@@ -49,8 +52,8 @@ deleted.
 - `/admin/employees` employee registry
 - `/admin/locations` location designer with layout revisions
 - `/admin/bulk-import` bulk CSV ingest
+- `/admin/departments` department registry
 - `/admin/maps` maps and file copies
-- `/admin/media` media links (local only)
 - `/admin/audit` activity log and login history
 
 ### Support

@@ -78,14 +78,14 @@ export function ReviewPage() {
         ) : (
           <>
             {/* Desktop: a real queue table — file, what changed, when, action. */}
-            <table className="hidden w-full text-left text-sm md:table">
+            <table className="hidden w-full text-left text-sm xl:table">
               <thead>
                 <tr className="border-b border-base text-left text-xs uppercase tracking-wider text-[var(--rr-muted)]">
-                  <th className="px-5 py-3 font-semibold">File</th>
-                  <th className="px-3 py-3 font-semibold">Changes</th>
-                  <th className="px-3 py-3 font-semibold">Builds</th>
-                  <th className="px-3 py-3 font-semibold">Updated</th>
-                  <th className="px-5 py-3 text-right font-semibold">Action</th>
+                  <th scope="col" className="px-5 py-3 font-semibold">File</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">Changes</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">Builds</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">Updated</th>
+                  <th scope="col" className="px-5 py-3 text-right font-semibold">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--rr-border)]">
@@ -95,7 +95,7 @@ export function ReviewPage() {
                       <Link
                         to={`/files/${group.fileId}`}
                         onClick={(event) => event.stopPropagation()}
-                        className="focus-ring font-mono text-[13px] font-semibold text-accent"
+                        className="focus-ring inline-flex min-h-11 items-center font-mono text-[13px] font-semibold text-accent"
                       >
                         {group.fileNumber || group.fileBarcode}
                       </Link>
@@ -134,8 +134,8 @@ export function ReviewPage() {
                     <td className="px-5 py-3.5 text-right align-top">
                       <Link
                         to={`/review/${group.fileId}`}
-                        aria-label={`${canReview ? 'Review' : 'View'} file ${group.fileNumber || group.fileBarcode}`}
-                        className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-[13px] font-semibold text-accent hover:bg-[var(--rr-surface-2)]"
+                        aria-label={`${canReview ? 'Review changes for' : 'View'} file ${group.fileNumber || group.fileBarcode}`}
+                        className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold text-accent hover:bg-[var(--rr-surface-2)]"
                       >
                         {canReview ? 'Review' : 'View'} <ArrowRight size={14} />
                       </Link>
@@ -146,7 +146,7 @@ export function ReviewPage() {
             </table>
 
             {/* Phone: card rows with the same information. */}
-            <ul className="divide-y divide-[var(--rr-border)] md:hidden">
+            <ul aria-label="Files awaiting review" className="divide-y divide-[var(--rr-border)] xl:hidden">
               {groups.map((group) => (
                 <li key={group.fileId} className="p-4">
                   <div className="flex flex-col gap-3">
@@ -154,7 +154,7 @@ export function ReviewPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
                           to={`/files/${group.fileId}`}
-                          className="focus-ring font-mono text-[13px] font-semibold text-accent"
+                          className="focus-ring inline-flex min-h-11 items-center font-mono text-[13px] font-semibold text-accent"
                         >
                           {group.fileNumber || group.fileBarcode}
                         </Link>
@@ -187,7 +187,7 @@ export function ReviewPage() {
                       {canReview ? null : <span className="muted text-xs">Read-only</span>}
                       <Link
                         to={`/review/${group.fileId}`}
-                        aria-label={`${canReview ? 'Review' : 'View'} file ${group.fileNumber || group.fileBarcode}`}
+                        aria-label={`${canReview ? 'Review changes for' : 'View'} file ${group.fileNumber || group.fileBarcode}`}
                         className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)]"
                       >
                         <ArrowRight size={15} className="text-accent" />

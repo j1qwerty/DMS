@@ -20,6 +20,17 @@ export { MATRIX_V1 };
 export type { Permission };
 
 const STORAGE_KEY = 'rr-perm-matrix-v1';
+const HTTP_MODE = import.meta.env.VITE_API_MODE === 'http';
+
+export type CallerPermissionStatus = 'local' | 'loading' | 'ready' | 'error' | 'anonymous';
+
+export interface CallerPermissionSnapshot {
+  userId: string | null;
+  role: Role | null;
+  status: CallerPermissionStatus;
+  permissions: readonly Permission[];
+  error: string | null;
+}
 
 function readStored(): RolePermissionMatrix | null {
   try {
@@ -59,7 +70,18 @@ function readStored(): RolePermissionMatrix | null {
 }
 
 let snapshot: RolePermissionMatrix = readStored() ?? MATRIX_V1;
+let callerSnapshot: CallerPermissionSnapshot = {
+  userId: null,
+  role: null,
+  status: HTTP_MODE ? 'loading' : 'local',
+  permissions: [],
+  error: null,
+};
 const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((listener) => listener());
+}
 
 export const permissionsStore = {
   subscribe(listener: () => void) {
@@ -82,6 +104,56 @@ export const permissionsStore = {
         /* losing the cache is not losing the grants: the API still holds them */
       }
     }
-    listeners.forEach((listener) => listener());
+    notify();
+  },
+  getCaller(): CallerPermissionSnapshot {
+    return callerSnapshot;
+  },
+  beginCallerLoad(userId: string, role: Role) {
+    if (
+      callerSnapshot.userId === userId &&
+      callerSnapshot.role === role &&
+      callerSnapshot.status === 'ready'
+    )
+      return;
+    callerSnapshot = { userId, role, status: 'loading', permissions: [], error: null };
+    notify();
+  },
+  setCallerPermissions(userId: string, role: Role, permissions: readonly string[]) {
+    const granted = new Set(permissions);
+    const nextPermissions = PERMISSIONS.filter((permission) => granted.has(permission));
+    if (
+      callerSnapshot.userId === userId &&
+      callerSnapshot.role === role &&
+      callerSnapshot.status === 'ready' &&
+      callerSnapshot.permissions.length === nextPermissions.length &&
+      callerSnapshot.permissions.every((permission, index) => permission === nextPermissions[index])
+    )
+      return;
+    callerSnapshot = {
+      userId,
+      role,
+      status: 'ready',
+      permissions: nextPermissions,
+      error: null,
+    };
+    notify();
+  },
+  setCallerError(userId: string, role: Role, error: string) {
+    callerSnapshot = { userId, role, status: 'error', permissions: [], error };
+    notify();
+  },
+  clearCaller() {
+    callerSnapshot = {
+      userId: null,
+      role: null,
+      status: HTTP_MODE ? 'anonymous' : 'local',
+      permissions: [],
+      error: null,
+    };
+    notify();
+  },
+  hasCallerPermission(role: Role, permission: Permission): boolean {
+    return callerSnapshot.status === 'ready' && callerSnapshot.role === role && callerSnapshot.permissions.includes(permission);
   },
 };

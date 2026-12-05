@@ -75,6 +75,12 @@ export const FEATURE_GROUPS: Array<{
 
 const OFF = new Set(['false', '0', 'off', 'no', 'disabled']);
 const STORAGE_KEY = 'rr-features-v1';
+const HTTP_MODE = import.meta.env.VITE_API_MODE === 'http';
+
+export interface FeatureLoadState {
+  status: 'local' | 'loading' | 'ready' | 'error';
+  error: string | null;
+}
 
 function parseFlag(value: unknown, fallback: boolean): boolean {
   if (typeof value === 'boolean') return value;
@@ -106,6 +112,11 @@ function readStored(): Partial<Features> {
 }
 
 let current: Features = { ...buildDefaults, ...readStored() };
+let runtimeState: FeatureLoadState = {
+  status: HTTP_MODE ? 'loading' : 'local',
+  error: null,
+};
+let runtimeLoadGeneration = 0;
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -115,6 +126,16 @@ function subscribe(listener: () => void) {
 
 export function getFeatures(): Features {
   return current;
+}
+
+export function getFeatureLoadState(): FeatureLoadState {
+  return runtimeState;
+}
+
+function setRuntimeState(next: FeatureLoadState): void {
+  if (runtimeState.status === next.status && runtimeState.error === next.error) return;
+  runtimeState = next;
+  listeners.forEach((listener) => listener());
 }
 
 /**
@@ -142,20 +163,27 @@ export function useFeatures(): Features {
   return useSyncExternalStore(subscribe, getFeatures, getFeatures);
 }
 
+export function useFeatureLoadState(): FeatureLoadState {
+  return useSyncExternalStore(subscribe, getFeatureLoadState, getFeatureLoadState);
+}
+
 /**
  * Asks the API which feature groups are on. A missing endpoint (older API) or
  * a network error is not a failure: the build-time value simply stays.
  */
 export async function loadRuntimeFeatures(baseUrl: string): Promise<void> {
+  const generation = ++runtimeLoadGeneration;
+  if (runtimeState.status !== 'ready') setRuntimeState({ status: 'loading', error: null });
   try {
     const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/config`, {
       headers: { Accept: 'application/json' },
     });
-    if (!response.ok) return;
+    if (!response.ok) throw new Error(`Feature configuration could not be loaded (${response.status}).`);
     const body = (await response.json()) as {
       features?: Partial<Record<FeatureKey, unknown>>;
     };
-    if (!body.features) return;
+    if (generation !== runtimeLoadGeneration) return;
+    if (!body.features) throw new Error('The API did not return feature configuration.');
     const next: Partial<Features> = {};
     for (const key of FEATURE_KEYS) {
       if (key in body.features) {
@@ -163,8 +191,13 @@ export async function loadRuntimeFeatures(baseUrl: string): Promise<void> {
       }
     }
     applyFeatures(next);
-  } catch {
-    /* keep the build-time value */
+    setRuntimeState({ status: 'ready', error: null });
+  } catch (cause) {
+    if (generation !== runtimeLoadGeneration) return;
+    setRuntimeState({
+      status: 'error',
+      error: cause instanceof Error ? cause.message : 'Feature configuration could not be loaded.',
+    });
   }
 }
 

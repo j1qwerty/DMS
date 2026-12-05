@@ -19,6 +19,7 @@ import type { DbShape } from '../services/store';
 import type { AppUser, Role } from '../types';
 import type { Permission } from '../services/permissions';
 import { can } from '../services/permissions';
+import { permissionsStore } from '../services/permissionsStore';
 
 export interface QueryState<T> {
   data: T;
@@ -215,6 +216,11 @@ export function useSession() {
   // a signed-in user.
   useDb();
   const user = useSyncExternalStore(session.subscribe, session.get, session.get);
+  const capabilities = useSyncExternalStore(
+    permissionsStore.subscribe,
+    permissionsStore.getCaller,
+    permissionsStore.getCaller,
+  );
 
   const signIn = useCallback((userName: string, password: string) => {
     return service.auth.signIn(userName, password);
@@ -226,14 +232,16 @@ export function useSession() {
 
   const allowed = useCallback(
     (permission: Permission) => can(user?.role, permission),
-    [user?.role],
+    [user?.role, capabilities],
   );
 
   return {
     user,
+    capabilities,
     signIn,
     signOut,
     allowed,
+    refreshCapabilities: () => service.auth.refreshCapabilities(),
     has: (role: Role | undefined, p: Permission) => can(role, p),
   };
 }

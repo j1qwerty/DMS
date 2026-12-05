@@ -15,6 +15,9 @@
 
 import { err, ok, type FieldIssue, type Result } from '../contracts';
 import { realtime } from '../realtime';
+import { session } from '../impl/session';
+import { permissionsStore } from '../permissionsStore';
+import { clearRecentData, recentScope } from '../../lib/recent';
 
 const BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5199').replace(/\/+$/, '');
 const TOKEN_KEY = 'rr-token';
@@ -101,6 +104,9 @@ function authHeader(): Record<string, string> {
 /** An expired or revoked token must not leave the shell rendering as signed in. */
 function handleUnauthorized(): void {
   setToken(null);
+  clearRecentData(recentScope(session.get()));
+  permissionsStore.clearCaller();
+  session.set(null);
 }
 
 async function parse(response: Response): Promise<Envelope<unknown>> {

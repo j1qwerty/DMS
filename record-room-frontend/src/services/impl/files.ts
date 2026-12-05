@@ -272,7 +272,8 @@ export const filesService: FilesApi = {
       id: newId('file'),
       fileBarcode,
       rfId: fileBarcode,
-      fileNumber: `${input.department.trim().toUpperCase()}/${input.year}/${fileBarcode.slice(-4)}`,
+      // Match the API: the complete, unique barcode is the stable public reference.
+      fileNumber: fileBarcode,
       subject: input.subject.trim(),
       department: input.department.trim(),
       year: input.year,

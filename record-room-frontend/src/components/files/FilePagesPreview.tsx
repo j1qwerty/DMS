@@ -5,13 +5,13 @@ import {
   CheckCircle,
   FilePdf,
   Scan,
-  X,
   XCircle,
 } from '@phosphor-icons/react';
 import { pdfjs } from 'react-pdf';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { StatusBadge } from '../ui/Flash';
+import { Modal } from '../ui/Modal';
 import { DocumentViewer } from './DocumentViewer';
 import { useFlash, useQuery, useService } from '../../hooks/useService';
 import { isTyping } from '../../hooks/usePageKeys';
@@ -163,11 +163,7 @@ export function FilePagesPreview({
         const adjacent =
           event.key === 'ArrowLeft' ? prevPage(pages, zoomed) : nextPage(pages, zoomed);
         if (adjacent) setZoomed(adjacent);
-        return;
       }
-      if (event.key !== 'Escape') return;
-      event.stopPropagation();
-      setZoomed(null);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -273,6 +269,7 @@ export function FilePagesPreview({
                   <Button
                     size="sm"
                     variant="secondary"
+                    className="min-h-11"
                     onClick={() => setPdfPreviewId(pdfPreviewId === pdf.id ? null : pdf.id)}
                   >
                     {pdfPreviewId === pdf.id ? 'Hide preview' : 'Preview'}
@@ -283,6 +280,7 @@ export function FilePagesPreview({
                         size="sm"
                         icon={<CheckCircle size={15} />}
                         disabled={busy}
+                        className="min-h-11"
                         onClick={() => void reviewPdf(pdf, 'Approved')}
                       >
                         Approve
@@ -292,6 +290,7 @@ export function FilePagesPreview({
                         variant="ghost"
                         icon={<XCircle size={15} />}
                         disabled={busy}
+                        className="min-h-11"
                         onClick={() => setRejectingPdf(pdf)}
                       >
                         Reject…
@@ -330,8 +329,8 @@ export function FilePagesPreview({
                 key={key}
                 type="button"
                 onClick={() => setMode(key)}
-                className={cn(
-                  'focus-ring min-h-8 rounded-md px-3 text-xs font-semibold transition',
+              className={cn(
+                  'focus-ring min-h-11 rounded-md px-3 text-xs font-semibold transition',
                   mode === key
                     ? 'bg-[var(--rr-accent-fill)] text-white'
                     : 'muted hover:text-[var(--rr-text)]',
@@ -345,7 +344,7 @@ export function FilePagesPreview({
             <button
               type="button"
               onClick={() => setSelection({ explicit: true, ids: new Set(pendingIds) })}
-              className="focus-ring text-xs font-semibold text-accent underline"
+              className="focus-ring inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-semibold text-accent underline"
             >
               Select all pending pages
             </button>
@@ -418,7 +417,7 @@ export function FilePagesPreview({
                       {page.hasDocument ? '' : ' · no scan'}
                     </span>
                     {changed && canReview && (
-                      <label className="flex min-h-8 cursor-pointer items-center gap-1.5 text-[11px] font-semibold">
+                        <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-[11px] font-semibold">
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -471,7 +470,7 @@ export function FilePagesPreview({
                 variant="ghost"
                 icon={<XCircle size={16} />}
                 disabled={busy || selected.size === 0 || !remark.trim()}
-                className="text-[var(--rr-danger)]"
+                className="min-h-11 text-[var(--rr-danger)]"
                 onClick={() => void decide('Rejected')}
               >
                 Reject selected
@@ -482,32 +481,20 @@ export function FilePagesPreview({
       )}
 
       {/* One-page zoom overlay. */}
-      {zoomed && (
-        <div
-          className="animate-fade fixed inset-0 z-[70] flex flex-col bg-slate-950/80 p-4"
-          role="dialog"
-          aria-modal="true"
-          onMouseDown={(event) => event.target === event.currentTarget && setZoomed(null)}
-        >
-          <div className="flex items-center justify-between gap-3 pb-3 text-white">
-            <p className="text-sm font-semibold">
-              {fileLabel} · Page {zoomed.pageNo} · v{zoomed.version}
-            </p>
-            <button
-              type="button"
-              onClick={() => setZoomed(null)}
-              className="focus-ring grid size-10 place-items-center rounded-lg hover:bg-white/10"
-              aria-label="Close page preview"
-            >
-              <X size={20} />
-            </button>
-          </div>
-          <div className="flex min-h-0 flex-1 items-stretch justify-center gap-2">
+      <Modal
+        open={zoomed !== null}
+        onClose={() => setZoomed(null)}
+        title={zoomed ? `${fileLabel} · Page ${zoomed.pageNo} · version ${zoomed.version}` : 'Page preview'}
+        description={subject}
+        size="xl"
+      >
+        {zoomed && (
+          <div className="flex h-[65dvh] min-h-0 items-stretch justify-center gap-2 sm:h-[68dvh]">
             <button
               type="button"
               onClick={() => setZoomed(prevPage(pages, zoomed))}
               disabled={prevPage(pages, zoomed) === null}
-              className="focus-ring my-auto grid size-11 shrink-0 place-items-center rounded-full bg-white/10 text-white disabled:opacity-30"
+              className="focus-ring my-auto grid size-11 shrink-0 place-items-center rounded-full bg-[var(--rr-surface-2)] disabled:opacity-30"
               aria-label="Previous page"
             >
               <ArrowLeft size={20} />
@@ -531,15 +518,14 @@ export function FilePagesPreview({
               type="button"
               onClick={() => setZoomed(nextPage(pages, zoomed))}
               disabled={nextPage(pages, zoomed) === null}
-              className="focus-ring my-auto grid size-11 shrink-0 place-items-center rounded-full bg-white/10 text-white disabled:opacity-30"
+              className="focus-ring my-auto grid size-11 shrink-0 place-items-center rounded-full bg-[var(--rr-surface-2)] disabled:opacity-30"
               aria-label="Next page"
             >
               <ArrowRight size={20} />
             </button>
           </div>
-          <p className="muted pt-2 text-center text-xs text-white/70">{subject}</p>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* Reject-build remark form. */}
       {rejectingPdf && (
@@ -570,31 +556,36 @@ function RejectBuildForm({
 }) {
   const [note, setNote] = useState('');
   return (
-    <div className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/60 p-4">
-      <div className="surface w-full max-w-md rounded-2xl p-5">
-        <h3 className="text-lg font-semibold">Reject {pdf.filename}</h3>
-        <textarea
-          autoFocus
-          rows={3}
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="What is wrong with this build?"
-          className="focus-ring mt-4 w-full rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-sm outline-none"
-        />
-        <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onCancel} disabled={busy}>
+    <Modal
+      open
+      onClose={busy ? () => undefined : onCancel}
+      title={`Reject ${pdf.filename}`}
+      description="Explain what needs to be corrected before this build can be approved."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onCancel} disabled={busy} className="min-h-11">
             Cancel
           </Button>
           <Button
             variant="danger"
             onClick={() => onSubmit(note.trim())}
             disabled={busy || !note.trim()}
+            className="min-h-11"
           >
             Reject build
           </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <textarea
+        rows={3}
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        placeholder="What is wrong with this build?"
+        aria-label="Rejection remark"
+        className="focus-ring w-full rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-sm outline-none"
+      />
+    </Modal>
   );
 }
 

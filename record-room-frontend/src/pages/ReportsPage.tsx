@@ -14,8 +14,6 @@ import type { ReportDefinition, ReportKey } from '../types';
 import type { ReportResult } from '../services/contracts';
 
 const PAGE_SIZE = 12;
-const API_CAPPED_REPORTS = new Set<ReportKey>(['movement-log', 'login-history']);
-
 function formatGeneratedAt(value: string): string {
   // The local adapter's timestamp has no suffix, but is made from toISOString()
   // and therefore represents UTC too. Make that explicit instead of letting the
@@ -83,8 +81,8 @@ export function ReportsPage() {
 
   const rows = result ? result.rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
   const activeDefinition = definitions.find((def) => def.key === reportKey);
-  const hasApiLimit =
-    dataSource === 'api' && reportKey !== null && API_CAPPED_REPORTS.has(reportKey);
+  const returnedRowCount = result?.rowCount ?? result?.rows.length ?? 0;
+  const totalRowCount = result?.totalRowCount ?? returnedRowCount;
 
   return (
     <div className="space-y-5">
@@ -139,20 +137,23 @@ export function ReportsPage() {
             <p className="muted mt-0.5 truncate text-xs">
               {activeDefinition?.description ?? ''}
               {result
-                ? ` · ${result.rows.length} row(s) · generated ${formatGeneratedAt(result.generatedAt)}`
+                ? ` · ${returnedRowCount.toLocaleString('en-IN')} returned row(s) · generated ${formatGeneratedAt(result.generatedAt)}`
                 : ''}
             </p>
             {result ? (
               <p className="muted mt-1 text-xs" role="note">
                 {dataSource === 'api'
-                  ? `The API returned ${result.rows.length.toLocaleString('en-IN')} row(s).`
-                  : `The local demo returned ${result.rows.length.toLocaleString('en-IN')} row(s).`}{' '}
-                {hasApiLimit
-                  ? 'This API report returns at most the latest 5,000 rows; additional matching rows may be outside this result. '
+                  ? `The API returned ${returnedRowCount.toLocaleString('en-IN')} row(s)${
+                      result.isTruncated
+                        ? ` out of ${totalRowCount.toLocaleString('en-IN')} matching rows`
+                        : ''
+                    }.`
+                  : `The local demo returned ${returnedRowCount.toLocaleString('en-IN')} row(s).`}{' '}
+                {result.isTruncated
+                  ? 'This result is capped at 5,000 rows; the total includes matching rows beyond the returned set. '
                   : ''}
-                The table shows up to {PAGE_SIZE} rows per page; the count above covers the full
-                result returned to this view. The app has no configured display timezone; timestamps
-                here are shown in UTC.
+                The table shows up to {PAGE_SIZE} rows per page. The app has no configured display
+                timezone; timestamps here are shown in UTC.
               </p>
             ) : null}
           </div>
