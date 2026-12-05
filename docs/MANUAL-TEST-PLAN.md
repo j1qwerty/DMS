@@ -119,7 +119,7 @@ The frontend production build passed. No tests or browser checks were run under 
 - **Broken preview:** Force a missing/invalid preview URL and confirm the rail and focused page show the recovery message while page metadata and other actions remain available.
 - **Import/load recovery:** Interrupt PDF import and workspace refresh. Confirm the existing error/banner remains visible and can be retried without losing the selected page, page order or current Studio controls.
 
-## FE-10.2 implementation commit `PENDING` — Studio workspace usability
+## FE-10.2 implementation commit `8977197dae16f681268bb6bb187a10ee0fc4f851` — Studio workspace usability
 
 Frontend production build passed. No automated tests or browser checks were run; screenshot and manual verification remain pending.
 
