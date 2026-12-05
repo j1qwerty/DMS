@@ -58,9 +58,9 @@ public sealed class FilesService(
     private static int fullTextState;
 
     /// <summary>
-    /// Whether the Files table really has a full-text index to query. SQL Server
-    /// Express (without advanced services) cannot host one, so the search must
-    /// degrade to LIKE rather than error — the probe makes that decision once.
+    /// Whether every full-text source used by registry search has an index. SQL
+    /// Server Express (without advanced services) cannot host one, so the search
+    /// must degrade to LIKE rather than error — the probe makes that decision once.
     /// </summary>
     private async Task<bool> FullTextAvailableAsync(CancellationToken ct)
     {
@@ -72,9 +72,10 @@ public sealed class FilesService(
         {
             var probe = await db.Database.SqlQueryRaw<int>("""
                 SELECT CAST(CASE WHEN FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') > 0
-                                  AND EXISTS (SELECT 1 FROM sys.fulltext_indexes i
-                                              JOIN sys.objects o ON o.object_id = i.object_id
-                                              WHERE o.name = 'Files')
+                                  AND (SELECT COUNT(DISTINCT o.name)
+                                       FROM sys.fulltext_indexes i
+                                       JOIN sys.objects o ON o.object_id = i.object_id
+                                       WHERE o.name IN ('Files', 'FileScanPages', 'RecordFileDocuments')) = 3
                                  THEN 1 ELSE 0 END AS int) AS Value
                 """).FirstAsync(ct);
             Interlocked.Exchange(ref fullTextState, probe == 1 ? 1 : 2);
@@ -120,6 +121,7 @@ public sealed class FilesService(
     public async Task<PagedResult<FileDto>> ListAsync(FileQuery q, CancellationToken ct = default)
     {
         var query = db.Files.AsNoTracking().Include(f => f.Shelf).AsQueryable();
+        var useFullText = false;
 
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
@@ -132,7 +134,7 @@ public sealed class FilesService(
             // (§3.1) when the catalog exists, and fall back to LIKE substring
             // matching when it does not — same results shape, slower plan.
             var needle = q.Search.Trim();
-            var useFullText = await FullTextAvailableAsync(ct);
+            useFullText = await FullTextAvailableAsync(ct);
             if (useFullText)
             {
                 // Prefix term inside double quotes: "needle*" — a valid
@@ -148,7 +150,11 @@ public sealed class FilesService(
                     || EF.Functions.Contains(f.Area!, prefix)
                     || EF.Functions.Contains(f.Holder!, prefix)
                     || db.ScanPages.Any(p => p.Barcode == f.Barcode
-                        && p.OcrText != null && EF.Functions.Contains(p.OcrText, prefix)));
+                        && p.OcrText != null && EF.Functions.Contains(p.OcrText, prefix))
+                    || db.FileDocuments.Any(d => d.RecordFileId == f.Id
+                        && d.Version == db.FileDocuments.Where(latest => latest.RecordFileId == f.Id)
+                            .Max(latest => latest.Version)
+                        && d.OcrPagesJson != null && EF.Functions.Contains(d.OcrPagesJson, prefix)));
             }
             else
             {
@@ -162,7 +168,11 @@ public sealed class FilesService(
                     || (f.EOfficeReference != null && f.EOfficeReference.StartsWith(needle))
                     || (f.Holder != null && f.Holder.Contains(needle))
                     || db.ScanPages.Any(p => p.Barcode == f.Barcode
-                        && p.OcrText != null && p.OcrText.Contains(needle)));
+                        && p.OcrText != null && p.OcrText.Contains(needle))
+                    || db.FileDocuments.Any(d => d.RecordFileId == f.Id
+                        && d.Version == db.FileDocuments.Where(latest => latest.RecordFileId == f.Id)
+                            .Max(latest => latest.Version)
+                        && d.OcrPagesJson != null && d.OcrPagesJson.Contains(needle)));
             }
         }
 
@@ -228,22 +238,41 @@ public sealed class FilesService(
             })
             .ToArray();
 
-        // When a search is running, say which files matched through the OCR
-        // text of their digitized pages rather than their own metadata — the
-        // search page shows it as an "OCR text" chip.
+        // Use the same search engine and source visibility as the result
+        // predicate when reporting why a file matched. Search only the newest
+        // attachment version so replaced content cannot leave stale hits.
         if (!string.IsNullOrWhiteSpace(q.Search))
         {
             var needle = q.Search.Trim();
-            var pageBarcodes = rows.Select(r => r.Barcode).ToList();
-            var ocrBarcodes = (await db.ScanPages.AsNoTracking()
-                    .Where(p => pageBarcodes.Contains(p.Barcode)
-                        && p.OcrText != null && p.OcrText.Contains(needle))
-                    .Select(p => p.Barcode).Distinct().ToListAsync(ct))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (ocrBarcodes.Count > 0)
+            var pageFileIds = rows.Select(r => r.Id).ToList();
+            var ocrMatches = db.Files.AsNoTracking().Where(f => pageFileIds.Contains(f.Id));
+            if (useFullText)
             {
-                items = items.Select(dto => ocrBarcodes.Contains(dto.FileBarcode)
-                        && !MetadataMatches(rows.First(r => r.Barcode == dto.FileBarcode), needle)
+                var prefix = $"\"{needle.Replace("\"", " ").Trim()}*\"";
+                ocrMatches = ocrMatches.Where(f =>
+                    db.ScanPages.Any(p => p.Barcode == f.Barcode
+                        && p.OcrText != null && EF.Functions.Contains(p.OcrText, prefix))
+                    || db.FileDocuments.Any(d => d.RecordFileId == f.Id
+                        && d.Version == db.FileDocuments.Where(latest => latest.RecordFileId == f.Id)
+                            .Max(latest => latest.Version)
+                        && d.OcrPagesJson != null && EF.Functions.Contains(d.OcrPagesJson, prefix)));
+            }
+            else
+            {
+                ocrMatches = ocrMatches.Where(f =>
+                    db.ScanPages.Any(p => p.Barcode == f.Barcode
+                        && p.OcrText != null && p.OcrText.Contains(needle))
+                    || db.FileDocuments.Any(d => d.RecordFileId == f.Id
+                        && d.Version == db.FileDocuments.Where(latest => latest.RecordFileId == f.Id)
+                            .Max(latest => latest.Version)
+                        && d.OcrPagesJson != null && d.OcrPagesJson.Contains(needle)));
+            }
+
+            var ocrFileIds = (await ocrMatches.Select(f => f.Id).ToListAsync(ct)).ToHashSet();
+            if (ocrFileIds.Count > 0)
+            {
+                items = items.Select(dto => ocrFileIds.Contains(dto.Id)
+                        && !MetadataMatches(rows.First(r => r.Id == dto.Id), needle)
                     ? dto with { MatchedVia = "ocr" }
                     : dto).ToArray();
             }

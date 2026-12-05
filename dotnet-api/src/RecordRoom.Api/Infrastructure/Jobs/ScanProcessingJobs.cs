@@ -149,23 +149,34 @@ public class ScanProcessingJobs(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var job = await db.DocumentOcrJobs.FirstOrDefaultAsync(candidate =>
             candidate.Id == jobId && candidate.DocumentId == documentId, ct);
-        // This method uses the attachment job lock. A recovered invocation can
-        // continue an interrupted attempt, while a duplicate that acquires the
-        // lock after completion sees the terminal state and exits.
-        if (job is null || job.Status is not ("Queued" or "Running")) return;
+        // A recovered invocation can continue an interrupted attempt, while a
+        // duplicate that acquires the lock after completion sees the terminal
+        // state and exits. The conditional update is the authoritative claim:
+        // multiple Hangfire servers cannot all start the same queued or stale
+        // attempt based on the same earlier read.
+        if (job is null) return;
         var configuration = scope.ServiceProvider
             .GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
         var staleMinutes = Math.Clamp(configuration.GetValue("Ocr:JobStaleMinutes", 15), 2, 1440);
-        if (job.Status == "Running" && job.HeartbeatAt > DateTime.UtcNow.AddMinutes(-staleMinutes)) return;
+        var now = DateTime.UtcNow;
+        var staleBefore = now.AddMinutes(-staleMinutes);
+        var claimed = await db.DocumentOcrJobs
+            .Where(candidate => candidate.Id == jobId && candidate.DocumentId == documentId
+                && ((candidate.Status == "Queued"
+                        && (candidate.NextAttemptAt == null || candidate.NextAttemptAt <= now))
+                    || (candidate.Status == "Running"
+                        && (candidate.HeartbeatAt == null || candidate.HeartbeatAt <= staleBefore))))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(candidate => candidate.Status, "Running")
+                .SetProperty(candidate => candidate.Stage, "Processing")
+                .SetProperty(candidate => candidate.StartedAt, candidate => candidate.StartedAt ?? now)
+                .SetProperty(candidate => candidate.AttemptCount, candidate => candidate.AttemptCount + 1)
+                .SetProperty(candidate => candidate.HeartbeatAt, now)
+                .SetProperty(candidate => candidate.NextAttemptAt, (DateTime?)null)
+                .SetProperty(candidate => candidate.FailureCode, (string?)null), ct);
+        if (claimed != 1) return;
 
-        job.Status = "Running";
-        job.Stage = "Processing";
-        job.StartedAt ??= DateTime.UtcNow;
-        job.AttemptCount++;
-        job.HeartbeatAt = DateTime.UtcNow;
-        job.NextAttemptAt = null;
-        job.FailureCode = null;
-        await db.SaveChangesAsync(ct);
+        await db.Entry(job).ReloadAsync(ct);
 
         DocumentOcrPassOutcome? outcome = null;
         string? failureCode = null;
