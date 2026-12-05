@@ -31,6 +31,7 @@ import {
 
 const MAX_POSITION = 100;
 const RF_PREFIX = 'RF-';
+const DEMO_REGISTRY_ESTIMATE = 2_478_450;
 
 function matchSearch(file: RecordFile, needle: string): boolean {
   const haystack = [
@@ -128,6 +129,8 @@ export const filesService: FilesApi = {
       total: filtered.length,
       page,
       pageSize,
+      collectionTotal: DEMO_REGISTRY_ESTIMATE,
+      collectionTotalKind: 'demo-estimate',
     };
   },
 

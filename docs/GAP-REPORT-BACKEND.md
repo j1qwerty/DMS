@@ -267,6 +267,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** a disposable registry with a known count reports that total, filters report a count at most equal to it, a create/delete changes the measured total, and the demo estimate is labeled distinctly. Validate dashboard mapping with unlocated records. Coordinates FE-14/16/24.
 
+**BE-13B implementation.** API `collectionTotal` now comes from the measured registry row count rather than the historical constant. Dashboard API stats include the measured denominator, shelf-assigned numerator, and UTC measurement time; mapping percentage is calculated from those same records. The local adapter labels the historical reference count as a demo estimate and calculates map coverage only over the local sample. Registry pagination and dashboard cards distinguish the measured API count from that demo reference and sample coverage. API and frontend production builds passed; manual count and label verification remains pending.
+
 ### [ ] BE-13C · P1 · Make newly generated file numbers unambiguous at scale
 
 **Observed.** `FilesService.CreateAsync` and `BulkService.CommitAsync` use the last four barcode characters in generated public file numbers. `impl/files.ts` and `impl/bulk.ts` mirror the short values. EF's `Files.FileNumber` index is nonunique and `FileRefs.ResolveAsync` refuses ambiguous numbers. This can strand exact lookups when barcodes are disabled, even with correct internal barcode uniqueness.

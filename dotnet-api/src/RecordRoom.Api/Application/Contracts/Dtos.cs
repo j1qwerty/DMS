@@ -176,10 +176,15 @@ public sealed record RelocateInput(int ShelfId, int Position, string Reason);
 public sealed record EOfficeReferenceInput(string? EOfficeReference);
 
 /// <summary>
-/// Paged envelope. <c>collectionTotal</c> is the true registry size so the UI can
-/// say "1-10 of 2,478,450" honestly instead of implying it holds every row.
+/// Paged envelope. <c>collectionTotal</c> is measured from the active API data.
 /// </summary>
-public sealed record PagedResult<T>(T[] Items, int Total, int Page, int PageSize, long CollectionTotal);
+public sealed record PagedResult<T>(
+    T[] Items,
+    int Total,
+    int Page,
+    int PageSize,
+    long CollectionTotal,
+    string CollectionTotalKind = "measured");
 
 // Issues ----------------------------------------------------------------------
 
@@ -579,6 +584,10 @@ public sealed record ReportResultDto(
 
 public sealed record DashboardStatsDto(
     long TotalRecords,
+    string RegistryTotalKind,
+    DateTime RegistryCountAsOf,
+    long MappedRecords,
+    long MappingDenominator,
     double MappedPercent,
     int IssuedNow,
     int DueToday,

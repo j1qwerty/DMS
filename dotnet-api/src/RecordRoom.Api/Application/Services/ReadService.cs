@@ -188,15 +188,17 @@ public sealed class ReadService(AppDbContext db, ICacheService cache, IFileRefs 
             var pageCount = await db.ScanPages.CountAsync(ct);
             var approved = await db.ScanPages.CountAsync(p => p.Status == PageStatus.Approved, ct);
 
-            // Mirrors the frontend's honesty rule: the registry total is the
-            // legacy collection size, never the loaded page count.
-            const long total = 2_478_450;
-            var loaded = await db.Files.CountAsync(ct);
-            var mapped = Math.Round((double)loaded / total * 100, 1);
+            var total = await db.Files.LongCountAsync(ct);
+            var mapped = await db.Files.LongCountAsync(f => f.ShelfId != null, ct);
+            var mappedPercent = total == 0 ? 0 : Math.Round((double)mapped / total * 100, 1);
 
             return new DashboardStatsDto(
                 total,
+                "measured",
+                DateTime.UtcNow,
                 mapped,
+                total,
+                mappedPercent,
                 issued,
                 dueToday,
                 pageCount == 0 ? 0 : Math.Round((double)approved / pageCount * 100, 1),

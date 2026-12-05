@@ -236,6 +236,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 
 **FE-17.1 implementation.** Registry search, status, department, record kind, file type, e-office, location, area, sort/direction, page and page size now parse from a bounded URL schema. Search edits replace the current history entry; filter, sort, and page changes create navigable history entries. Selection is scoped to the current URL query, and failed reads expose Retry while export, relocation, and selection are disabled. Command-palette registry searches preserve existing filters and reset the page. Direct-route capability parity and restoring scroll position when returning to a record remain open. Production build passed; manual checks remain pending.
 
+**FE-17.2 presentation.** Registry pagination now labels API totals as measured and local-demo totals as an estimated demo registry size. Dashboard cards show the same source distinction; demo map coverage is based on the local sample and says so, while API coverage shows the measured shelf-assigned numerator, denominator, and UTC measurement time. Frontend production build passed; manual label and count verification remains pending.
+
 ### [ ] FE-18 · P3 · Optional N6 saved search filters
 
 After FE-17, allow a named filter to reopen its exact bounded query. Scope state to the account and deployment, or keep it server-side if approved. Confirm shared-terminal storage policy and test incompatible saved-filter versions.

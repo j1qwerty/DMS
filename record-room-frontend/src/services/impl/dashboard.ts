@@ -11,7 +11,7 @@ import { store } from '../store';
 import type { DashboardStats, TimelineEvent } from '../../types';
 import { issuesService } from './issues';
 
-const TOTAL_RECORDS_HISTORICAL = 2_478_450;
+const DEMO_REGISTRY_ESTIMATE = 2_478_450;
 
 export const dashboardService: DashboardApi = {
   async stats(): Promise<DashboardStats> {
@@ -26,14 +26,20 @@ export const dashboardService: DashboardApi = {
     const pages = state.scanPages;
     const approvedPages = pages.filter((page) => page.status === 'Approved').length;
 
-    // `Showing 1-6 of 2,478,450` honesty: the registry total is the legacy
-    // collection size, the loaded page is what the browser actually holds.
-    const registered = TOTAL_RECORDS_HISTORICAL;
-    const withShelf = registered - state.files.filter((file) => !file.shelfId).length;
+    // The estimate is a historical reference target, while mapping is measured
+    // only over the records present in this local demo dataset.
+    const mappedRecords = state.files.filter((file) => Boolean(file.shelfId)).length;
+    const mappingDenominator = state.files.length;
 
     return {
-      totalRecords: registered,
-      mappedPercent: Number(((withShelf / registered) * 100).toFixed(1)),
+      totalRecords: DEMO_REGISTRY_ESTIMATE,
+      registryTotalKind: 'demo-estimate',
+      registryCountAsOf: new Date().toISOString(),
+      mappedRecords,
+      mappingDenominator,
+      mappedPercent: mappingDenominator
+        ? Number(((mappedRecords / mappingDenominator) * 100).toFixed(1))
+        : 0,
       issuedNow: state.files.filter((file) => file.status === 'Issued').length,
       dueToday,
       digitizationPercent: pages.length

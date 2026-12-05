@@ -79,10 +79,12 @@ export interface Page<T> {
   /**
    * Size of the underlying collection, not just the loaded page.
    *
-   * Present when the API reports it. The in-memory adapter has the whole
-   * dataset, so it has nothing useful to add and leaves this undefined.
+   * May be a measured API/dataset count or the local demo's historical reference
+   * estimate; use `collectionTotalKind` to tell those apart.
    */
   collectionTotal?: number;
+  /** Whether the collection total is measured from the active dataset or is a demo estimate. */
+  collectionTotalKind?: 'measured' | 'demo-estimate';
 }
 
 export interface FieldIssue {

@@ -583,6 +583,12 @@ export interface ReportDefinition {
 
 export interface DashboardStats {
   totalRecords: number;
+  /** True registry count in API mode; historical reference estimate in local demo mode. */
+  registryTotalKind?: 'measured' | 'demo-estimate';
+  registryCountAsOf?: string;
+  /** Records with a recorded physical shelf assignment and the denominator used. */
+  mappedRecords?: number;
+  mappingDenominator?: number;
   mappedPercent: number;
   issuedNow: number;
   dueToday: number;

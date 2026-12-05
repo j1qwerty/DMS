@@ -542,6 +542,10 @@ export function toBulkJob(dto: Record<string, unknown>): BulkImportJob {
 export function toStats(dto: Record<string, unknown>): DashboardStats {
   return {
     totalRecords: num(dto.totalRecords),
+    registryTotalKind: dto.registryTotalKind === 'demo-estimate' ? 'demo-estimate' : 'measured',
+    registryCountAsOf: str(dto.registryCountAsOf),
+    mappedRecords: num(dto.mappedRecords),
+    mappingDenominator: num(dto.mappingDenominator),
     mappedPercent: num(dto.mappedPercent),
     issuedNow: num(dto.issuedNow),
     dueToday: num(dto.dueToday),

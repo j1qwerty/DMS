@@ -401,6 +401,8 @@ export const httpFilesService: FilesApi = {
       page: Number(page.page),
       pageSize: Number(page.pageSize),
       collectionTotal: Number(page.collectionTotal),
+      collectionTotalKind:
+        page.collectionTotalKind === 'demo-estimate' ? 'demo-estimate' : 'measured',
     };
   },
 
@@ -1409,6 +1411,8 @@ export const httpCustodyService: CustodyApi = {
       page: Number(page.page),
       pageSize: Number(page.pageSize),
       collectionTotal: Number(page.collectionTotal),
+      collectionTotalKind:
+        page.collectionTotalKind === 'demo-estimate' ? 'demo-estimate' : 'measured',
     };
   },
 

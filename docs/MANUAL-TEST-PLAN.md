@@ -110,6 +110,20 @@ The API production build passed with 0 errors and 2 existing nullable warnings. 
 
 The API production build passed; no automated tests or harnesses were run. Manual verification remains pending.
 
+### BE-13B — measured registry totals and demo estimate labeling
+
+The Windows x64 API build passed with 0 errors and 2 existing nullable warnings. The frontend production build passed. Automated tests and HTTP harnesses were not run. Verify against a disposable API database and in local demo mode:
+
+- **Measured registry total:** Seed a disposable registry with a known number of files. Open the unfiltered Files page and confirm `collectionTotal` and the dashboard registry number equal the measured SQL count. Confirm the UI labels the number “measured registry total.”
+- **Filtered total:** Apply status, department, location and search filters. Confirm the filtered `total` is at most the measured `collectionTotal`, changes with filters, and the pagination label keeps those counts distinct.
+- **Create/delete freshness:** Add a file and refresh the registry/dashboard. Confirm the measured total increases by one. Delete or remove a fixture under the approved test setup and confirm it decreases by one.
+- **Physical mapping:** Use a mix of shelf-assigned and unlocated records. Confirm `mappedRecords` counts only records with a shelf, `mappingDenominator` equals the measured registry count, and `mappedPercent` equals the rounded ratio. Confirm the dashboard shows numerator, denominator, and UTC as-of time.
+- **Local demo honesty:** In local mode, confirm the historical registry reference is labeled “estimated demo registry size” and the dashboard calls map coverage “Demo sample mapped,” states “sample only,” and uses the local dataset denominator rather than implying production coverage.
+
+## BE-13B implementation commit `PENDING` — measured registry total and demo labeling
+
+API and frontend production builds passed. No tests or HTTP harnesses were run; manual verification remains pending.
+
 ### FE-23.2 — safe CSV values, report limits and UTC labels
 
 The frontend production build passed. No automated tests, harnesses or browser checks were run. Verify manually in API and local demo modes:

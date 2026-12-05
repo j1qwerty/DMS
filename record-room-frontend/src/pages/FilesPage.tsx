@@ -33,9 +33,8 @@ import type { FileStatus, FileType, RecordFile, RecordKind, Room } from '../type
 import type { FileQuery, Page } from '../services/contracts';
 
 /**
- * Legacy collection size. The API reports its own figure via `collectionTotal`;
- * this is the fallback for the in-memory adapter, which has no honest number to
- * give and would otherwise imply it holds every record.
+ * Historical demo reference estimate used only if an older adapter omits the
+ * explicitly typed collection total.
  */
 const REGISTRY_TOTAL = 2_478_450;
 
@@ -290,6 +289,7 @@ export function FilesPage() {
     });
 
   const collectionTotal = result.collectionTotal ?? REGISTRY_TOTAL;
+  const collectionTotalKind = result.collectionTotalKind ?? 'demo-estimate';
 
   const patch = (next: Partial<FileQuery>, replace = false) => {
     // A new query means new rows; page-local selection would go stale.
@@ -945,6 +945,7 @@ export function FilesPage() {
           pageSize={result.pageSize}
           total={result.total}
           collectionTotal={collectionTotal}
+          collectionTotalKind={collectionTotalKind}
           onPage={(page) => patch({ page })}
           onPageSize={(pageSize) => patch({ pageSize })}
           label="files"

@@ -90,13 +90,6 @@ public sealed class FilesService(
     private static string Stamp(DateTime value) =>
         value.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>
-    /// The legacy collection size. The API never pretends to hold it; this is
-    /// only reported as <c>collectionTotal</c> so the UI can say
-    /// "1-10 of 2,478,450" honestly.
-    /// </summary>
-    private const long RegistryTotal = 2_478_450;
-
     private static FileKind ParseKind(string? value) =>
         Enum.TryParse<FileKind>(value, true, out var kind) ? kind : FileKind.File;
 
@@ -256,7 +249,8 @@ public sealed class FilesService(
             }
         }
 
-        return new PagedResult<FileDto>(items, total, page, pageSize, RegistryTotal);
+        var collectionTotal = await db.Files.LongCountAsync(ct);
+        return new PagedResult<FileDto>(items, total, page, pageSize, collectionTotal);
     }
 
     /// <summary>The same fields the search predicate matches on the file row itself.</summary>
