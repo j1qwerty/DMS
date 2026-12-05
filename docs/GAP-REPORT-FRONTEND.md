@@ -137,6 +137,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **Pass when** collision between upload ID 5 and build ID 5 stays exact for open, OCR, compress and delete, only draft/rejected history is labelled as such, and a failed deletion leaves selection intact.
 
+**FE-07.1 route fallback update.** Exact source-qualified URLs still select the requested upload or build. A historical bare ID resolves only when exactly one version has that ID; missing or colliding IDs fall back to the current default with a visible notice naming the selected source and prompting an explicit choice. Manual verification remains pending.
+
 ### [ ] FE-08 · P2 · Optional N1 OCR activity across records
 
 After FE-03/04, show a compact authorized jobs list with record, qualified source, actual stage and progress, and a deep link to the reader. Keep confidential text out of notifications. Verify refresh, multi-tab, permission loss and paging.

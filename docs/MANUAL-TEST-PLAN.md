@@ -59,6 +59,15 @@ The frontend production build passed before commit. The build ran while separate
 - Open page 2 of an older uploaded PDF, move between Document, OCR, and Full page, and confirm the source and page remain selected. In OCR, choose “Studio workspace · individual scans” and confirm the workspace scan selection is still available.
 - Repeat at 1280×720 and 390×844, then at 200% browser zoom. Check the selector remains reachable and its selected value remains legible.
 
+### FE-07.1 — route selection fallback (commit hash pending)
+
+Frontend production build passed. Manual verification remains pending under the current no-browser policy.
+
+- Open a qualified upload URL (`v=document:<id>`) and qualified build URL (`v=derivative:<id>`); confirm each exact source remains selected on Document, OCR, and Full page.
+- Open a legacy bare-ID URL where that ID belongs to exactly one version. Confirm it resolves to the matching version and preserves the page query.
+- Open a legacy bare-ID URL where an upload and build share the same ID, then an unavailable ID. Confirm neither is presented as an exact match: the default source is shown with a notice explaining ambiguity or missing history, and the selector exposes an explicit source choice.
+- Select a source after a fallback and confirm the URL updates to its source-qualified identifier. Check at 1280×720 and 390×844.
+
 ### FE-24.1 — shared shell keyboard and responsive navigation (commit `ea6734e`)
 
 Frontend production build passed. Automated tests and browser checks were not run under the requested verification scope.

@@ -296,16 +296,29 @@ function FileRecord({ fileId }: { fileId: string }) {
   ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
   const picked = params.get('v');
+  const exactVersion = allVersions.find((version) => documentVersionKey(version) === picked);
+  const legacyVersionMatches = allVersions.filter((version) => version.id === picked);
   const explicitVersion =
-    allVersions.find((version) => documentVersionKey(version) === picked) ??
-    allVersions.find((version) => version.id === picked);
+    exactVersion ?? (legacyVersionMatches.length === 1 ? legacyVersionMatches[0] : undefined);
   const versionsLoading = docsLoading || buildsLoading;
   const versionsError = docError || buildError;
+  const unresolvedPickedSource =
+    !!picked && picked !== 'workspace' && !explicitVersion && !versionsLoading && !versionsError;
   const selectedVersion =
     explicitVersion ??
     (picked && picked !== 'workspace' && versionsLoading
       ? undefined
       : (allVersions.find((version) => version.status === 'Approved') ?? allVersions[0]));
+  const fallbackVersionLabel = selectedVersion
+    ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel}`
+    : 'no available source';
+  const sourceFallbackNotice = unresolvedPickedSource
+    ? legacyVersionMatches.length > 1
+      ? `This source identifier matches multiple versions. Showing ${fallbackVersionLabel}; choose the intended source.`
+      : selectedVersion
+        ? `This source is no longer available. Showing ${fallbackVersionLabel}; choose another source.`
+        : 'This source is no longer available, and no replacement PDF is currently attached.'
+    : null;
   const selectedMap =
     maps.find((row) => row.id === picked) ?? maps.find((row) => row.hasDocument) ?? maps[0];
 
@@ -512,22 +525,31 @@ function FileRecord({ fileId }: { fileId: string }) {
   const workspaceSelected =
     canSeeWorkspace && (picked === 'workspace' || !selectedVersion || !!params.get('page'));
   const versionSelect = (
-    <label className="flex min-w-0 items-center gap-2 text-xs font-semibold">
-      <span className="muted shrink-0">Source and version</span>
-      <select
-        aria-label="Document source and version"
-        value={workspaceSelected ? 'workspace' : selectedKey}
-        onChange={(event) => pick(event.target.value)}
-        className="focus-ring h-9 min-w-0 max-w-full rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs outline-none sm:max-w-64"
-      >
-        {allVersions.map((version) => (
-          <option key={documentVersionKey(version)} value={documentVersionKey(version)}>
-            {documentVersionSourceLabel(version)} · {version.filename} · {version.versionLabel}
-          </option>
-        ))}
-        {canSeeWorkspace && <option value="workspace">Studio workspace · individual scans</option>}
-      </select>
-    </label>
+    <div className="min-w-0">
+      <label className="flex min-w-0 items-center gap-2 text-xs font-semibold">
+        <span className="muted shrink-0">Source and version</span>
+        <select
+          aria-label="Document source and version"
+          value={workspaceSelected ? 'workspace' : selectedKey}
+          onChange={(event) => pick(event.target.value)}
+          className="focus-ring h-9 min-w-0 max-w-full rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs outline-none sm:max-w-64"
+        >
+          {allVersions.map((version) => (
+            <option key={documentVersionKey(version)} value={documentVersionKey(version)}>
+              {documentVersionSourceLabel(version)} · {version.filename} · {version.versionLabel}
+            </option>
+          ))}
+          {canSeeWorkspace && (
+            <option value="workspace">Studio workspace · individual scans</option>
+          )}
+        </select>
+      </label>
+      {sourceFallbackNotice && (
+        <p role="status" className="muted mt-1 max-w-80 text-xs leading-4">
+          {sourceFallbackNotice}
+        </p>
+      )}
+    </div>
   );
 
   const actionsFor = (version: UnifiedDocumentVersion) => {
@@ -622,12 +644,16 @@ function FileRecord({ fileId }: { fileId: string }) {
           ? 'Loading PDF versions…'
           : versionsError
             ? 'Could not load PDF versions'
-            : 'No PDF attached'
+            : sourceFallbackNotice
+              ? 'Requested source unavailable'
+              : 'No PDF attached'
       }
       description={
-        versionsLoading
+        sourceFallbackNotice ??
+        (versionsLoading
           ? 'Opening the document history.'
           : versionsError || 'Upload a complete PDF, or add individual pages in Studio.'
+        )
       }
       action={
         versionsError ? (
