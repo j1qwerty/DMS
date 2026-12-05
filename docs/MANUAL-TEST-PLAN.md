@@ -437,3 +437,29 @@ Message: `fix(api): bound document processing and track imports`. API production
 - **Environment/manual:** verify disk ACL/capacity and backup/restore on Windows and Linux staging; no production data was used.
 
 Implementation records are not final acceptance. BE-12 temp-file cleanup/orphan reconciliation and BE-03B worker/checkpoint/UI integration remain open.
+
+## Batch 15 — visible OCR activity, typed OCR outcomes and API documentation
+
+### Frontend commit `53d450f732145b172277f9cd01227e6eb81863ca`
+
+Message: `fix(frontend): surface OCR progress beside document text`. `pnpm build` passed. No tests, lint, formatting, HTTP harness, or browser checks were run.
+
+- Start a document OCR rerun and confirm the action and persisted status remain above the OCR text scroll area at desktop and narrow widths.
+- Reload or leave/reopen the source during active work; confirm status and processed/total page counters restore for the same attachment.
+- Disconnect/restore network connectivity and confirm the job query refreshes; verify source changes cannot show another attachment's status/text.
+- Confirm newly saved page text appears in the open OCR panel and valid blank/error outcomes stay distinct. Failure/reconnect browser acceptance remains pending.
+
+### API commit `b4016acc2727518e6f41a0f41b135dd083f98222`
+
+Message: `fix(api): report OCR blank and failure outcomes`. API and frontend production builds passed; API has 0 errors and two existing nullable warnings. No tests/native provider checks were run.
+
+- Run a valid image/PDF with recognized text, a valid blank page, and a one-to-three-character token. Confirm text is retained and blank is reported as blank rather than engine failure.
+- Check missing executable/traineddata/model, disabled OCR, malformed/unsupported input, corrupt/zero-page PDF, resource-limit input, Tesseract nonzero exit, per-provider timeout, and overall processing timeout. Confirm distinct typed failure codes and no successful blank masquerading.
+- Cancel a job explicitly and confirm caller cancellation remains distinct from a processing timeout.
+- Re-run a manually corrected or intentionally blank page and confirm the correction is preserved, skipped counters/outcome are honest, and committed checkpoints survive retry.
+- For a valid page with no recognized text, confirm page/job outcome uses blank; do not infer recognition quality from text length or advertise a confidence score.
+- Benchmark work remains separate: use only an approved anonymized corpus for CER/WER, language/stamp/A0 short-text analysis, provider runtime/memory, and offline Paddle coverage.
+
+### Docs commit `3593169b688708a0d658d92f2245610d4feafaf6`
+
+Message: `docs(api): refresh setup and request examples`. Documentation-only; no build or tests were run. Review the four changed files, follow all links and port values, compare documented async OCR routes to controllers, check `/api/health` and `/api/config` examples, and confirm the historical scope document is visibly marked. The sample WeatherForecast runtime endpoint remains; no removal was made.

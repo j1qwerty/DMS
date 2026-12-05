@@ -105,6 +105,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-03.1.** The attachment OCR inspector starts the persisted job, shows actual queue/running/terminal status, and refreshes the same document's saved text when the committed revision changes. It polls active work and reopens the latest result from the server. The Chrome OCR smoke verified start, terminal count and reload. The backend paused-worker test verified page text and 1-page progress while the job was still running. Failure and reconnect browser coverage and deterministic local jobs remain open.
 
+**FE-03.2 implementation, commit `53d450f`.** The rerun action now sits beside persisted job status above the OCR text scroll area, query invalidation is scoped to the selected attachment, and persisted job state refreshes when network connectivity returns. Active-job navigation/reopen and manual browser acceptance remain open; deterministic local attachment jobs are not delivered.
+
 ### [ ] FE-04 · P1 · Share the rerun workflow between Studio and workspace OCR
 
 **Observed.** `OcrPanel.WorkspacePage.rerun` waits for `digitization.runOcr`, locks page stepping via `onEditing`, and reads the response into a temporary text override. `ScanStudioPage.lightboxOcr` separately waits, patches the selected scan and uses a toast. Page review states share the same view and can look like run status. Built PDFs have no attachment identity in `PageOcrViewer` and expose embedded text.

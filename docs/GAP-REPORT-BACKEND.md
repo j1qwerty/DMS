@@ -135,6 +135,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** missing traineddata/model files and nonzero OCR outcomes cannot masquerade as blank pages, both engines are testable offline on the deployment platform, the configured engine can change between jobs, and a repeatable quality/latency baseline is available for the default-engine decision. Depends on BE-01/03.
 
+**BE-05 outcome slice, commit `b4016ac`.** OCR now distinguishes `engine_disabled`, `engine_unavailable`/`engine_failed`, `engine_timeout`, `format_invalid`, `resource_limit`, recognized text, valid blank, and preserved correction outcomes. A one-to-three-character Tesseract result is no longer discarded by a hard-coded cutoff. Scan-job DTOs expose an outcome alongside measured page counters; manual corrections and page checkpoints remain protected. The API build passed with two existing nullable warnings. Anonymized CER/WER and runtime/memory benchmarks, per-language/scan-type analysis, offline Paddle verification, and embedded-PDF text source comparison remain open; no confidence/quality score is claimed.
+
 ## 4. Search, access and physical integrity
 
 ### [ ] BE-06 · P1 · Index the actual stored OCR sources
@@ -358,6 +360,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Change.** Update scope/setup and sample routes to verified behavior. Preserve open acceptance choices and tender criteria. Keep `Display` round-tripping and add coverage when introducing OCR/job statuses or expanding typed errors. Retire the sample route after checking references. Treat the legacy tree as reference only if it becomes available.
 
 **Pass when** documented routes/options resolve, examples are accurate under named feature profiles, and typings/DTOs for all changed contracts agree with both adapters. Coordinates FE-27.
+
+**BE-19 documentation slice, commit `3593169`.** README setup/seed/Hangfire/config wording and current async OCR routes are updated; the `.http` file now probes `/api/health` and `/api/config`; overview/scope replace dead tracker links and label the old scope as historical. Manual link/route review remains. The sample `WeatherForecastController` route remains in the application; removing it would require a scoped code decision.
 
 ## 7. Cross-stack implementation and release gates
 
