@@ -46,42 +46,51 @@ public sealed class OcrTextExtractor(
         byte[] blob, string contentType, CancellationToken ct = default, int? pageIndex = null,
         string? engineName = null, string? languages = null)
     {
+        var callerCancellation = ct;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(MaxProcessingSeconds));
         ct = timeout.Token;
-        if (!Enabled || blob.Length == 0) return new OcrExtraction("", "none");
+        if (!Enabled) throw new OcrEngineDisabledException("OCR is disabled by configuration.");
+        if (blob.Length == 0) throw new OcrFormatException("OCR input is empty.");
         if (blob.LongLength > MaxInputBytes)
             throw new OcrResourceLimitException($"OCR input exceeds the {MaxInputBytes / (1024 * 1024)} MiB processing limit.");
         EnsureImagePixelLimit(blob, contentType);
         if (contentType != "application/pdf" && !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-            return new OcrExtraction("", "none");
+            throw new OcrFormatException("OCR supports PDF and image input only.");
         var engine = engineName is null
             ? await engines.GetAsync(ct)
             : await engines.GetAsync(engineName, ct);
 
+        if (!engine.Describe().Available)
+            throw new OcrEngineException(engine.Describe().Note);
+
         if (contentType == "application/pdf")
         {
-            if (!engine.IsAvailable && engine.Name == OcrEngineNames.Tesseract) return new OcrExtraction("", "none");
-
             var texts = new List<string>();
-            foreach (var png in RenderPdfPages(blob, pageIndex))
+            var pages = RenderPdfPages(blob, pageIndex);
+            if (pages.Count == 0) throw new OcrFormatException("The PDF contains no readable pages.");
+            foreach (var png in pages)
             {
-                ct.ThrowIfCancellationRequested();
-                var text = await engine.RunAsync(png, languages ?? engine.Languages, ct);
+                ThrowIfProcessingTimedOut(timeout, callerCancellation, engine.Name);
+                var text = await RunEngineAsync(
+                    token => engine.RunAsync(png, languages ?? engine.Languages, token),
+                    callerCancellation, timeout, engine.Name);
+                if (text is null) throw new OcrEngineException($"{engine.Name} returned no result for a PDF page.");
                 if (!string.IsNullOrWhiteSpace(text)) texts.Add(text.Trim());
             }
-            return texts.Count == 0
-                ? new OcrExtraction("", "none")
-                : new OcrExtraction(string.Join("\n\n", texts), $"{engine.Name} {engine.Languages}");
+            return new OcrExtraction(string.Join("\n\n", texts), $"{engine.Name} {engine.Languages}");
         }
 
         if (engine.IsAvailable || engine.Name == OcrEngineNames.Paddle)
         {
-            var text = await engine.RunAsync(blob, languages ?? engine.Languages, ct);
-            return new OcrExtraction(text ?? "", text is null ? "none" : $"{engine.Name} {engine.Languages}");
+            var text = await RunEngineAsync(
+                token => engine.RunAsync(blob, languages ?? engine.Languages, token),
+                callerCancellation, timeout, engine.Name);
+            if (text is null) throw new OcrEngineException($"{engine.Name} returned no result for the image.");
+            return new OcrExtraction(text, $"{engine.Name} {engine.Languages}");
         }
 
-        return new OcrExtraction("", "none");
+        throw new OcrEngineException(engine.Describe().Note);
     }
 
     internal async Task<(Dictionary<int, string> Pages, Exception? Error)> ExtractPagesAsync(
@@ -91,12 +100,20 @@ public sealed class OcrTextExtractor(
         int resumeAfterPage = 0)
     {
         var result = new Dictionary<int, string>();
-        if (!Enabled || blob.Length == 0) return (result, null);
+        if (!Enabled) return (result, new OcrEngineDisabledException("OCR is disabled by configuration."));
+        if (blob.Length == 0) return (result, new OcrFormatException("OCR input is empty."));
         if (blob.LongLength > MaxInputBytes)
             return (result, new OcrResourceLimitException($"OCR input exceeds the {MaxInputBytes / (1024 * 1024)} MiB processing limit."));
-        try { EnsureImagePixelLimit(blob, contentType); }
+        try
+        {
+            EnsureImagePixelLimit(blob, contentType);
+            if (contentType != "application/pdf" && !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                throw new OcrFormatException("OCR supports PDF and image input only.");
+        }
         catch (OcrResourceLimitException ex) { return (result, ex); }
+        catch (OcrFormatException ex) { return (result, ex); }
 
+        var callerCancellation = ct;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(MaxProcessingSeconds));
         ct = timeout.Token;
@@ -106,10 +123,12 @@ public sealed class OcrTextExtractor(
             var engine = await engines.GetAsync(ct);
             if (contentType == "application/pdf")
             {
+                var pageCount = GetPdfPageCount(blob);
+                if (pageCount == 0) throw new OcrFormatException("The PDF contains no pages.");
                 foreach (var (pageNo, image) in RasterizePdf(blob, MaxPdfPages, page =>
                     page <= resumeAfterPage || saved?.ContainsKey(page) == true))
                 {
-                    ct.ThrowIfCancellationRequested();
+                    ThrowIfProcessingTimedOut(timeout, callerCancellation, engine.Name);
                     await ReadAndRecordPageAsync(pageNo, image);
                 }
             }
@@ -121,8 +140,12 @@ public sealed class OcrTextExtractor(
 
             async Task ReadAndRecordPageAsync(int page, byte[] image)
             {
-                if (!engine.IsAvailable) throw new OcrEngineException(engine.Describe().Note);
-                var text = (await engine.RunAsync(image, ct))?.Trim() ?? "";
+                if (!engine.Describe().Available)
+                    throw new OcrEngineException(engine.Describe().Note);
+                var rawText = await RunEngineAsync(
+                    token => engine.RunAsync(image, token), callerCancellation, timeout, engine.Name);
+                if (rawText is null) throw new OcrEngineException($"{engine.Name} returned no result for page {page}.");
+                var text = rawText.Trim();
                 if (savePage is not null) await savePage(page, text, ct);
                 result[page] = text;
             }
@@ -131,8 +154,34 @@ public sealed class OcrTextExtractor(
         {
             return (result, ex);
         }
+        catch (OperationCanceledException ex) when (!callerCancellation.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            return (result, new OcrEngineTimeoutException("OCR exceeded its configured processing time limit.", ex));
+        }
 
         return (result, null);
+    }
+
+    private static async Task<string?> RunEngineAsync(
+        Func<CancellationToken, Task<string?>> run, CancellationToken callerCancellation,
+        CancellationTokenSource timeout, string engineName)
+    {
+        try
+        {
+            return await run(timeout.Token);
+        }
+        catch (OperationCanceledException ex) when (!callerCancellation.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            throw new OcrEngineTimeoutException($"{engineName} exceeded its configured processing time limit.", ex);
+        }
+    }
+
+    private static void ThrowIfProcessingTimedOut(
+        CancellationTokenSource timeout, CancellationToken callerCancellation, string engineName)
+    {
+        if (!callerCancellation.IsCancellationRequested && timeout.IsCancellationRequested)
+            throw new OcrEngineTimeoutException($"{engineName} exceeded its configured processing time limit.");
+        timeout.Token.ThrowIfCancellationRequested();
     }
 
     /// <summary>Each page as PNG bytes at the OCR render size; empty when PDFium cannot open the bytes.</summary>
@@ -143,15 +192,26 @@ public sealed class OcrTextExtractor(
             return RasterizePdf(pdf, MaxPdfPages, page => pageIndex is not null && page != pageIndex)
                 .Select(page => page.Image).ToList();
         }
-        catch (OcrResourceLimitException)
+        catch (Exception ex)
         {
-            // Resource limits are actionable job failures, not a valid empty OCR result.
-            throw;
+            if (ex is OcrResourceLimitException or OcrFormatException) throw;
+            logger.LogWarning(ex, "PDFium could not rasterize this document for OCR.");
+            throw new OcrFormatException("PDF could not be opened or rasterized for OCR.", ex);
+        }
+    }
+
+    private static int GetPdfPageCount(byte[] pdf)
+    {
+        try
+        {
+            using var doc = DocLib.Instance.GetDocReader(
+                pdf, new Docnet.Core.Models.PageDimensions(RenderWidth, RenderHeight));
+            if (doc.GetPageCount() > 0) return doc.GetPageCount();
+            return 0;
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "PDFium could not rasterize this document for OCR.");
-            return [];
+            throw new OcrFormatException("PDF could not be opened for OCR.", ex);
         }
     }
 
@@ -184,10 +244,8 @@ public sealed class OcrTextExtractor(
         if (!contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return;
         var dimensions = ImageDimensions.Read(blob, contentType);
         if (dimensions is not { } size)
-            throw new OcrResourceLimitException("Image dimensions could not be read safely for OCR processing.");
+            throw new OcrFormatException("Image dimensions could not be read for OCR processing.");
         if ((long)size.Width * size.Height > MaxImagePixels)
             throw new OcrResourceLimitException($"Image exceeds the {MaxImagePixels:N0}-pixel OCR limit.");
     }
-
-    private sealed class OcrResourceLimitException(string message) : Exception(message);
 }

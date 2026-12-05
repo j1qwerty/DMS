@@ -29,7 +29,17 @@ public sealed class ScanOcrJobService(
         job.Id, job.ScanId, job.SourceRevision, job.SourceVariant, job.Engine, job.Languages, job.Model,
         job.Status, job.Stage, job.RequestedAt, job.StartedAt, job.FinishedAt, job.TotalPages,
         job.PagesCompleted, job.SavedPages, job.BlankPages, job.FailedPages, job.SkippedCorrections,
-        job.ResultRevision, job.FailureCode);
+        job.ResultRevision, job.FailureCode, Outcome(job));
+
+    private static string Outcome(ScanOcrJob job) => job.Status switch
+    {
+        "Queued" or "Running" => "pending",
+        "Failed" => "failed",
+        _ when job.SavedPages > 0 => "recognized",
+        _ when job.BlankPages > 0 => "blank",
+        _ when job.SkippedCorrections > 0 => "correction_preserved",
+        _ => "completed",
+    };
 
     public async Task<Result<ScanOcrJobDto>> QueueAsync(
         long scanId, ScanOcrJobInput input, CancellationToken ct = default)

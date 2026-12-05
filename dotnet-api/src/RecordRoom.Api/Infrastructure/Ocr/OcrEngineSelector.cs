@@ -24,4 +24,14 @@ public sealed class OcrEngineSelector(
         Task.FromResult(engineName == OcrEngineNames.Paddle ? (IOcrEngine)paddle : tesseract);
 }
 
-public sealed class OcrEngineException(string message, Exception? inner = null) : Exception(message, inner);
+public class OcrEngineException(string message, Exception? inner = null) : Exception(message, inner);
+
+public sealed class OcrEngineTimeoutException(string message, Exception? inner = null)
+    : OcrEngineException(message, inner);
+
+public sealed class OcrEngineDisabledException(string message) : OcrEngineException(message);
+
+public sealed class OcrFormatException(string message, Exception? inner = null) : Exception(message, inner);
+
+public sealed class OcrResourceLimitException(string message, Exception? inner = null)
+    : Exception(message, inner);

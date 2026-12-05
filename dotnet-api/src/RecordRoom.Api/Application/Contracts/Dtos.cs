@@ -509,7 +509,8 @@ public sealed record ScanOcrJobDto(
     int FailedPages,
     int SkippedCorrections,
     int? ResultRevision,
-    string? FailureCode);
+    string? FailureCode,
+    string Outcome);
 
 // Uploads ---------------------------------------------------------------------
 

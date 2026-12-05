@@ -304,13 +304,13 @@ public class ScanProcessingJobs(
             else if (!scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
                          .GetValue("Ocr:Enabled", true))
             {
-                failureCode = "engine_unavailable";
+                failureCode = "engine_disabled";
             }
             else
             {
                 var selector = scope.ServiceProvider.GetRequiredService<IOcrEngineSelector>();
                 var engine = await selector.GetAsync(job.Engine, ct);
-                if (!engine.IsAvailable)
+                if (!engine.Describe().Available)
                 {
                     failureCode = "engine_unavailable";
                 }
@@ -334,10 +334,30 @@ public class ScanProcessingJobs(
                                 ct, job.SourceVariant == "processed" ? null : page.PageIndex,
                                 job.Engine, job.Languages);
                         }
+                        catch (OcrEngineTimeoutException ex)
+                        {
+                            logger.LogWarning(ex, "Scan OCR job {JobId} timed out for engine {Engine}.", jobId, job.Engine);
+                            failureCode = "engine_timeout";
+                        }
+                        catch (OcrEngineDisabledException ex)
+                        {
+                            logger.LogWarning(ex, "Scan OCR job {JobId} is disabled by configuration.", jobId);
+                            failureCode = "engine_disabled";
+                        }
                         catch (OcrEngineException ex)
                         {
                             logger.LogWarning(ex, "Scan OCR job {JobId} could not use engine {Engine}.", jobId, job.Engine);
                             failureCode = "engine_failed";
+                        }
+                        catch (OcrFormatException ex)
+                        {
+                            logger.LogWarning(ex, "Scan OCR job {JobId} received unreadable or unsupported input.", jobId);
+                            failureCode = "format_invalid";
+                        }
+                        catch (OcrResourceLimitException ex)
+                        {
+                            logger.LogWarning(ex, "Scan OCR job {JobId} exceeded an OCR processing limit.", jobId);
+                            failureCode = "resource_limit";
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
@@ -484,7 +504,11 @@ public class ScanProcessingJobs(
         return new(complete ? job.TotalPages ?? job.PagesCompleted : job.TotalPages,
             job.PagesCompleted, job.ResultRevision ?? doc.OcrRevision, complete ? null : error switch
             {
+                OcrEngineTimeoutException => "engine_timeout",
+                OcrEngineDisabledException => "engine_disabled",
                 OcrEngineException => "engine_unavailable",
+                OcrFormatException => "format_invalid",
+                OcrResourceLimitException => "resource_limit",
                 null => "source_unreadable",
                 _ => "ocr_failed",
             });

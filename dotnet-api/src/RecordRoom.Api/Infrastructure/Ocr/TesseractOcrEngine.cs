@@ -19,7 +19,7 @@ public interface IOcrEngine
     /// <summary>The language string passed to -l, e.g. "hin+eng".</summary>
     string Languages { get; }
 
-    /// <summary>OCRs one image; null when the engine failed or found nothing.</summary>
+    /// <summary>OCRs one image; empty text means a successful run found no text, null means failure.</summary>
     Task<string?> RunAsync(byte[] imageBytes, CancellationToken ct = default);
     Task<string?> RunAsync(byte[] imageBytes, string languages, CancellationToken ct = default) =>
         RunAsync(imageBytes, ct);
@@ -57,8 +57,6 @@ public sealed class TesseractOcrEngine(
     IConfiguration configuration,
     ILogger<TesseractOcrEngine> logger) : IOcrEngine
 {
-    private const int MinMeaningfulLength = 4;
-
     // Probing tesseract is a process spawn; the binary does not appear or
     // vanish during the process lifetime, so the answer is cached briefly to
     // keep /api/config and every upload off the spawn path.
@@ -335,24 +333,29 @@ public sealed class TesseractOcrEngine(
             {
                 try { process.Kill(entireProcessTree: true); } catch { /* already gone */ }
                 logger.LogWarning("Tesseract timed out after {Seconds}s; giving up on this page.", timeout.TotalSeconds);
-                return null;
+                throw new OcrEngineTimeoutException($"Tesseract timed out after {timeout.TotalSeconds:N0} seconds.");
             }
 
             await process.WaitForExitAsync(ct);
             var text = (await reading).Trim();
 
-            // A page of smudges can still emit a stray character or two; that
-            // is noise, not text.
-            return text.Length >= MinMeaningfulLength ? text : null;
+            var error = await draining;
+            if (process.ExitCode != 0)
+                throw new OcrEngineException($"Tesseract exited with code {process.ExitCode}: {error.Trim()}");
+            return text;
         }
         catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (OcrEngineException)
         {
             throw;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Tesseract pass failed; the page keeps whatever text it already had.");
-            return null;
+            throw new OcrEngineException("Tesseract could not process this page.", ex);
         }
         finally
         {
