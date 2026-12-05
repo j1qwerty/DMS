@@ -176,7 +176,7 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
             if (lockStatus < 0)
             {
                 await tx.RollbackAsync(ct);
-                return Result<IssueDto>.Fail("Receipt numbering is busy. Refresh and retry the issue.", "receiptNumber");
+                return Result<IssueDto>.Fail("Receipt numbering is busy. Refresh and retry the issue.", "issueConflict");
             }
         }
 
@@ -190,7 +190,7 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
             .Distinct()
             .ToListAsync(ct);
         if (activeClaims.Count > 0)
-            return Result<IssueDto>.Fail("One or more files already have an active issue receipt.", "fileIds");
+            return Result<IssueDto>.Fail("One or more files already have an active issue receipt.", "issueConflict");
 
         var blocked = files.FirstOrDefault(f => f.Status != RecordStatus.Available);
         if (blocked is not null)
@@ -218,7 +218,7 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
                 return Result<IssueDto>.Fail(
                     $"{currentlyBlocked.Barcode} is {currentlyBlocked.Status.ToString().ToLower()} and cannot be issued.", "fileIds");
 
-            return Result<IssueDto>.Fail("One or more files were claimed by another issue request. Refresh and try again.", "fileIds");
+            return Result<IssueDto>.Fail("One or more files were claimed by another issue request. Refresh and try again.", "issueConflict");
         }
 
         db.ChangeTracker.Clear();
@@ -303,7 +303,7 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
             if (lockStatus < 0)
             {
                 await tx.RollbackAsync(ct);
-                return Result<IssueDto>.Fail("This receipt is being returned by another request. Refresh and retry.", "fileIds");
+                return Result<IssueDto>.Fail("This receipt is being returned by another request. Refresh and retry.", "returnConflict");
             }
         }
 

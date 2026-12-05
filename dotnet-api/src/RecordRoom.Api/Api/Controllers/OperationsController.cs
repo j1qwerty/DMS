@@ -14,6 +14,16 @@ namespace RecordRoom.Api.Api.Controllers;
 [Tags("Issues")]
 public class IssuesController(IIssuesService issues) : ControllerBase
 {
+    private static IResult IssueResult(Result<IssueDto> result)
+    {
+        if (result.IsSuccess) return Results.Ok(ApiResponse<IssueDto>.Ok(result.Value));
+
+        var isConflict = result.Errors.Any(error =>
+            error.Field is "issueConflict" or "returnConflict");
+        var response = ApiResponse<IssueDto>.Fail(result.Errors);
+        return isConflict ? Results.Conflict(response) : Results.BadRequest(response);
+    }
+
     [HttpGet]
     public async Task<IResult> List(
         [FromQuery] string? status,
@@ -49,13 +59,13 @@ public class IssuesController(IIssuesService issues) : ControllerBase
     [Authorize(Policy = "perm:issue.issue")]
     [HttpPost]
     public async Task<IResult> Issue(IssueInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await issues.IssueAsync(input, ct));
+        IssueResult(await issues.IssueAsync(input, ct));
 
     /// <summary>Partial return: the receipt settles when every line is back.</summary>
     [Authorize(Policy = "perm:issue.return")]
     [HttpPost("{id:long}/return")]
     public async Task<IResult> Return(long id, ReturnInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await issues.ReturnAsync(id, input, ct));
+        IssueResult(await issues.ReturnAsync(id, input, ct));
 }
 
 [ApiController]
