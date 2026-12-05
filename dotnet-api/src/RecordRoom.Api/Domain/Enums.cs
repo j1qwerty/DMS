@@ -76,6 +76,8 @@ public enum AuditAction
     Export = 10,
     /// <summary>A record was opened — the "who accessed" half of the audit scope.</summary>
     View = 11,
+    /// <summary>Stored document bytes were opened or downloaded.</summary>
+    DocumentAccess = 12,
 }
 
 public enum PageStatus

@@ -63,6 +63,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.ToTable("LoginHistory");
             e.HasIndex(x => x.LoginAt);
+            e.Property(x => x.SessionId).HasMaxLength(32);
+            e.HasIndex(x => x.SessionId);
         });
 
         // --------------------------------------------------------------- location
@@ -272,6 +274,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Sha256).HasMaxLength(64);
             e.Property(x => x.UploadedBy).HasMaxLength(256);
             e.HasIndex(x => new { x.RecordFileId, x.Version }).IsUnique();
+            e.HasIndex(x => new { x.RecordFileId, x.UploadOperationId })
+                .IsUnique()
+                .HasFilter("[UploadOperationId] IS NOT NULL");
             e.HasOne(x => x.RecordFile).WithMany(x => x.Documents)
                 .HasForeignKey(x => x.RecordFileId).OnDelete(DeleteBehavior.Cascade);
         });

@@ -209,11 +209,30 @@ export function listLocalRecordDocuments(fileId: string): RecordFileDocument[] {
   return [...(recordDocuments.get(fileId) ?? [])].sort((a, b) => b.version - a.version);
 }
 
-export async function addLocalRecordDocument(fileId: string, barcode: string, file: File) {
+export async function addLocalRecordDocument(
+  fileId: string,
+  barcode: string,
+  file: File,
+  uploadOperationId?: string,
+) {
   const issue = validateDocumentFile(file);
   if (issue) return err<RecordFileDocument>(issue, 'document');
   const info = await documentInfo(file);
   const rows = recordDocuments.get(fileId) ?? [];
+  if (uploadOperationId) {
+    const existing = rows.find((item) => item.uploadOperationId === uploadOperationId);
+    if (existing) {
+      const existingBytes = await localRecordDocumentBlob(fileId, existing.id).arrayBuffer();
+      const retryBytes = await file.arrayBuffer();
+      const existingView = new Uint8Array(existingBytes);
+      const retryView = new Uint8Array(retryBytes);
+      const sameBytes = existingBytes.byteLength === retryBytes.byteLength
+        && existingView.every((byte, index) => byte === retryView[index]);
+      return sameBytes && existing.filename === file.name
+        ? ok(existing)
+        : err<RecordFileDocument>('This upload operation was already used for different file content. Start a new upload.', 'uploadOperationId');
+    }
+  }
   const row: RecordFileDocument = {
     id: newId('document'),
     fileId,
@@ -225,6 +244,7 @@ export async function addLocalRecordDocument(fileId: string, barcode: string, fi
     sha256: info.sha256,
     uploadedAt: timestamp(),
     uploadedBy: session.userName(),
+    uploadOperationId,
   };
   recordDocuments.set(fileId, [...rows, row]);
   const key = blobKey('record', row.id);

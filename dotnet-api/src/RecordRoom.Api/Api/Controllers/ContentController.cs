@@ -121,7 +121,8 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
 [Produces("application/json")]
 [Tags("Digitization")]
 public class ScansController(IFileScansService scans, IScanStudioService studio, IOcrService ocr,
-    RecordRoom.Api.Infrastructure.Data.AppDbContext db, IScanOcrJobService scanOcrJobs) : ControllerBase
+    RecordRoom.Api.Infrastructure.Data.AppDbContext db, IScanOcrJobService scanOcrJobs,
+    IDocumentAccessAudit accessAudit) : ControllerBase
 {
     [Authorize(Policy = "perm:digitization.upload")]
     [HttpPut("{scanId:long}/ocr/text")]
@@ -167,6 +168,12 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
         var processed = string.Equals(variant, "processed", StringComparison.OrdinalIgnoreCase);
         var item = await (processed ? studio.OpenDocumentAsync(scanId, true, ct) : scans.OpenDocumentAsync(scanId, ct));
         if (item is null) return NotFound();
+        var sourcePage = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(page => page.Id == scanId, ct);
+        if (sourcePage is not null)
+        {
+            var sourceVersion = ScanRevision.Source(sourcePage);
+            await accessAudit.RecordAsync($"scan:{scanId}:{(processed ? "processed" : "original")}:{sourceVersion}", download, ct);
+        }
         Response.Headers["Cache-Control"] = "private, no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers["Content-Disposition"] = DocumentHttpHeaders.BuildDisposition(item.FileName, download);
@@ -327,7 +334,7 @@ internal static class DocumentHttpHeaders
 [Authorize]
 [Produces("application/json")]
 [Tags("Uploads")]
-public class UploadsController(IUploadsService uploads) : ControllerBase
+public class UploadsController(IUploadsService uploads, IDocumentAccessAudit accessAudit) : ControllerBase
 {
     [HttpGet("maps")]
     public async Task<IResult> Maps(
@@ -351,6 +358,7 @@ public class UploadsController(IUploadsService uploads) : ControllerBase
     {
         var item = await uploads.OpenMapDocumentAsync(id, ct);
         if (item is null) return NotFound();
+        await accessAudit.RecordAsync($"map:{id}", download, ct);
         Response.Headers["Cache-Control"] = "private, no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers["Content-Disposition"] = DocumentHttpHeaders.BuildDisposition(item.FileName, download);

@@ -201,6 +201,7 @@ builder.Services.AddScoped<IFileRefs, FileRefs>();
 
 // Scoped, not singleton: it stamps audit rows with the caller identity, which comes from IHttpContextAccessor.
 builder.Services.AddScoped<IAuditWriter, AuditWriter>();
+builder.Services.AddScoped<IDocumentAccessAudit, DocumentAccessAudit>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ICurrentUserAccessor, CurrentUserAccessor>();
 builder.Services.AddScoped<ILocationsService, LocationsService>();

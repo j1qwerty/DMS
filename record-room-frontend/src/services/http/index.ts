@@ -548,9 +548,10 @@ export const httpFilesService: FilesApi = {
     return list(await get<Dto[]>(`/api/files/${fileId}/documents`), toRecordFileDocument);
   },
 
-  async uploadDocument(fileId, file, importToStudio) {
+  async uploadDocument(fileId, file, importToStudio, uploadOperationId) {
     const body = new FormData();
     body.append('document', file, file.name);
+    if (uploadOperationId) body.append('uploadOperationId', uploadOperationId);
     const suffix = importToStudio ? '?importToStudio=true' : '';
     const result = await attemptForm<Dto>(`/api/files/${fileId}/documents${suffix}`, body);
     return result.ok ? ok(toRecordFileDocument(result.value)) : result;

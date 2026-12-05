@@ -250,6 +250,7 @@ export interface FilesApi {
     fileId: string,
     file: File,
     importToStudio?: boolean,
+    uploadOperationId?: string,
   ): Promise<Result<RecordFileDocument>>;
   /** Destructive: removes one stored scan version. Admin-only on the API. */
   deleteDocument(fileId: string, documentId: string): Promise<Result<true>>;

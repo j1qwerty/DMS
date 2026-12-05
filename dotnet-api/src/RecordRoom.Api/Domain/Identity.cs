@@ -68,6 +68,7 @@ public class LoginHistoryEntry
     public required string Channel { get; set; }
     public required string Ip { get; set; }
     public string UserAgent { get; set; } = string.Empty;
+    public string? SessionId { get; set; }
     public DateTime LoginAt { get; set; } = DateTime.UtcNow;
     public DateTime? LogoutAt { get; set; }
     public required LoginOutcome Outcome { get; set; }

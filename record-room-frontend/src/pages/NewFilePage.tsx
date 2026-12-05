@@ -84,8 +84,8 @@ interface AttachmentOutcome {
   /** Stable retry identity for page scans. */
   pageNo?: number;
   scanId?: string;
-  /** Used to tell a newly stored PDF from older same-name versions. */
-  previousDocumentIds?: string[];
+  /** Stable server idempotency key reused when this item is retried. */
+  uploadOperationId: string;
 }
 
 /** Flatten the service's nested room hierarchy into shelf selector rows. */
@@ -313,13 +313,17 @@ export function NewFilePage() {
           kind: isPdf ? 'PDF document' : 'page scan',
           status: 'failed',
           message: 'Upload did not complete.',
+          uploadOperationId: crypto.randomUUID(),
         };
         outcomes.push(outcome);
         try {
           if (isPdf) {
-            const priorDocuments = await service.files.listDocuments(result.value.id);
-            outcome.previousDocumentIds = priorDocuments.map((row) => row.id);
-            const upload = await service.files.uploadDocument(result.value.id, document, true);
+            const upload = await service.files.uploadDocument(
+              result.value.id,
+              document,
+              true,
+              outcome.uploadOperationId,
+            );
             if (!upload.ok) outcome.message = upload.error;
             else {
               outcome.status = 'stored';
@@ -430,28 +434,12 @@ export function NewFilePage() {
           ),
         );
       } else {
-        const currentDocs = await service.files.listDocuments(createdId);
-        const beforeIds =
-          outcome.previousDocumentIds ?? currentDocs.map((doc) => doc.id);
-        outcome.previousDocumentIds = beforeIds;
-        const priorIds = new Set(beforeIds);
-        const matchingNew = currentDocs.filter(
-          (doc) => !priorIds.has(doc.id) && doc.filename === outcome.file.name,
+        const uploaded = await service.files.uploadDocument(
+          createdId,
+          outcome.file,
+          true,
+          outcome.uploadOperationId,
         );
-        if (matchingNew.length === 1) {
-          setAttachmentOutcomes((current) =>
-            current.map((item) =>
-              item.key === outcome.key
-                ? { ...item, status: 'stored', message: `Stored as document version ${matchingNew[0].version}.` }
-                : item,
-            ),
-          );
-          return;
-        }
-        if (matchingNew.length > 1) {
-          throw new Error('Multiple new versions share this filename. Review the record before retrying.');
-        }
-        const uploaded = await service.files.uploadDocument(createdId, outcome.file, true);
         if (!uploaded.ok) throw new Error(uploaded.error);
         setAttachmentOutcomes((current) =>
           current.map((item) =>

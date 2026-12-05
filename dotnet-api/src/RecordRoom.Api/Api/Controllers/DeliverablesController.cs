@@ -22,7 +22,8 @@ namespace RecordRoom.Api.Api.Controllers;
 [Authorize]
 [Produces("application/json")]
 [Tags("Digitization")]
-public class DeliverablesController(IScanStudioService studio, AppDbContext? db = null) : ControllerBase
+public class DeliverablesController(IScanStudioService studio, AppDbContext? db = null,
+    IDocumentAccessAudit? accessAudit = null) : ControllerBase
 {
     [Authorize(Policy = "perm:files.view")]
     [HttpGet]
@@ -143,6 +144,8 @@ public class DeliverablesController(IScanStudioService studio, AppDbContext? db 
             ? await studio.OpenPdfAsync(parentFileId, derivativeId, ct)
             : await studio.OpenPdfAsync(derivativeId, ct);
         if (item is null) return NotFound();
+        if (accessAudit is not null)
+            await accessAudit.RecordAsync($"derivative:{derivativeId}", download, ct);
         Response.Headers["Cache-Control"] = "private, no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers["Content-Disposition"] = DocumentHttpHeaders.BuildDisposition(item.FileName, download);

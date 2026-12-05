@@ -68,7 +68,7 @@ public class AuthController(IAuthService auth, ICurrentUserAccessor current) : C
     {
         var user = current.User;
         if (user is null) return Results.Unauthorized();
-        await auth.SignOutAsync(user.Id, Ip, ct);
+        await auth.SignOutAsync(user.Id, current.SessionId, Ip, ct);
         return Results.Ok(ApiResponse<object>.Ok(new { signedOut = true }));
     }
 }

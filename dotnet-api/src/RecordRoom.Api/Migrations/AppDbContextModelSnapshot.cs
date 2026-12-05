@@ -139,6 +139,10 @@ namespace RecordRoom.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("SessionId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<string>("Summary")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -1098,6 +1102,8 @@ namespace RecordRoom.Api.Migrations
 
                     b.HasIndex("LoginAt");
 
+                    b.HasIndex("SessionId");
+
                     b.ToTable("LoginHistory", (string)null);
                 });
 
@@ -1445,6 +1451,9 @@ namespace RecordRoom.Api.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
 
+                    b.Property<Guid?>("UploadOperationId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("UploadedAt")
                         .HasColumnType("datetime2");
 
@@ -1460,6 +1469,10 @@ namespace RecordRoom.Api.Migrations
 
                     b.HasIndex("RecordFileId", "Version")
                         .IsUnique();
+
+                    b.HasIndex("RecordFileId", "UploadOperationId")
+                        .IsUnique()
+                        .HasFilter("[UploadOperationId] IS NOT NULL");
 
                     b.ToTable("RecordFileDocuments", (string)null);
                 });

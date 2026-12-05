@@ -13,7 +13,7 @@ namespace RecordRoom.Api.Api.Controllers;
 [Authorize]
 [Produces("application/json")]
 [Tags("Record file documents")]
-public sealed class RecordFileDocumentsController(IRecordFileDocumentsService documents) : ControllerBase
+public sealed class RecordFileDocumentsController(IRecordFileDocumentsService documents, IDocumentAccessAudit accessAudit) : ControllerBase
 {
     [Authorize(Policy = "perm:files.view")]
     [HttpGet]
@@ -29,8 +29,8 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
     [RequestSizeLimit(50331648)]
     [RequestFormLimits(MultipartBodyLengthLimit = 50331648)]
     public async Task<IResult> Upload(int fileId, [FromForm] IFormFile? document, CancellationToken ct,
-        [FromQuery] bool importToStudio = false) =>
-        ApiResults.FromResult(await documents.UploadAsync(fileId, document, ct, importToStudio));
+        [FromQuery] bool importToStudio = false, [FromForm] Guid? uploadOperationId = null) =>
+        ApiResults.FromResult(await documents.UploadAsync(fileId, document, ct, importToStudio, uploadOperationId));
 
     [Authorize(Policy = "perm:files.view")]
     [HttpGet("{documentId:long}/content")]
@@ -38,6 +38,7 @@ public sealed class RecordFileDocumentsController(IRecordFileDocumentsService do
     {
         var item = await documents.OpenAsync(fileId, documentId, ct);
         if (item is null) return NotFound();
+        await accessAudit.RecordAsync($"attachment:{fileId}:{documentId}", download, ct);
         Response.Headers["Cache-Control"] = "private, no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         var disposition = new ContentDispositionHeaderValue(download ? "attachment" : "inline") { FileNameStar = item.FileName };

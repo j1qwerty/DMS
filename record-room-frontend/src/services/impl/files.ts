@@ -462,10 +462,10 @@ export const filesService: FilesApi = {
     return listLocalRecordDocuments(fileId);
   },
 
-  async uploadDocument(fileId, file, importToStudio) {
+  async uploadDocument(fileId, file, importToStudio, uploadOperationId) {
     const record = await filesService.get(fileId);
     if (!record) return err('File not found.', 'fileId');
-    const result = await addLocalRecordDocument(fileId, record.fileBarcode, file);
+    const result = await addLocalRecordDocument(fileId, record.fileBarcode, file, uploadOperationId);
     if (result.ok) {
       store.update((draft) =>
         log(draft, {

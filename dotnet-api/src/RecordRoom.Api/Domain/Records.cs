@@ -61,6 +61,8 @@ public class RecordFileDocument
     public long Id { get; set; }
     public int RecordFileId { get; set; }
     public int Version { get; set; }
+    /// <summary>Stable client operation key used to make one attachment upload retry safe.</summary>
+    public Guid? UploadOperationId { get; set; }
     public required string OriginalFileName { get; set; }
     public required string StorageKey { get; set; }
     public required string ContentType { get; set; }

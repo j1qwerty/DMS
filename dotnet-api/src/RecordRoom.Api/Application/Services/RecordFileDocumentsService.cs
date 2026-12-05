@@ -15,7 +15,8 @@ namespace RecordRoom.Api.Application.Services;
 public interface IRecordFileDocumentsService
 {
     Task<RecordFileDocumentDto[]?> ListAsync(int fileId, CancellationToken ct = default);
-    Task<Result<RecordFileDocumentDto>> UploadAsync(int fileId, IFormFile? document, CancellationToken ct = default, bool importToStudio = false);
+    Task<Result<RecordFileDocumentDto>> UploadAsync(int fileId, IFormFile? document, CancellationToken ct = default,
+        bool importToStudio = false, Guid? uploadOperationId = null);
     Task<PrivateDocumentContent?> OpenAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Result<bool>> DeleteAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Dictionary<int, string>?> GetOcrAsync(int fileId, long documentId, CancellationToken ct = default);
@@ -55,7 +56,8 @@ public sealed class RecordFileDocumentsService(
         return rows.Select(d => ToDto(d, file.Barcode)).ToArray();
     }
 
-    public async Task<Result<RecordFileDocumentDto>> UploadAsync(int fileId, IFormFile? document, CancellationToken ct = default, bool importToStudio = false)
+    public async Task<Result<RecordFileDocumentDto>> UploadAsync(int fileId, IFormFile? document,
+        CancellationToken ct = default, bool importToStudio = false, Guid? uploadOperationId = null)
     {
         var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId, ct);
         if (file is null) return Result<RecordFileDocumentDto>.Fail("Record not found.", "fileId");
@@ -66,7 +68,8 @@ public sealed class RecordFileDocumentsService(
             .Select(d => (int?)d.Version).MaxAsync(ct) ?? 0) + 1;
         var row = new RecordFileDocument
         {
-            RecordFileId = fileId, Version = version, OriginalFileName = stored.OriginalFileName,
+            RecordFileId = fileId, Version = version, UploadOperationId = uploadOperationId,
+            OriginalFileName = stored.OriginalFileName,
             StorageKey = stored.StorageKey, ContentType = stored.ContentType, SizeBytes = stored.SizeBytes,
             Sha256 = stored.Sha256, UploadedAt = DateTime.UtcNow, UploadedBy = current.UserName,
             PageCount = stored.PageCount,
@@ -80,6 +83,29 @@ public sealed class RecordFileDocumentsService(
         catch (DbUpdateException ex)
         {
             logger.LogWarning(ex, "Could not register file attachment v{Version} for record {FileId}.", version, fileId);
+            if (uploadOperationId is { } operationId)
+            {
+                db.ChangeTracker.Clear();
+                var committed = await db.FileDocuments.AsNoTracking()
+                    .Include(candidate => candidate.RecordFile)
+                    .FirstOrDefaultAsync(candidate => candidate.RecordFileId == fileId
+                        && candidate.UploadOperationId == operationId, ct);
+                if (committed is not null)
+                {
+                    await TryDeleteAsync(stored.StorageKey);
+                    if (committed.Sha256 == stored.Sha256
+                        && committed.SizeBytes == stored.SizeBytes
+                        && committed.OriginalFileName == stored.OriginalFileName
+                        && committed.ContentType == stored.ContentType
+                        && committed.ImportToStudio == (importToStudio && stored.ContentType == "application/pdf"))
+                    {
+                        return Result<RecordFileDocumentDto>.Ok(ToDto(committed, file.Barcode));
+                    }
+                    return Result<RecordFileDocumentDto>.Fail(
+                        "This upload operation was already used for different file content. Start a new upload.",
+                        "uploadOperationId");
+                }
+            }
             await TryDeleteAsync(stored.StorageKey);
             return Result<RecordFileDocumentDto>.Fail("This record was updated by another upload. Please retry.", "document");
         }

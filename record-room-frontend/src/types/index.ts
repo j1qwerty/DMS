@@ -514,6 +514,8 @@ export interface RecordFileDocument {
   /** Pages in a stored PDF; absent when the count is unknown. */
   pageCount?: number;
   studioImportPending?: boolean;
+  /** Local adapter retry identity; the HTTP API keeps this in upload metadata. */
+  uploadOperationId?: string;
 }
 
 export type DocumentOcrJobStatus = 'Queued' | 'Running' | 'Completed' | 'Failed';

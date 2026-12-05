@@ -36,7 +36,7 @@ public interface IAuthService
     Task<Result<AuthTokenResponse>> SignInWithPinAsync(PinLoginRequest request, string ip, string userAgent, CancellationToken ct = default);
     Task<Result<string>> RequestRecoveryAsync(string userName, CancellationToken ct = default);
     Task<Result<UserDto>> RecoverPasswordAsync(PasswordResetRequest request, CancellationToken ct = default);
-    Task SignOutAsync(int userId, string ip, CancellationToken ct = default);
+    Task SignOutAsync(int userId, string sessionId, string ip, CancellationToken ct = default);
     /// <summary>Effective capabilities for the role: the matrix, minus feature groups that are off.</summary>
     Task<string[]> PermissionsForAsync(Role role, CancellationToken ct = default);
 }
@@ -68,7 +68,7 @@ public sealed class AuthService(
 
     private async Task RecordAttemptAsync(
         string userName, AppUser? user, LoginOutcome outcome, string channel,
-        string detail, string ip, string userAgent, CancellationToken ct)
+        string detail, string ip, string userAgent, CancellationToken ct, string? sessionId = null)
     {
         db.LoginHistory.Add(new LoginHistoryEntry
         {
@@ -77,6 +77,7 @@ public sealed class AuthService(
             Channel = channel,
             Ip = ip,
             UserAgent = userAgent,
+            SessionId = sessionId,
             LoginAt = DateTime.UtcNow,
             Outcome = outcome,
             Detail = detail,
@@ -90,13 +91,13 @@ public sealed class AuthService(
 
     private string NewOtp() => Random.Shared.Next(100_000, 1_000_000).ToString();
 
-    private async Task<AuthTokenResponse> BuildTokenAsync(AppUser user, CancellationToken ct)
+    private async Task<AuthTokenResponse> BuildTokenAsync(AppUser user, string sessionId, CancellationToken ct)
     {
         var expires = DateTime.UtcNow.AddMinutes(_jwt.ExpiryMinutes);
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new(JwtRegisteredClaimNames.Jti, sessionId),
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Name, user.DisplayName),
             new(ClaimTypes.Role, user.Role.ToString()),
@@ -163,11 +164,12 @@ public sealed class AuthService(
             return Result<AuthTokenResponse>.Fail("Incorrect password.", "password");
         }
 
+        var sessionId = Guid.NewGuid().ToString("N");
         await RecordAttemptAsync(request.UserName, user, LoginOutcome.Success, "Web",
-            "Web login accepted", ip, userAgent, ct);
+            "Web login accepted", ip, userAgent, ct, sessionId);
         var tracked = await TouchAsync(user, ct);
         await db.SaveChangesAsync(ct);
-        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, ct));
+        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, sessionId, ct));
     }
 
     public async Task<Result<OtpChallengeResponse>> RequestOtpAsync(
@@ -212,11 +214,12 @@ public sealed class AuthService(
         }
 
         await cache.RemoveAsync(CacheKeys.Otp(user.UserName));
+        var sessionId = Guid.NewGuid().ToString("N");
         await RecordAttemptAsync(request.UserName, user, LoginOutcome.Success, "Mobile",
-            "Mobile OTP login accepted", ip, userAgent, ct);
+            "Mobile OTP login accepted", ip, userAgent, ct, sessionId);
         var tracked = await TouchAsync(user, ct);
         await db.SaveChangesAsync(ct);
-        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, ct));
+        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, sessionId, ct));
     }
 
     public async Task<Result<AuthTokenResponse>> SignInWithPinAsync(
@@ -235,11 +238,12 @@ public sealed class AuthService(
             return Result<AuthTokenResponse>.Fail("Incorrect PIN.", "pin");
         }
 
+        var sessionId = Guid.NewGuid().ToString("N");
         await RecordAttemptAsync(request.UserName, user, LoginOutcome.Success, "Mobile",
-            "Mobile PIN login accepted", ip, userAgent, ct);
+            "Mobile PIN login accepted", ip, userAgent, ct, sessionId);
         var tracked = await TouchAsync(user, ct);
         await db.SaveChangesAsync(ct);
-        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, ct));
+        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, sessionId, ct));
     }
 
     public async Task<Result<string>> RequestRecoveryAsync(string userName, CancellationToken ct = default)
@@ -293,22 +297,20 @@ public sealed class AuthService(
         return Result<UserDto>.Ok(ToDto(user));
     }
 
-    public async Task SignOutAsync(int userId, string ip, CancellationToken ct = default)
+    public async Task SignOutAsync(int userId, string sessionId, string ip, CancellationToken ct = default)
     {
-        var open = await db.LoginHistory
-            .Where(e => e.UserName != null && e.LogoutAt == null && e.Outcome == LoginOutcome.Success)
-            .OrderByDescending(e => e.LoginAt)
-            .FirstOrDefaultAsync(ct);
-        var name = open?.UserName;
-        if (name is null)
-        {
-            name = (await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct))?.UserName;
-        }
-        if (name is null) return;
-
-        if (open is not null) open.LogoutAt = DateTime.UtcNow;
-        await audit.LogAsync(db, AuditAction.Logout, "Session", userId.ToString(),
-            "session=active", "session=closed", $"{name} signed out");
+        if (string.IsNullOrWhiteSpace(sessionId)) return;
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null) return;
+        var open = await db.LoginHistory.FirstOrDefaultAsync(e =>
+            e.SessionId == sessionId && e.UserName == user.UserName
+            && e.LogoutAt == null && e.Outcome == LoginOutcome.Success, ct);
+        if (open is null) return;
+        open.LogoutAt = DateTime.UtcNow;
+        // Link the audit event to the exact successful login-history row while
+        // keeping the token's session identifier out of the general audit log.
+        await audit.LogAsync(db, AuditAction.Logout, "Session", open.Id.ToString(),
+            "session=active", "session=closed", $"{user.UserName} signed out");
         await db.SaveChangesAsync(ct);
     }
 
