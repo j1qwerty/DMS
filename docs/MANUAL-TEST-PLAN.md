@@ -108,6 +108,21 @@ The frontend production build passed. No automated tests, harnesses or browser c
 
 The frontend production build passed. No automated tests, harnesses or browser checks were run; manual verification remains pending.
 
+### FE-10.2 — Studio workspace scrolling, preview recovery and build blockers
+
+The frontend production build passed. No tests or browser checks were run under the current owner policy. Capture screenshots at **390×844**, **768×1024**, **1280×800**, and **200% zoom**, then verify:
+
+- **Long page rail:** With 1, 10 and 150 scan pages, open a distant page. Confirm the page rail scrolls independently, current page/order/status remain clear, and the toolbar and Build PDF action stay reachable without scrolling the whole workspace back to the top.
+- **Versions inspector:** At desktop widths, scroll the page rail and version list independently. Confirm the version inspector remains sticky while its own content scrolls; at phone width verify the list is reachable without covering page actions.
+- **Keyboard and touch:** Tab through page open controls and Earlier/Later reorder controls. Use the visible controls instead of drag. At 390×844, confirm page movement, OCR, compare and build actions remain usable and focus remains visible.
+- **Build blockers:** With pending review pages, confirm the latest-page count and the Review pages link. Activate it and verify the correct `/review/<fileId>` route. With an account lacking review permission, confirm the count remains but the link is absent.
+- **Broken preview:** Force a missing/invalid preview URL and confirm the rail and focused page show the recovery message while page metadata and other actions remain available.
+- **Import/load recovery:** Interrupt PDF import and workspace refresh. Confirm the existing error/banner remains visible and can be retried without losing the selected page, page order or current Studio controls.
+
+## FE-10.2 implementation commit `PENDING` — Studio workspace usability
+
+Frontend production build passed. No automated tests or browser checks were run; screenshot and manual verification remain pending.
+
 ### Implementation commit `ce8d29f` — FE-02.1 reader source/version clarity
 
 The frontend production build passed before commit. The build ran while separate FE-24 shell/layout edits were also present in the shared worktree; those files were excluded from this FE-02.1 commit. Manual verification remains pending under the current no-browser policy.

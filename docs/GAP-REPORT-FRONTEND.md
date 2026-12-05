@@ -161,6 +161,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-10.1.** Studio thumbnails have keyboard-focusable open controls and Earlier/Later controls in Reorder mode. The focused page inspector makes OCR and comparison reachable on phones and keeps the preview beside OCR on large screens. The Chrome check opened a page and ran OCR from the phone inspector. Larger workspace and build-blocker acceptance remain open.
 
+**FE-10.2.** The page grid now scrolls independently from the Studio workspace, and the version inspector has its own scroll area with a sticky desktop position. Broken page previews show a visible fallback in the rail and focused view. The build action explains the number of latest pages awaiting review and offers a permission-gated link to the file review route. Frontend production build passed; manual layout and screenshot checks remain pending. Component extraction, large-scale performance and a full visual redesign remain open.
+
 ### [ ] FE-11 · P1 · Make upload, import and build stages recoverable
 
 **Observed.** `NewFilePage.submit` creates the record and then uploads attachments. For images both it and Studio create metadata before attaching bytes. Studio `addPages` reports transfer progress by file, slices its failure summaries and uses an import-pending flag for PDFs. `unpackVersionIntoStudio` currently rasterizes a stored PDF in the browser and creates real scan rows one by one before replacement. A failed replacement explicitly asks staff to check whether it succeeded; the staging namespace is shared with regular scans. `executeBuildPdf` awaits the existing synchronous build. The UI already records append vs replace and the API checks approved-page removal and the prior scan set.

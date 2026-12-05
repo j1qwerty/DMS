@@ -86,9 +86,18 @@ export function ScanStudioPage() {
     if (!current || scan.version > current.version) approvedBuildPages.set(scan.pageNo, scan);
   }
   const buildablePageCount = approvedBuildPages.size;
+  const latestPages = new Map<number, FileScan>();
+  for (const scan of scans) {
+    const current = latestPages.get(scan.pageNo);
+    if (!current || scan.version > current.version) latestPages.set(scan.pageNo, scan);
+  }
+  const pendingReviewCount = [...latestPages.values()].filter(
+    (scan) => scan.status === 'Pending review',
+  ).length;
   const [derivatives, setDerivatives] = useState<DocumentDerivative[]>([]);
   const [documents, setDocuments] = useState<RecordFileDocument[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [previewErrors, setPreviewErrors] = useState<Record<string, boolean>>({});
   const previewCache = useRef<Record<string, { signature: string; url: string }>>({});
   const reloadSequence = useRef(0);
   const [fileNumber, setFileNumber] = useState('');
@@ -268,6 +277,7 @@ export function ScanStudioPage() {
       setPreviews(
         Object.fromEntries(Object.entries(nextCache).map(([id, entry]) => [id, entry.url])),
       );
+      setPreviewErrors({});
     },
     [fileId, updateOrderConflict, updateOrderDirty],
   );
@@ -1099,9 +1109,23 @@ export function ScanStudioPage() {
                   Build PDF
                 </Button>
                 {buildablePageCount === 0 && (
-                  <span className="muted text-[11px]">
-                    Approve a scan page to enable PDF build.
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--rr-surface-2)] px-2.5 py-2">
+                    <span className="muted text-[11px]">
+                      {pendingReviewCount > 0
+                        ? `${pendingReviewCount} latest page(s) need review before a PDF can be built.`
+                        : 'No latest approved pages are available to build a PDF.'}
+                    </span>
+                    {canReview && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="!h-8"
+                        onClick={() => navigate(`/review/${fileId}`)}
+                      >
+                        Review pages
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -1160,7 +1184,7 @@ export function ScanStudioPage() {
                   )}
                 </div>
               ) : (
-                <div className="grid gap-3 min-[360px]:grid-cols-2 xl:grid-cols-3">
+                <div className="grid max-h-[min(58dvh,680px)] gap-3 overflow-y-auto overscroll-contain p-1 min-[360px]:grid-cols-2 lg:max-h-[min(68dvh,820px)] xl:grid-cols-3">
                   {scans.map((scan, index) => (
                     <div
                       key={scan.id}
@@ -1186,16 +1210,29 @@ export function ScanStudioPage() {
                       )}
                     >
                       <div className="grid aspect-[3/4] place-items-center overflow-hidden bg-[var(--rr-surface-2)]">
-                        {previews[scan.id] ? (
+                        {previews[scan.id] && !previewErrors[scan.id] ? (
                           <img
                             src={previews[scan.id]}
                             alt={`Page ${scan.pageNo}`}
                             className="max-h-full max-w-full object-contain"
+                            onError={() =>
+                              setPreviewErrors((current) => ({ ...current, [scan.id]: true }))
+                            }
                           />
                         ) : (
                           <div className="flex flex-col items-center gap-1.5 p-3 text-center">
-                            <FilePdf size={26} className="text-accent" />
+                            <FilePdf
+                              size={26}
+                              className={
+                                previewErrors[scan.id] ? 'text-[var(--rr-danger)]' : 'text-accent'
+                              }
+                            />
                             <span className="muted text-xs font-semibold">Page {scan.pageNo}</span>
+                            {previewErrors[scan.id] && (
+                              <span className="text-[10px] font-semibold text-[var(--rr-danger)]">
+                                Preview could not render
+                              </span>
+                            )}
                             <span className="muted break-all text-[10px]">{scan.filename}</span>
                           </div>
                         )}
@@ -1269,7 +1306,7 @@ export function ScanStudioPage() {
           </div>
 
           {/* ------------------------------------------------- versions sidebar */}
-          <div className="space-y-4">
+          <div className="space-y-4 lg:sticky lg:top-3 lg:self-start">
             <Card>
               <div className="mb-3 flex items-center justify-between border-b border-base pb-3">
                 <div>
@@ -1312,7 +1349,7 @@ export function ScanStudioPage() {
               {unifiedVersions.length === 0 && scans.length === 0 && !draft ? (
                 <p className="muted py-4 text-center text-xs">No PDF versions registered yet.</p>
               ) : (
-                <div className="space-y-3">
+                <div className="max-h-[min(55dvh,640px)] space-y-3 overflow-y-auto overscroll-contain pr-1 lg:max-h-[min(68dvh,820px)]">
                   {unifiedVersions.map((version, index) => {
                     const isCurrent = index === 0;
                     const isPending = version.status === 'Pending approval';
@@ -1635,7 +1672,7 @@ export function ScanStudioPage() {
                   : 'flex',
               )}
             >
-              {previews[lightboxScan.id] ? (
+              {previews[lightboxScan.id] && !previewErrors[lightboxScan.id] ? (
                 <PageImageViewer
                   src={previews[lightboxScan.id]}
                   alt={`Page ${lightboxScan.pageNo}`}
@@ -1643,8 +1680,15 @@ export function ScanStudioPage() {
               ) : (
                 <div className="flex flex-1 items-center justify-center bg-slate-900 p-8 text-center">
                   <div className="flex flex-col items-center gap-2 text-center">
-                    <FilePdf size={36} className="text-accent" />
-                    <p className="text-xs text-white/70">No preview for this page</p>
+                    <FilePdf
+                      size={36}
+                      className={previewErrors[lightboxScan.id] ? 'text-red-400' : 'text-accent'}
+                    />
+                    <p className="text-xs text-white/70">
+                      {previewErrors[lightboxScan.id]
+                        ? 'Preview could not render. Reload Studio or download the source file.'
+                        : 'No preview for this page'}
+                    </p>
                   </div>
                 </div>
               )}
