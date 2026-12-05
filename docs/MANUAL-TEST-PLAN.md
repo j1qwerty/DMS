@@ -104,7 +104,7 @@ The frontend production build passed. No automated tests, harnesses or browser c
 - **Timestamp:** Compare report generation timestamps across API and local demo mode. Confirm the UTC suffix/label and the note that the app has no configured display timezone.
 - **Open limitation:** Confirm report export currently uses the local helper in API mode; API export authorization/source parity and paging remain open for a separate task.
 
-## FE-23.2 implementation commit `PENDING` — safe CSV and report scope labels
+## FE-23.2 implementation commit `69ea65303a9ce08578081ee9ea3297032bf4e53e` — safe CSV and report scope labels
 
 The frontend production build passed. No automated tests, harnesses or browser checks were run; manual verification remains pending.
 
