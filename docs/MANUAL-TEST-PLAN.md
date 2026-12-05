@@ -75,7 +75,7 @@ The frontend production build passed. Automated tests and browser checks were no
 - **Top-bar search and typing:** Change the registry search field and confirm URL state updates without removing other filters; verify query typing replaces one history entry rather than producing one Back step per character.
 - **Failure recovery:** Interrupt the registry read. Confirm a retryable error is shown, not “no matches,” and selection, export and relocation remain disabled until a successful read. Retry and confirm the current URL query is retained.
 
-## FE-17 implementation commit `PENDING` — URL-backed registry state
+## FE-17 implementation commit `80c75bef91cfbc1ad56c0b7cba4337c8880177fb` — URL-backed registry state
 
 The frontend production build passed. No automated tests, API harnesses, or browser checks were run under the owner’s current policy. Manual verification remains pending.
 
