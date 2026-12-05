@@ -396,3 +396,21 @@ The following implementation slices were reviewed on branch `v2c`, built, commit
 - Report previews and CSV exports now use a 5,000-row bound, SQL projections and deterministic tie-break ordering. Results expose returned rows, exact matching total and truncation; CSV responses include matching count headers. Existing `reports.export` policy is unchanged.
 - Server CSV serialization prefixes formula-like **string** values after leading control/whitespace with an apostrophe, matching FE-23; numeric cells remain numeric. The frontend/local report contract exposes true totals and cap state.
 - API and frontend production builds: passed. Known 5,000+ fixture counts, aggregates, CSV interpretation and permission denial: manual pending. Date/scope filters and asynchronous or streamed full exports remain open; this commit reports a cap rather than claiming full export coverage.
+
+## 10. Build-only implementation checkpoint (2026-12-05, continued)
+
+### BE-04 scan OCR provenance, concurrency and correction protection — commit `feb38878dbc3530f504f5e724e2ddb51e0eb3242`
+
+- Scan corrections now require both `expectedRevision` and `expectedSourceRevision`. Stale text or source returns HTTP 409 with current text/revision/source metadata; successful edits increment `OcrRevision`, mark `OcrTextSource=manual`, and write audit metadata without recording OCR text.
+- New migration adds `OcrTextSource`; existing values default to `legacy_unknown`. OCR paths skip manual text (including deliberate blanks) and conservatively preserve non-empty legacy text. Machine OCR/import paths record their text source, and import carries correction provenance.
+- Windows x64 API project build passed: 0 errors, 2 existing nullable warnings. Manual concurrent edit, stale source, migration and rerun checks remain pending. Earlier legacy blank intent cannot be reconstructed from historical rows; a blank `legacy_unknown` value is not claimed to have been a deliberate manual clear. BE-04 stays open for full acceptance and scan correction UI checks.
+
+### BE-13 SQL-paged Worklist and Review summaries — commit `feb38878dbc3530f504f5e724e2ddb51e0eb3242`
+
+- Added `GET /api/digitization/worklist` and `GET /api/digitization/review-queue`, projecting counts and per-file identities in SQL, filtering before paging, sorting by last activity/file number/file ID, clamping page size to 1–200 and normalizing out-of-range pages. Review queue rows contain pending scan/PDF counts only; file-specific detail remains scoped to the existing per-file calls. Existing array endpoints remain compatible.
+- API build passed. SQL result counts, authorization, ordering, and old-client compatibility are manual pending. The Worklist does not yet aggregate durable OCR job stages; FE-14 labels page/import states separately. Other broad list endpoints in BE-13 and query-plan/load measurement remain open.
+
+### BE-16 production startup and health gates — commit `feb38878dbc3530f504f5e724e2ddb51e0eb3242`
+
+- Production startup requires SQL Server Hangfire persistence, an explicitly configured absolute writable document directory outside ContentRoot, and successful configured migrations. Readiness checks DB/schema, storage, persistent worker and selected OCR engine; production returns 503 with generic statuses when a required dependency is unavailable. Redis remains separately reported and optional. Detailed exceptions are logged server-side.
+- API build passed. Staging startup/readiness matrix, same-point SQL/blob backup/restore, hash comparison and post-restore job recovery, DB least privilege, and multi-instance feature propagation remain unperformed and open. This commit is a bounded implementation slice, not a verified production deployment or restore drill.
