@@ -59,7 +59,7 @@ The frontend production build passed before commit. The build ran while separate
 - Open page 2 of an older uploaded PDF, move between Document, OCR, and Full page, and confirm the source and page remain selected. In OCR, choose “Studio workspace · individual scans” and confirm the workspace scan selection is still available.
 - Repeat at 1280×720 and 390×844, then at 200% browser zoom. Check the selector remains reachable and its selected value remains legible.
 
-### FE-07.1 — route selection fallback (commit hash pending)
+### Implementation commit `b1883ba` — FE-07.1 route selection fallback
 
 Frontend production build passed. Manual verification remains pending under the current no-browser policy.
 
