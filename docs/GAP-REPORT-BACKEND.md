@@ -105,6 +105,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Attachment implementation.** Manual reruns update stored text, committed page count and result revision in one database save after each page. The integration test paused the worker before page two and observed the first page and revision through service reads. An early error preserves committed pages and the last saved text for unread pages. Continuing after isolated page errors and distinguishing every page outcome remain open.
 
+**BE-03 per-page outcome slice, commit `ef43938`.** OCR jobs now persist ordered per-page success/blank/failure outcomes and counters. Recoverable engine/page failures are recorded and processing continues; job-wide source, engine, timeout and resource failures stop safely. Successful and blank outcomes are skipped on recovery while failed pages are retried. Blank or failed recognition never replaces saved text. A migration adds outcome storage and DTO reads expose the result. API build passed; migration application, retry/reload, correction preservation and partial-result behavior remain manual-pending. Legacy jobs without outcome JSON use a conservative checkpoint inferred from saved text and correction markers, so historic blank intent cannot always be known.
+
 ### [ ] BE-03B · P1 · Track Studio import separately from OCR
 
 **Observed.** `ImportToStudio` doubles as a pending flag. `ProcessDocumentAsync` rasterizes for extraction, then rereads and rasterizes before creating Studio rows. Imported `FileScanPage` rows store a human-readable note with the original filename and a copy of the then-current OCR text. There is no structured original attachment/page link. Later attachment OCR and Studio OCR mutate separate text snapshots.
@@ -194,6 +196,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Custody slice.** Reconciliation, sign-off, and returns against one intake now serialize with a SQL Server application lock. Reconciliation cannot undercount recorded returns, same-signer sign-off replay retains its timestamp, and a signed-off intake rejects later returns. Local adapter regressions cover equal-size partial handovers and replay. Relocation/location-disable concurrency and an actual SQL Server race remain open.
 
 **Location slice (BE-08B.2).** Shelf-placement file creation and relocation share a transaction-owned `RecordRoom:LocationHierarchy` application lock on SQL Server with room, section, almirah, and shelf status updates. Relocation and create re-read the destination chain while holding the lock and require an operational room and active section, almirah, and shelf. Moving an occupied room out of Operational or deactivating an occupied almirah/shelf is refused; section deactivation retains its active-child guard under the same lock. A serialized-order regression covers relocation-first and deactivation-first outcomes plus an active shelf under an inactive section. Build only has been run; test execution remains deferred under the current verification policy. Manual SQL Server concurrency checks are in `docs/MANUAL-TEST-PLAN.md`.
+
+**BE-08B hierarchy completion slice, commit `bcb2f5c`.** Section/almirah/shelf creation and reactivation now validate the full active ancestor chain while holding the shared hierarchy lock. Room/section/almirah/shelf deletion also serializes with creates and relocations and keeps audit writes in the same transaction. API build passed; SQL Server create/delete/reactivation/deactivation races remain manual-pending.
 
 ### [ ] BE-08C · P2 · Add missing-file investigation and recovery if approved (N10)
 
@@ -421,6 +425,13 @@ The following implementation slices were reviewed on branch `v2c`, built, commit
 
 ## 10. Build-only implementation checkpoint (2026-12-05, continued)
 
+### 2026-12-05 batch 17: OCR page outcomes, location hierarchy and bulk history
+
+- **BE-03** `feat(api): persist per-page OCR outcomes` (`ef43938`): success/blank/failure outcomes and counters persist per attachment page; recoverable failures continue, successful/blank pages are skipped on resume, and previous text is retained for blank/failure results.
+- **BE-08B** `fix(api): serialize location hierarchy changes` (`bcb2f5c`): parent checks and the shared hierarchy transaction lock cover child create/reactivation and create/delete/status races.
+- **BE-13** `feat(api): page bulk import job history` (`a83d60d`): bounded summaries, stable paging and exact totals; full rows load only when a job is opened.
+- API Windows x64 project build passed with 0 errors and 2 existing nullable warnings. No tests, HTTP harness, migration execution or browser checks were run. Manual checks are in `MANUAL-TEST-PLAN.md`.
+
 ### 2026-12-05 batch 16: permission gates, movement conflicts, PDF identity and OCR signals
 
 - **BE-07** `fix(api): protect file registry read access` (`a462103`): added `files.view` to registry list, departments, count, ID and barcode reads. Wider authorization matrix and denied-role checks remain open.
@@ -439,6 +450,8 @@ The following implementation slices were reviewed on branch `v2c`, built, commit
 
 - Added `GET /api/digitization/worklist` and `GET /api/digitization/review-queue`, projecting counts and per-file identities in SQL, filtering before paging, sorting by last activity/file number/file ID, clamping page size to 1–200 and normalizing out-of-range pages. Review queue rows contain pending scan/PDF counts only; file-specific detail remains scoped to the existing per-file calls. Existing array endpoints remain compatible.
 - API build passed. SQL result counts, authorization, ordering, and old-client compatibility are manual pending. The Worklist does not yet aggregate durable OCR job stages; FE-14 labels page/import states separately. Other broad list endpoints in BE-13 and query-plan/load measurement remain open.
+
+**BE-13 bulk history paging, commit `a83d60d`.** `GET /api/bulk/jobs` now applies a 25-item default page, clamps page size to 1–200, normalizes out-of-range pages, orders by creation time and ID, and projects summaries without loading job rows. `/jobs/{id}` remains the detail read. The HTTP and local adapters and history UI support the paged shape. Frontend/API production builds passed; page bounds, totals, detail navigation and concurrent-write snapshot consistency remain manual-pending. Other broad list endpoints and query-plan/load measurement remain open.
 
 ### BE-16 production startup and health gates — commit `feb38878dbc3530f504f5e724e2ddb51e0eb3242`
 

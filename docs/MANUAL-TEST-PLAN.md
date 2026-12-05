@@ -1,5 +1,19 @@
 # Manual verification plan
 
+This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
+
+## Batch 17 — commits and manual acceptance (build-only; 2026-12-05)
+
+Build evidence: `pnpm build` passed (5,274 modules). API project build passed with `dotnet build src/RecordRoom.Api/RecordRoom.Api.csproj -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch17-api` (0 errors, 2 existing nullable warnings). No tests, lint, format, HTTP harness, migration application, or browser checks were run.
+
+| Commit | Implemented slice | Manual checks to run |
+|---|---|---|
+| `4ffaadf` `feat(frontend): clarify scan studio workspace` | FE-10 Studio hierarchy and responsive inspector | At 1280×720, 768px and 390×844 in light/dark, open 1-page and multi-page workspaces; check card position/page/source/status, reorder via Earlier/Later then Save, open `?page=<scanId>`, and toggle OCR/Compare. Confirm preview and text are reachable on phone, compare panes stack on phone and sit side-by-side on desktop, and import append/replace prompts are unchanged. Capture screenshots for each width/theme. |
+| `b3fad3f` `fix(frontend): require deliberate PDF source selection` | FE-07 approved default and rejected-only history | With only rejected/pending sources, open Document/Preview/OCR without `v`; confirm no source silently renders and the version rail/selector explains needs-review. Explicitly select a rejected source and confirm it opens with its status. Confirm an Approved version remains default when present and exact `v=derivative:<id>` bookmarks still select that version. |
+| `a83d60d` `feat(api): page bulk import job history` | BE-13 bulk history paging | With 201+ jobs, confirm default 25 summaries, exact total and no `rows` in list items; check `pageSize=0`, `201`, out-of-range pages and equal timestamps; verify stable non-overlapping order; open a job and confirm the detail endpoint still returns rows; confirm Previous/Next and displayed counts agree. |
+| `bcb2f5c` `fix(api): serialize location hierarchy changes` | BE-08B hierarchy and deletion races | Add each child under active ancestors and reject inactive/mismatched ancestors. Race child create and deletion against parent deactivation/deletion; race file relocation against destination deactivation; reactivate child locations with inactive/active ancestors; confirm no invalid hierarchy or occupied-location removal. Use SQL Server for concurrency. |
+| `ef43938` `feat(api): persist per-page OCR outcomes` | BE-03 attachment OCR outcomes/checkpoints | Apply the migration over existing jobs; run mixed successful/blank/page-failed/later-success pages and check counts/outcomes, continuation and retained prior text; interrupt/resume and confirm only failed pages rerun; test unavailable engine, timeout, malformed input and resource limits; read latest/exact job status and check manual corrections/intentional blanks. |
+
 ## Batch 16 — commits and manual acceptance (build-only; 2026-12-05)
 
 Build evidence: `pnpm build` passed (5,274 modules). API project build passed using `dotnet build src/RecordRoom.Api/RecordRoom.Api.csproj -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch16-api` (0 errors, 2 existing nullable warnings). No tests, lint, format, HTTP harness or browser checks were run. The initial solution-level RID build was unsupported by the SDK; the project-level build is the successful evidence.
@@ -11,10 +25,6 @@ Build evidence: `pnpm build` passed (5,274 modules). API project build passed us
 | `2158883` `fix(api): report issue state conflicts accurately` | BE-08 HTTP conflict contract | Cause duplicate active-file claim, receipt-number contention and concurrent partial/full return; confirm issue/return conflicts return 409 with the specific conflict field while malformed input remains 400; check client refresh/retry messaging. |
 | `0bb0c69` `fix(api): validate PDF page identity before build` | BE-11 composition source recheck | Change source barcode/page identity during a controlled PDF build; confirm build is rejected and temporary output is removed; confirm ordinary approved-source build keeps page order, scan review state and pending derivative approval. |
 | `482a620` `feat(api): expose safe OCR operations signals` | BE-17 OCR metrics/logs | Check `/api/health` with healthy/unavailable DB and unavailable OCR tables: measured count should be numeric only when measurable and otherwise `null`; stale attachment/scan jobs alone count after configured age; healthy/failing OCR logs show safe categories, durations, retries/page counters, and omit OCR text, storage keys, tokens and provider details. |
-
-## Existing pushed commits
-
-This file tracks what to verify manually while implementation continues. The automated test suites and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation commit.
 
 ## Existing pushed commits
 

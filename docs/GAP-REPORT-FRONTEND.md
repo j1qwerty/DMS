@@ -151,6 +151,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-07.2 version rail metadata.** The rail now surfaces a compressed copy’s source filename and saved size reduction, plus any reviewer note, without changing its selected-source or default behavior. Frontend build passed; manual checks remain pending.
 
+**FE-07.3 source-default safety, commit `b3fad3f`.** Automatic selection now falls back only to an Approved version. Rejected/pending-only histories show an explicit needs-review state and source selector; source-qualified bookmarks and intentional selection of a non-approved source remain available. Frontend production build passed; manual reader/version acceptance remains pending.
+
 ### [ ] FE-08 · P2 · Optional N1 OCR activity across records
 
 After FE-03/04, show a compact authorized jobs list with record, qualified source, actual stage and progress, and a deep link to the reader. Keep confidential text out of notifications. Verify refresh, multi-tab, permission loss and paging.
@@ -170,6 +172,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-10.1.** Studio thumbnails have keyboard-focusable open controls and Earlier/Later controls in Reorder mode. The focused page inspector makes OCR and comparison reachable on phones and keeps the preview beside OCR on large screens. The Chrome check opened a page and ran OCR from the phone inspector. Larger workspace and build-blocker acceptance remain open.
 
 **FE-10.2.** The page grid now scrolls independently from the Studio workspace, and the version inspector has its own scroll area with a sticky desktop position. Broken page previews show a visible fallback in the rail and focused view. The build action explains the number of latest pages awaiting review and offers a permission-gated link to the file review route. Frontend production build passed; manual layout and screenshot checks remain pending. Component extraction, large-scale performance and a full visual redesign remain open.
+
+**FE-10.3 Studio hierarchy, commit `4ffaadf`.** Page cards now show composition position, source filename, page number and review state, with reorder actions moved below their details. The focused page labels its position and source; narrow layouts keep the preview reachable beside OCR and stack compare panes. Existing imports and URL-backed selection are preserved. Frontend production build passed; screenshot and layout acceptance remain manual-pending.
 
 ### [ ] FE-11 · P1 · Make upload, import and build stages recoverable
 
@@ -478,3 +482,10 @@ Implemented slices in this commit:
 10. Inspect Room, New File, Barcode, Location and Scan routes with a large registry fixture; confirm they use bounded/scoped reads, preserve feature gates, and show helpful empty/error results.
 
 **Status:** Build-pass implementation slices only. Manual acceptance remains open. Keep FE-05/12/13/14/16/19/21/28 partial where report dependencies or backend seams remain open; do not mark full gap closure based on compilation.
+
+## 2026-12-05 build-only implementation checkpoint — batch 17
+
+- FE-07 commit `b3fad3f`: do not silently default to rejected/pending-only versions; require explicit source selection while preserving approved defaults and qualified bookmarks.
+- FE-10 commit `4ffaadf`: clarify Studio page source, composition position and review state; make OCR/compare usable in narrow layouts.
+- BE-13 frontend slice commit `a83d60d`: bulk history UI and adapters consume bounded paged summaries while opening full details on demand.
+- `pnpm build` passed (5,274 modules). No tests, lint, format, or browser checks were run. Manual role, layout, screenshot, source-selection and paging checks are listed in `MANUAL-TEST-PLAN.md`.

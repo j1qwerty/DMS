@@ -1,0 +1,104 @@
+# v2c gap implementation status
+
+Updated 2026-12-05. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
+
+## Progress
+
+- **53 approved existing-fix/UI tasks:** 4 done, 4 build-pass, 45 partial, 0 untouched.
+- **10 optional feature additions:** deferred by owner. Do not implement without renewed approval.
+- **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
+- `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
+
+## Recently pushed batches
+
+| Commit | Finding | State/evidence | Manual checks |
+|---|---|---|---|
+| `4ffaadf` `feat(frontend): clarify scan studio workspace` | FE-10 | Partial; frontend production build passed | 1280×720, 768px and 390×844, light/dark; Studio page position/source/status, reorder, query selection, OCR and Compare, import prompts; capture screenshots. |
+| `b3fad3f` `fix(frontend): require deliberate PDF source selection` | FE-07 | Partial; frontend production build passed | Rejected-only, approved plus rejected, explicit source selection, source-qualified bookmarks across Document/Preview/OCR. |
+| `a83d60d` `feat(api): page bulk import job history` | BE-13 | Partial; API + frontend production builds passed | 201+ jobs, 25-item page, size clamping, out-of-range page, stable tie-break, totals, detail endpoint, Previous/Next. |
+| `bcb2f5c` `fix(api): serialize location hierarchy changes` | BE-08B | Partial; API production build passed | Active/inactive ancestor create/reactivate, create/delete/deactivate/relocate races on SQL Server, occupied locations. |
+| `ef43938` `feat(api): persist per-page OCR outcomes` | BE-03 | Partial; API production build passed | Apply migration; mixed success/blank/failure continuation; retained text; resume/retry; engine/source/timeout/resource stops; correction preservation. |
+| `cb66242` `docs(gaps): record permission and OCR ops batch` | Reports/manual plan | Documentation checkpoint; prior batch builds passed | See Batch 16 in the manual plan. |
+| `482a620` `feat(api): expose safe OCR operations signals` | BE-17 | Partial; API production build passed | Health metric unknown/null when unavailable; stale job count; safe logs/redaction. |
+| `0bb0c69` `fix(api): validate PDF page identity before build` | BE-11 | Partial; API production build passed | Source mutation during build, cleanup, unchanged scan review and pending derivative approval. |
+| `2158883` `fix(api): report issue state conflicts accurately` | BE-08 | Partial; API production build passed | Issue/return conflicts produce 409, malformed input remains 400, concurrent SQL race recovery. |
+| `a462103` `fix(api): protect file registry read access` | BE-07 | Partial; API production build passed | Registry read roles, anonymous/unauthorized denial and barcode feature gate. |
+| `f40ccb9` `fix(frontend): align capability route gates` | FE-31 | Partial; frontend production build passed | Movement issue-only/return-only/neither, route/palette feature parity, protected deep links and fail-closed capabilities. |
+
+Batch 17 build results: frontend `pnpm build` passed (5,274 modules); API Windows x64 project build passed with 0 errors and 2 existing nullable warnings. No tests or browser checks were run.
+
+## P0 — release, authorization and data integrity
+
+| ID | Status | Latest implementation reference |
+|---|---|---|
+| FE-29 | DONE | `e7681be` |
+| BE-00B | DONE | `885a97e` |
+| FE-01 | PARTIAL | `4887f00` |
+| BE-00 | DONE | `eeae9dd` |
+| BE-01 | DONE | `2afe223` |
+| BE-04 | PARTIAL | `feb3887` |
+| BE-02 | PARTIAL | `bb885b3` |
+| BE-03 | PARTIAL | `ef43938` |
+| FE-03 | PARTIAL | `53d450f` |
+| FE-05 | PARTIAL | `1884677` |
+| FE-19 | PARTIAL | `1884677` |
+| BE-07 | PARTIAL | `a462103` |
+| BE-07B | PARTIAL | `8a9f761` |
+| BE-16A | PARTIAL | `946fae9` |
+| BE-08 | PARTIAL | `2158883` |
+| BE-08B | PARTIAL | `bcb2f5c` |
+| BE-09 | PARTIAL | `c51f2e9` |
+| FE-12 | PARTIAL | `1884677` |
+| FE-28 | PARTIAL | `1884677` |
+| FE-13 | PARTIAL | `1884677` |
+| BE-11 | PARTIAL | `0bb0c69` |
+| FE-31 | PARTIAL | `f40ccb9` |
+| FE-20 | PARTIAL | `a355a7e` |
+| BE-16 | PARTIAL | `feb3887` |
+| BE-18 | PARTIAL | `1f15fa0` |
+
+## P1 — core operator workflows and scale
+
+| ID | Status | Latest implementation reference |
+|---|---|---|
+| FE-02 | PARTIAL | `e8469ae` / `63be29c` |
+| FE-04 | PARTIAL | `a5942d2` |
+| FE-06 | PARTIAL | `c51f2e9` |
+| FE-07 | PARTIAL | `b3fad3f` |
+| FE-10 | PARTIAL | `4ffaadf` |
+| FE-11 | PARTIAL | `03cac89` |
+| FE-14 | PARTIAL | `1884677` |
+| FE-16 | PARTIAL | `1884677` |
+| FE-17 | PARTIAL | `655633c` |
+| FE-21 | PARTIAL | `1884677` |
+| FE-23 | PARTIAL | `b443773` |
+| FE-30 | PARTIAL | `1531792` |
+| BE-03B | PARTIAL | `ba6ed3b` |
+| BE-05 | PARTIAL | `b4016ac` |
+| BE-06 | PARTIAL | `bb885b3` |
+| BE-10 | PARTIAL | `03cac89` |
+| BE-11B | BUILD PASS | `b443773` |
+| BE-12 | PARTIAL | `ba6ed3b` |
+| BE-13 | PARTIAL | `a83d60d` |
+| BE-13B | PARTIAL | `5c8065c` |
+| BE-13C | BUILD PASS | `b443773` |
+| BE-15 | PARTIAL | `03cac89` |
+| BE-15B | PARTIAL | `b443773` |
+
+## P2/P3 — approved existing improvements
+
+| ID | Priority | Status | Latest implementation reference |
+|---|---|---|---|
+| FE-22 | P2 | BUILD PASS | `8c24234` |
+| FE-24 | P2 | PARTIAL | `9d7c836` |
+| FE-27 | P2 | BUILD PASS | `8c24234` |
+| BE-17 | P2 | PARTIAL | `482a620` |
+| BE-19 | P2 | PARTIAL | `3593169` |
+
+## Optional features deferred by owner
+
+N1–N11 remain out of scope: FE-08 OCR activity, FE-09 OCR history restore, FE-15 quality queue, FE-18 saved searches, FE-25 archival handover, FE-26 bilingual UI, FE-32 metadata corrections, BE-08C missing-file recovery, BE-10B audited metadata amendments, and BE-14 PDF/A handover. N3, N4, N7 and N10 extensions are also deferred as noted in their respective gap cards.
+
+## Next implementation order
+
+Continue the remaining P0 gaps first, then P1, then approved existing P2/P3 improvements. Use the manual plan to prepare acceptance per commit; run only production builds until every in-scope implementation task has a concrete slice. Then reconcile every ID, review all accumulated changes, run the full manual/automated regression requested by the owner, and update status before declaring completion.
