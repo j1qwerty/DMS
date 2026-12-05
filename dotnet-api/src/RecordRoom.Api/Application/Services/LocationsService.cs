@@ -193,6 +193,10 @@ public sealed class LocationsService(
 
     public async Task<Result<bool>> DeleteRoomAsync(int id, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<bool>.Fail("A location update is in progress. Retry removing the room.", "id");
+
         var room = await db.Rooms.FirstOrDefaultAsync(r => r.Id == id, ct);
         if (room is null) return Result<bool>.Fail("Room not found.", "id");
 
@@ -207,7 +211,6 @@ public sealed class LocationsService(
         var files = await db.Files.CountAsync(f => f.RoomId == id, ct);
         if (files > 0) return Result<bool>.Fail($"{files} file(s) are still recorded in {room.Name}. Move them first.", "id");
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Rooms.Remove(room);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(db, AuditAction.Delete, "Room", id.ToString(),
@@ -227,11 +230,17 @@ public sealed class LocationsService(
 
     public async Task<Result<SectionDto>> AddSectionAsync(int roomId, SectionInput input, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<SectionDto>.Fail("A location update is in progress. Retry adding the section.", "roomId");
+
         var name = input.Name?.Trim() ?? string.Empty;
         if (name.Length == 0) return Result<SectionDto>.Fail("Section name is required.", "name");
 
         var room = await db.Rooms.FirstOrDefaultAsync(r => r.Id == roomId, ct);
         if (room is null) return Result<SectionDto>.Fail("Room not found.", "roomId");
+        if (room.Status != RoomStatus.Operational)
+            return Result<SectionDto>.Fail($"{room.Code} is {room.Status.ToString().ToLower()} and cannot accept new sections.", "roomId");
 
         var clash = await db.Sections.AnyAsync(
             s => s.RoomId == roomId && s.Name.ToLower() == name.ToLower(), ct);
@@ -245,7 +254,6 @@ public sealed class LocationsService(
             Status = ParseStatus(input.Status, StorageStatus.Active),
         };
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Sections.Add(section);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(db, AuditAction.Create, "Section", section.Id.ToString(),
@@ -276,6 +284,9 @@ public sealed class LocationsService(
         if (clash) return Result<SectionDto>.Fail($"Section \"{name}\" already exists here.", "name");
 
         var nextStatus = input.Status is null ? section.Status : ParseStatus(input.Status, section.Status);
+        if (nextStatus == StorageStatus.Active && section.Status != StorageStatus.Active
+            && !await db.Rooms.AnyAsync(r => r.Id == section.RoomId && r.Status == RoomStatus.Operational, ct))
+            return Result<SectionDto>.Fail("The section's room must be operational before the section can be activated.", "status");
 
         // Legacy guard: a section may not go inactive while it still holds
         // active almirahs, because their files would lose a resolvable parent.
@@ -316,13 +327,16 @@ public sealed class LocationsService(
 
     public async Task<Result<bool>> DeleteSectionAsync(int id, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<bool>.Fail("A location update is in progress. Retry removing the section.", "id");
+
         var section = await db.Sections.FirstOrDefaultAsync(s => s.Id == id, ct);
         if (section is null) return Result<bool>.Fail("Section not found.", "id");
 
         var units = await db.StorageUnits.CountAsync(u => u.SectionId == id, ct);
         if (units > 0) return Result<bool>.Fail($"Remove the {units} almirah(s) in {section.Name} first.", "id");
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Sections.Remove(section);
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(db, AuditAction.Delete, "Section", id.ToString(),
@@ -337,8 +351,16 @@ public sealed class LocationsService(
 
     public async Task<Result<StorageUnitDto>> AddAlmirahAsync(int sectionId, AlmirahInput input, CancellationToken ct)
     {
-        var section = await db.Sections.FirstOrDefaultAsync(s => s.Id == sectionId, ct);
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<StorageUnitDto>.Fail("A location update is in progress. Retry adding the almirah.", "sectionId");
+
+        var section = await db.Sections.Include(s => s.Room).FirstOrDefaultAsync(s => s.Id == sectionId, ct);
         if (section is null) return Result<StorageUnitDto>.Fail("Section not found.", "sectionId");
+        if (section.Status != StorageStatus.Active)
+            return Result<StorageUnitDto>.Fail($"{section.Code} is {Display.Storage(section.Status).ToLower()} and cannot accept new almirahs.", "sectionId");
+        if (section.Room?.Status != RoomStatus.Operational)
+            return Result<StorageUnitDto>.Fail($"{section.Room?.Code} is {section.Room?.Status.ToString().ToLower()} and cannot accept new almirahs.", "sectionId");
 
         var code = input.Code?.Trim().ToUpperInvariant() ?? string.Empty;
         if (code.Length == 0) return Result<StorageUnitDto>.Fail("Almirah code is required.", "code");
@@ -370,6 +392,7 @@ public sealed class LocationsService(
             "-", $"{section.Code} / {unit.Code}",
             $"Almirah {unit.Code} added to {section.Name}");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Locations, "almirah.created", unit.Id.ToString(),
             $"Almirah {unit.Code} added");
 
@@ -401,6 +424,11 @@ public sealed class LocationsService(
         }
 
         var nextStatus = input.Status is null ? unit.Status : ParseStatus(input.Status, unit.Status);
+        if (nextStatus == StorageStatus.Active && unit.Status != StorageStatus.Active
+            && !await db.Sections.AnyAsync(s => s.Id == unit.SectionId && s.Status == StorageStatus.Active
+                && s.RoomId == unit.RoomId
+                && db.Rooms.Any(r => r.Id == unit.RoomId && r.Status == RoomStatus.Operational), ct))
+            return Result<StorageUnitDto>.Fail("The almirah's section and room must be active before the almirah can be activated.", "status");
         if (nextStatus != StorageStatus.Active && nextStatus != unit.Status)
         {
             var fileCount = await db.Files.CountAsync(file => file.AlmirahId == id
@@ -440,6 +468,10 @@ public sealed class LocationsService(
 
     public async Task<Result<bool>> DeleteAlmirahAsync(int id, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<bool>.Fail("A location update is in progress. Retry removing the almirah.", "id");
+
         var unit = await db.StorageUnits.Include(u => u.Shelves).FirstOrDefaultAsync(u => u.Id == id, ct);
         if (unit is null) return Result<bool>.Fail("Almirah not found.", "id");
 
@@ -452,6 +484,7 @@ public sealed class LocationsService(
         await audit.LogAsync(db, AuditAction.Delete, "StorageUnit", id.ToString(),
             $"{unit.Code} / {StatusName(unit.Status)}", "deleted", $"Almirah {unit.Code} removed");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Locations, "almirah.deleted", id.ToString(),
             $"Almirah {unit.Code} removed");
         return Result<bool>.Ok(true);
@@ -459,8 +492,25 @@ public sealed class LocationsService(
 
     public async Task<Result<ShelfDto>> AddShelfAsync(int almirahId, ShelfInput input, CancellationToken ct)
     {
-        var unit = await db.StorageUnits.Include(u => u.Shelves).FirstOrDefaultAsync(u => u.Id == almirahId, ct);
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<ShelfDto>.Fail("A location update is in progress. Retry adding the shelf.", "almirahId");
+
+        var unit = await db.StorageUnits.Include(u => u.Shelves)
+            .Include(u => u.Section!).ThenInclude(s => s.Room)
+            .Include(u => u.Room)
+            .FirstOrDefaultAsync(u => u.Id == almirahId, ct);
         if (unit is null) return Result<ShelfDto>.Fail("Almirah not found.", "almirahId");
+        if (unit.Status != StorageStatus.Active)
+            return Result<ShelfDto>.Fail($"{unit.Code} is {Display.Storage(unit.Status).ToLower()} and cannot accept new shelves.", "almirahId");
+        if (unit.Section is null || unit.Section.Status != StorageStatus.Active)
+            return Result<ShelfDto>.Fail("The almirah's section is missing or inactive and cannot accept new shelves.", "almirahId");
+        if (unit.RoomId != unit.Section.RoomId)
+            return Result<ShelfDto>.Fail("The almirah and its section do not belong to the same room.", "almirahId");
+        if (unit.Section.Room?.Status != RoomStatus.Operational)
+            return Result<ShelfDto>.Fail($"{unit.Section.Room?.Code} is {unit.Section.Room?.Status.ToString().ToLower()} and cannot accept new shelves.", "almirahId");
+        if (unit.Room?.Status != RoomStatus.Operational)
+            return Result<ShelfDto>.Fail($"{unit.Room?.Code} is {unit.Room?.Status.ToString().ToLower()} and cannot accept new shelves.", "almirahId");
 
         var code = input.Code?.Trim().ToUpperInvariant() ?? string.Empty;
         var barcode = input.Barcode?.Trim().ToUpperInvariant() ?? string.Empty;
@@ -496,6 +546,7 @@ public sealed class LocationsService(
             "-", $"{unit.Code} / {shelf.Code}",
             $"Shelf {shelf.Code} added with barcode {shelf.Barcode}");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Locations, "shelf.created", shelf.Id.ToString(),
             $"Shelf {shelf.Code} added");
 
@@ -520,6 +571,13 @@ public sealed class LocationsService(
 
         var before = $"{shelf.Code} / {StatusName(shelf.Status)} / {shelf.Barcode}";
         var nextStatus = input.Status is null ? shelf.Status : ParseStatus(input.Status, shelf.Status);
+        if (nextStatus == StorageStatus.Active && shelf.Status != StorageStatus.Active
+            && !await db.StorageUnits.AnyAsync(u => u.Id == shelf.StorageUnitId
+                && u.Status == StorageStatus.Active
+                && db.Sections.Any(s => s.Id == u.SectionId && s.Status == StorageStatus.Active
+                    && s.RoomId == u.RoomId
+                    && db.Rooms.Any(r => r.Id == u.RoomId && r.Status == RoomStatus.Operational)), ct))
+            return Result<ShelfDto>.Fail("The shelf's almirah, section, and room must be active before the shelf can be activated.", "status");
         if (nextStatus != StorageStatus.Active && nextStatus != shelf.Status)
         {
             var assignedFileCount = await db.Files.CountAsync(f => f.ShelfId == id, ct);
@@ -549,6 +607,10 @@ public sealed class LocationsService(
 
     public async Task<Result<bool>> DeleteShelfAsync(int id, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<bool>.Fail("A location update is in progress. Retry removing the shelf.", "id");
+
         var shelf = await db.Shelves.Include(s => s.StorageUnit!).ThenInclude(u => u.Shelves)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
         if (shelf is null) return Result<bool>.Fail("Shelf not found.", "id");
@@ -568,6 +630,7 @@ public sealed class LocationsService(
         await audit.LogAsync(db, AuditAction.Delete, "Shelf", id.ToString(),
             $"{shelf.Code} / {shelf.Barcode}", "deleted", $"Shelf {shelf.Code} removed");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Locations, "shelf.deleted", id.ToString(),
             $"Shelf {shelf.Code} removed");
         return Result<bool>.Ok(true);
