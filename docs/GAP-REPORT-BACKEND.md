@@ -335,6 +335,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** the build matrix reports skips explicitly and the core suite includes source-specific OCR progress, review/permission and concurrency evidence, migration from the product baseline and a real browser rerun. Performance and PDF/A each have their own checks. Coordinates FE-01.
 
+**BE-18 documentation slice.** `dotnet-api/PRODUCTION-DEPENDENCY-CHECKLIST.md` now describes target-environment configuration, `/api/health` readiness, persistent Hangfire, private writable storage, selected OCR-provider requirements, and a staging OCR/PDF native-runtime smoke. README now distinguishes `/api/health` readiness from `/api/config` product settings and development-only in-memory Hangfire. This is an operator runbook, not CI verification: SQL Server/FTS, native runtimes, browser flows, restore, and actual staging evidence remain unimplemented/unverified.
+
 ### [ ] BE-19 · P2 · Align contract, examples and delivery documentation
 
 **Observed.** `Display.cs` maps statuses to the strings filters use. New API contracts share DTOs across HTTP and local adapters. README and scope documents refer to missing `TODO.md` and `LEGACY-GAP-REPORT.md` in this tree, and sections of `FINAL-SCOPE.md` list already delivered features. `Controllers/WeatherForecastController.cs` and its request example remain in the tree.

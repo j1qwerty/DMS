@@ -91,6 +91,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-02.1 source-label update.** The routed selector now identifies each option as Uploaded PDF, Studio PDF or Compressed PDF before its filename and version/build label; the workspace choice identifies its individual scans. The existing source-qualified `v` query and page navigation remain unchanged. The selected reader header and version rail already show source metadata and selected state. The production frontend build passed; new selector behavior still needs the manual checks recorded in `MANUAL-TEST-PLAN.md`.
 
+**FE-02.2 implementation.** `PdfDocumentViewer` now reports a found page or a true no-match beside the search controls, clears old feedback when the query changes, blocks duplicate searches while one is active, and catches text-layer search errors with retry guidance. It preserves case-insensitive wraparound search. The remaining routed source/context layout, Studio return link and responsive/200% zoom acceptance stay open.
+
 ### [ ] FE-03 · P0 · Show attachment rerun progress and updated saved text
 
 **Observed.** `PageOcrViewer.rerunOcr` waits only for `files.rerunDocumentOcr`, which returns `Result<true>` in `contracts.ts` and `http/index.ts`. It shows a queue toast and ends the busy state as soon as the HTTP request returns. The reader queries a text-only map while the text panel or Find is open. It has no job ID, progress, failure or resumed-run state. The current implementation observes a refresh when the digitization channel invalidates the saved map, and the local adapter explicitly reports that attachment rerun requires the API. Chrome API-backed verification returned HTTP 200 with `data: true`, displayed a toast and re-enabled the button without showing progress. At 390×844 the rerun control was y=1000px, below the preview and initial viewport.
@@ -120,6 +122,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 **Change.** Capture source ID, page ID or ordinal and saved revision at edit start. Keep the draft on transient errors, require a deliberate save, keep or discard decision for a navigation that would lose it, and preserve it when the background job finishes. Use page-entry presence and provenance to distinguish absent, corrected blank, machine and embedded text. A stale edit gets a conflict with reload and copy-draft recovery. Preserve verbatim Hindi and English text; normalize comparison only. Make copy or Find semantics explicit where historic PDF text can still match an intentionally blank correction.
 
 **Pass when** a deliberate blank survives reload, Copy page/all respect it, a second editor receives a conflict, text remains bound to its original version/page and a recognition result leaves an open dirty draft usable. Dependencies FE-03/04 and BE-04.
+
+**FE-05 implementation, commit `1884677`.** Attachment and scan editors now preserve recoverable, scoped drafts, guard dirty close/navigation actions, protect deliberate blank text, send expected OCR/source revisions, and show a stale-write conflict with the current text/source and copy/keep recovery. Local scan rerun now reports manual and non-empty legacy text as protected rather than replacing it. Reader-wide stale correction and reload acceptance remain open.
 
 ### [ ] FE-06 · P1 · Make reader Find and download practical for large PDFs
 
@@ -181,6 +185,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-12.1.** Studio now merges refreshed page data into a dirty order by scan ID and protects the draft when the server order or membership changes. A conflict blocks Save and offers a server reload. Thumbnails use the processed orientation directly. Server-side revision enforcement and preview loading limits remain open.
 
+**FE-12.2 implementation, commit `1884677`.** Preview loads now use a visible/near-visible queue with four concurrent loads, a 32-item object-URL cache, source signatures, stale-result disposal and retry. Dirty-order membership/revision changes remain explicit conflicts. Multi-desk manual acceptance and backend enforcement remain open.
+
 ### [ ] FE-28 · P0 · Make Studio reset honest and recoverable
 
 **Observed.** `ScanStudioPage.discardDraft` loops over visible scans with `digitization.remove`, ignores failed `Result` values, clears draft/order metadata and reports “Studio workspace reset.” A mixed workspace may keep approved or failed-to-remove pages after the success toast. It also has no stale-set protection at the UI action boundary.
@@ -190,6 +196,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **Pass when** a mixed approved/pending set, a network rejection after one successful removal and a conflicting change from another desk show the actual remaining set and avoid an unconditional success state. Dependencies FE-12 and BE-09.
 
 **FE-28.1.** Studio checks every removal result and reloads after a rejected removal or an ambiguous response. Draft metadata clears only after all requested removals succeed. Atomic server reset and multi-desk verification remain open.
+
+**FE-28.2 implementation, commit `1884677`.** Reset now confirms the exact eligible page scope, preserves approved pages for non-admins, checks the workspace snapshot before removal, halts on failed/ambiguous results, rereads authoritative membership, and only clears draft/order metadata after the workspace is confirmed empty. Atomic reset and multi-desk manual acceptance remain open.
 
 
 ### [ ] FE-13 · P0 · Keep a review decision bound to the operator’s selection
@@ -204,6 +212,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-13.2 implementation.** The single-file review route now reads only that file's scans and PDF deliverables, then derives its pending summary from those records. It shows separate loading and error/retry states, so a failed summary read cannot appear as “Review complete.” These are two existing per-file reads rather than a combined summary endpoint; global queue paging and manual verification remain open.
 
+**FE-13.3 implementation, commit `1884677`.** Preview selection is bound to scan identity/version and only submits the current eligible explicit selection; newly eligible or changed pages are not automatically added. Review queue paging is delivered in this batch under FE-14; manual stale-selection acceptance remains open.
+
 ### [ ] FE-14 · P1 · Page the digitization worklist and distinguish jobs from page states
 
 **Observed.** `DigitizationPage.Worklist` reads the full `digitization.progress({search})` array. It filters locally and tallies processing scans plus pending imports as “OCR and PDF imports running.” Attention counts rejected/duplicate pages; it has no failed attachment OCR/import state. Batches is currently the label for the Custody register tab; the nested view labels itself Custody register.
@@ -211,6 +221,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **Change.** Return a server-filtered, sorted page, total and summary with stable sort ties. Use authoritative queued/running/failed instances for job information and the existing page and deliverable states for review counts. Keep the current debounced search and Retry. Align Batches/Custody naming and old links with the current workflow. Add an exact reopen/retry entry point once supported.
 
 **Pass when** hundreds of entries remain navigable, failed and pending imports are distinguishable with zero scan rows, totals match filters, and an event refreshes the right row without losing position. Dependencies FE-03/19 and BE-03B/13.
+
+**FE-14 implementation, commit `1884677`.** Worklist and global Review now use bounded paged APIs and preserve search/page state in the URL. Search is debounced; totals and returned page ranges are shown; retry and empty/error states are distinct; review summaries load per-file details only on open. Persisted OCR-job counts and failed import rows without a scan record are not yet represented, so the task remains partial.
 
 ### [ ] FE-15 · P2 · Optional N5 OCR quality queue
 
@@ -225,6 +237,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 **Change.** Add server pagination and shared, shareable query parameters with FE-17. Report actual shown range and filtered total. Expose fetch errors and retry, explain the implemented text coverage and retire the inactive AI control. Cross-link search to searchable attachment OCR when available. Match physical labels and link destinations to the enabled features. N3 optionally adds source, page, safe snippet and deep link from an authorized result.
 
 **Pass when** a 51st result is reachable, a Hindi/English query on a standalone stored attachment finds the right record after indexing, unknown query and fetch failures have different UI, and a lower privilege user sees only approved search sources. Dependency BE-06 and FE-19.
+
+**FE-16 implementation, commit `1884677`.** Search query/filter/page state is URL-backed, result ranges use returned totals, empty results differ from request errors, retry is available, the inert AI toggle is removed, and the UI says standalone attachment OCR is not indexed. BE-06 indexing and manual coverage remain open.
 
 ### [ ] FE-17 · P1 · Restore registry filters and make navigation consistent
 
@@ -256,6 +270,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **FE-19.3 implementation.** On an automatic SignalR reconnect, the client now restores its joined groups and then invalidates each active channel-backed query once so it can recover writes missed while disconnected. The existing notification matching remains channel-scoped. Entity-level event routing, burst coalescing and recovery after an exhausted reconnect sequence remain open; build passed and manual verification is pending.
 
+**FE-19.4 implementation, commit `1884677`.** Query subscriptions can include entity IDs; reconnect and visibility recovery coalesce bursts before refreshing scoped queries. Exhausted-retry/new-connection recovery and live multi-user acceptance remain open.
+
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope
 
 **P0 observed.** `IssueReturnDeskPage.IssueSection.addScan` tries exact barcode lookup and falls back to the first result of a fuzzy registry search with page size 1. A failed lookup can add a different available file, and rapid async scans check the cart from a captured render. The HTTP barcode lookup currently translates every failure into null.
@@ -276,6 +292,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **Change.** Use the server-issued identifier and align the file-number workflow when barcodes are turned off (BE-13C). Then load the location branch lazily or by a bounded search endpoint. Use real occupancy totals independent of file preview slices, and reuse searchable record selection for barcode printing. Keep hierarchical active/inactive checks in the adapter/API. Align queue action, area/shelf label and map upload availability with permission and flags.
 
 **Pass when** a file that sorts after 200 is printable and locatable, occupancy totals account for all rows, a disabled or full shelf presents the server explanation, barcode-off hides identifier-specific UI, maps off has a consistent direct-route result, and an HTTP DMS-only startup avoids location errors. Dependencies backend location/search contracts and FE-31.
+
+**FE-21 implementation, commit `1884677`.** New File reads the existing nested location hierarchy once instead of issuing per-branch fan-out; room detail and barcode targets use shelf-scoped/searchable file reads; location counts no longer issue one capped file request per shelf; queue and direct location routes observe permissions/feature gates. Remaining: no lazy hierarchy endpoint, generated file-number flow is not fully reconciled with identifier-off mode, and full large-registry occupancy/feature-flag acceptance is pending.
 
 ## Admin, reporting and shared UI
 
@@ -417,3 +435,34 @@ These implementation slices were reviewed on `v2c`, build-checked, committed and
 - HTTP caller permissions come from login responses and `/api/auth/me`, with periodic/focus refresh and fail-closed error/retry UI. Direct routes, sidebar, mobile tabs and palette now apply permission/feature gates. Browser recents are scoped to account and API/local profile and cleared on account/session changes. Demo credentials display only in local mode.
 - Frontend production build passed. Role/revocation/error, direct API authorization and account-switch browser cases remain manual. API authorization remains the security boundary; these client guards are UX only.
 
+
+## 2026-12-05 build-only implementation batch — `1884677de645be3982a557b6a2cf0821014e1278`
+
+**Commit:** `fix(frontend): improve scan studio and operator workflows`  
+**Build:** `pnpm build` passed after correcting the integrated frontend errors. No tests, lint, formatting, API harness, or browser checks were run. The recurring upstream SignalR annotation and empty `pretext` chunk notices remain non-fatal.
+
+Implemented slices in this commit:
+
+- **FE-05:** Attachment and scan OCR editors protect dirty text across close/navigation, preserve deliberate blanks, keep recoverable drafts scoped to user/profile/file/page, and reject stale revisions with a visible conflict and copy/rebase recovery. Local OCR re-runs now preserve manual and non-empty legacy text.
+- **FE-12:** Studio loads previews on demand with a bounded queue/cache, detects stale preview and order revisions, and preserves a dirty order for conflict resolution.
+- **FE-13:** Review selections remain bound to eligible page identities/versions; newly eligible pages are not silently selected.
+- **FE-14:** Worklist and Review use bounded page endpoints, URL-backed paging/search, truthful page totals, and scoped review detail reads. Persisted OCR job summaries are still not aggregated.
+- **FE-16:** Search state is shareable in the URL, has truthful pagination and distinct error/empty states, and no longer presents an inert AI-search toggle. Attachment indexing remains open.
+- **FE-19:** Realtime invalidation supports entity-scoped subscriptions, coalesces bursts/visibility refreshes, and refreshes channel-backed queries after a recovered connection.
+- **FE-21:** Location and barcode flows reduce hierarchy fan-out and use paged/scoped file reads and feature gates. The API still has no dedicated lazy hierarchy endpoint.
+- **FE-28:** Studio reset snapshots the page scope, stops on failed/ambiguous removal, reloads authoritative state, protects approved pages for non-admins, and clears draft metadata only after the workspace is confirmed empty.
+
+### Manual checks for this commit
+
+1. Edit attachment and scan OCR, navigate away, then choose keep, recover, discard, and save; verify deliberate blank text stays blank after reload.
+2. Open the same scan correction on two desks, save on one, then save on the other; verify conflict text/source revisions appear and the unsaved draft remains recoverable. Change the source during editing and repeat.
+3. Re-run OCR on a manually corrected page and a legacy page with non-empty text; verify the original text is preserved and the job reports it as skipped.
+4. In Studio, open a large workspace and scroll to a distant page; verify previews load on demand. Rotate/revert a page and verify stale preview URLs are not displayed. Change order during a background refresh and verify Save is blocked until conflict resolution.
+5. Reset a mixed workspace as Admin and as a non-admin with approved pages. Simulate one removal failing or timing out and verify reset stops, reloads state, and preserves draft metadata if pages remain. Confirm attachments and stored PDF versions are unchanged.
+6. Select review pages, then add/change eligible pages on another desk; verify only the explicit current selection is submitted.
+7. Page through Worklist and Review, share/reload URL query state, use retry, and confirm totals and loading/empty/error messages are accurate. Confirm OCR job states are not mislabeled as page/import states.
+8. Search with filters and page > 1, verify Back/refresh retain the query and correct total/range. Verify the AI-search control is absent and standalone attachment text is still not claimed as indexed.
+9. Trigger a realtime burst and a reconnect after a missed update; confirm scoped refreshes occur without discarding drafts. Navigate as roles with different feature grants and verify denied routes fail closed.
+10. Inspect Room, New File, Barcode, Location and Scan routes with a large registry fixture; confirm they use bounded/scoped reads, preserve feature gates, and show helpful empty/error results.
+
+**Status:** Build-pass implementation slices only. Manual acceptance remains open. Keep FE-05/12/13/14/16/19/21/28 partial where report dependencies or backend seams remain open; do not mark full gap closure based on compilation.

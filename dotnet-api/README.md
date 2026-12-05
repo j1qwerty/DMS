@@ -121,13 +121,21 @@ Ocr__TessDataPath=/usr/share/tesseract-ocr/5/tessdata
 - **PDF rasterization**: `Docnet.Core` (PDFium) ships `linux-x64` native binaries.
 - **Docker**: If containerizing `dotnet-api/`, include `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-hin`, `libfontconfig1`, `fonts-dejavu-core`, and `fonts-noto-devanagari` in the Dockerfile.
 
-#### 4. Post-deploy verification
+#### 4. Production dependency verification
 
-Check the health and engine status:
-```bash
-curl http://localhost:5006/api/config
-```
-The returned JSON includes an `ocr` block:
+Use the target operating system and deployment profile for this check. The
+API's `/api/health` endpoint reports SQL connectivity and pending migrations,
+document-store writability, a connected persistent Hangfire worker, and
+availability of the selected OCR engine. Production returns HTTP `503` when
+one of those required dependencies is unavailable. `/api/config` is product
+configuration for clients; it is not the deployment-readiness endpoint.
+
+Follow [Production dependency verification](PRODUCTION-DEPENDENCY-CHECKLIST.md)
+for the required configuration, expected readiness response, and the native
+OCR/PDF smoke checks that readiness cannot perform.
+
+`/api/config` still reports the selected OCR engine's status. For Tesseract,
+the returned JSON includes an `ocr` block:
 ```json
 {
   "ocr": {
@@ -189,8 +197,11 @@ the frontend contract uses (`"Partially returned"`, `"Under Digitization"`).
 in-memory cache is used and nothing else changes. A Redis fault mid-request is
 logged and served from memory rather than surfaced.
 
-**Hangfire is optional too.** In-memory storage by default so the app runs with
-no extra infrastructure. Set `Hangfire:Storage` to `SqlServer` to persist jobs.
+**Hangfire storage depends on the environment.** Development defaults to
+in-memory storage so the app runs without extra infrastructure. Production
+startup requires `Hangfire:Storage=SqlServer`; queued OCR and other background
+jobs must survive restarts. The SQL-backed worker is part of `/api/health`
+readiness.
 
 Two jobs are scheduled on startup, both UTC and both idempotent:
 

@@ -343,3 +343,32 @@ Frontend production build passed. Automated tests and browser checks were not ru
 ## FE-19.3 implementation commit `bc3dc794633f6d38b9607ef5a90dc024e2e46741` — build passed
 
 The frontend production build passed. No automated tests or browser checks were run under the current policy. Follow the manual reconnect checks above; entity-scoped event routing and exhausted-retry recovery remain open.
+
+## 2026-12-05 frontend batch — commit `1884677de645be3982a557b6a2cf0821014e1278`
+
+Commit message: `fix(frontend): improve scan studio and operator workflows`  
+Build-only verification: `pnpm build` passed. No tests, lint, format, API harness, or browser checks were run; manual acceptance is pending.
+
+Follow the ten grouped manual scenarios in the frontend report's implementation record for this commit. Key coverage: recoverable attachment/scan OCR edits and stale-source conflicts; protection of intentional blank and legacy text during OCR; bounded distant Studio previews and order conflicts; safe Studio reset for Admin/non-admin and partial/ambiguous removals; explicit review selection; paged Worklist/Review/Search with truthful URL state; reconnect refresh; and location/barcode routes under large data and feature restrictions.
+
+These slices remain partial if their report dependencies remain open. In particular, attachment OCR indexing and persisted OCR job aggregation are not delivered by this batch. The user will run the full test suite after all 53 approved tasks have implementation slices.
+
+## FE-02.2 — PDF viewer search feedback
+
+Implementation commit: `e8469ae291c6b374b77960ac2bab91ca899acda4` — `fix(frontend): clarify PDF search outcomes`. The frontend production build passed. No tests, lint, formatting, API harness, or browser checks were run.
+
+Manual checks:
+
+- Open a readable stored PDF, search for a term on a later page, and confirm the viewer jumps to it and reports the matched page beside the search controls.
+- Search for a unique term absent from the document and confirm an explicit no-match result.
+- Change or clear the query and confirm prior feedback disappears.
+- Start a search and press Enter/click Find rapidly; confirm there is only one active search and wraparound still works.
+- Use a PDF with a failing/unavailable text layer if available; confirm a recoverable search error appears instead of an unhandled rejection.
+
+Routed source context, scan-to-Studio return navigation, 200% zoom, and cross-browser acceptance remain open under FE-02.
+
+## BE-18 runbook slice — production dependency verification
+
+Documentation commit adds `dotnet-api/PRODUCTION-DEPENDENCY-CHECKLIST.md` and updates `dotnet-api/README.md`. No build or verification command was needed because this slice changes documentation only. No environment or production system was accessed.
+
+Manual staging checks described by the checklist: review secrets and production settings through the secret manager; verify `/api/health` on the listener and proxy with all required dependencies available; verify sanitized 503 behavior when required dependencies are absent; perform non-sensitive native OCR/PDF/font smoke checks; prove queued work survives restart; record OS/runtime/artifact and fixture checksums. Do not use production records. SQL full-text search, backup/restore, least privilege, multi-instance settings and performance require separate evidence.
