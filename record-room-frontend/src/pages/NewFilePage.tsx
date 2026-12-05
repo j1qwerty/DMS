@@ -75,6 +75,19 @@ interface ShelfPath {
   path: string;
 }
 
+interface AttachmentOutcome {
+  key: number;
+  file: File;
+  kind: 'PDF document' | 'page scan';
+  status: 'stored' | 'failed';
+  message: string;
+  /** Stable retry identity for page scans. */
+  pageNo?: number;
+  scanId?: string;
+  /** Used to tell a newly stored PDF from older same-name versions. */
+  previousDocumentIds?: string[];
+}
+
 /** Flatten the service's nested room hierarchy into shelf selector rows. */
 async function loadShelfPaths(service: RecordRoomService): Promise<ShelfPath[]> {
   const rooms = await service.locations.listRooms();
@@ -149,6 +162,8 @@ export function NewFilePage() {
     tone: 'success' | 'danger';
     text: string;
   } | null>(null);
+  const [attachmentOutcomes, setAttachmentOutcomes] = useState<AttachmentOutcome[]>([]);
+  const [retryingAttachment, setRetryingAttachment] = useState<number | null>(null);
 
   const set = <K extends keyof FileCreateInput>(key: K, value: FileCreateInput[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
@@ -284,21 +299,36 @@ export function NewFilePage() {
       setAttachmentMessage(null);
       setCreatedPageCount(0);
 
-      const failures: string[] = [];
+      const outcomes: AttachmentOutcome[] = [];
       let pageNo = 0;
       // The list is the source of truth for the next page number, so it is
       // re-read before every image: earlier uploads in this same batch already
       // claimed their numbers.
-      for (const document of selectedDocuments) {
+      for (const [key, document] of selectedDocuments.entries()) {
         const isPdf =
           document.type === 'application/pdf' || document.name.toLowerCase().endsWith('.pdf');
+        const outcome: AttachmentOutcome = {
+          key,
+          file: document,
+          kind: isPdf ? 'PDF document' : 'page scan',
+          status: 'failed',
+          message: 'Upload did not complete.',
+        };
+        outcomes.push(outcome);
         try {
           if (isPdf) {
+            const priorDocuments = await service.files.listDocuments(result.value.id);
+            outcome.previousDocumentIds = priorDocuments.map((row) => row.id);
             const upload = await service.files.uploadDocument(result.value.id, document, true);
-            if (!upload.ok) failures.push(`${document.name}: ${upload.error}`);
+            if (!upload.ok) outcome.message = upload.error;
+            else {
+              outcome.status = 'stored';
+              outcome.message = 'Stored as a document version.';
+            }
           } else {
             const pages = await service.digitization.list(result.value.id);
             pageNo = pages.reduce((max, row) => Math.max(max, row.pageNo), 0) + 1;
+            outcome.pageNo = pageNo;
             const added = await service.digitization.add(result.value.id, {
               pageNo,
               filename: document.name,
@@ -306,18 +336,23 @@ export function NewFilePage() {
               note: 'Uploaded while registering the file.',
             });
             if (!added.ok) {
-              failures.push(`${document.name}: ${added.error}`);
+              outcome.message = added.error;
               continue;
             }
+            outcome.scanId = added.value.id;
             const withDocument = await service.digitization.addDocument(added.value.id, document);
-            if (!withDocument.ok) failures.push(`${document.name}: ${withDocument.error}`);
+            if (!withDocument.ok) outcome.message = withDocument.error;
+            else {
+              outcome.status = 'stored';
+              outcome.message = `Stored as page ${pageNo}.`;
+            }
           }
         } catch (uploadError) {
-          failures.push(
-            `${document.name}: ${uploadError instanceof Error ? uploadError.message : 'upload failed'}`,
-          );
+          outcome.message = uploadError instanceof Error ? uploadError.message : 'Upload failed.';
         }
       }
+
+      setAttachmentOutcomes(outcomes);
 
       const pagesAfter = await service.digitization
         .list(result.value.id)
@@ -325,13 +360,11 @@ export function NewFilePage() {
         .catch(() => 0);
       setCreatedPageCount(pagesAfter);
 
-      if (failures.length > 0) {
+      if (outcomes.some((outcome) => outcome.status === 'failed')) {
+        const failedCount = outcomes.filter((outcome) => outcome.status === 'failed').length;
         setAttachmentMessage({
           tone: 'danger',
-          text:
-            'The record was created, but not every attachment made it: ' +
-            failures.join(' · ') +
-            '. Open the record to retry.',
+          text: `The record was created. ${failedCount} attachment(s) need attention; retry them below against this same record.`,
         });
       } else if (selectedDocuments.length > 0) {
         setAttachmentMessage({
@@ -357,6 +390,89 @@ export function NewFilePage() {
     }
   };
 
+  const retryAttachment = async (outcome: AttachmentOutcome) => {
+    if (!createdId || retryingAttachment !== null) return;
+    setRetryingAttachment(outcome.key);
+    try {
+      if (outcome.kind === 'page scan') {
+        const pages = await service.digitization.list(createdId);
+        const existing = outcome.scanId
+          ? pages.find((row) => row.id === outcome.scanId)
+          : pages.find((row) => row.pageNo === outcome.pageNo);
+        if (existing?.hasDocument) {
+          setAttachmentOutcomes((current) =>
+            current.map((item) =>
+              item.key === outcome.key
+                ? { ...item, scanId: existing.id, status: 'stored', message: `Stored as page ${existing.pageNo}.` }
+                : item,
+            ),
+          );
+          return;
+        }
+        let targetId = existing?.id;
+        if (!targetId) {
+          const added = await service.digitization.add(createdId, {
+            pageNo: outcome.pageNo ?? pages.reduce((max, row) => Math.max(max, row.pageNo), 0) + 1,
+            filename: outcome.file.name,
+            documentSize: form.documentSize || 'Other',
+            note: 'Uploaded while registering the file.',
+          });
+          if (!added.ok) throw new Error(added.error);
+          targetId = added.value.id;
+        }
+        const stored = await service.digitization.addDocument(targetId, outcome.file);
+        if (!stored.ok) throw new Error(stored.error);
+        setAttachmentOutcomes((current) =>
+          current.map((item) =>
+            item.key === outcome.key
+              ? { ...item, scanId: stored.value.id, pageNo: stored.value.pageNo, status: 'stored', message: `Stored as page ${stored.value.pageNo}.` }
+              : item,
+          ),
+        );
+      } else {
+        const currentDocs = await service.files.listDocuments(createdId);
+        const beforeIds =
+          outcome.previousDocumentIds ?? currentDocs.map((doc) => doc.id);
+        outcome.previousDocumentIds = beforeIds;
+        const priorIds = new Set(beforeIds);
+        const matchingNew = currentDocs.filter(
+          (doc) => !priorIds.has(doc.id) && doc.filename === outcome.file.name,
+        );
+        if (matchingNew.length === 1) {
+          setAttachmentOutcomes((current) =>
+            current.map((item) =>
+              item.key === outcome.key
+                ? { ...item, status: 'stored', message: `Stored as document version ${matchingNew[0].version}.` }
+                : item,
+            ),
+          );
+          return;
+        }
+        if (matchingNew.length > 1) {
+          throw new Error('Multiple new versions share this filename. Review the record before retrying.');
+        }
+        const uploaded = await service.files.uploadDocument(createdId, outcome.file, true);
+        if (!uploaded.ok) throw new Error(uploaded.error);
+        setAttachmentOutcomes((current) =>
+          current.map((item) =>
+            item.key === outcome.key
+              ? { ...item, status: 'stored', message: `Stored as document version ${uploaded.value.version}.` }
+              : item,
+          ),
+        );
+      }
+      setAttachmentMessage({ tone: 'success', text: `${outcome.file.name} was stored.` });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Retry failed.';
+      setAttachmentOutcomes((current) =>
+        current.map((item) => (item.key === outcome.key ? { ...item, message } : item)),
+      );
+      setAttachmentMessage({ tone: 'danger', text: `${outcome.file.name}: ${message}` });
+    } finally {
+      setRetryingAttachment(null);
+    }
+  };
+
   const resetForm = () => {
     setDraft(emptyForm);
     setSelectedRoomId('');
@@ -369,6 +485,7 @@ export function NewFilePage() {
     setSelectedDocuments([]);
     setCreatedPageCount(0);
     setAttachmentMessage(null);
+    setAttachmentOutcomes([]);
   };
 
   return (
@@ -409,6 +526,27 @@ export function NewFilePage() {
                       onDismiss={() => setAttachmentMessage(null)}
                     />
                   </div>
+                )}
+                {attachmentOutcomes.length > 0 && (
+                  <ul className="mt-3 space-y-2" aria-label="Attachment outcomes">
+                    {attachmentOutcomes.map((outcome) => (
+                      <li key={outcome.key} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-base p-3 text-sm">
+                        <span className="min-w-0 break-all">
+                          <strong>{outcome.file.name}</strong> · {outcome.kind} · {outcome.status === 'stored' ? 'Stored' : 'Needs retry'}
+                          <span className="muted block text-xs">{outcome.message}</span>
+                        </span>
+                        {outcome.status === 'failed' && (
+                          <Button
+                            variant="ghost"
+                            disabled={retryingAttachment !== null}
+                            onClick={() => void retryAttachment(outcome)}
+                          >
+                            {retryingAttachment === outcome.key ? 'Retrying…' : 'Retry this item'}
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             </div>
