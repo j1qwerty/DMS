@@ -105,7 +105,8 @@ public sealed record AlmirahInput(
     decimal X = 12,
     decimal Y = 10,
     decimal Width = 20,
-    decimal Height = 76);
+    decimal Height = 76,
+    string? Status = null);
 public sealed record ShelfInput(string Code, string Name, string Barcode, int Capacity = 80, string? Status = null);
 public sealed record StatusInput(string Status);
 public sealed record LayoutSaveInput(string Note);

@@ -149,6 +149,10 @@ public sealed class LocationsService(
 
     public async Task<Result<RoomDto>> UpdateRoomAsync(int id, RoomInput input, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<RoomDto>.Fail("A location update is in progress. Retry the status change.", "status");
+
         var room = await db.Rooms.FirstOrDefaultAsync(r => r.Id == id, ct);
         if (room is null) return Result<RoomDto>.Fail("Room not found.", "id");
 
@@ -160,16 +164,26 @@ public sealed class LocationsService(
         if (clash) return Result<RoomDto>.Fail($"A room named \"{name}\" already exists.", "name");
 
         var before = $"{room.Name} / {room.Status}";
+        var nextStatus = ParseRoomStatus(input.Status, room.Status);
+        if (room.Status == RoomStatus.Operational && nextStatus != RoomStatus.Operational)
+        {
+            var fileCount = await db.Files.CountAsync(f => f.RoomId == id, ct);
+            if (fileCount > 0)
+                return Result<RoomDto>.Fail(
+                    $"Move the {fileCount} file(s) out of this room before changing it from Operational.", "status");
+        }
+
         room.Name = name;
         room.Building = input.Building?.Trim() ?? room.Building;
         room.Floor = input.Floor?.Trim() ?? room.Floor;
-        room.Status = ParseRoomStatus(input.Status, room.Status);
+        room.Status = nextStatus;
         if (input.Capacity is > 0) room.Capacity = input.Capacity.Value;
 
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(db, AuditAction.Update, "Room", id.ToString(),
             before, $"{room.Name} / {room.Status}", $"Room {room.Code} updated");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Locations, "room.updated", id.ToString(),
             $"Room {room.Name} updated");
 
@@ -249,6 +263,10 @@ public sealed class LocationsService(
 
     public async Task<Result<SectionDto>> UpdateSectionAsync(int id, SectionInput input, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<SectionDto>.Fail("A location update is in progress. Retry the status change.", "status");
+
         var section = await db.Sections.FirstOrDefaultAsync(s => s.Id == id, ct);
         if (section is null) return Result<SectionDto>.Fail("Section not found.", "id");
 
@@ -270,6 +288,11 @@ public sealed class LocationsService(
                 return Result<SectionDto>.Fail(
                     $"Deactivate or remove {activeUnits} active almirah(s) in this section first.", "status");
             }
+
+            var fileCount = await db.Files.CountAsync(f => f.SectionId == id, ct);
+            if (fileCount > 0)
+                return Result<SectionDto>.Fail(
+                    $"Move the {fileCount} file(s) out of this section before changing it from Active.", "status");
         }
 
         var before = $"{section.Code} / {StatusName(section.Status)}";
@@ -283,6 +306,7 @@ public sealed class LocationsService(
             before, $"{section.Code} / {StatusName(section.Status)}",
             $"Section {section.Name} updated");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Locations, "section.updated", id.ToString(),
             $"Section {section.Name} updated");
 
@@ -354,10 +378,14 @@ public sealed class LocationsService(
 
     public async Task<Result<StorageUnitDto>> UpdateAlmirahAsync(int id, AlmirahInput input, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<StorageUnitDto>.Fail("A location update is in progress. Retry the status change.", "status");
+
         var unit = await db.StorageUnits.FirstOrDefaultAsync(u => u.Id == id, ct);
         if (unit is null) return Result<StorageUnitDto>.Fail("Almirah not found.", "id");
 
-        var code = input.Code?.Trim().ToUpperInvariant() ?? unit.Code;
+        var code = string.IsNullOrWhiteSpace(input.Code) ? unit.Code : input.Code.Trim().ToUpperInvariant();
         if (code != unit.Code)
         {
             var clash = await db.StorageUnits.AnyAsync(
@@ -365,23 +393,42 @@ public sealed class LocationsService(
             if (clash) return Result<StorageUnitDto>.Fail($"Almirah code {code} is already used.", "code");
         }
 
-        var barcode = input.Barcode?.Trim().ToUpperInvariant() ?? unit.Barcode;
+        var barcode = string.IsNullOrWhiteSpace(input.Barcode) ? unit.Barcode : input.Barcode.Trim().ToUpperInvariant();
         if (barcode != unit.Barcode)
         {
             var barcodeClash = await db.StorageUnits.AnyAsync(u => u.Id != id && u.Barcode == barcode, ct);
             if (barcodeClash) return Result<StorageUnitDto>.Fail($"Almirah barcode {barcode} is already used.", "barcode");
         }
 
-        var before = $"{unit.Code} / {unit.Barcode}";
+        var nextStatus = input.Status is null ? unit.Status : ParseStatus(input.Status, unit.Status);
+        if (nextStatus != StorageStatus.Active && nextStatus != unit.Status)
+        {
+            var fileCount = await db.Files.CountAsync(file => file.AlmirahId == id
+                || (file.ShelfId != null && db.Shelves.Any(shelf =>
+                    shelf.Id == file.ShelfId.Value && shelf.StorageUnitId == id)), ct);
+            if (fileCount > 0)
+                return Result<StorageUnitDto>.Fail(
+                    $"Move the {fileCount} file(s) out of this almirah before changing it from Active.", "status");
+        }
+
+        var before = $"{unit.Code} / {unit.Barcode} / {StatusName(unit.Status)}";
+        var statusOnly = string.IsNullOrWhiteSpace(input.Code)
+            && string.IsNullOrWhiteSpace(input.Name)
+            && input.Barcode is null;
         unit.Code = code;
         unit.Barcode = barcode;
         unit.Name = string.IsNullOrWhiteSpace(input.Name) ? unit.Name : input.Name.Trim();
-        unit.X = input.X; unit.Y = input.Y; unit.Width = input.Width; unit.Height = input.Height;
+        unit.Status = nextStatus;
+        if (!statusOnly)
+        {
+            unit.X = input.X; unit.Y = input.Y; unit.Width = input.Width; unit.Height = input.Height;
+        }
 
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(db, AuditAction.Update, "StorageUnit", id.ToString(),
-            before, $"{unit.Code} / {unit.Barcode}", $"Almirah {unit.Code} updated");
+            before, $"{unit.Code} / {unit.Barcode} / {StatusName(unit.Status)}", $"Almirah {unit.Code} updated");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Locations, "almirah.updated", id.ToString(),
             $"Almirah {unit.Code} updated");
 
@@ -457,6 +504,10 @@ public sealed class LocationsService(
 
     public async Task<Result<ShelfDto>> UpdateShelfAsync(int id, ShelfInput input, CancellationToken ct)
     {
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<ShelfDto>.Fail("A location update is in progress. Retry the status change.", "status");
+
         var shelf = await db.Shelves.FirstOrDefaultAsync(s => s.Id == id, ct);
         if (shelf is null) return Result<ShelfDto>.Fail("Shelf not found.", "id");
 
@@ -468,10 +519,19 @@ public sealed class LocationsService(
         }
 
         var before = $"{shelf.Code} / {StatusName(shelf.Status)} / {shelf.Barcode}";
+        var nextStatus = input.Status is null ? shelf.Status : ParseStatus(input.Status, shelf.Status);
+        if (nextStatus != StorageStatus.Active && nextStatus != shelf.Status)
+        {
+            var assignedFileCount = await db.Files.CountAsync(f => f.ShelfId == id, ct);
+            if (assignedFileCount > 0)
+                return Result<ShelfDto>.Fail(
+                    $"Move the {assignedFileCount} file(s) off this shelf before changing it from Active.", "status");
+        }
+
         shelf.Code = input.Code?.Trim().ToUpperInvariant() ?? shelf.Code;
         shelf.Name = string.IsNullOrWhiteSpace(input.Name) ? shelf.Name : input.Name.Trim();
         shelf.Barcode = barcode;
-        if (input.Status is not null) shelf.Status = ParseStatus(input.Status, shelf.Status);
+        shelf.Status = nextStatus;
         if (input.Capacity > 0) shelf.Capacity = input.Capacity;
 
         await db.SaveChangesAsync(ct);
@@ -479,6 +539,7 @@ public sealed class LocationsService(
             before, $"{shelf.Code} / {StatusName(shelf.Status)} / {shelf.Barcode}",
             $"Shelf {shelf.Code} updated");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Locations, "shelf.updated", id.ToString(),
             $"Shelf {shelf.Code} updated");
 

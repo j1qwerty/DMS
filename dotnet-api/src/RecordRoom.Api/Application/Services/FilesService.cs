@@ -363,7 +363,10 @@ public sealed class FilesService(
         // Only an explicitly chosen shelf is validated.
         if (input.ShelfId is int shelfId)
         {
-            var shelf = await db.Shelves.FirstOrDefaultAsync(s => s.Id == shelfId, ct);
+            var shelf = await db.Shelves
+                .Include(s => s.StorageUnit!).ThenInclude(unit => unit.Section!).ThenInclude(section => section.Room!)
+                .Include(s => s.StorageUnit!).ThenInclude(unit => unit.Room!)
+                .FirstOrDefaultAsync(s => s.Id == shelfId, ct);
             if (shelf is null)
             {
                 errors.Add(new FieldError("Select a shelf.", "shelfId"));
@@ -372,6 +375,24 @@ public sealed class FilesService(
             {
                 errors.Add(new FieldError(
                     $"{shelf.Code} is {Display.Storage(shelf.Status).ToLower()} and cannot accept new files.", "shelfId"));
+            }
+            else if (shelf.StorageUnit?.Status != StorageStatus.Active)
+            {
+                errors.Add(new FieldError(
+                    $"{shelf.StorageUnit?.Code} is {Display.Storage(shelf.StorageUnit!.Status).ToLower()} and cannot accept new files.",
+                    "shelfId"));
+            }
+            else if (shelf.StorageUnit?.Section?.Status != StorageStatus.Active)
+            {
+                errors.Add(new FieldError(
+                    $"{shelf.StorageUnit?.Section?.Code} is {Display.Storage(shelf.StorageUnit!.Section!.Status).ToLower()} and cannot accept new files.",
+                    "shelfId"));
+            }
+            else if (shelf.StorageUnit?.Room?.Status != RoomStatus.Operational)
+            {
+                errors.Add(new FieldError(
+                    $"{shelf.StorageUnit?.Room?.Code} is {shelf.StorageUnit?.Room?.Status.ToString().ToLower()} and cannot accept new files.",
+                    "shelfId"));
             }
             else if (shelf.Occupied >= shelf.Capacity)
             {
@@ -411,6 +432,12 @@ public sealed class FilesService(
 
     public async Task<Result<FileDto>> CreateAsync(FileCreateInput input, CancellationToken ct)
     {
+        await using var tx = input.ShelfId is not null
+            ? await LocationHierarchyLock.BeginAsync(db, ct)
+            : await db.Database.BeginTransactionAsync(ct);
+        if (input.ShelfId is not null && !await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<FileDto>.Fail("A location update is in progress. Retry file registration.", "shelfId");
+
         var errors = await ValidateCreateAsync(input, ct);
         if (errors.Count > 0) return Result<FileDto>.Fail(errors);
 
@@ -472,7 +499,6 @@ public sealed class FilesService(
 
         // One transaction: the file, the occupancy counter, the movement event
         // and the audit row either all land or none do.
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Files.Add(file);
         await db.SaveChangesAsync(ct);
 
@@ -497,25 +523,37 @@ public sealed class FilesService(
 
     public async Task<Result<FileDto>> RelocateAsync(int id, RelocateInput input, CancellationToken ct)
     {
+        if (input.Position is < 1 or > MaxPosition)
+            return Result<FileDto>.Fail($"Position must be between 1 and {MaxPosition}.", "position");
+
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<FileDto>.Fail("A location update is in progress. Retry the relocation.", "shelfId");
+
         var file = await db.Files.FirstOrDefaultAsync(f => f.Id == id, ct);
         if (file is null) return Result<FileDto>.Fail("File not found.", "id");
         if (file.Status == RecordStatus.Issued)
             return Result<FileDto>.Fail("Return the file before changing its shelf.", "shelfId");
 
-        var shelf = await db.Shelves.Include(s => s.StorageUnit!).ThenInclude(u => u.Section!)
+        var shelf = await db.Shelves
+            .Include(s => s.StorageUnit!).ThenInclude(u => u.Section!).ThenInclude(section => section.Room!)
+            .Include(s => s.StorageUnit!).ThenInclude(unit => unit.Room!)
             .FirstOrDefaultAsync(s => s.Id == input.ShelfId, ct);
         if (shelf is null) return Result<FileDto>.Fail("Shelf not found.", "shelfId");
         if (shelf.Status != StorageStatus.Active)
             return Result<FileDto>.Fail($"{shelf.Code} is {shelf.Status.ToString().ToLower()}.", "shelfId");
-        if (input.Position is < 1 or > MaxPosition)
-            return Result<FileDto>.Fail($"Position must be between 1 and {MaxPosition}.", "position");
 
         var unit = shelf.StorageUnit!;
-        var room = await db.Rooms.FirstAsync(r => r.Id == unit.RoomId, ct);
+        if (unit.Status != StorageStatus.Active)
+            return Result<FileDto>.Fail($"{unit.Code} is {unit.Status.ToString().ToLower()}.", "shelfId");
+        var section = unit.Section!;
+        if (section.Status != StorageStatus.Active)
+            return Result<FileDto>.Fail($"{section.Code} is {section.Status.ToString().ToLower()}.", "shelfId");
+        var room = unit.Room!;
+        if (room.Status != RoomStatus.Operational)
+            return Result<FileDto>.Fail($"{room.Code} is {room.Status.ToString().ToLower()}.", "shelfId");
         var from = file.LocationDisplay;
         var now = DateTime.UtcNow;
-
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         if (file.ShelfId != shelf.Id)
         {

@@ -179,6 +179,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Custody slice.** Reconciliation, sign-off, and returns against one intake now serialize with a SQL Server application lock. Reconciliation cannot undercount recorded returns, same-signer sign-off replay retains its timestamp, and a signed-off intake rejects later returns. Local adapter regressions cover equal-size partial handovers and replay. Relocation/location-disable concurrency and an actual SQL Server race remain open.
 
+**Location slice (BE-08B.2).** Shelf-placement file creation and relocation share a transaction-owned `RecordRoom:LocationHierarchy` application lock on SQL Server with room, section, almirah, and shelf status updates. Relocation and create re-read the destination chain while holding the lock and require an operational room and active section, almirah, and shelf. Moving an occupied room out of Operational or deactivating an occupied almirah/shelf is refused; section deactivation retains its active-child guard under the same lock. A serialized-order regression covers relocation-first and deactivation-first outcomes plus an active shelf under an inactive section. Build only has been run; test execution remains deferred under the current verification policy. Manual SQL Server concurrency checks are in `docs/MANUAL-TEST-PLAN.md`.
+
 ### [ ] BE-08C · P2 · Add missing-file investigation and recovery if approved (N10)
 
 **Observed.** `docs/PRD.md` §12.6 describes recording a missing physical file and its recovery. The status model and registry filters already include `Missing`. `FilesController` and the frontend `FilesApi` have no dedicated incident or recovery mutation. The reference legacy PHP tree named by AGENTS.md is absent in this checkout.
