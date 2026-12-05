@@ -29,7 +29,7 @@ public class ScanProcessingJobs(
     ILogger<ScanProcessingJobs> logger)
 {
     private sealed record DocumentOcrPassOutcome(
-        int? TotalPages, int PagesCompleted, int ResultRevision, string? FailureCode);
+        int? TotalPages, int PagesCompleted, int ResultRevision, string? FailureCode, int PagesFailed = 0);
 
     /// <summary>
     /// Extracts the text of one stored scan page. The status the page lands on
@@ -219,7 +219,9 @@ public class ScanProcessingJobs(
         }
 
         job.Status = failureCode is null ? "Completed" : "Failed";
-        job.Stage = job.Status;
+        job.Stage = failureCode is null && outcome?.PagesFailed > 0
+            ? "Completed with page failures"
+            : job.Status;
         job.FailureCode = failureCode;
         job.FinishedAt = DateTime.UtcNow;
         job.HeartbeatAt = DateTime.UtcNow;
@@ -519,9 +521,37 @@ public class ScanProcessingJobs(
                 .GetValue("Ocr:Enabled", true))
             return new(job.TotalPages, job.PagesCompleted, doc.OcrRevision, "engine_disabled");
 
+        var priorOutcomes = ReadDocumentPageOutcomes(job.PageOutcomesJson);
+        if (priorOutcomes.Count == 0 && string.IsNullOrWhiteSpace(job.PageOutcomesJson)
+            && job.PagesCompleted > 0)
+        {
+            var savedPages = await RecordFileDocumentsService.ReadSavedOcrAsync(doc, store, logger, ct);
+            var correctedPages = RecordFileDocumentsService.ReadCorrectedOcrPages(doc);
+            for (var page = 1; page <= job.PagesCompleted; page++)
+            {
+                var outcome = correctedPages.Contains(page)
+                    || !string.IsNullOrWhiteSpace(savedPages.GetValueOrDefault(page))
+                    ? "success"
+                    : "blank";
+                priorOutcomes[page] = new DocumentOcrPageOutcome(page, outcome, null);
+            }
+            job.PageOutcomesJson = JsonSerializer.Serialize(priorOutcomes.Values.OrderBy(item => item.Page).ToArray());
+            job.PagesSucceeded = priorOutcomes.Values.Count(item => item.Outcome == "success");
+            job.PagesBlank = priorOutcomes.Values.Count(item => item.Outcome == "blank");
+            job.PagesFailed = 0;
+            job.PagesCompleted = priorOutcomes.Count;
+            await db.SaveChangesAsync(ct);
+        }
+        var completedPages = priorOutcomes.Count == 0 && string.IsNullOrWhiteSpace(job.PageOutcomesJson)
+            ? null
+            : priorOutcomes.Values
+                .Where(outcome => outcome.Outcome is "success" or "blank")
+                .Select(outcome => outcome.Page).ToArray();
         var (_, error) = await extractor.ExtractPagesAsync(
-            buffer.ToArray(), doc.ContentType, ct, savePage: SavePageAsync,
-            resumeAfterPage: job.PagesCompleted);
+            buffer.ToArray(), doc.ContentType, ct,
+            resumeAfterPage: completedPages is null ? job.PagesCompleted : 0,
+            completedPages: completedPages,
+            recordPageOutcome: RecordPageAsync);
         if (error is not null)
             logger.LogWarning("OCR pass ended early for job {JobId} with category {FailureCategory}.",
                 job.Id, ClassifyOcrFailure(error));
@@ -537,30 +567,43 @@ public class ScanProcessingJobs(
                 OcrResourceLimitException => "resource_limit",
                 null => "source_unreadable",
                 _ => "ocr_failed",
-            });
+            }, job.PagesFailed);
 
-        async Task SavePageAsync(int page, string text, CancellationToken cancellationToken)
+        async Task RecordPageAsync(
+            int page, string? text, string outcome, string? pageFailureCode, CancellationToken cancellationToken)
         {
             var previousPage = job.PagesCompleted;
             var previousRevision = job.ResultRevision;
+            var previousSucceeded = job.PagesSucceeded;
+            var previousBlank = job.PagesBlank;
+            var previousFailed = job.PagesFailed;
+            var previousOutcomes = job.PageOutcomesJson;
             for (var attempt = 1; attempt <= 3; attempt++)
             {
                 await db.Entry(doc).ReloadAsync(cancellationToken);
                 if (db.Entry(doc).State == EntityState.Detached)
                     throw new IOException("The OCR source was removed before the page could be saved.");
 
-                if (text.Length > 0 && !RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page))
+                if (!string.IsNullOrWhiteSpace(text)
+                    && !RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page))
                 {
                     var pages = await RecordFileDocumentsService.ReadSavedOcrAsync(
                         doc, store, logger, cancellationToken);
                     if (pages.GetValueOrDefault(page) != text)
                     {
-                        pages[page] = text;
+                        pages[page] = text!;
                         doc.OcrPagesJson = JsonSerializer.Serialize(pages);
                         doc.OcrRevision++;
                     }
                 }
-                job.PagesCompleted = page;
+
+                var outcomes = ReadDocumentPageOutcomes(job.PageOutcomesJson);
+                outcomes[page] = new DocumentOcrPageOutcome(page, outcome, pageFailureCode);
+                job.PageOutcomesJson = JsonSerializer.Serialize(outcomes.Values.OrderBy(item => item.Page).ToArray());
+                job.PagesSucceeded = outcomes.Values.Count(item => item.Outcome == "success");
+                job.PagesBlank = outcomes.Values.Count(item => item.Outcome == "blank");
+                job.PagesFailed = outcomes.Values.Count(item => item.Outcome == "failure");
+                job.PagesCompleted = outcomes.Count;
                 job.ResultRevision = doc.OcrRevision;
                 job.HeartbeatAt = DateTime.UtcNow;
                 try
@@ -572,6 +615,10 @@ public class ScanProcessingJobs(
                 {
                     job.PagesCompleted = previousPage;
                     job.ResultRevision = previousRevision;
+                    job.PagesSucceeded = previousSucceeded;
+                    job.PagesBlank = previousBlank;
+                    job.PagesFailed = previousFailed;
+                    job.PageOutcomesJson = previousOutcomes;
                     if (attempt == 3)
                     {
                         await db.Entry(doc).ReloadAsync(cancellationToken);
@@ -579,6 +626,22 @@ public class ScanProcessingJobs(
                     }
                 }
             }
+        }
+    }
+
+    private static Dictionary<int, DocumentOcrPageOutcome> ReadDocumentPageOutcomes(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            var outcomes = JsonSerializer.Deserialize<DocumentOcrPageOutcome[]>(json) ?? [];
+            return outcomes.Where(outcome => outcome.Page > 0)
+                .GroupBy(outcome => outcome.Page)
+                .ToDictionary(group => group.Key, group => group.Last());
+        }
+        catch (JsonException)
+        {
+            return [];
         }
     }
 

@@ -97,7 +97,9 @@ public sealed class OcrTextExtractor(
         byte[] blob, string contentType, CancellationToken ct = default,
         IReadOnlyDictionary<int, string>? saved = null,
         Func<int, string, CancellationToken, Task>? savePage = null,
-        int resumeAfterPage = 0)
+        int resumeAfterPage = 0,
+        IReadOnlyCollection<int>? completedPages = null,
+        Func<int, string?, string, string?, CancellationToken, Task>? recordPageOutcome = null)
     {
         var result = new Dictionary<int, string>();
         if (!Enabled) return (result, new OcrEngineDisabledException("OCR is disabled by configuration."));
@@ -126,14 +128,16 @@ public sealed class OcrTextExtractor(
                 var pageCount = GetPdfPageCount(blob);
                 if (pageCount == 0) throw new OcrFormatException("The PDF contains no pages.");
                 foreach (var (pageNo, image) in RasterizePdf(blob, MaxPdfPages, page =>
-                    page <= resumeAfterPage || saved?.ContainsKey(page) == true))
+                    completedPages?.Contains(page)
+                        ?? (page <= resumeAfterPage || saved?.ContainsKey(page) == true)))
                 {
                     ThrowIfProcessingTimedOut(timeout, callerCancellation, engine.Name);
                     await ReadAndRecordPageAsync(pageNo, image);
                 }
             }
             else if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-                && resumeAfterPage == 0 && saved?.ContainsKey(1) != true)
+                && !(completedPages?.Contains(1)
+                    ?? (resumeAfterPage > 0 || saved?.ContainsKey(1) == true)))
             {
                 await ReadAndRecordPageAsync(1, blob);
             }
@@ -142,11 +146,29 @@ public sealed class OcrTextExtractor(
             {
                 if (!engine.Describe().Available)
                     throw new OcrEngineException(engine.Describe().Note);
-                var rawText = await RunEngineAsync(
-                    token => engine.RunAsync(image, token), callerCancellation, timeout, engine.Name);
-                if (rawText is null) throw new OcrEngineException($"{engine.Name} returned no result for page {page}.");
+                string? rawText;
+                try
+                {
+                    rawText = await RunEngineAsync(
+                        token => engine.RunAsync(image, token), callerCancellation, timeout, engine.Name);
+                    if (rawText is null)
+                        throw new OcrEngineException($"{engine.Name} returned no result for page {page}.");
+                }
+                catch (OcrEngineTimeoutException) { throw; }
+                catch (OcrEngineDisabledException) { throw; }
+                catch (OcrFormatException) { throw; }
+                catch (OcrResourceLimitException) { throw; }
+                catch (OperationCanceledException) { throw; }
+                catch (OcrEngineException) when (!engine.Describe().Available) { throw; }
+                catch (Exception ex) when (recordPageOutcome is not null)
+                {
+                    await recordPageOutcome(page, null, "failure", ClassifyPageFailure(ex), ct);
+                    return;
+                }
                 var text = rawText.Trim();
                 if (savePage is not null) await savePage(page, text, ct);
+                if (recordPageOutcome is not null)
+                    await recordPageOutcome(page, text, string.IsNullOrWhiteSpace(text) ? "blank" : "success", null, ct);
                 result[page] = text;
             }
         }
@@ -161,6 +183,13 @@ public sealed class OcrTextExtractor(
 
         return (result, null);
     }
+
+    private static string ClassifyPageFailure(Exception exception) => exception switch
+    {
+        OcrEngineException => "engine_page_failed",
+        IOException => "page_read_failed",
+        _ => "page_processing_failed",
+    };
 
     private static async Task<string?> RunEngineAsync(
         Func<CancellationToken, Task<string?>> run, CancellationToken callerCancellation,

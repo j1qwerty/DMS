@@ -552,8 +552,14 @@ public sealed record DocumentOcrJobDto(
     DateTime? FinishedAt,
     int? TotalPages,
     int PagesCompleted,
+    int PagesSucceeded,
+    int PagesBlank,
+    int PagesFailed,
+    DocumentOcrPageOutcomeDto[] PageOutcomes,
     int? ResultRevision,
     string? FailureCode);
+
+public sealed record DocumentOcrPageOutcomeDto(int Page, string Outcome, string? FailureCode);
 
 /// <summary>Import progress for the exact attachment version selected for Studio.</summary>
 public sealed record StudioPdfImportJobDto(

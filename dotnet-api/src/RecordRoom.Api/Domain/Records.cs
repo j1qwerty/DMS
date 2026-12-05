@@ -98,9 +98,15 @@ public class DocumentOcrJob
     public DateTime? FinishedAt { get; set; }
     public int? TotalPages { get; set; }
     public int PagesCompleted { get; set; }
+    public int PagesSucceeded { get; set; }
+    public int PagesBlank { get; set; }
+    public int PagesFailed { get; set; }
+    public string? PageOutcomesJson { get; set; }
     public int? ResultRevision { get; set; }
     public string? FailureCode { get; set; }
 }
+
+public sealed record DocumentOcrPageOutcome(int Page, string Outcome, string? FailureCode);
 
 /// <summary>Durable Studio PDF import request for one immutable attachment version.</summary>
 public class StudioPdfImportJob

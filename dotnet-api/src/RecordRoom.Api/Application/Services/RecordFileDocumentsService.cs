@@ -44,7 +44,25 @@ public sealed class RecordFileDocumentsService(
     private static DocumentOcrJobDto ToJobDto(DocumentOcrJob job) =>
         new(job.Id, job.RecordFileId, job.DocumentId, job.SourceVersion, job.Status, job.Stage,
             job.RequestedAt, job.StartedAt, job.FinishedAt, job.TotalPages, job.PagesCompleted,
-            job.ResultRevision, job.FailureCode);
+            job.PagesSucceeded, job.PagesBlank, job.PagesFailed,
+            ReadPageOutcomes(job.PageOutcomesJson), job.ResultRevision, job.FailureCode);
+
+    private static DocumentOcrPageOutcomeDto[] ReadPageOutcomes(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            return (JsonSerializer.Deserialize<DocumentOcrPageOutcome[]>(json) ?? [])
+                .OrderBy(outcome => outcome.Page)
+                .Select(outcome => new DocumentOcrPageOutcomeDto(
+                    outcome.Page, outcome.Outcome, outcome.FailureCode))
+                .ToArray();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
 
     public async Task<RecordFileDocumentDto[]?> ListAsync(int fileId, CancellationToken ct = default)
     {

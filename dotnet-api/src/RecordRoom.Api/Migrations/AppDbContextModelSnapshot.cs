@@ -525,6 +525,24 @@ namespace RecordRoom.Api.Migrations
                     b.Property<int>("PagesCompleted")
                         .HasColumnType("int");
 
+                    b.Property<int>("PagesSucceeded")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("PagesBlank")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("PagesFailed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("PageOutcomesJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<int>("RecordFileId")
                         .HasColumnType("int");
 
