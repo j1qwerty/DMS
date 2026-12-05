@@ -119,3 +119,18 @@ The API build succeeded. Automated suites and browser checks remain deferred unt
 ## BE-08B.2 implementation commit `ea4041553c93078bdc0466a22a917914e21f5997`
 
 The API build passed with zero errors and two existing nullability warnings. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the BE-08B.2 manual checks above against a disposable SQL Server database.
+
+## FE-30.1 — support inquiry scope and failure recovery
+
+Implementation is recorded in the frontend gap report. Automated tests and browser checks were not run under the current policy. Verify manually against both API and local demo modes:
+
+- **API scope copy:** Start the API and frontend in HTTP mode, sign in, and open Support. Confirm the page says inquiries are stored on the server and that the current general inquiry list is available to authenticated users.
+- **Submit once:** Submit a valid inquiry and rapidly click Submit again. Confirm the button disables while pending, one inquiry is created, the success message says server, the form clears only after success, and the refreshed list shows the item.
+- **Failed submit:** Make the POST fail (for example, disable the support feature or stop the API after loading the page). Submit a valid inquiry and confirm an error appears while all entered fields remain available for correction/retry.
+- **Failed list read:** With the page open, deny or interrupt GET `/api/inquiries`, then reload the list. Confirm the page shows a read error and Retry action rather than “No inquiries are available.” Restore access and verify Retry loads the list.
+- **Current authorization scope:** Sign in with a lower-privilege authenticated account and confirm it can read the same general inquiry collection under the current `[Authorize]` endpoint. If that scope is not intended, backend authorization and the page wording need an agreed policy before closing FE-30.
+- **Local demo wording:** Run local mode and repeat a valid submission. Confirm the page identifies the local demo dataset and does not claim server persistence.
+
+## FE-30.1 implementation commit `153179248b7eb49f9402eb1c770ad1ca073de376`
+
+Frontend production build passed. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the FE-30.1 manual checks above before treating the role-scope acceptance as verified.
