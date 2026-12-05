@@ -106,7 +106,7 @@ The API production build passed with 0 errors and 2 existing nullable warnings. 
 - **Distinct terminal outcomes:** Separately test deleted/missing blob, disabled engine, unavailable engine, unreadable/encrypted PDF, and OCR engine failure. Confirm the safe failure codes differ, prior OCR text is retained, and a new job can be requested after the cause is corrected.
 - **Boundary:** Confirm a normal attachment upload/import path still behaves as before; import/upload resumability is outside this BE-02.2 slice.
 
-## BE-02.2 implementation commit `PENDING` — attachment OCR recovery
+## BE-02.2 implementation commit `3cb400861079c6998aece0ab50fcb7e61007c2ab` — attachment OCR recovery
 
 The API production build passed; no automated tests or harnesses were run. Manual verification remains pending.
 
