@@ -315,7 +315,9 @@ public sealed record FileScanPageDto(
     bool HasProcessed = false,
     string? OcrText = null,
     string? SourceRevision = null,
-    string? WorkspaceRevision = null);
+    string? WorkspaceRevision = null,
+    int OcrRevision = 0,
+    string OcrTextSource = "legacy_unknown");
 
 public sealed record ScanAddInput(string FileName, int PageNo, string? DocumentSize = null, string? Note = null);
 public sealed record PageReviewInput(string Decision, string Note = "");

@@ -54,6 +54,11 @@ public class FileScanPage
     public string? OcrText { get; set; }
     /// <summary>Optimistic revision for saved scan OCR text and correction writes.</summary>
     public int OcrRevision { get; set; }
+    /// <summary>
+    /// Provenance of OcrText. Existing rows are conservatively marked
+    /// legacy_unknown; machine reruns must not replace unknown non-empty text.
+    /// </summary>
+    public string OcrTextSource { get; set; } = "legacy_unknown";
 
     public RecordFile? RecordFile { get; set; }
 }

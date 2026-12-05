@@ -815,6 +815,11 @@ namespace RecordRoom.Api.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("int");
 
+                    b.Property<string>("OcrTextSource")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
                     b.Property<int>("OrderIndex")
                         .HasColumnType("int");
 

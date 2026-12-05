@@ -43,6 +43,10 @@ public sealed class OcrService(
     {
         var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
         if (page is null) return Result<ScanOcrDto>.Fail("Scan page not found.", "scanId");
+        if (HasProtectedText(page))
+            return Result<ScanOcrDto>.Fail(
+                "Existing manual or legacy OCR text is protected. Review and explicitly save a correction before replacing it.",
+                "expectedTextRevision");
         var sourceStorageKey = string.IsNullOrWhiteSpace(page.ProcessedStorageKey)
             ? page.StorageKey
             : page.ProcessedStorageKey;
@@ -53,6 +57,7 @@ public sealed class OcrService(
         var originalStorageKey = page.StorageKey;
         var originalProcessedStorageKey = page.ProcessedStorageKey;
         var originalVersion = page.Version;
+        var originalOcrRevision = page.OcrRevision;
         OcrExtraction extraction;
         string? failure = null;
         try
@@ -75,20 +80,33 @@ public sealed class OcrService(
             failure = ex.Message;
         }
 
+        await using var transaction = await ScanRevision.BeginSourceWriteAsync(db, ct);
+        if (!await ScanRevision.LockSourceAsync(db, scanId, ct))
+        {
+            await transaction.RollbackAsync(ct);
+            return Result<ScanOcrDto>.Fail(
+                "The scan is being updated. Reload before requesting OCR.", "expectedSourceRevision");
+        }
         await db.Entry(page).ReloadAsync(ct);
         if (db.Entry(page).State == EntityState.Detached)
             return Result<ScanOcrDto>.Fail("Scan page not found.", "scanId");
         if (page.StorageKey != originalStorageKey || page.ProcessedStorageKey != originalProcessedStorageKey
             || page.Version != originalVersion)
-            return Result<ScanOcrDto>.Fail("The scan changed during recognition. The current scan was kept.", "scanId");
-        if (extraction.Found && page.OcrText != originalText)
-            return Result<ScanOcrDto>.Fail("OCR text changed during recognition. The current text was kept.", "scanId");
+            return Result<ScanOcrDto>.Fail(
+                "The scan changed during recognition. The current scan was kept.", "expectedSourceRevision");
+        if (page.OcrRevision != originalOcrRevision || (extraction.Found && page.OcrText != originalText))
+            return Result<ScanOcrDto>.Fail("OCR text changed during recognition. The current text was kept.", "expectedTextRevision");
+        if (HasProtectedText(page))
+            return Result<ScanOcrDto>.Fail(
+                "Existing manual or legacy OCR text is protected. The current text was kept.",
+                "expectedTextRevision");
 
         var before = string.IsNullOrWhiteSpace(page.OcrText) ? "no text" : $"{page.OcrText.Length} characters";
         if (extraction.Found && !string.Equals(page.OcrText, extraction.Text, StringComparison.Ordinal))
         {
             page.OcrText = extraction.Text;
             page.OcrRevision++;
+            page.OcrTextSource = "machine";
         }
         if (page.Status == PageStatus.Processing && failure is null)
         {
@@ -107,11 +125,13 @@ public sealed class OcrService(
         try
         {
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException)
         {
             db.ChangeTracker.Clear();
-            return Result<ScanOcrDto>.Fail("OCR text changed during recognition. The current text was kept.", "scanId");
+            return Result<ScanOcrDto>.Fail(
+                "OCR text changed during recognition. The current text was kept.", "expectedTextRevision");
         }
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "page.processed", page.Id.ToString(),
             $"OCR updated for page {page.PageNo} of {page.Barcode}");
@@ -121,4 +141,8 @@ public sealed class OcrService(
             page.Id, page.Barcode, page.PageNo, page.Version,
             extraction.Text, extraction.Method, DateTime.UtcNow));
     }
+
+    private static bool HasProtectedText(FileScanPage page) =>
+        page.OcrTextSource == "manual"
+        || (page.OcrTextSource == "legacy_unknown" && !string.IsNullOrWhiteSpace(page.OcrText));
 }

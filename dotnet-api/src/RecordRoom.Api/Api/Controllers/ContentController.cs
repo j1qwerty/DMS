@@ -125,8 +125,30 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
 {
     [Authorize(Policy = "perm:digitization.upload")]
     [HttpPut("{scanId:long}/ocr/text")]
-    public async Task<IResult> SaveOcrText(long scanId, [FromBody] ScanOcrTextInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await scans.SaveOcrTextAsync(scanId, input.Text ?? string.Empty, ct));
+    public async Task<IResult> SaveOcrText(long scanId, [FromBody] ScanOcrTextInput input, CancellationToken ct)
+    {
+        if (input.Text is null)
+            return ApiResults.FromResult(Result<FileScanPageDto>.Fail(
+                "Send the OCR text, or an empty string to deliberately clear it.", "text"));
+        if (input.ExpectedRevision is null || input.ExpectedRevision < 0)
+            return ApiResults.FromResult(Result<FileScanPageDto>.Fail(
+                "Reload the saved OCR before editing.", "expectedRevision"));
+        if (string.IsNullOrWhiteSpace(input.ExpectedSourceRevision))
+            return ApiResults.FromResult(Result<FileScanPageDto>.Fail(
+                "Reload the scan source before editing.", "expectedSourceRevision"));
+
+        var result = await scans.SaveOcrTextAsync(
+            scanId, input.Text, input.ExpectedRevision.Value, input.ExpectedSourceRevision, ct);
+        if (!result.IsSuccess && result.Errors.Any(error =>
+            error.Field is "expectedRevision" or "expectedSourceRevision"))
+        {
+            var latest = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(page => page.Id == scanId, ct);
+            if (latest is null) return Results.NotFound();
+            return Results.Conflict(new ApiResponse<ScanOcrRevisionConflict>(false,
+                new(latest.OcrRevision, latest.OcrText, latest.OcrTextSource, ScanRevision.Source(latest)), result.Errors));
+        }
+        return ApiResults.FromResult(result);
+    }
 
     [Authorize(Policy = "perm:studio.use")]
     [HttpPost("{scanId:long}/document")]
@@ -212,6 +234,20 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
         return ApiResults.FromResult(result);
     }
 
+    private async Task<IResult> OcrTextConflictOrResult(
+        long scanId, Result<ScanOcrDto> result, CancellationToken ct)
+    {
+        if (!result.IsSuccess && result.Errors.Any(error =>
+            error.Field is "expectedTextRevision" or "expectedSourceRevision"))
+        {
+            var page = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(scan => scan.Id == scanId, ct);
+            if (page is null) return Results.NotFound();
+            return Results.Conflict(new ApiResponse<ScanOcrRevisionConflict>(false,
+                new(page.OcrRevision, page.OcrText, page.OcrTextSource, ScanRevision.Source(page)), result.Errors));
+        }
+        return ApiResults.FromResult(result);
+    }
+
     /// <summary>Duplicates a page as its next version (insert-after semantics).</summary>
     [Authorize(Policy = "perm:studio.use")]
     [HttpPost("{scanId:long}/duplicate")]
@@ -226,7 +262,7 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
     [Authorize(Policy = "perm:studio.use")]
     [HttpPost("{scanId:long}/ocr")]
     public async Task<IResult> RunOcr(long scanId, CancellationToken ct) =>
-        ApiResults.FromResult(await ocr.RunAsync(scanId, ct));
+        await OcrTextConflictOrResult(scanId, await ocr.RunAsync(scanId, ct), ct);
 
     [Authorize(Policy = "perm:studio.use")]
     [HttpPost("{scanId:long}/ocr/jobs")]
@@ -241,7 +277,7 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
             var page = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(row => row.Id == scanId, ct);
             if (page is null) return Results.NotFound();
             return Results.Conflict(new ApiResponse<ScanOcrRevisionConflict>(false,
-                new(ScanRevision.Source(page)), result.Errors));
+                new(page.OcrRevision, page.OcrText, page.OcrTextSource, ScanRevision.Source(page)), result.Errors));
         }
         if (!result.IsSuccess) return ApiResults.FromResult(result);
         return Results.Accepted($"/api/scans/{scanId}/ocr/jobs/{result.Value.Id}",
@@ -268,9 +304,10 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
 }
 
 public sealed record ScanRevisionConflict(string? CurrentRevision);
-public sealed record ScanOcrRevisionConflict(string CurrentRevision);
+public sealed record ScanOcrRevisionConflict(
+    int CurrentRevision, string? CurrentText, string CurrentTextSource, string CurrentSourceRevision);
 
-public sealed record ScanOcrTextInput(string? Text);
+public sealed record ScanOcrTextInput(string? Text, int? ExpectedRevision, string? ExpectedSourceRevision);
 
 internal static class DocumentHttpHeaders
 {

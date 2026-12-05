@@ -22,6 +22,8 @@ public interface IPrivateDocumentStore
     long MaxUploadBytes { get; }
     /// <summary>The resolved directory all document bytes live under (logged at startup).</summary>
     string RootPath { get; }
+    /// <summary>Checks that the configured private volume currently accepts a tiny write.</summary>
+    bool ProbeWritable();
     Task<Result<StoredDocument>> SaveAsync(IFormFile? upload, CancellationToken ct = default);
     /// <summary>Stores bytes the API itself produced (generated deliverables), under the same rules as uploads.</summary>
     Task<Result<StoredDocument>> SaveBytesAsync(byte[] bytes, string fileName, string contentType, CancellationToken ct = default);
@@ -49,6 +51,28 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
     /// <c>FileStorage__RootPath</c> override) is always visible in the console.
     /// </summary>
     public string RootPath => _rootPath;
+
+    public bool ProbeWritable()
+    {
+        string? probePath = null;
+        try
+        {
+            Directory.CreateDirectory(_rootPath);
+            probePath = Path.Combine(_rootPath, $".recordroom-health-{Guid.NewGuid():N}.tmp");
+            using (var probe = new FileStream(probePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                probe.WriteByte(0);
+                probe.Flush(flushToDisk: true);
+            }
+            File.Delete(probePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            if (probePath is not null) TryRemove(probePath);
+            return false;
+        }
+    }
 
     public PrivateDocumentStore(IConfiguration configuration, IHostEnvironment environment)
     {

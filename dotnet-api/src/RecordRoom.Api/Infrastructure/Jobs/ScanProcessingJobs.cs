@@ -51,6 +51,7 @@ public class ScanProcessingJobs(
         if (page is null || page.StorageKey is null || page.Status != PageStatus.Processing) return;
 
         var originalOcrText = page.OcrText;
+        var originalOcrRevision = page.OcrRevision;
         var text = "";
         if (configuration.GetValue("Ocr:Enabled", true))
         {
@@ -70,11 +71,15 @@ public class ScanProcessingJobs(
 
         await db.Entry(page).ReloadAsync(ct);
         if (db.Entry(page).State == EntityState.Detached || page.Status != PageStatus.Processing) return;
-        if (!string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(page.OcrText)
-            && page.OcrText == originalOcrText)
+        if (!string.IsNullOrWhiteSpace(text)
+            && string.IsNullOrWhiteSpace(page.OcrText)
+            && page.OcrText == originalOcrText
+            && page.OcrRevision == originalOcrRevision
+            && page.OcrTextSource != "manual")
         {
             page.OcrText = text;
             page.OcrRevision++;
+            page.OcrTextSource = "machine";
         }
 
         // Recheck after OCR and the page reload: a reviewer may have approved
@@ -362,9 +367,17 @@ public class ScanProcessingJobs(
 
         job.PagesCompleted = 1;
         job.ResultRevision = currentPage.OcrRevision;
-        if (currentPage.OcrRevision != job.ExpectedTextRevision)
+        var protectedExistingText = currentPage.OcrTextSource == "manual"
+            || (currentPage.OcrTextSource == "legacy_unknown"
+                && !string.IsNullOrWhiteSpace(currentPage.OcrText));
+        if (currentPage.OcrRevision != job.ExpectedTextRevision || protectedExistingText)
         {
             job.SkippedCorrections = 1;
+            await scope.ServiceProvider.GetRequiredService<IAuditWriter>().LogAsync(
+                db, AuditAction.Update, "FileScanPage", scanId.ToString(),
+                $"revision={currentPage.OcrRevision}; source={currentPage.OcrTextSource}",
+                $"OCR job {jobId} skipped; existing text was protected",
+                $"Scan OCR job preserved current text for page {currentPage.PageNo} of {currentPage.Barcode}", ct);
         }
         else if (extraction!.Found)
         {
@@ -375,6 +388,7 @@ public class ScanProcessingJobs(
                     : $"{currentPage.OcrText.Length} characters";
                 currentPage.OcrText = extraction.Text;
                 currentPage.OcrRevision++;
+                currentPage.OcrTextSource = "machine";
                 await scope.ServiceProvider.GetRequiredService<IAuditWriter>().LogAsync(
                     db, AuditAction.Update, "FileScanPage", scanId.ToString(), before,
                     $"{extraction.Text.Length} characters; revision={currentPage.OcrRevision}",
@@ -585,7 +599,11 @@ public class ScanProcessingJobs(
                             Status = PageStatus.PendingReview, Note = $"Imported from {doc.OriginalFileName}",
                             UploadedAt = doc.UploadedAt, UploadedBy = doc.UploadedBy,
                             StorageKey = stored.StorageKey, ContentType = stored.ContentType,
-                            SizeBytes = stored.SizeBytes, Sha256 = stored.Sha256, OcrText = pages.GetValueOrDefault(page)
+                            SizeBytes = stored.SizeBytes, Sha256 = stored.Sha256,
+                            OcrText = pages.GetValueOrDefault(page),
+                            OcrTextSource = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
+                                ? "manual"
+                                : pages.ContainsKey(page) ? "machine" : "legacy_unknown",
                         });
                     }
                     await audit.LogAsync(db, AuditAction.Create, "FileScanPage", doc.Id.ToString(),

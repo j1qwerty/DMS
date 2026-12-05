@@ -439,6 +439,7 @@ public sealed class ScanStudioService(
             OrderIndex = nextOrder,
             Dpi = page.Dpi,
             OcrText = page.OcrText,
+            OcrTextSource = page.OcrTextSource,
         };
         db.ScanPages.Add(copy);
         await audit.LogAsync(db, AuditAction.Create, "FileScanPage", "pending",

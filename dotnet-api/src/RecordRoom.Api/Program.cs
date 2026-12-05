@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Text;
 using Hangfire;
 using Hangfire.MemoryStorage;
+using Hangfire.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -15,6 +16,7 @@ using RecordRoom.Api.Infrastructure.Configuration;
 using RecordRoom.Api.Infrastructure.Data;
 using RecordRoom.Api.Infrastructure.Features;
 using RecordRoom.Api.Infrastructure.Jobs;
+using RecordRoom.Api.Infrastructure.Ocr;
 using RecordRoom.Api.Infrastructure.RateLimiting;
 using RecordRoom.Api.Infrastructure.Realtime;
 using StackExchange.Redis;
@@ -175,6 +177,10 @@ builder.Services.AddSingleton<ICacheService>(sp =>
 // In-memory storage by default so the app runs with no extra infrastructure.
 // Set Hangfire:Storage=SqlServer to persist jobs in the same SQL Server.
 var hangfireStorage = builder.Configuration["Hangfire:Storage"] ?? "InMemory";
+if (builder.Environment.IsProduction()
+    && !string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase))
+    throw new InvalidOperationException(
+        "Production requires Hangfire:Storage=SqlServer so queued OCR and other background jobs survive restarts.");
 builder.Services.AddHangfire(config =>
 {
     if (string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase))
@@ -317,6 +323,20 @@ using (var scope = app.Services.CreateScope())
         "Document storage root: {Root} (override with FileStorage__RootPath; default App_Data/documents)",
         documentStore.RootPath);
 
+    if (app.Environment.IsProduction())
+    {
+        var configuredStorageRoot = app.Configuration["FileStorage:RootPath"];
+        if (string.IsNullOrWhiteSpace(configuredStorageRoot) || !Path.IsPathRooted(configuredStorageRoot))
+            throw new InvalidOperationException(
+                "Production requires FileStorage:RootPath to be explicitly configured as an absolute persistent path.");
+        if (IsSameOrInside(app.Environment.ContentRootPath, documentStore.RootPath))
+            throw new InvalidOperationException(
+                "Production document storage must be outside the API content root so deployments cannot erase documents.");
+        if (!documentStore.ProbeWritable())
+            throw new InvalidOperationException(
+                "The configured production document storage is not writable by the API process.");
+    }
+
     if (app.Configuration.GetValue("Database:MigrateOnStartup", true))
     {
         try
@@ -326,9 +346,11 @@ using (var scope = app.Services.CreateScope())
         }
         catch (Exception ex)
         {
-            // A database that is not reachable must not crash the process.
-            // /api/health reports the degradation and the app still starts.
-            logger.LogError(ex, "Database migration failed. The API starts but data endpoints will error.");
+            logger.LogError(ex, "Database migration failed.");
+            // In production, never let a live-looking API accept traffic against a
+            // schema that could not be migrated. Staging and local runs keep the
+            // degraded-start behavior so operators can inspect the failure.
+            if (app.Environment.IsProduction()) throw;
         }
     }
 
@@ -430,14 +452,19 @@ else
     app.Logger.LogInformation("Hangfire scheduling is disabled by configuration.");
 }
 
-app.MapGet("/api/health", async (AppDbContext db, ICacheService cache) =>
+app.MapGet("/api/health", async (
+    AppDbContext db,
+    ICacheService cache,
+    IPrivateDocumentStore documentStore,
+    IOcrEngineSelector ocrSelector,
+    ILogger<Program> logger) =>
 {
     var dbOk = true;
-    var dbError = "Connected";
+    var dbStatus = "Connected";
     try
     {
         dbOk = await db.Database.CanConnectAsync();
-        if (!dbOk) dbError = "Not reachable";
+        if (!dbOk) dbStatus = "Unavailable";
 
         // Reachability is not the same as a usable schema. A migration that fails
         // on boot leaves the process alive and the port open, so without this the
@@ -448,32 +475,81 @@ app.MapGet("/api/health", async (AppDbContext db, ICacheService cache) =>
             if (pending.Length > 0)
             {
                 dbOk = false;
-                dbError = $"{pending.Length} pending migration(s): {string.Join(", ", pending)}";
+                dbStatus = "Pending migrations";
             }
         }
     }
     catch (Exception ex)
     {
         dbOk = false;
-        dbError = ex.Message;
+        dbStatus = "Unavailable";
+        logger.LogWarning(ex, "Readiness database probe failed.");
     }
 
-    return Results.Ok(new HealthDto(
-        dbOk ? "Healthy" : "Degraded",
-        dbError,
-        // Only claim the distributed cache when it is genuinely reachable. With
-        // abortConnect=false the multiplexer is constructed even if Redis is
-        // down, so IsDistributed alone would report a healthy cache that caches
-        // nothing. A cache failure is not a reason to fail the whole app, so it
-        // is surfaced here rather than folded into the overall status.
-        cache.IsDistributed && cache.IsReachable,
-        string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase)
-            ? "SqlServer"
-            : "InMemory",
-        DateTime.UtcNow));
+    var storageOk = documentStore.ProbeWritable();
+    var storageStatus = storageOk ? "Writable" : "Unavailable";
+
+    var ocrOk = false;
+    try
+    {
+        ocrOk = (await ocrSelector.GetAsync()).Describe().Available;
+    }
+    catch (Exception ex)
+    {
+        logger.LogWarning(ex, "Readiness OCR probe failed.");
+    }
+    var ocrStatus = ocrOk ? "Available" : "Unavailable";
+
+    var persistentHangfire = string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase);
+    var workerConnected = false;
+    if (persistentHangfire && dbOk)
+    {
+        try
+        {
+            workerConnected = JobStorage.Current.GetMonitoringApi().Servers().Count > 0;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Readiness Hangfire worker probe failed.");
+        }
+    }
+    var hangfireStatus = persistentHangfire
+        ? workerConnected ? "Persistent worker connected" : "Persistent worker unavailable"
+        : "In-memory (non-persistent)";
+
+    // Redis is optional; it is reported separately and does not block core readiness.
+    var redisOk = cache.IsDistributed && cache.IsReachable;
+    var productionReady = dbOk && storageOk && persistentHangfire && workerConnected && ocrOk;
+    var status = productionReady ? "Healthy" : "Degraded";
+    var payload = new DeploymentHealthDto(status, dbStatus, redisOk, hangfireStatus, DateTime.UtcNow,
+        storageStatus, ocrStatus);
+    return Results.Json(payload, statusCode: status == "Healthy" || !app.Environment.IsProduction()
+        ? StatusCodes.Status200OK
+        : StatusCodes.Status503ServiceUnavailable);
 }).WithTags("Health").AllowAnonymous();
 
 app.Run();
+
+static bool IsSameOrInside(string parentPath, string candidatePath)
+{
+    var parent = Path.GetFullPath(parentPath);
+    var candidate = Path.GetFullPath(candidatePath);
+    var relative = Path.GetRelativePath(parent, candidate);
+    return relative == "."
+        || (!Path.IsPathRooted(relative)
+            && relative != ".."
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal));
+}
+
+public sealed record DeploymentHealthDto(
+    string Status,
+    string Database,
+    bool Redis,
+    string Hangfire,
+    DateTime At,
+    string Storage,
+    string Ocr);
 
 /// <summary>Exposed so the integration tests can boot the real pipeline.</summary>
 public partial class Program;

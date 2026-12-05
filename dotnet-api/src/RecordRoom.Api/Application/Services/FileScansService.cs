@@ -26,7 +26,9 @@ public interface IFileScansService
     Task<Result<FileScanPageDto>> AddDocumentAsync(long scanId, Microsoft.AspNetCore.Http.IFormFile? document, CancellationToken ct = default);
 
     /// <summary>Saves a human correction to a scan page's OCR text, including an intentional clear.</summary>
-    Task<Result<FileScanPageDto>> SaveOcrTextAsync(long scanId, string text, CancellationToken ct = default);
+    Task<Result<FileScanPageDto>> SaveOcrTextAsync(
+        long scanId, string text, int expectedRevision, string expectedSourceRevision,
+        CancellationToken ct = default);
 
     Task<PrivateDocumentContent?> OpenDocumentAsync(long scanId, CancellationToken ct = default);
 
@@ -49,6 +51,14 @@ public interface IFileScansService
 
     Task<DigitizationProgressDto[]> ProgressAsync(string? search, CancellationToken ct = default);
 
+    /// <summary>Returns the filtered digitization worklist as a bounded SQL page.</summary>
+    Task<PagedResult<DigitizationProgressDto>> ProgressPageAsync(
+        string? search, int page, int pageSize, CancellationToken ct = default);
+
+    /// <summary>One summary row per file with pending scan/PDF review items.</summary>
+    Task<PagedResult<DigitizationReviewQueueDto>> ReviewQueuePageAsync(
+        string? search, int page, int pageSize, CancellationToken ct = default);
+
     Task<int> PendingReviewCountAsync(CancellationToken ct = default);
 }
 
@@ -63,6 +73,10 @@ public sealed class FileScansService(
     Hangfire.IBackgroundJobClient backgroundJobs) : IFileScansService
 {
     private static readonly string[] DocumentSizes = ["A0", "A1", "A2", "A3", "A4", "Other"];
+    private sealed record ProgressRow(
+        int FileId, string Barcode, string FileNumber, string Subject, string Department, RecordStatus Status,
+        int PagesTotal, int Approved, int Processing, int Pending, int Rejected, int Duplicate,
+        int ImportsPending, int Deliverables, int DeliverablesPending, DateTime? LastActivityAt);
 
     private static FileScanPageDto ToPage(FileScanPage p, int fileId) => new(
         p.Id, fileId, p.Barcode, p.FileName, p.PageNo, p.Version, p.DocumentSize,
@@ -75,7 +89,9 @@ public sealed class FileScansService(
         Enhancement: p.Enhancement,
         HasProcessed: !string.IsNullOrWhiteSpace(p.ProcessedStorageKey),
         OcrText: p.OcrText,
-        SourceRevision: ScanRevision.Source(p));
+        SourceRevision: ScanRevision.Source(p),
+        OcrRevision: p.OcrRevision,
+        OcrTextSource: p.OcrTextSource);
 
     public async Task<FileScanPageDto[]> ListByFileAsync(int fileId, CancellationToken ct = default)
     {
@@ -94,6 +110,63 @@ public sealed class FileScansService(
     }
 
     public async Task<DigitizationProgressDto[]> ProgressAsync(string? search, CancellationToken ct = default)
+    {
+        var rows = await BuildProgressQuery(search)
+            .OrderByDescending(row => row.LastActivityAt)
+            .ThenBy(row => row.FileNumber)
+            .ThenBy(row => row.FileId)
+            .ToArrayAsync(ct);
+        return rows.Select(ToProgressDto).ToArray();
+    }
+
+    public async Task<PagedResult<DigitizationProgressDto>> ProgressPageAsync(
+        string? search, int page, int pageSize, CancellationToken ct = default)
+    {
+        var requestedPage = Math.Max(1, page);
+        var size = Math.Clamp(pageSize, 1, 200);
+        var query = BuildProgressQuery(search);
+        var total = await query.CountAsync(ct);
+        var maxPage = Math.Max(1, (int)Math.Ceiling(total / (double)size));
+        var p = Math.Min(requestedPage, maxPage);
+        var offset = (long)(p - 1) * size;
+        var collectionTotal = await BuildProgressQuery(null).CountAsync(ct);
+        var rows = await query
+            .OrderByDescending(row => row.LastActivityAt)
+            .ThenBy(row => row.FileNumber)
+            .ThenBy(row => row.FileId)
+            .Skip(offset > int.MaxValue ? int.MaxValue : (int)offset)
+            .Take(size)
+            .ToArrayAsync(ct);
+        return new PagedResult<DigitizationProgressDto>(rows.Select(ToProgressDto).ToArray(), total, p, size, collectionTotal);
+    }
+
+    public async Task<PagedResult<DigitizationReviewQueueDto>> ReviewQueuePageAsync(
+        string? search, int page, int pageSize, CancellationToken ct = default)
+    {
+        var requestedPage = Math.Max(1, page);
+        var size = Math.Clamp(pageSize, 1, 200);
+        var query = BuildReviewQueueQuery(search);
+        var total = await query.CountAsync(ct);
+        var maxPage = Math.Max(1, (int)Math.Ceiling(total / (double)size));
+        var p = Math.Min(requestedPage, maxPage);
+        var offset = (long)(p - 1) * size;
+        var collectionTotal = await BuildReviewQueueQuery(null).CountAsync(ct);
+        var rows = await query
+            .OrderByDescending(row => row.LastActivityAt)
+            .ThenBy(row => row.FileNumber)
+            .ThenBy(row => row.FileId)
+            .Skip(offset > int.MaxValue ? int.MaxValue : (int)offset)
+            .Take(size)
+            .ToArrayAsync(ct);
+        return new PagedResult<DigitizationReviewQueueDto>(rows, total, p, size, collectionTotal);
+    }
+
+    private static DigitizationProgressDto ToProgressDto(ProgressRow row) => new(
+        row.FileId, row.Barcode, row.FileNumber, row.Subject, row.Department, Display.Record(row.Status),
+        row.PagesTotal, row.Approved, row.Processing, row.Pending, row.Rejected, row.Duplicate,
+        row.ImportsPending, row.Deliverables, row.DeliverablesPending, row.LastActivityAt);
+
+    private IQueryable<ProgressRow> BuildProgressQuery(string? search)
     {
         var files = db.Files.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(search))
@@ -129,38 +202,89 @@ public sealed class FileScansService(
                 Latest = group.Max(d => (DateTime?)d.UploadedAt),
             });
 
-        var rows = await (from file in files
-                          join pageTotal in pageTotals on file.Barcode equals pageTotal.Barcode into pageGroup
-                          from pages in pageGroup.DefaultIfEmpty()
-                          join pdfTotal in pdfTotals on file.Barcode equals pdfTotal.Barcode into pdfGroup
-                          from pdfs in pdfGroup.DefaultIfEmpty()
-                          join importTotal in imports on file.Id equals importTotal.FileId into importGroup
-                          from import in importGroup.DefaultIfEmpty()
-                          where pages.Total > 0 || pdfs.Total > 0 || import.Total > 0
-                              || file.Status == RecordStatus.UnderDigitization
-                          select new
-                          {
-                              file.Id, file.Barcode, file.FileNumber, file.Subject, file.Department, file.Status,
-                              PagesTotal = pages.Total ?? 0,
-                              Approved = pages.Approved ?? 0,
-                              Processing = pages.Processing ?? 0,
-                              Pending = pages.Pending ?? 0,
-                              Rejected = pages.Rejected ?? 0,
-                              Duplicate = pages.Duplicate ?? 0,
-                              ImportsPending = import.Total ?? 0,
-                              Pdfs = pdfs.Total ?? 0,
-                              PdfsPending = pdfs.Pending ?? 0,
-                              LastScan = pages.Latest,
-                              LastPdf = pdfs.Latest,
-                              LastImport = import.Latest,
-                          }).ToArrayAsync(ct);
-        return rows.Select(row => new DigitizationProgressDto(
-                row.Id, row.Barcode, row.FileNumber, row.Subject, row.Department, Display.Record(row.Status),
-                row.PagesTotal, row.Approved, row.Processing, row.Pending, row.Rejected, row.Duplicate,
-                row.ImportsPending, row.Pdfs, row.PdfsPending,
-                new[] { row.LastScan, row.LastPdf, row.LastImport }.Max()))
-            .OrderByDescending(row => row.LastActivityAt).ThenBy(row => row.FileNumber, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        return from file in files
+               join pageTotal in pageTotals on file.Barcode equals pageTotal.Barcode into pageGroup
+               from pages in pageGroup.DefaultIfEmpty()
+               join pdfTotal in pdfTotals on file.Barcode equals pdfTotal.Barcode into pdfGroup
+               from pdfs in pdfGroup.DefaultIfEmpty()
+               join importTotal in imports on file.Id equals importTotal.FileId into importGroup
+               from import in importGroup.DefaultIfEmpty()
+               where pages.Total > 0 || pdfs.Total > 0 || import.Total > 0
+                   || file.Status == RecordStatus.UnderDigitization
+               select new ProgressRow(
+                   file.Id,
+                   file.Barcode,
+                   file.FileNumber,
+                   file.Subject,
+                   file.Department,
+                   file.Status,
+                   pages.Total ?? 0,
+                   pages.Approved ?? 0,
+                   pages.Processing ?? 0,
+                   pages.Pending ?? 0,
+                   pages.Rejected ?? 0,
+                   pages.Duplicate ?? 0,
+                   import.Total ?? 0,
+                   pdfs.Total ?? 0,
+                   pdfs.Pending ?? 0,
+                   pages.Latest != null
+                       && (pdfs.Latest == null || pages.Latest >= pdfs.Latest)
+                       ? (import.Latest == null || pages.Latest >= import.Latest ? pages.Latest : import.Latest)
+                       : pdfs.Latest != null
+                           && (import.Latest == null || pdfs.Latest >= import.Latest)
+                           ? pdfs.Latest
+                           : import.Latest);
+    }
+
+    private IQueryable<DigitizationReviewQueueDto> BuildReviewQueueQuery(string? search)
+    {
+        var files = db.Files.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLowerInvariant();
+            files = files.Where(file => file.Barcode.ToLower().Contains(term)
+                || file.FileNumber.ToLower().Contains(term)
+                || file.Subject.ToLower().Contains(term)
+                || file.Department.ToLower().Contains(term));
+        }
+
+        var scanQueue = db.ScanPages.AsNoTracking()
+            .Where(scan => scan.Status == PageStatus.PendingReview)
+            .GroupBy(scan => scan.Barcode)
+            .Select(group => new
+            {
+                Barcode = group.Key,
+                Count = group.Count(),
+                LastActivity = group.Max(scan => (DateTime?)scan.UploadedAt),
+            });
+        var pdfQueue = db.Derivatives.AsNoTracking()
+            .Where(derivative => derivative.Status == "Pending approval")
+            .GroupBy(derivative => derivative.Barcode)
+            .Select(group => new
+            {
+                Barcode = group.Key,
+                Count = group.Count(),
+                LastActivity = group.Max(derivative => (DateTime?)derivative.CreatedAt),
+            });
+
+        return from file in files
+               join scanGroup in scanQueue on file.Barcode equals scanGroup.Barcode into scanGroups
+               from scans in scanGroups.DefaultIfEmpty()
+               join pdfGroup in pdfQueue on file.Barcode equals pdfGroup.Barcode into pdfGroups
+               from pdfs in pdfGroups.DefaultIfEmpty()
+               where (scans != null && scans.Count > 0) || (pdfs != null && pdfs.Count > 0)
+               select new DigitizationReviewQueueDto(
+                   file.Id,
+                   file.Barcode,
+                   file.FileNumber,
+                   file.Subject,
+                   file.Department,
+                   scans == null ? 0 : scans.Count,
+                   pdfs == null ? 0 : pdfs.Count,
+                   scans != null && scans.LastActivity != null
+                       && (pdfs == null || pdfs.LastActivity == null || scans.LastActivity >= pdfs.LastActivity)
+                       ? scans.LastActivity
+                       : pdfs == null ? null : pdfs.LastActivity);
     }
 
     public async Task<Result<FileScanPageDto>> AddAsync(int fileId, ScanAddInput input, CancellationToken ct)
@@ -333,18 +457,51 @@ public sealed class FileScansService(
         return stream is null ? null : new PrivateDocumentContent(page.FileName, page.ContentType, page.SizeBytes ?? 0, page.Sha256, stream);
     }
 
-    public async Task<Result<FileScanPageDto>> SaveOcrTextAsync(long scanId, string text, CancellationToken ct = default)
+    public async Task<Result<FileScanPageDto>> SaveOcrTextAsync(
+        long scanId, string text, int expectedRevision, string expectedSourceRevision,
+        CancellationToken ct = default)
     {
+        await using var transaction = await ScanRevision.BeginSourceWriteAsync(db, ct);
+        if (!await ScanRevision.LockSourceAsync(db, scanId, ct))
+        {
+            await transaction.RollbackAsync(ct);
+            return Result<FileScanPageDto>.Fail(
+                "This scan is being updated. Reload it and try again.", "expectedSourceRevision");
+        }
+
         var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
         if (page is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+        if (string.IsNullOrWhiteSpace(expectedSourceRevision)
+            || !string.Equals(ScanRevision.Source(page), expectedSourceRevision, StringComparison.Ordinal))
+            return Result<FileScanPageDto>.Fail(
+                "The scan source changed while you were editing. Reload before saving.",
+                "expectedSourceRevision");
+        if (expectedRevision < 0 || page.OcrRevision != expectedRevision)
+            return Result<FileScanPageDto>.Fail(
+                "OCR text changed while you were editing. Reload the current text before saving.",
+                "expectedRevision");
 
-        var before = string.IsNullOrWhiteSpace(page.OcrText) ? "no text" : $"{page.OcrText.Length} characters";
+        var before = $"revision={page.OcrRevision}; source={page.OcrTextSource}; "
+            + (string.IsNullOrWhiteSpace(page.OcrText) ? "no text" : $"{page.OcrText.Length} characters");
         page.OcrText = text ?? string.Empty;
         page.OcrRevision++;
-        var after = string.IsNullOrWhiteSpace(page.OcrText) ? "cleared" : $"{page.OcrText.Length} characters";
+        page.OcrTextSource = "manual";
+        var after = $"revision={page.OcrRevision}; source=manual; "
+            + (string.IsNullOrWhiteSpace(page.OcrText) ? "cleared" : $"{page.OcrText.Length} characters");
         await audit.LogAsync(db, AuditAction.Update, "FileScanPage", page.Id.ToString(), before, after,
             $"OCR text corrected by {current.User?.DisplayName ?? current.UserName} for page {page.PageNo} of {page.Barcode}", ct);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return Result<FileScanPageDto>.Fail(
+                "OCR text changed while you were editing. Reload the current text before saving.",
+                "expectedRevision");
+        }
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "page.ocr.updated", page.Id.ToString(),
             $"OCR text updated for page {page.PageNo} of {page.Barcode}");
 
