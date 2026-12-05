@@ -17,6 +17,7 @@ import type { MovementKind, MovementEvent, IssueRecord } from '../types';
 const EMPTY_MOVEMENTS: MovementEvent[] = [];
 const EMPTY_ISSUES: IssueRecord[] = [];
 const DEFAULT_PAGE_SIZE = 10;
+const MOVEMENT_WINDOW = import.meta.env.VITE_API_MODE === 'http' ? 1_000 : 300;
 
 const KINDS: Array<MovementKind | 'All'> = [
   'All',
@@ -54,7 +55,7 @@ export function MovementPage() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
   const { data: rows, loading } = useQuery(
-    () => service.movements.list({ search, kind, limit: 10_000 }),
+    () => service.movements.list({ search, kind, limit: MOVEMENT_WINDOW }),
     [search, kind],
     EMPTY_MOVEMENTS,
     // Any write produces a movement event; this is the live log.
@@ -76,7 +77,7 @@ export function MovementPage() {
     <div className="space-y-6">
       <PageHeader
         title="Movement log"
-        description="Issue, return, relocation and digitization events, newest first."
+        description="Issue, return, relocation and digitization events, newest first. Counts and pages cover the returned event window only."
       />
 
       <section className="grid gap-4 md:grid-cols-3">
@@ -138,6 +139,12 @@ export function MovementPage() {
             ))}
           </SelectInput>
         </div>
+
+        <p className="border-b border-base px-4 py-3 text-xs muted">
+          Showing at most the latest {MOVEMENT_WINDOW.toLocaleString('en-IN')} matching events (
+          {import.meta.env.VITE_API_MODE === 'http' ? 'API' : 'demo'} window). Search, counts and
+          pages apply only to this returned set.
+        </p>
 
         {loading && rows.length === 0 ? (
           <RowSkeleton rows={7} />

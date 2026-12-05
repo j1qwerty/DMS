@@ -58,6 +58,7 @@ export function IssuePage() {
   const [scanning, setScanning] = useState(false);
   const [committing, setCommitting] = useState(false);
   const scanInputRef = useRef<HTMLInputElement>(null);
+  const scanQueue = useRef<Promise<void>>(Promise.resolve());
 
   // The borrower roll-up lives in the API; the employee matches are fetched by
   // the combobox itself. The picked employee is looked up by code so the
@@ -91,36 +92,36 @@ export function IssuePage() {
     ['issues'],
   );
 
-  // A scan is two round trips (exact barcode, then the search fallback), so it
-  // is held while in flight; a USB scanner can fire faster than the API answers.
-  const addScan = async (raw: string) => {
+  // A barcode is an exact identity. Never turn a failed scan into a fuzzy first
+  // search result, and queue bursts so a slower lookup cannot drop the next code.
+  const addScan = (raw: string) => {
     const value = raw.trim();
     if (!value) return;
-    setScanning(true);
-    try {
-      const exact = barcode ? await service.files.byBarcode(value) : null;
-      const fallback = barcode ? null : await service.files.list({ search: value, pageSize: 1 });
-      const file = exact ?? fallback?.items[0];
-      if (!file) {
-        setError(`Nothing in the registry matches "${value}".`);
-        return;
+    scanQueue.current = scanQueue.current.then(async () => {
+      setScanning(true);
+      try {
+        const file = barcode ? await service.files.byBarcode(value) : null;
+        if (!file) {
+          setError(
+            `No exact barcode match for "${value}". Search the registry and choose a file to add.`,
+          );
+          return;
+        }
+        if (file.status !== 'Available') {
+          setError(`${ref(file)} is ${file.status.toLowerCase()} and cannot be issued.`);
+          return;
+        }
+        setError(null);
+        setCart((current) =>
+          current.some((item) => item.id === file.id) ? current : [...current, file],
+        );
+      } catch (error) {
+        setError(error instanceof Error ? error.message : 'The scan could not be resolved.');
+      } finally {
+        if (scanInputRef.current?.value.trim() === value) setScan('');
+        setScanning(false);
       }
-      if (cart.some((item) => item.id === file.id)) {
-        setError(`${ref(file)} is already on this receipt.`);
-        return;
-      }
-      if (file.status !== 'Available') {
-        setError(`${ref(file)} is ${file.status.toLowerCase()} and cannot be issued.`);
-        return;
-      }
-      setError(null);
-      setCart((current) => [...current, file]);
-      setScan('');
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'The scan could not be resolved.');
-    } finally {
-      setScanning(false);
-    }
+    });
   };
 
   // D2: a barcode gun may not send Enter; a fast keystroke burst in the scan

@@ -15,6 +15,7 @@ import { Badge } from '../components/ui/Badge';
 import { Field, SelectInput, TextArea, TextInput } from '../components/ui/Field';
 import { EmptyState } from '../components/ui/EmptyState';
 import { TableSkeleton } from '../components/ui/Skeletons';
+import { Pagination } from '../components/ui/Pagination';
 import { SectionHeader } from '../components/ui/SectionHeader';
 import { DepartmentSelect } from '../components/DepartmentSelect';
 import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
@@ -23,7 +24,13 @@ import { suggestedBatchRef } from '../lib/batchRef';
 import type { CustodyDirection, CustodyEvent } from '../types';
 import type { Page } from '../services/contracts';
 
-const EMPTY_PAGE: Page<CustodyEvent> = { items: [], total: 0, page: 1, pageSize: 50 };
+const REGISTER_PAGE_SIZE = 25;
+const EMPTY_PAGE: Page<CustodyEvent> = {
+  items: [],
+  total: 0,
+  page: 1,
+  pageSize: REGISTER_PAGE_SIZE,
+};
 const DIRECTIONS = ['All', 'Intake', 'Return'] as const;
 
 /** The counted figure once reconciled, otherwise what the department declared. */
@@ -127,6 +134,7 @@ export function CustodyRegister() {
 
   const [direction, setDirection] = useState<(typeof DIRECTIONS)[number]>('All');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [recording, setRecording] = useState(false);
   const [counting, setCounting] = useState<CustodyEvent | null>(null);
   const [signing, setSigning] = useState<CustodyEvent | null>(null);
@@ -140,8 +148,8 @@ export function CustodyRegister() {
     loading,
     reload,
   } = useQuery(
-    () => service.custody.list({ direction, search, pageSize: 50 }),
-    [direction, search],
+    () => service.custody.list({ direction, search, page, pageSize: REGISTER_PAGE_SIZE }),
+    [direction, search, page],
     EMPTY_PAGE,
     // Custody writes land on the digitization channel from every desk.
     ['digitization'],
@@ -190,7 +198,7 @@ export function CustodyRegister() {
       event.remarks,
     ]);
     downloadCsv(
-      `custody-register-${new Date().toISOString().slice(0, 10)}.csv`,
+      `custody-register-page-${register.page}-${new Date().toISOString().slice(0, 10)}.csv`,
       toCsv(columns, rows),
     );
   };
@@ -199,7 +207,7 @@ export function CustodyRegister() {
     <div className="space-y-6">
       <SectionHeader
         title="Custody register"
-        description="Intake and return handovers — what was declared, counted and signed off."
+        description="Intake and return handovers — what was declared, counted and signed off. Export includes the displayed page."
         action={
           mayWrite ? (
             <Button icon={<Plus size={17} />} onClick={() => setRecording(true)}>
@@ -218,7 +226,10 @@ export function CustodyRegister() {
             />
             <input
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
               placeholder="Department, batch, vendor, remarks…"
               aria-label="Search the custody register"
               className="focus-ring h-11 w-full rounded-lg border border-base bg-[var(--rr-bg)] pl-10 pr-3 text-sm outline-none"
@@ -226,7 +237,10 @@ export function CustodyRegister() {
           </div>
           <SelectInput
             value={direction}
-            onChange={(event) => setDirection(event.target.value as (typeof DIRECTIONS)[number])}
+            onChange={(event) => {
+              setDirection(event.target.value as (typeof DIRECTIONS)[number]);
+              setPage(1);
+            }}
             aria-label="Filter by direction"
             className="shrink-0 sm:w-44"
           >
@@ -243,7 +257,7 @@ export function CustodyRegister() {
             disabled={register.items.length === 0}
             onClick={exportCsv}
           >
-            Export CSV
+            Export displayed page
           </Button>
         </div>
 
@@ -367,6 +381,15 @@ export function CustodyRegister() {
               ))}
             </ul>
           </>
+        )}
+        {register.total > REGISTER_PAGE_SIZE && (
+          <Pagination
+            page={register.page}
+            pageSize={register.pageSize}
+            total={register.total}
+            onPage={setPage}
+            label="custody entries"
+          />
         )}
       </Card>
 

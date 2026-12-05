@@ -50,6 +50,21 @@ This file tracks what to verify manually while implementation continues. The aut
 
 Add one subsection per implementation commit after its successful build. Include commit hash, title, setup, actions, and expected results. Record any environment dependency such as SQL Server or an enabled feature flag.
 
+### FE-20 — exact physical file and return/custody scope
+
+The frontend production build passed. Automated tests, harnesses and browser checks were not run under the current owner policy. Verify manually in API mode and local demo mode:
+
+- **Exact scan:** On the issue desk with barcodes enabled, scan a valid barcode and confirm only that exact file appears in the cart once. Scan a mistyped/unknown barcode and confirm nothing is added and the message directs staff to search and deliberately choose a result. Simulate an API/network failure and confirm its lookup error remains visible rather than being reported as a not-found result.
+- **Duplicate/burst and conflict:** Send a rapid duplicate scanner burst and confirm one cart line. From two sessions, issue the same available file; confirm the winning receipt succeeds and the competing response shows the server conflict, with no implied success.
+- **Receipt beyond the initial page:** Create more than 100 open receipts, then use the return desk paging and receipt search to select a known receipt beyond the first result page. Confirm the selected receipt identity, borrower, due date and file lines are exact. Return one line, verify the remaining line stays out, then return the final line and verify the receipt closes.
+- **Custody extent:** Create enough custody entries for multiple pages and apply direction/search filters. Move between pages and confirm the displayed range and filtered total. Export CSV and confirm it contains only the displayed page, with the filename and button label identifying page scope.
+- **Movement extent:** Prepare more than the API's 1,000-event or demo's 300-event window. Confirm the notice names the mode-specific latest-event limit and that counts and page navigation cover only the returned matching set. Filter below the cap and confirm the search and count remain consistent with the stated window.
+- **Custody rules:** Record intake, reconcile counted quantity, make multiple partial returns and sign off. Confirm returned counts, remaining quantities and sign-off status remain accurate across pages.
+
+## FE-20 implementation commit `PENDING` — exact scans and paged custody scope
+
+The frontend production build passed. No automated tests, API harnesses, or browser checks were run under the owner’s current policy. Follow the FE-20 cases above in API and local demo modes; manual verification remains pending.
+
 ### Implementation commit `ce8d29f` — FE-02.1 reader source/version clarity
 
 The frontend production build passed before commit. The build ran while separate FE-24 shell/layout edits were also present in the shared worktree; those files were excluded from this FE-02.1 commit. Manual verification remains pending under the current no-browser policy.
