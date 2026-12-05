@@ -163,3 +163,17 @@ Frontend production build passed. No automated tests or browser checks were run 
 ## BE-09.2 implementation commit `1ed26d04c136ef40b82e8187f38d2a7e224b4fff`
 
 The API project build for Windows x64 passed with zero errors and two existing nullability warnings. Automated tests and browser checks were not run. The implementation is pushed to `v2c`; use the detailed BE-09.2 steps above for manual verification.
+
+## FE-22.2 — import validation/commit and OCR engine feedback
+
+Frontend production build passed. Automated tests and browser checks were not run under the current policy. Verify in API and local demo modes:
+
+- **Import validation:** Enter malformed CSV and validate. Confirm the error is visible, the CSV remains available for correction, and the action unlocks. Then validate a staged CSV containing known valid, duplicate and invalid rows; confirm aggregate accepted/rejected/duplicate counts and each row's result/detail match the service response.
+- **Import pending and commit:** Rapidly activate Validate and confirm only one staged job is created. Open a job with accepted and rejected rows, commit, and confirm only the accepted rows are committed, rejected/duplicate rows remain excluded with their row details, the job status updates to Committed and the action cannot submit again. Confirm pending labels/disabled controls during each request.
+- **Import recovery:** Interrupt a validation or commit request. Confirm the page retains its form/job, shows an actionable error, and, after an ambiguous commit failure, refreshes the selected job and history so its actual status can be inspected before retrying. Interrupt the job/history reads and confirm Retry reloads them.
+- **OCR engine state:** Open Settings as Admin and compare the selected engine with enabled, available, language and note values returned by `/api/config`. Confirm unavailable or disabled OCR gives an explanation, a locked deployment disables engine selection, and a saved change says it affects future OCR actions without rerunning existing pages.
+- **OCR read/write recovery:** Interrupt config loading and confirm Retry settings recovers. Reject an engine update and confirm the current selected engine remains displayed with the server error; restore service and confirm a valid update refreshes the status.
+
+## FE-22.2 implementation commit `417a10a41d2731c8dd725207839be9cbf82a4ec4`
+
+The frontend production build passed. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the manual checks above; exact server-side import retry semantics remain outside the exposed contract.
