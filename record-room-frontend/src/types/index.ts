@@ -595,6 +595,8 @@ export interface BulkImportJob {
   duplicates: number;
 }
 
+export type BulkImportJobSummary = Omit<BulkImportJob, 'rows'>;
+
 // ------------------------------------------------------------------- reports
 
 export type ReportKey =

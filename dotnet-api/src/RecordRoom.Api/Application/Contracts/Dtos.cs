@@ -586,6 +586,17 @@ public sealed record BulkJobDto(
     int Rejected,
     int Duplicates);
 
+public sealed record BulkJobSummaryDto(
+    long Id,
+    string FileName,
+    string Folder,
+    DateTime CreatedAt,
+    string CreatedBy,
+    string Status,
+    int Accepted,
+    int Rejected,
+    int Duplicates);
+
 public sealed record BulkValidateInput(string Csv, string Folder);
 
 // Barcodes --------------------------------------------------------------------

@@ -23,6 +23,7 @@ import type {
   BarcodePayload,
   BarcodeSubject,
   BulkImportJob,
+  BulkImportJobSummary,
   CustodyEvent,
   DashboardStats,
   Department,
@@ -646,7 +647,7 @@ export interface UploadsApi {
 // ----------------------------------------------------------------- bulk api
 
 export interface BulkApi {
-  jobs(): Promise<BulkImportJob[]>;
+  jobs(query?: { page?: number; pageSize?: number }): Promise<Page<BulkImportJobSummary>>;
   /** Validates a pasted CSV against the registry without committing it. */
   validateCsv(csv: string, folder: string): Promise<Result<BulkImportJob>>;
   commit(jobId: string): Promise<Result<BulkImportJob>>;

@@ -12,6 +12,7 @@ import type {
   AuthApi,
   BarcodeApi,
   BulkApi,
+  Page,
   CustodyApi,
   DepartmentsApi,
   DashboardApi,
@@ -63,6 +64,7 @@ import {
   toAuditEntry,
   toBarcodeJob,
   toBulkJob,
+  toBulkJobSummary,
   toEmployee,
   toFile,
   toFileScan,
@@ -84,6 +86,7 @@ import {
 import type {
   Area,
   BarcodeSubject,
+  BulkImportJobSummary,
   FileCreateInput,
   RecordFile,
   ReportDefinition,
@@ -1263,8 +1266,16 @@ export const httpUploadsService: UploadsApi = {
 // ------------------------------------------------------------------- bulk
 
 export const httpBulkService: BulkApi = {
-  async jobs() {
-    return list(await get<Dto[]>('/api/bulk/jobs'), toBulkJob);
+  async jobs(query = {}): Promise<Page<BulkImportJobSummary>> {
+    const response = await get<Dto>(`/api/bulk/jobs${qs({ page: query.page, pageSize: query.pageSize })}`);
+    return {
+      items: list(response.items, toBulkJobSummary),
+      total: num(response.total),
+      page: num(response.page, 1),
+      pageSize: num(response.pageSize, 25),
+      collectionTotal: num(response.collectionTotal),
+      collectionTotalKind: 'measured',
+    };
   },
 
   async job(id) {

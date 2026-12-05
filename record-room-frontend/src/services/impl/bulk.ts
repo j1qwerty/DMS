@@ -7,9 +7,9 @@
  * reported back so an operator can reconcile instead of editing blindly.
  */
 
-import { err, ok, type BulkApi } from '../contracts';
+import { err, ok, type BulkApi, type Page } from '../contracts';
 import { newId, store, timestamp } from '../store';
-import type { BulkImportJob, BulkImportRow, RecordFile } from '../../types';
+import type { BulkImportJob, BulkImportJobSummary, BulkImportRow, RecordFile } from '../../types';
 import { log } from './audit';
 import { locationsService } from './locations';
 import { session } from './session';
@@ -91,8 +91,31 @@ function tally(rows: BulkImportRow[]) {
 }
 
 export const bulkService: BulkApi = {
-  async jobs() {
-    return [...store.getState().bulkJobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  async jobs(query = {}): Promise<Page<BulkImportJobSummary>> {
+    const pageSize = Math.max(1, Math.min(200, Math.trunc(query.pageSize ?? 25)));
+    const all = [...store.getState().bulkJobs].sort(
+      (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+    );
+    const pageCount = Math.max(1, Math.ceil(all.length / pageSize));
+    const page = Math.max(1, Math.min(pageCount, Math.trunc(query.page ?? 1)));
+    return {
+      items: all.slice((page - 1) * pageSize, page * pageSize).map((job) => ({
+        id: job.id,
+        filename: job.filename,
+        folder: job.folder,
+        createdAt: job.createdAt,
+        createdBy: job.createdBy,
+        status: job.status,
+        accepted: job.accepted,
+        rejected: job.rejected,
+        duplicates: job.duplicates,
+      })),
+      total: all.length,
+      page,
+      pageSize,
+      collectionTotal: all.length,
+      collectionTotalKind: 'measured',
+    };
   },
 
   async job(id) {

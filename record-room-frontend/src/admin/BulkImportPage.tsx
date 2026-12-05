@@ -9,7 +9,8 @@ import { Field, TextArea, TextInput } from '../components/ui/Field';
 import { EmptyState } from '../components/ui/EmptyState';
 import { useFlash, useQuery, useService } from '../hooks/useService';
 import { downloadCsv, slugify, toCsv } from '../lib/csv';
-import type { BulkImportJob, BulkImportRow } from '../types';
+import type { BulkImportJob, BulkImportJobSummary, BulkImportRow } from '../types';
+import type { Page } from '../services/contracts';
 
 const RESULT_TONE: Record<BulkImportRow['result'], 'success' | 'danger' | 'warning' | 'neutral'> = {
   Accepted: 'success',
@@ -43,6 +44,7 @@ export function BulkImportPage() {
 
   const [folder, setFolder] = useState('bulk/Temp00432/');
   const [csv, setCsv] = useState('');
+  const [historyPage, setHistoryPage] = useState(1);
   const jobId = searchParams.get('job');
   const [validating, setValidating] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -75,9 +77,9 @@ export function BulkImportPage() {
     error: jobsError,
     reload: reloadJobs,
   } = useQuery(
-    () => service.bulk.jobs(),
-    [],
-    [] as BulkImportJob[],
+    () => service.bulk.jobs({ page: historyPage, pageSize: 25 }),
+    [historyPage],
+    { items: [], total: 0, page: 1, pageSize: 25 } as Page<BulkImportJobSummary>,
   );
 
   const refreshAuthoritativeJob = async (id: string): Promise<BulkImportJob | null | undefined> => {
@@ -129,6 +131,7 @@ export function BulkImportPage() {
         `${result.value.rows.length} row(s) validated: ${result.value.accepted} accepted, ${result.value.rejected} rejected${duplicateText}. Review each row before committing.`,
       );
       // Validating stages a job, so it belongs at the top of the import history.
+      setHistoryPage(1);
       reloadJobs();
     } catch (cause) {
       danger(cause instanceof Error ? cause.message : 'Validation failed. Keep the CSV and try again.');
@@ -413,9 +416,9 @@ export function BulkImportPage() {
                 <p className="text-sm text-[var(--rr-danger)]">Could not load import history: {jobsError}</p>
                 <Button size="sm" variant="secondary" onClick={reloadJobs}>Retry</Button>
               </div>
-            ) : loadingJobs && jobs.length === 0 ? (
+            ) : loadingJobs && jobs.items.length === 0 ? (
               <p className="muted p-5 text-sm" role="status">Loading import history…</p>
-            ) : jobs.length === 0 ? (
+            ) : jobs.total === 0 ? (
               <div className="p-6">
                 <EmptyState
                   title="Nothing imported yet"
@@ -424,7 +427,7 @@ export function BulkImportPage() {
               </div>
             ) : (
               <ul className="divide-y divide-[var(--rr-border)]">
-                {jobs.map((item) => (
+                {jobs.items.map((item) => (
                   <li
                     key={item.id}
                     className="flex flex-wrap items-center justify-between gap-3 p-5"
@@ -452,6 +455,31 @@ export function BulkImportPage() {
                   </li>
                 ))}
               </ul>
+            )}
+            {jobs.total > jobs.pageSize && (
+              <div className="flex items-center justify-between border-t border-base p-4">
+                <p className="muted text-xs">
+                  Page {jobs.page} of {Math.max(1, Math.ceil(jobs.total / jobs.pageSize))} · {jobs.total} batches
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={loadingJobs || jobs.page <= 1}
+                    onClick={() => setHistoryPage((page) => page - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={loadingJobs || jobs.page >= Math.ceil(jobs.total / jobs.pageSize)}
+                    onClick={() => setHistoryPage((page) => page + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
             )}
           </Card>
         </div>

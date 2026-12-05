@@ -19,6 +19,7 @@ import type {
   BarcodeJob,
   BarcodePayload,
   BulkImportJob,
+  BulkImportJobSummary,
   BulkImportRow,
   CustodyEvent,
   Department,
@@ -533,6 +534,20 @@ export function toBulkJob(dto: Record<string, unknown>): BulkImportJob {
         detail: str(row.detail),
       }),
     ),
+    accepted: num(dto.accepted),
+    rejected: num(dto.rejected),
+    duplicates: num(dto.duplicates),
+  };
+}
+
+export function toBulkJobSummary(dto: Record<string, unknown>): BulkImportJobSummary {
+  return {
+    id: toId(dto.id as number),
+    filename: str(dto.fileName),
+    folder: str(dto.folder),
+    createdAt: str(dto.createdAt),
+    createdBy: str(dto.createdBy),
+    status: str(dto.status) as BulkImportJob['status'],
     accepted: num(dto.accepted),
     rejected: num(dto.rejected),
     duplicates: num(dto.duplicates),

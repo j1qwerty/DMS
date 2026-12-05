@@ -378,8 +378,8 @@ public class UploadsController(IUploadsService uploads, IDocumentAccessAudit acc
 public class BulkController(IBulkService bulk) : ControllerBase
 {
     [HttpGet("jobs")]
-    public async Task<IResult> Jobs(CancellationToken ct) =>
-        Results.Ok(ApiResponse<BulkJobDto[]>.Ok(await bulk.JobsAsync(ct)));
+    public async Task<IResult> Jobs([FromQuery] int page = 1, [FromQuery] int pageSize = 25, CancellationToken ct = default) =>
+        Results.Ok(ApiResponse<PagedResult<BulkJobSummaryDto>>.Ok(await bulk.JobsAsync(page, pageSize, ct)));
 
     [HttpGet("jobs/{id:long}")]
     public async Task<IResult> Job(long id, CancellationToken ct)

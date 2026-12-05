@@ -203,7 +203,7 @@ public sealed class UploadsService(AppDbContext db, IAuditWriter audit, ICurrent
 
 public interface IBulkService
 {
-    Task<BulkJobDto[]> JobsAsync(CancellationToken ct = default);
+    Task<PagedResult<BulkJobSummaryDto>> JobsAsync(int page = 1, int pageSize = 25, CancellationToken ct = default);
     Task<BulkJobDto?> JobAsync(long id, CancellationToken ct = default);
     Task<Result<BulkJobDto>> ValidateAsync(BulkValidateInput input, CancellationToken ct = default);
     Task<Result<BulkJobDto>> CommitAsync(long id, CancellationToken ct = default);
@@ -221,10 +221,22 @@ public sealed class BulkService(AppDbContext db, IAuditWriter audit, ICurrentUse
         j.Rows.Select(r => new BulkRowDto(r.RowNo, r.Barcode, r.Subject, r.ShelfBarcode, r.Result, r.Detail)).ToArray(),
         j.Accepted, j.Rejected, j.Duplicates);
 
-    public async Task<BulkJobDto[]> JobsAsync(CancellationToken ct = default) =>
-        (await db.BulkJobs.AsNoTracking().Include(j => j.Rows)
-            .OrderByDescending(j => j.CreatedAt).ToListAsync(ct))
-        .Select(ToDto).ToArray();
+    public async Task<PagedResult<BulkJobSummaryDto>> JobsAsync(int page = 1, int pageSize = 25, CancellationToken ct = default)
+    {
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var query = db.BulkJobs.AsNoTracking();
+        var total = await query.CountAsync(ct);
+        var pageCount = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, pageCount);
+        var items = await query
+            .OrderByDescending(j => j.CreatedAt).ThenByDescending(j => j.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(j => new BulkJobSummaryDto(
+                j.Id, j.FileName, j.Folder, j.CreatedAt, j.CreatedBy, j.Status,
+                j.Accepted, j.Rejected, j.Duplicates))
+            .ToArrayAsync(ct);
+        return new PagedResult<BulkJobSummaryDto>(items, total, page, pageSize, total);
+    }
 
     public async Task<BulkJobDto?> JobAsync(long id, CancellationToken ct)
     {
