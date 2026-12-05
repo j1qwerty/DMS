@@ -78,7 +78,7 @@ Frontend production build passed. Automated tests and browser checks were not ru
 - Enable the operating-system reduced-motion setting and navigate between pages. The shared page transition should not animate; with the setting off, the normal transition remains.
 - At 390px and 200% zoom, verify the topbar controls remain reachable and the navigation drawer fits within the viewport.
 
-### FE-24.2 — Studio page controls and Review links (commit hash pending)
+### Implementation commit `9be4063` — FE-24.2 Studio and Review actions
 
 Frontend production build passed. Manual verification remains pending under the current no-browser policy.
 
