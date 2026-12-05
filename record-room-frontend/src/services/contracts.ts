@@ -63,6 +63,19 @@ import type {
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; field?: string };
 
+export interface ScanOcrRevisionConflict {
+  currentRevision: number;
+  currentText: string | null;
+  currentTextSource: string;
+  currentSourceRevision: string;
+}
+
+export type ConflictAwareResult<T, Conflict> =
+  | { ok: true; value: T }
+  | { ok: false; error: string; field?: string; conflict?: Conflict };
+
+export type ScanOcrSaveResult = ConflictAwareResult<FileScan, ScanOcrRevisionConflict>;
+
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const err = <T = never>(error: string, field?: string): Result<T> => ({
   ok: false,
@@ -382,6 +395,8 @@ export interface ScanApi {
    * Review section, with the changed page numbers instead of one row per page.
    */
   pendingByFile(query?: { search?: string }): Promise<ReviewFileGroup[]>;
+  /** Bounded, file-level review queue. Details load only after a file is opened. */
+  reviewQueue(query?: { search?: string; page?: number; pageSize?: number }): Promise<Page<DigitizationReviewQueueRow>>;
   /** Approves or rejects a specific set of scan pages in one action. */
   reviewScans(
     scanIds: string[],
@@ -390,8 +405,13 @@ export interface ScanApi {
     /** Known by the review page; lets the HTTP adapter use the batch endpoint. */
     fileId?: string,
   ): Promise<Result<number>>;
-  /** Stores a manual correction of one page's OCR text. */
-  saveOcrText(scanId: string, text: string): Promise<Result<FileScan>>;
+  /** Stores a manual correction against the exact OCR and scan-source revisions. */
+  saveOcrText(
+    scanId: string,
+    text: string,
+    expectedRevision: number,
+    expectedSourceRevision: string,
+  ): Promise<ScanOcrSaveResult>;
   /** Per-level compression estimates for one stored version (client-side probe). */
   compressionEstimate(target: CompressionTarget): Promise<Result<CompressionEstimate>>;
   /** Writes a compressed copy of a stored version as a new pending deliverable. */
@@ -402,6 +422,8 @@ export interface ScanApi {
   ): Promise<Result<DocumentDerivative>>;
   /** Operator worklist: per-file digitization progress across the registry. */
   progress(query?: { search?: string }): Promise<FileDigitizationProgress[]>;
+  /** Bounded Worklist page with the same search scope and stable server order. */
+  progressPage(query?: { search?: string; page?: number; pageSize?: number }): Promise<Page<FileDigitizationProgress>>;
 
   // -------------------------------------------------- scan studio (§3.4)
 
@@ -516,6 +538,18 @@ export interface FileDigitizationProgress {
   importsPending: number;
   deliverables: number;
   deliverablesPending: number;
+  lastActivityAt: string | null;
+}
+
+/** SQL-paged review summary. Full page/PDF rows are loaded only on file open. */
+export interface DigitizationReviewQueueRow {
+  fileId: string;
+  fileBarcode: string;
+  fileNumber?: string;
+  subject: string;
+  department?: string;
+  pendingScanPages: number;
+  pendingDeliverables: number;
   lastActivityAt: string | null;
 }
 

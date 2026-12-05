@@ -157,7 +157,13 @@ function FileRecord({ fileId }: { fileId: string }) {
     loading: loadingFile,
     error: fileError,
     reload: reloadFile,
-  } = useQuery(() => service.files.get(fileId), [fileId], null as RecordFile | null, ['files']);
+  } = useQuery(
+    () => service.files.get(fileId),
+    [fileId],
+    null as RecordFile | null,
+    ['files'],
+    [fileId],
+  );
 
   const { data: rooms } = useQuery(
     () => (recordRoom && detailing ? service.locations.listRooms() : Promise.resolve(EMPTY_ROOMS)),

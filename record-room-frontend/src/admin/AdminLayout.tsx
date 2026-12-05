@@ -1,6 +1,7 @@
 import { NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import { useSession } from '../hooks/useService';
+import { useFeatures } from '../lib/features';
 import { can, type Permission } from '../services/permissions';
 
 const adminNav: Array<{ to: string; label: string; permission: Permission }> = [
@@ -16,8 +17,12 @@ const adminNav: Array<{ to: string; label: string; permission: Permission }> = [
 /** Administration is one sidebar entry; its sections are tabs along the top. */
 export function AdminLayout() {
   const { user } = useSession();
+  const { recordRoom } = useFeatures();
   const { pathname } = useLocation();
-  const visible = adminNav.filter((item) => can(user?.role, item.permission));
+  const visible = adminNav.filter(
+    (item) =>
+      can(user?.role, item.permission) && (item.to !== '/admin/locations' || recordRoom),
+  );
 
   // /admin on its own lands on the first section this role may open.
   if (pathname === '/admin' && visible[0]) return <Navigate to={visible[0].to} replace />;

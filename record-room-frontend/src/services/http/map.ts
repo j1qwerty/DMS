@@ -382,6 +382,8 @@ export function toFileScan(dto: Record<string, unknown>): FileScan {
     enhancement: str(dto.enhancement) || undefined,
     hasProcessed: dto.hasProcessed === true,
     ocrText: dto.ocrText == null ? undefined : String(dto.ocrText),
+    ocrRevision: dto.ocrRevision == null ? undefined : num(dto.ocrRevision),
+    ocrTextSource: str(dto.ocrTextSource) || undefined,
   };
 }
 

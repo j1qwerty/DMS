@@ -227,7 +227,6 @@ async function resolve(
   }
 
   if (subject === 'Shelf') {
-    // The files call needs the shelf id, so these two are necessarily sequential.
     const shelf = await service.locations.findShelfByBarcode(value);
     if (!shelf) return { kind: 'unknown' };
     const files = await service.files.byShelf(shelf.id);
@@ -247,12 +246,12 @@ async function resolve(
             <div>
               <dt className="muted">Occupancy</dt>
               <dd className="mt-0.5 font-semibold">
-                {shelf.occupied}/{shelf.capacity} approx.
+                {shelf.occupied}/{shelf.capacity}
               </dd>
             </div>
             <div>
-              <dt className="muted">Files on this shelf</dt>
-              <dd className="mt-0.5 font-semibold">{files.length}</dd>
+              <dt className="muted">Files assigned to this shelf</dt>
+              <dd className="mt-0.5 font-semibold">{shelf.occupied}</dd>
             </div>
             <div>
               <dt className="muted">Position range</dt>

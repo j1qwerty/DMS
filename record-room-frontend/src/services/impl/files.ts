@@ -157,19 +157,15 @@ export const filesService: FilesApi = {
     const state = store.getState();
 
     const barcode = input.fileBarcode.trim().toUpperCase();
-    if (!barcode) {
-      issues.push({
-        field: 'fileBarcode',
-        message: 'File barcode is required.',
-        severity: 'error',
-      });
-    } else if (!barcode.startsWith(RF_PREFIX)) {
+    // Empty means service-generated identity, matching the HTTP API when
+    // barcode entry is disabled; don't derive one from a truncated page.
+    if (barcode && !barcode.startsWith(RF_PREFIX)) {
       issues.push({
         field: 'fileBarcode',
         message: `Legacy barcodes start with ${RF_PREFIX}.`,
         severity: 'warning',
       });
-    } else if (state.files.some((file) => file.fileBarcode.toUpperCase() === barcode)) {
+    } else if (barcode && state.files.some((file) => file.fileBarcode.toUpperCase() === barcode)) {
       issues.push({
         field: 'fileBarcode',
         message: `${barcode} is already registered.`,
@@ -256,7 +252,7 @@ export const filesService: FilesApi = {
     // Placement is optional (user decision 2026-10-28): an empty shelf id
     // registers the file as "Not placed"; it can be shelved later via Move.
     const shelf = input.shelfId ? (await locationsService.findShelf(input.shelfId))! : null;
-    const fileBarcode = input.fileBarcode.trim().toUpperCase();
+    const fileBarcode = input.fileBarcode.trim().toUpperCase() || nextFileBarcode(state.files);
     const unit = shelf
       ? state.rooms.flatMap((room) => room.storageUnits).find((item) => item.id === shelf.almirahId)
       : undefined;

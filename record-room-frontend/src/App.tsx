@@ -239,7 +239,14 @@ export function App() {
               <Route path="users" element={guarded(UsersPage, 'users.view')} />
               <Route path="employees" element={guarded(EmployeesPage, 'employees.view')} />
               <Route path="departments" element={guarded(DepartmentsPage, 'employees.view')} />
-              <Route path="locations" element={guarded(LocationsPage, 'locations.view')} />
+              <Route
+                path="locations"
+                element={
+                  <RequireFeature feature="recordRoom">
+                    {guarded(LocationsPage, 'locations.view')}
+                  </RequireFeature>
+                }
+              />
               <Route path="bulk-import" element={guarded(BulkImportPage, 'files.bulkImport')} />
               <Route
                 path="maps"

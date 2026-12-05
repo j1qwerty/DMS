@@ -109,10 +109,17 @@ export function FilePagesPreview({
     explicit: false,
     ids: new Set<string>(),
   });
-  const pendingIds = pendingPages.map((page) => page.id);
+  // Bind each deliberate choice to the exact scan revision. If another desk
+  // edits an already-selected page, its newer revision must be selected again.
+  const selectionKey = (page: FileScan) => JSON.stringify([page.id, page.version]);
+  const pendingIds = pendingPages.map(selectionKey);
   const selected = new Set(
     eligibleReviewSelection(pendingIds, [...selection.ids], selection.explicit),
   );
+  const selectedPageIds = pendingPages
+    .filter((page) => selected.has(selectionKey(page)))
+    .map((page) => page.id);
+  const excludedPendingCount = pendingPages.length - selectedPageIds.length;
 
   // Thumbnails load a few at a time (a burst of 80 parallel rasterizations
   // froze the tab on large files); URLs are revoked when the preview unmounts.
@@ -171,21 +178,22 @@ export function FilePagesPreview({
 
   const visible = mode === 'changed' ? pendingPages : pages;
 
-  const toggle = (scanId: string) => {
+  const toggle = (page: FileScan) => {
     const next = new Set(selected);
-    if (next.has(scanId)) next.delete(scanId);
-    else next.add(scanId);
+    const key = selectionKey(page);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
     setSelection({ explicit: true, ids: next });
   };
 
   const decide = async (decision: 'Approved' | 'Rejected') => {
-    if (selected.size === 0) return;
+    if (selectedPageIds.length === 0) return;
     if (decision === 'Rejected' && !remark.trim()) return;
     setBusy(true);
     try {
       // One batch call — the fileId lets the adapter hit the review-set endpoint.
       const result = await service.digitization.reviewScans(
-        [...selected],
+        selectedPageIds,
         decision,
         remark,
         fileId,
@@ -369,7 +377,7 @@ export function FilePagesPreview({
             {visible.map((page) => {
               const changed = page.status === 'Pending review';
               const kind = changed ? changeKindOf(page) : null;
-              const isSelected = selected.has(page.id);
+              const isSelected = selected.has(selectionKey(page));
               return (
                 <div
                   key={page.id}
@@ -421,7 +429,7 @@ export function FilePagesPreview({
                         <input
                           type="checkbox"
                           checked={isSelected}
-                          onChange={() => toggle(page.id)}
+                          onChange={() => toggle(page)}
                           className="size-4 accent-[var(--rr-accent)]"
                         />
                         Select
@@ -449,19 +457,19 @@ export function FilePagesPreview({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-1">
               <p className="muted text-xs">
-                {selected.size} of {pendingPages.length} pending page(s) selected for {fileLabel}
+                {selectedPageIds.length} of {pendingPages.length} pending page(s) selected for {fileLabel}
               </p>
-              <p className="muted text-[11px]">
-                Bulk decisions apply only to selected pending pages.{' '}
+              <p className="muted text-[11px]" role="status" aria-live="polite">
+                Bulk decisions apply only to selected pending page versions.{' '}
                 {selection.explicit
-                  ? 'Newly pending pages stay unselected until you select them.'
-                  : 'All currently pending pages are selected by default.'}
+                  ? `${excludedPendingCount} pending page version(s) are not selected. New or changed versions stay out until you select them.`
+                  : 'All currently pending page versions are selected by default.'}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 icon={<CheckCircle size={16} />}
-                disabled={busy || selected.size === 0}
+                disabled={busy || selectedPageIds.length === 0}
                 onClick={() => void decide('Approved')}
               >
                 Approve selected
@@ -469,7 +477,7 @@ export function FilePagesPreview({
               <Button
                 variant="ghost"
                 icon={<XCircle size={16} />}
-                disabled={busy || selected.size === 0 || !remark.trim()}
+                disabled={busy || selectedPageIds.length === 0 || !remark.trim()}
                 className="min-h-11 text-[var(--rr-danger)]"
                 onClick={() => void decide('Rejected')}
               >

@@ -165,6 +165,7 @@ export function PageOcrViewer({
   const [editTarget, setEditTarget] = useState<OcrEditTarget | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<OcrConflict | null>(null);
+  const [confirmCloseOcr, setConfirmCloseOcr] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copyProgress, setCopyProgress] = useState<{
     request: number;
@@ -354,6 +355,43 @@ export function PageOcrViewer({
   const discardStoredDraft = () => {
     removeDocumentOcrDraft(draftKey);
     refreshDraft();
+  };
+
+  const requestCloseOcr = () => {
+    if (editIsDirty) {
+      setConfirmCloseOcr(true);
+      return;
+    }
+    setMobilePaneChoice({ view: mobileViewKey, pane: 'page' });
+    onToggleOcr?.(false);
+  };
+
+  const closeOcrKeepingDraft = () => {
+    if (editTarget && editingText !== null && editIsDirty) {
+      // Persist synchronously before closing the pane so a quick route/source
+      // change cannot race the effect that normally writes session storage.
+      writeDocumentOcrDraft(editTarget.draftKey, { ...editTarget, text: editingText });
+    }
+    setConfirmCloseOcr(false);
+    setEditingText(null);
+    setEditTarget(null);
+    setSaveError(null);
+    setConflict(null);
+    setMobilePaneChoice({ view: mobileViewKey, pane: 'page' });
+    refreshDraft();
+    onToggleOcr?.(false);
+  };
+
+  const closeOcrDiscardingDraft = () => {
+    removeDocumentOcrDraft(editTarget?.draftKey ?? draftKey);
+    setConfirmCloseOcr(false);
+    setEditingText(null);
+    setEditTarget(null);
+    setSaveError(null);
+    setConflict(null);
+    setMobilePaneChoice({ view: mobileViewKey, pane: 'page' });
+    refreshDraft();
+    onToggleOcr?.(false);
   };
 
   const saveCorrection = async () => {
@@ -575,8 +613,12 @@ export function PageOcrViewer({
               aria-pressed={showOcr}
               onClick={() => {
                 const next = !showOcr;
-                setMobilePaneChoice({ view: mobileViewKey, pane: next ? 'text' : 'page' });
-                onToggleOcr(next);
+                if (next) {
+                  setMobilePaneChoice({ view: mobileViewKey, pane: 'text' });
+                  onToggleOcr(true);
+                } else {
+                  requestCloseOcr();
+                }
               }}
             >
               <TextAa size={16} /> Page text
@@ -624,6 +666,13 @@ export function PageOcrViewer({
               {searching ? 'Searching…' : 'Find'}
             </Button>
           </form>
+          {docOcr.correctedPages.length > 0 && (
+            <p className="muted mt-2 text-xs leading-5">
+              Find searches saved OCR and the original PDF text. A deliberate blank correction
+              changes displayed and copied OCR, but matching text embedded in the PDF can still
+              appear in these results.
+            </p>
+          )}
           {ocrError && (
             <p role="status" className="muted mt-2 text-xs">
               Saved OCR could not be refreshed. Search still reads the PDF text layer.
@@ -863,7 +912,8 @@ export function PageOcrViewer({
                 {onToggleOcr && (
                   <button
                     type="button"
-                    onClick={() => onToggleOcr(false)}
+                    onClick={requestCloseOcr}
+                    disabled={saving}
                     className="focus-ring rounded p-1 text-[var(--rr-muted)] hover:text-[var(--rr-text)]"
                     aria-label="Close OCR panel"
                   >
@@ -872,6 +922,31 @@ export function PageOcrViewer({
                 )}
               </div>
             </div>
+            {confirmCloseOcr && editIsDirty && (
+              <div
+                role="alert"
+                aria-labelledby="ocr-close-warning-title"
+                className="mx-3 mt-3 rounded-lg border border-[color-mix(in_srgb,var(--rr-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--rr-warning)_8%,transparent)] p-3"
+              >
+                <p id="ocr-close-warning-title" className="text-xs font-semibold">
+                  This OCR correction has unsaved changes.
+                </p>
+                <p className="muted mt-1 text-xs leading-5">
+                  Keep it in this browser tab to recover later, discard it, or return to editing.
+                </p>
+                <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  <Button size="sm" variant="ghost" disabled={saving} onClick={() => setConfirmCloseOcr(false)}>
+                    Keep editing
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={saving} onClick={closeOcrDiscardingDraft}>
+                    Discard and close
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={saving} onClick={closeOcrKeepingDraft}>
+                    Keep draft and close
+                  </Button>
+                </div>
+              </div>
+            )}
             {ocrRun.supported && (
               <div className="shrink-0 space-y-2 px-3 pt-3">
                 {ocrRun.loading && !ocrRun.job && (

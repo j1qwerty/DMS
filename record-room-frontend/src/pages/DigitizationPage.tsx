@@ -9,12 +9,18 @@ import { SelectInput, TextInput } from '../components/ui/Field';
 import { EmptyState } from '../components/ui/EmptyState';
 import { RowSkeleton } from '../components/ui/Skeletons';
 import { StatusBadge } from '../components/ui/Flash';
+import { Pagination } from '../components/ui/Pagination';
 import { useQuery, useService, useSession } from '../hooks/useService';
 import type { RecordFile } from '../types';
-import type { FileDigitizationProgress } from '../services/contracts';
+import type { FileDigitizationProgress, Page } from '../services/contracts';
 import { CustodyRegister } from './CustodyPage';
 
-const EMPTY_PROGRESS: FileDigitizationProgress[] = [];
+const EMPTY_PROGRESS: Page<FileDigitizationProgress> = {
+  items: [],
+  total: 0,
+  page: 1,
+  pageSize: 50,
+};
 const EMPTY_FILES: RecordFile[] = [];
 
 /**
@@ -67,7 +73,7 @@ export function DigitizationPage() {
           {(
             [
               ['worklist', 'Worklist'],
-              ['custody', 'Batches'],
+              ['custody', 'Custody'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -230,19 +236,38 @@ type WorkFilter = 'all' | 'processing' | 'review' | 'attention';
 function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   const service = useService();
   const { allowed } = useSession();
-  const [query, setQuery] = useState('');
+  const [params, setParams] = useSearchParams();
+  const query = params.get('q') ?? '';
+  const rawPage = Number.parseInt(params.get('page') ?? '1', 10);
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+  const rawPageSize = Number.parseInt(params.get('pageSize') ?? '50', 10);
+  const pageSize = [10, 25, 50].includes(rawPageSize) ? rawPageSize : 50;
   const [filter, setFilter] = useState<WorkFilter>('all');
   const search = useDebouncedTerm(query);
+  const updateParams = (updates: Record<string, string | null>, replace = true) => {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value === null || value === '') next.delete(key);
+        else next.set(key, value);
+      }
+      return next;
+    }, { replace });
+  };
 
   const {
-    data: rows,
+    data: result,
     loading,
     error,
     reload,
-  } = useQuery(() => service.digitization.progress({ search }), [search], EMPTY_PROGRESS, [
-    'digitization',
-  ]);
-  const processing = (row: FileDigitizationProgress) => row.pagesProcessing + row.importsPending;
+  } = useQuery(
+    () => service.digitization.progressPage({ search, page, pageSize }),
+    [search, page, pageSize],
+    EMPTY_PROGRESS,
+    ['digitization'],
+  );
+  const rows = result.items;
+  const processing = (row: FileDigitizationProgress) => row.pagesProcessing;
   const reviewing = (row: FileDigitizationProgress) => row.pagesPending + row.deliverablesPending;
   const visible = rows.filter((row) =>
     filter === 'processing'
@@ -253,22 +278,23 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
           ? row.pagesRejected + row.pagesDuplicate > 0
           : true,
   );
+  const searchPending = query.trim() !== search;
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-base bg-[var(--rr-surface)] sm:grid-cols-4">
-        <StatFigure value={rows.length} label={search ? 'Matching files' : 'Files in worklist'} />
+        <StatFigure value={result.total} label={search ? 'Files matching search' : 'Files in worklist'} />
         <StatFigure
           value={rows.reduce((sum, row) => sum + processing(row), 0)}
-          label="OCR and PDF imports running"
+          label="Scan pages processing on this page"
         />
         <StatFigure
-          value={rows.reduce((sum, row) => sum + row.pagesPending, 0)}
-          label="Pages awaiting review"
+          value={rows.reduce((sum, row) => sum + row.importsPending, 0)}
+          label="PDF imports pending on this page"
         />
         <StatFigure
-          value={rows.reduce((sum, row) => sum + row.deliverablesPending, 0)}
-          label="PDFs awaiting approval"
+          value={rows.reduce((sum, row) => sum + reviewing(row), 0)}
+          label="Review items on this page"
         />
       </div>
       <Card padding={false} className="overflow-hidden">
@@ -281,7 +307,9 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
             <TextInput
               type="search"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) =>
+                updateParams({ q: event.target.value || null, page: null })
+              }
               placeholder="Find a file in the worklist…"
               aria-label="Search the worklist"
               className="pl-10"
@@ -291,7 +319,10 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
             aria-label="Filter worklist by status"
             value={filter}
             className="w-auto"
-            onChange={(event) => setFilter(event.target.value as WorkFilter)}
+            onChange={(event) => {
+              setFilter(event.target.value as WorkFilter);
+              updateParams({ page: null });
+            }}
           >
             <option value="all">All files</option>
             <option value="processing">Processing</option>
@@ -299,33 +330,46 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
             <option value="attention">Needs attention</option>
           </SelectInput>
         </div>
+        <p className="muted px-4 pb-3 text-xs">
+          Stage filters apply to the current page. Search totals and paging include every matching file.
+        </p>
 
         {error && (
           <div className="p-4">
             <Notice text="Could not load the digitization worklist." onRetry={reload} />
           </div>
         )}
-        {loading && rows.length === 0 ? (
+        {(loading || searchPending) && rows.length === 0 ? (
           <div className="p-4">
             <RowSkeleton rows={4} />
           </div>
-        ) : visible.length === 0 && !error ? (
+        ) : visible.length === 0 && !error && !loading && !searchPending ? (
           <div className="p-4">
             <EmptyState
-              title={search || filter !== 'all' ? 'No matching files' : 'The worklist is empty'}
+              title={
+                result.total === 0
+                  ? search || filter !== 'all'
+                    ? 'No matching files'
+                    : 'The worklist is empty'
+                  : 'No files on this page match the stage filter'
+              }
               description={
-                search || filter !== 'all'
-                  ? 'Adjust the search or status filter.'
-                  : 'Open a record in Studio to add scan pages.'
+                result.total > 0
+                  ? 'Clear the stage filter or move to another page of the matching worklist.'
+                  : search || filter !== 'all'
+                    ? 'Adjust the search or status filter.'
+                    : 'Open a record in Studio to add scan pages.'
               }
               action={
-                !search &&
-                filter === 'all' &&
-                allowed('studio.use') && (
+                result.total > 0 && filter !== 'all' ? (
+                  <Button size="sm" variant="ghost" onClick={() => setFilter('all')}>
+                    Clear stage filter
+                  </Button>
+                ) : !search && filter === 'all' && allowed('studio.use') ? (
                   <Button size="sm" icon={<Scan size={16} />} onClick={onOpenStudio}>
                     Choose a file
                   </Button>
-                )
+                ) : undefined
               }
             />
           </div>
@@ -410,6 +454,18 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
               </li>
             ))}
           </ul>
+        )}
+        {result.total > 0 && !error && (
+          <Pagination
+            page={result.page}
+            pageSize={result.pageSize}
+            total={result.total}
+            onPage={(nextPage) => updateParams({ page: String(nextPage) }, false)}
+            onPageSize={(nextPageSize) =>
+              updateParams({ pageSize: String(nextPageSize), page: null })
+            }
+            label="matching worklist files"
+          />
         )}
       </Card>
     </div>

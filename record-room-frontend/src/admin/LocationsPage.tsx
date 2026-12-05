@@ -78,22 +78,6 @@ export function LocationsPage() {
     [] as Revision[],
   );
 
-  // File counts per shelf label. One fan-out rather than a call inside the
-  // render loop, so switching almirah does not leave a stale count behind.
-  const shelfIds = (unit?.shelves ?? []).map((item) => item.id);
-  const shelfKey = shelfIds.join('|');
-  const { data: shelfCounts } = useQuery(
-    async () => {
-      if (shelfIds.length === 0) return {} as Record<string, number>;
-      const counts = await Promise.all(
-        shelfIds.map(async (id) => [id, (await service.files.byShelf(id)).length] as const),
-      );
-      return Object.fromEntries(counts);
-    },
-    [shelfKey],
-    {} as Record<string, number>,
-  );
-
   const report = async (pending: Promise<{ ok: boolean; error?: string }>) => {
     const result = await pending;
     if (result.ok) success('Layout updated.');
@@ -413,7 +397,7 @@ export function LocationsPage() {
                   <ShelfView unit={unit} />
                   <div className="space-y-2">
                     {unit.shelves.map((shelf) => {
-                      const files = shelfCounts[shelf.id] ?? 0;
+                      const files = shelf.occupied;
                       return (
                         <div key={shelf.id} className="rounded-xl border border-base p-3">
                           <div className="flex items-center justify-between gap-2">
@@ -423,7 +407,7 @@ export function LocationsPage() {
                             <StatusBadge status={shelf.status} />
                           </div>
                           <p className="muted mt-1.5 text-[11px]">
-                            {files} file(s) · {shelf.occupied}/{shelf.capacity} approx.
+                            {files} file(s) assigned · {shelf.capacity} capacity
                           </p>
                           {allowed('locations.edit') && (
                             <div className="mt-2 flex gap-2">

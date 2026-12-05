@@ -340,6 +340,45 @@ export const scansService: ScanApi = {
     return groupPendingByFile(pages, pdfs, store.getState().files);
   },
 
+  async reviewQueue(query = {}) {
+    const allGroups = await scansService.pendingByFile();
+    const search = query.search?.trim().toLowerCase() ?? '';
+    const rows = allGroups
+      .filter((group) => {
+        if (!search) return true;
+        return `${group.fileBarcode} ${group.fileNumber ?? ''} ${group.subject} ${group.department ?? ''}`
+          .toLowerCase()
+          .includes(search);
+      })
+      .map((group) => ({
+        fileId: group.fileId,
+        fileBarcode: group.fileBarcode,
+        fileNumber: group.fileNumber,
+        subject: group.subject,
+        department: group.department,
+        pendingScanPages: group.pages.length,
+        pendingDeliverables: group.pdfs.length,
+        lastActivityAt: group.lastActivityAt || null,
+      }))
+      .sort(
+        (a, b) =>
+          (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? '') ||
+          (a.fileNumber ?? '').localeCompare(b.fileNumber ?? '') ||
+          a.fileId.localeCompare(b.fileId),
+      );
+    const pageSize = Math.max(1, Math.min(200, query.pageSize ?? 50));
+    const maxPage = Math.max(1, Math.ceil(rows.length / pageSize));
+    const page = Math.min(Math.max(1, query.page ?? 1), maxPage);
+    return {
+      items: rows.slice((page - 1) * pageSize, page * pageSize),
+      total: rows.length,
+      page,
+      pageSize,
+      collectionTotal: allGroups.length,
+      collectionTotalKind: 'measured' as const,
+    };
+  },
+
   async reviewScans(scanIds, decision, note = '') {
     if (scanIds.length === 0) return err('Select at least one page.', 'scanIds');
     if (decision === 'Rejected' && !note.trim()) {
@@ -369,13 +408,40 @@ export const scansService: ScanApi = {
     return ok(rows.length);
   },
 
-  async saveOcrText(scanId, text) {
+  async saveOcrText(scanId, text, expectedRevision, expectedSourceRevision) {
     const row = store.getState().scanPages.find((item) => item.id === scanId);
     if (!row) return err('Scan page not found.', 'scanId');
+    const currentRevision = row.ocrRevision ?? 0;
+    const currentSourceRevision = sourceRevisionOf(row);
+    const conflict = {
+      currentRevision,
+      currentText: row.ocrText ?? null,
+      currentTextSource: row.ocrTextSource ?? (row.ocrEditedBy ? 'manual' : 'legacy_unknown'),
+      currentSourceRevision,
+    };
+    if (currentSourceRevision !== expectedSourceRevision) {
+      return {
+        ok: false,
+        error: 'The scan source changed while you were editing. Review the latest source before saving.',
+        field: 'expectedSourceRevision',
+        conflict,
+      };
+    }
+    if (currentRevision !== expectedRevision) {
+      return {
+        ok: false,
+        error: 'OCR text changed while you were editing. Review the latest text before saving.',
+        field: 'expectedRevision',
+        conflict,
+      };
+    }
     const before = row.ocrText?.length ?? 0;
     const updated: FileScan = {
       ...row,
       ocrText: text,
+      ocrRevision: currentRevision + 1,
+      ocrTextSource: 'manual',
+      sourceRevision: currentSourceRevision,
       ocrEditedBy: session.actorName(),
       ocrEditedAt: timestamp(),
     };
@@ -598,6 +664,26 @@ export const scansService: ScanApi = {
     return rows;
   },
 
+  async progressPage(query = {}) {
+    const rows = (await scansService.progress(query)).sort(
+      (a, b) =>
+        (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? '') ||
+        (a.fileNumber ?? '').localeCompare(b.fileNumber ?? '') ||
+        a.fileId.localeCompare(b.fileId),
+    );
+    const pageSize = Math.max(1, Math.min(200, query.pageSize ?? 50));
+    const maxPage = Math.max(1, Math.ceil(rows.length / pageSize));
+    const page = Math.min(Math.max(1, query.page ?? 1), maxPage);
+    return {
+      items: rows.slice((page - 1) * pageSize, page * pageSize),
+      total: rows.length,
+      page,
+      pageSize,
+      collectionTotal: rows.length,
+      collectionTotalKind: 'measured' as const,
+    };
+  },
+
   // -------------------------------------------------- scan studio (§3.4, §3.2)
   //
   // Local mode simulates the pixel work: rotations and enhancements are
@@ -715,6 +801,15 @@ export const scansService: ScanApi = {
   async runOcr(scanId) {
     const row = store.getState().scanPages.find((item) => item.id === scanId);
     if (!row) return err('Scan page not found.', 'scanId');
+    const protectedText =
+      row.ocrTextSource === 'manual' ||
+      Boolean(row.ocrEditedBy) ||
+      (row.ocrTextSource === 'legacy_unknown' && Boolean(row.ocrText?.trim()));
+    if (protectedText)
+      return err(
+        'Existing manual or legacy OCR text is protected. Save an explicit correction before replacing it.',
+        'expectedTextRevision',
+      );
     const file = store.getState().files.find((item) => item.fileBarcode === row.fileBarcode);
     const text = row.ocrText?.trim() || `Page ${row.pageNo} of ${file?.fileNumber ?? row.fileBarcode} (${row.documentSize}).`;
     const nextRevision = text === row.ocrText ? (row.ocrRevision ?? 0) : (row.ocrRevision ?? 0) + 1;
@@ -746,10 +841,15 @@ export const scansService: ScanApi = {
       return err('The selected source has no processed scan.', 'sourceVariant');
     if (sourceVariant === 'original' && !row.hasDocument)
       return err('The selected source has no stored scan.', 'sourceVariant');
+    const protectedText =
+      row.ocrTextSource === 'manual' ||
+      Boolean(row.ocrEditedBy) ||
+      (row.ocrTextSource === 'legacy_unknown' && Boolean(row.ocrText?.trim()));
     const file = store.getState().files.find((item) => item.fileBarcode === row.fileBarcode);
-    const text =
-      row.ocrText?.trim() ||
-      `Page ${row.pageNo} of ${file?.fileNumber ?? row.fileBarcode} (${row.documentSize}).`;
+    const text = protectedText
+      ? (row.ocrText ?? '')
+      : row.ocrText?.trim() ||
+        `Page ${row.pageNo} of ${file?.fileNumber ?? row.fileBarcode} (${row.documentSize}).`;
     const now = timestamp();
     const job = {
       id: newId('scan-ocr-job'),
@@ -766,18 +866,19 @@ export const scansService: ScanApi = {
       finishedAt: now,
       totalPages: 1,
       pagesCompleted: 1,
-      savedPages: 1,
+      savedPages: protectedText ? 0 : 1,
       blankPages: 0,
       failedPages: 0,
-      skippedCorrections: 0,
-      resultRevision: (row.ocrRevision ?? 0) + 1,
+      skippedCorrections: protectedText ? 1 : 0,
+      resultRevision: (row.ocrRevision ?? 0) + (protectedText ? 0 : 1),
       failureCode: null,
     };
     store.update((draft) => {
       const page = draft.scanPages.find((item) => item.id === scanId);
-      if (page) {
+      if (page && !protectedText) {
         page.ocrText = text;
         page.ocrRevision = job.resultRevision ?? 0;
+        page.ocrTextSource = 'machine';
       }
       draft.scanOcrJobs.push(job);
       log(draft, {
@@ -785,8 +886,10 @@ export const scansService: ScanApi = {
         entity: 'FileScanPage',
         entityId: scanId,
         before: row.ocrText?.trim() ? 'text present' : 'no text',
-        after: `${text.length} characters`,
-        summary: `OCR re-run for page ${row.pageNo} of ${row.fileBarcode}: demo mode`,
+        after: protectedText ? 'manual or legacy correction preserved' : `${text.length} characters`,
+        summary: protectedText
+          ? `OCR correction protected for page ${row.pageNo} of ${row.fileBarcode}: demo mode`
+          : `OCR re-run for page ${row.pageNo} of ${row.fileBarcode}: demo mode`,
       });
     });
     return ok(job);

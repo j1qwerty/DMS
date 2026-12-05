@@ -336,6 +336,8 @@ export interface FileScan {
   /** Extracted OCR text of the page; searchable through the registry search. */
   ocrText?: string;
   ocrRevision?: number;
+  /** Provenance of saved scan text; `manual` may represent a deliberate blank. */
+  ocrTextSource?: string;
   /** Who last corrected the OCR text by hand, and when. */
   ocrEditedBy?: string;
   ocrEditedAt?: string;

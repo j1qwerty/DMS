@@ -12,17 +12,15 @@ import { BarcodeSymbol } from '../components/BarcodeSymbol';
 import { useQuery, useService, useSession } from '../hooks/useService';
 import { buildPayload } from '../lib/barcode';
 import { documentAcceptAttribute, formatDocumentSize, validateDocumentFile } from '../lib/document';
-import { nextFileBarcode } from '../services/impl/files';
 import type {
   Area,
   DocumentSize,
   FileCreateInput,
   FileType,
-  RecordFile,
   RecordKind,
   StorageStatus,
 } from '../types';
-import type { Page, RecordRoomService } from '../services/contracts';
+import type { RecordRoomService } from '../services/contracts';
 
 const FILE_TYPES: FileType[] = ['Letter', 'File', 'Register', 'Map', 'Drawing', 'Report'];
 const DOCUMENT_SIZES: DocumentSize[] = ['A0', 'A1', 'A2', 'A3', 'A4', 'Other'];
@@ -34,8 +32,6 @@ const COAL_LIVES = [
   'Permanent',
   'As per department rules',
 ];
-
-const EMPTY_FILES: Page<RecordFile> = { items: [], total: 0, page: 1, pageSize: 200 };
 
 const emptyForm: FileCreateInput = {
   fileBarcode: '',
@@ -79,33 +75,17 @@ interface ShelfPath {
   path: string;
 }
 
-/**
- * Walks room → section → almirah → shelf in parallel and flattens the result.
- *
- * The API owns the hierarchy, so the dropdown cannot be built from a local
- * snapshot: every level is a request, and they are issued together because the
- * next level needs the ids from the one before it.
- */
+/** Flatten the service's nested room hierarchy into shelf selector rows. */
 async function loadShelfPaths(service: RecordRoomService): Promise<ShelfPath[]> {
   const rooms = await service.locations.listRooms();
-  const perRoom = await Promise.all(rooms.map((room) => service.locations.sectionsOf(room.id)));
-  const perSection = await Promise.all(
-    perRoom.flatMap((list) => list.map((section) => service.locations.unitsOf(section.id))),
-  );
-  const perUnit = await Promise.all(
-    perSection.flatMap((list) => list.map((unit) => service.locations.shelvesOf(unit.id))),
-  );
-
-  const paths: ShelfPath[] = [];
-  let sectionAt = 0;
-  let unitAt = 0;
-  let shelfAt = 0;
-
-  for (const room of rooms) {
-    for (const section of perRoom[sectionAt++]) {
-      for (const unit of perSection[unitAt++]) {
-        for (const shelf of perUnit[shelfAt++]) {
-          paths.push({
+  // listRooms already returns the nested location tree. Flatten that response
+  // once instead of re-fetching the same tree for every room and shelf branch.
+  return rooms.flatMap((room) =>
+    room.sections.flatMap((section) =>
+      room.storageUnits
+        .filter((unit) => unit.sectionId === section.id)
+        .flatMap((unit) =>
+          unit.shelves.map((shelf) => ({
             id: shelf.id,
             status: shelf.status,
             roomId: room.id,
@@ -119,16 +99,13 @@ async function loadShelfPaths(service: RecordRoomService): Promise<ShelfPath[]> 
             capacity: shelf.capacity,
             occupied: shelf.occupied,
             free: shelf.capacity - shelf.occupied,
-            label: `${room.code} / ${section.name} / ${unit.code} / ${shelf.code}`,
+            label: `${room.code} / ${section.code} / ${unit.code} / ${shelf.code}`,
             blockedLabel: `${room.code} / ${unit.code} / ${shelf.code}`,
             path: [room.code, section.code, unit.code, shelf.code].filter(Boolean).join(' / '),
-          });
-        }
-      }
-    }
-  }
-
-  return paths;
+          })),
+        ),
+    ),
+  );
 }
 
 /**
@@ -139,7 +116,7 @@ async function loadShelfPaths(service: RecordRoomService): Promise<ShelfPath[]> 
  * `filesService.validateCreate` before the write is allowed.
  */
 export function NewFilePage() {
-  const { barcode } = useFeatures();
+  const { barcode, recordRoom } = useFeatures();
   const service = useService();
   const navigate = useNavigate();
   const { allowed } = useSession();
@@ -148,14 +125,6 @@ export function NewFilePage() {
   // uploaded images, ready to compose and build the deliverable PDF.
   const [params] = useSearchParams();
   const digitizeIntent = params.get('intent') === 'digitize';
-
-  // `nextFileBarcode` needs the live series, which only the API can report, so
-  // the highest barcodes are asked for rather than read off the local snapshot.
-  const { data: recent, reload: reloadFiles } = useQuery(
-    () => service.files.list({ sort: 'fileBarcode', direction: 'desc', pageSize: 200 }),
-    [],
-    EMPTY_FILES,
-  );
 
   const [draft, setDraft] = useState<FileCreateInput>(emptyForm);
   const [selectedRoomId, setSelectedRoomId] = useState('');
@@ -166,6 +135,7 @@ export function NewFilePage() {
   const [barcodeOverride, setBarcodeOverride] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const [createdReference, setCreatedReference] = useState('');
   const [saving, setSaving] = useState(false);
   /**
    * Round 4: one or many attachments. PDFs become the record's versioned
@@ -183,15 +153,25 @@ export function NewFilePage() {
   const set = <K extends keyof FileCreateInput>(key: K, value: FileCreateInput[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
 
-  // The next free barcode follows the registry until the operator overrides it,
-  // so the suggestion advances on its own once the first load (or the reload
-  // after a create) answers.
-  const suggestedBarcode = useMemo(() => nextFileBarcode(recent.items), [recent]);
-  const form: FileCreateInput = { ...draft, fileBarcode: barcodeOverride ?? suggestedBarcode };
+  // Never infer a unique identity from a truncated registry page. The API
+  // allocates the next identifier when barcodes are disabled; when enabled,
+  // the operator enters the barcode and the API checks its uniqueness.
+  const form: FileCreateInput = {
+    ...draft,
+    fileBarcode: barcode ? (barcodeOverride ?? draft.fileBarcode ?? '') : '',
+    shelfId: recordRoom ? draft.shelfId : '',
+  };
 
-  // The whole location tree in one read, from which both shelf lists are derived.
-  const { data: shelfPaths } = useQuery(() => loadShelfPaths(service), [], [] as ShelfPath[]);
-  const { data: areas } = useQuery(() => service.locations.areas(), [], [] as Area[]);
+  const { data: shelfPaths } = useQuery(
+    () => (recordRoom ? loadShelfPaths(service) : Promise.resolve([] as ShelfPath[])),
+    [recordRoom],
+    [] as ShelfPath[],
+  );
+  const { data: areas } = useQuery(
+    () => (recordRoom ? service.locations.areas() : Promise.resolve([] as Area[])),
+    [recordRoom],
+    [] as Area[],
+  );
 
   const roomOptions = useMemo(
     () => [
@@ -300,6 +280,7 @@ export function NewFilePage() {
       }
       setError(null);
       setCreatedId(result.value.id);
+      setCreatedReference(result.value.fileNumber || result.value.fileBarcode);
       setAttachmentMessage(null);
       setCreatedPageCount(0);
 
@@ -371,8 +352,6 @@ export function NewFilePage() {
         navigate(`/files/${result.value.id}/studio`, { replace: true, state: { from: '/files' } });
         return;
       }
-      // The new barcode has to be in the series before the next suggestion.
-      reloadFiles();
     } finally {
       setSaving(false);
     }
@@ -386,10 +365,10 @@ export function NewFilePage() {
     setRecordKindManuallySet(false);
     setBarcodeOverride(null);
     setCreatedId(null);
+    setCreatedReference('');
     setSelectedDocuments([]);
     setCreatedPageCount(0);
     setAttachmentMessage(null);
-    reloadFiles();
   };
 
   return (
@@ -410,7 +389,7 @@ export function NewFilePage() {
               <CheckCircle size={22} weight="fill" className="mt-0.5 text-[var(--rr-success)]" />
               <div>
                 <p className="text-sm font-semibold">
-                  {barcode ? form.fileBarcode : form.subject || 'Document'} registered
+                  {createdReference || form.subject || 'Document'} registered
                 </p>
                 <p className="muted mt-1 text-sm leading-6">
                   Shelf occupancy and the movement log were updated in the same write, and the
@@ -469,7 +448,10 @@ export function NewFilePage() {
                         htmlFor="file-barcode"
                         required
                         error={errorsFor('fileBarcode')}
-                        hint={warningFor('fileBarcode')}
+                        hint={
+                          warningFor('fileBarcode') ??
+                          'Enter a barcode. The server checks that it is unique.'
+                        }
                       >
                         <TextInput
                           id="file-barcode"
@@ -612,13 +594,19 @@ export function NewFilePage() {
               </Card>
 
               <Card>
-                <p className="text-sm font-semibold">Placement</p>
-                <p className="muted mt-1 text-xs">
-                  Optional — a file can be registered now and shelved later from its own page
-                  (“Place on shelf”). Leave the shelf empty if the physical file is not here yet.
+                <p className="text-sm font-semibold">
+                  {recordRoom ? 'Placement and location details' : 'Property details'}
                 </p>
+                {recordRoom && (
+                  <p className="muted mt-1 text-xs">
+                    Optional — register a file now and shelve it later. Leave the shelf empty if it
+                    is not in the record room yet.
+                  </p>
+                )}
                 <div className="mt-4">
                   <FormGrid>
+                    {recordRoom && (
+                      <>
                     <Field label="Room" htmlFor="file-room">
                       <SelectInput
                         id="file-room"
@@ -716,6 +704,8 @@ export function NewFilePage() {
                         onChange={(event) => set('position', Number(event.target.value))}
                       />
                     </Field>
+                      </>
+                    )}
                     <Field
                       label="Area"
                       htmlFor="file-area"
@@ -809,7 +799,7 @@ export function NewFilePage() {
                 </div>
               </Card>
 
-              {blockedShelves.length > 0 && (
+              {recordRoom && blockedShelves.length > 0 && (
                 <div className="flex gap-3 rounded-2xl border border-base bg-accent-soft p-5">
                   <WarningCircle size={20} className="mt-0.5 shrink-0 text-accent" />
                   <div>
@@ -852,9 +842,13 @@ export function NewFilePage() {
                     <p className="mt-2 font-mono text-lg font-semibold text-accent">
                       {form.fileBarcode || '—'}
                     </p>
-                    <div className="mt-4 text-[var(--rr-text)]">
-                      <BarcodeSymbol value={payload.value} height={56} />
-                    </div>
+                    {form.fileBarcode ? (
+                      <div className="mt-4 text-[var(--rr-text)]">
+                        <BarcodeSymbol value={payload.value} height={56} />
+                      </div>
+                    ) : (
+                      <p className="muted mt-4 text-xs">Enter a barcode to preview its label.</p>
+                    )}
                     <p className="muted mt-4 text-xs leading-6">
                       Permanent identity: the RF barcode never changes. Location is stored
                       separately and can be corrected without issuing a new identity.
@@ -863,22 +857,23 @@ export function NewFilePage() {
                 </Card>
               )}
 
-              <Card>
-                <div className="flex items-center gap-2">
-                  <MapPin className="text-accent" size={19} />
-                  <p className="text-sm font-semibold">Placement preview</p>
-                </div>
-                <div className="mt-4 rounded-xl bg-[var(--rr-bg)] p-4">
-                  {form.shelfId ? (
-                    <PlacementPreview
-                      shelfId={form.shelfId}
-                      path={shelfPaths.find((item) => item.id === form.shelfId) ?? null}
-                    />
-                  ) : (
-                    <p className="muted text-xs">Pick a shelf to see the retrieval path.</p>
-                  )}
-                </div>
-              </Card>
+              {recordRoom && (
+                <Card>
+                  <div className="flex items-center gap-2">
+                    <MapPin className="text-accent" size={19} />
+                    <p className="text-sm font-semibold">Placement preview</p>
+                  </div>
+                  <div className="mt-4 rounded-xl bg-[var(--rr-bg)] p-4">
+                    {form.shelfId ? (
+                      <PlacementPreview
+                        path={shelfPaths.find((item) => item.id === form.shelfId) ?? null}
+                      />
+                    ) : (
+                      <p className="muted text-xs">Pick a shelf to see the retrieval path.</p>
+                    )}
+                  </div>
+                </Card>
+              )}
             </div>
           </div>
         </form>
@@ -887,16 +882,8 @@ export function NewFilePage() {
   );
 }
 
-function PlacementPreview({ shelfId, path }: { shelfId: string; path: ShelfPath | null }) {
+function PlacementPreview({ path }: { path: ShelfPath | null }) {
   const { barcode } = useFeatures();
-  const service = useService();
-  // The path itself came from the page's location read; only the occupancy count
-  // still needs asking for.
-  const { data: onShelf } = useQuery(
-    () => service.files.byShelf(shelfId),
-    [shelfId],
-    [] as RecordFile[],
-  );
   if (!path) return <p className="muted text-xs">Shelf not found.</p>;
 
   return (
@@ -916,8 +903,8 @@ function PlacementPreview({ shelfId, path }: { shelfId: string; path: ShelfPath 
           </dd>
         </div>
         <div>
-          <dt className="muted">Files on shelf</dt>
-          <dd className="mt-0.5 font-semibold">{onShelf.length}</dd>
+          <dt className="muted">Files assigned</dt>
+          <dd className="mt-0.5 font-semibold">{path.occupied}</dd>
         </div>
         <div>
           <dt className="muted">Status</dt>

@@ -26,6 +26,8 @@ import type {
   MediaApi,
   MovementApi,
   ReportsApi,
+  ScanOcrSaveResult,
+  FileDigitizationProgress,
   UploadsApi,
   UsersApi,
   AuditApi,
@@ -37,6 +39,7 @@ import { groupPendingByFile } from '../../lib/reviewGroup';
 import { buildLevelEstimates, COMPRESSION_LEVELS } from '../../lib/compression-levels';
 import {
   attempt,
+  attemptWithOcrConflict,
   attemptForm,
   ApiError,
   get,
@@ -908,6 +911,33 @@ export const httpDigitizationService: ScanApi = {
     return groupPendingByFile(pages, pdfs, files);
   },
 
+  async reviewQueue(query = {}) {
+    const response = await get<Dto>(
+      `/api/digitization/review-queue${qs({
+        search: query.search,
+        page: query.page,
+        pageSize: query.pageSize,
+      })}`,
+    );
+    return {
+      items: list(response.items, (dto) => ({
+        fileId: toId(num(dto.fileId)),
+        fileBarcode: str(dto.fileBarcode),
+        fileNumber: str(dto.fileNumber) || undefined,
+        subject: str(dto.subject),
+        department: str(dto.department) || undefined,
+        pendingScanPages: num(dto.pendingScanPages),
+        pendingDeliverables: num(dto.pendingDeliverables),
+        lastActivityAt: str(dto.lastActivityAt) || null,
+      })),
+      total: num(response.total),
+      page: num(response.page, 1),
+      pageSize: num(response.pageSize, 50),
+      collectionTotal: num(response.collectionTotal),
+      collectionTotalKind: 'measured' as const,
+    };
+  },
+
   async reviewScans(scanIds, decision, note, fileId) {
     if (scanIds.length === 0) return err('Select at least one page.', 'scanIds');
     if (decision === 'Rejected' && !note?.trim()) {
@@ -936,10 +966,12 @@ export const httpDigitizationService: ScanApi = {
     return ok(done);
   },
 
-  async saveOcrText(scanId, text) {
-    const result = await attempt<Dto>('PUT', `/api/scans/${toApiId(scanId, 'scan')}/ocr/text`, {
-      text,
-    });
+  async saveOcrText(scanId, text, expectedRevision, expectedSourceRevision): Promise<ScanOcrSaveResult> {
+    const result = await attemptWithOcrConflict<Dto>(
+      'PUT',
+      `/api/scans/${toApiId(scanId, 'scan')}/ocr/text`,
+      { text, expectedRevision, expectedSourceRevision },
+    );
     return result.ok ? ok(toFileScan(result.value)) : result;
   },
 
@@ -1007,6 +1039,41 @@ export const httpDigitizationService: ScanApi = {
         lastActivityAt: str(dto.lastActivityAt) || null,
       })),
     );
+  },
+
+  async progressPage(query = {}) {
+    const response = await get<Dto>(
+      `/api/digitization/worklist${qs({
+        search: query.search,
+        page: query.page,
+        pageSize: query.pageSize,
+      })}`,
+    );
+    return {
+      items: list(response.items, (dto): FileDigitizationProgress => ({
+        fileId: toId(num(dto.fileId)),
+        fileBarcode: str(dto.fileBarcode),
+        fileNumber: str(dto.fileNumber) || undefined,
+        subject: str(dto.subject),
+        department: str(dto.department) || undefined,
+        status: str(dto.status) || undefined,
+        pagesTotal: num(dto.pagesTotal),
+        pagesApproved: num(dto.pagesApproved),
+        pagesProcessing: num(dto.pagesProcessing),
+        pagesPending: num(dto.pagesPending),
+        pagesRejected: num(dto.pagesRejected),
+        pagesDuplicate: num(dto.pagesDuplicate),
+        importsPending: num(dto.importsPending),
+        deliverables: num(dto.deliverables),
+        deliverablesPending: num(dto.deliverablesPending),
+        lastActivityAt: str(dto.lastActivityAt) || null,
+      })),
+      total: num(response.total),
+      page: num(response.page, 1),
+      pageSize: num(response.pageSize, 50),
+      collectionTotal: num(response.collectionTotal),
+      collectionTotalKind: 'measured' as const,
+    };
   },
   // -------------------------------------------------- scan studio (§3.4)
   async reorder(fileId, scanIds, expectedWorkspaceRevision) {

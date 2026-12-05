@@ -13,7 +13,14 @@
  * here means no adapter above this file has to know it exists.
  */
 
-import { err, ok, type FieldIssue, type Result } from '../contracts';
+import {
+  err,
+  ok,
+  type ConflictAwareResult,
+  type FieldIssue,
+  type Result,
+  type ScanOcrRevisionConflict,
+} from '../contracts';
 import { realtime } from '../realtime';
 import { session } from '../impl/session';
 import { permissionsStore } from '../permissionsStore';
@@ -264,6 +271,36 @@ export async function attempt<T>(
   const first = envelope.errors?.[0];
   if (first) return err(first.message, first.field ?? undefined);
 
+  if (response.status === 403) return err('Your role does not permit that action.');
+  return err(`Request failed (${response.status}).`);
+}
+
+/** Preserves the current scan OCR snapshot returned with an HTTP 409. */
+export async function attemptWithOcrConflict<T>(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<ConflictAwareResult<T, ScanOcrRevisionConflict>> {
+  const response = await raw(path, method, body);
+
+  if (response.status === 401) {
+    handleUnauthorized();
+    return err('Your session has expired. Sign in again.');
+  }
+
+  const envelope = await parse(response);
+  if (envelope.success && response.ok) return ok(envelope.data as T);
+
+  const first = envelope.errors?.[0];
+  if (response.status === 409 && envelope.data && typeof envelope.data === 'object') {
+    return {
+      ok: false,
+      error: first?.message ?? 'The scan changed while you were editing.',
+      field: first?.field ?? undefined,
+      conflict: envelope.data as ScanOcrRevisionConflict,
+    };
+  }
+  if (first) return err(first.message, first.field ?? undefined);
   if (response.status === 403) return err('Your role does not permit that action.');
   return err(`Request failed (${response.status}).`);
 }

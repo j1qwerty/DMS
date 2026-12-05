@@ -65,6 +65,8 @@ class RealtimeClient {
   private starting: Promise<void> | null = null;
   private readonly listeners = new Set<Listener>();
   private readonly reconnectListeners = new Set<ReconnectListener>();
+  /** True after any successful connection, so a later wake/restart is a recovery. */
+  private everConnected = false;
   /** What is currently subscribed, so a re-subscribe is idempotent. */
   private joined = new Set<Channel>();
 
@@ -189,7 +191,16 @@ class RealtimeClient {
         this.connection = connection;
         try {
           await connection.start();
-          if (this.connection === connection) await this.subscribeChannels(connection, ALL);
+          if (this.connection === connection) {
+            await this.subscribeChannels(connection, ALL);
+            const recovered = this.everConnected;
+            this.everConnected = true;
+            // Automatic reconnect calls onreconnected above. This covers the
+            // separate case where SignalR exhausts retries, onclose clears the
+            // connection, then a later focus/wake creates a fresh connection.
+            if (recovered && this.connection === connection)
+              for (const listener of this.reconnectListeners) listener();
+          }
         } catch {
           // No hub reachable: the app still works, it just stops updating itself.
           if (this.connection === connection) this.connection = null;
@@ -211,6 +222,7 @@ class RealtimeClient {
   async reset(): Promise<void> {
     this.listeners.clear();
     this.reconnectListeners.clear();
+    this.everConnected = false;
     await this.disconnect();
   }
 

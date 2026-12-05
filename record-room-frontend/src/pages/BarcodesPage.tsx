@@ -1,19 +1,27 @@
 import { useMemo, useState } from 'react';
+import { useFeatures } from '../lib/features';
 import { Barcode, CheckCircle, Printer, QrCode, WarningCircle } from '@phosphor-icons/react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Field, SelectInput, TextInput } from '../components/ui/Field';
+import { Pagination } from '../components/ui/Pagination';
 import { BarcodeSymbol } from '../components/BarcodeSymbol';
-import { useFlash, useQuery, useService } from '../hooks/useService';
+import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
 import { buildQrPayload } from '../lib/barcode';
 import type { Area, BarcodeJob, BarcodePayload, BarcodeSubject, RecordFile, Room } from '../types';
 import type { Page } from '../services/contracts';
 
 const EMPTY_ROOMS: Room[] = [];
 const EMPTY_AREAS: Area[] = [];
-const EMPTY_FILES: Page<RecordFile> = { items: [], total: 0, page: 1, pageSize: 200 };
+const BARCODE_FILE_PAGE_SIZE = 50;
+const EMPTY_FILES: Page<RecordFile> = {
+  items: [],
+  total: 0,
+  page: 1,
+  pageSize: BARCODE_FILE_PAGE_SIZE,
+};
 const EMPTY_SUBJECTS: BarcodeSubject[] = [];
 const EMPTY_PAYLOADS: BarcodePayload | null = null;
 const EMPTY_JOBS: BarcodeJob[] = [];
@@ -33,9 +41,14 @@ interface Target {
  */
 export function BarcodesPage() {
   const service = useService();
+  const { barcode, recordRoom } = useFeatures();
+  const { allowed } = useSession();
+  const canQueuePrint = allowed('barcodes.print');
 
   const [subject, setSubject] = useState<BarcodeSubject>('File');
   const [targetId, setTargetId] = useState('');
+  const [fileSearch, setFileSearch] = useState('');
+  const [filePage, setFilePage] = useState(1);
   const [quantity, setQuantity] = useState(1);
   const { success, danger } = useFlash();
 
@@ -43,9 +56,33 @@ export function BarcodesPage() {
   // non-file subjects, the registry for file subjects, and the subject list for
   // the picker. The picker resets the target on change, so no default is seeded.
   const { data: subjects } = useQuery(() => service.barcodes.subjects(), [], EMPTY_SUBJECTS);
-  const { data: rooms } = useQuery(() => service.locations.listRooms(), [], EMPTY_ROOMS);
-  const { data: areas } = useQuery(() => service.locations.areas(), [], EMPTY_AREAS);
-  const { data: files } = useQuery(() => service.files.list({ pageSize: 200 }), [], EMPTY_FILES);
+  const availableSubjects = recordRoom ? subjects : subjects.filter((item) => item === 'File');
+  const activeSubject = availableSubjects.includes(subject)
+    ? subject
+    : (availableSubjects[0] ?? 'File');
+  const { data: rooms } = useQuery(
+    () => (recordRoom ? service.locations.listRooms() : Promise.resolve(EMPTY_ROOMS)),
+    [recordRoom],
+    EMPTY_ROOMS,
+  );
+  const { data: areas } = useQuery(
+    () => (recordRoom ? service.locations.areas() : Promise.resolve(EMPTY_AREAS)),
+    [recordRoom],
+    EMPTY_AREAS,
+  );
+  const {
+    data: files,
+    loading: loadingFiles,
+    error: filesError,
+    reload: reloadFiles,
+  } = useQuery(
+    () =>
+      activeSubject === 'File'
+        ? service.files.list({ search: fileSearch, page: filePage, pageSize: BARCODE_FILE_PAGE_SIZE })
+        : Promise.resolve(EMPTY_FILES),
+    [activeSubject, fileSearch, filePage],
+    { ...EMPTY_FILES, pageSize: BARCODE_FILE_PAGE_SIZE },
+  );
   const { data: jobs, reload: reloadJobs } = useQuery(
     () => service.barcodes.jobs(),
     [],
@@ -53,9 +90,12 @@ export function BarcodesPage() {
   );
 
   const targets: Target[] = useMemo(() => {
-    if (subject === 'File')
-      return files.items.map((f) => ({ id: f.id, label: `${f.fileBarcode} · ${f.subject}` }));
-    if (subject === 'Shelf')
+    if (activeSubject === 'File')
+      return files.items.map((f) => ({
+        id: f.id,
+        label: `${barcode ? f.fileBarcode : f.fileNumber} · ${f.subject}`,
+      }));
+    if (activeSubject === 'Shelf')
       return rooms.flatMap((room) =>
         room.storageUnits.flatMap((unit) =>
           unit.shelves.map((shelf) => ({
@@ -64,31 +104,31 @@ export function BarcodesPage() {
           })),
         ),
       );
-    if (subject === 'Almirah')
+    if (activeSubject === 'Almirah')
       return rooms.flatMap((room) =>
         room.storageUnits.map((unit) => ({ id: unit.id, label: `${room.code} · ${unit.code}` })),
       );
-    if (subject === 'Section')
+    if (activeSubject === 'Section')
       return rooms.flatMap((room) =>
         room.sections.map((section) => ({
           id: section.id,
           label: `${room.code} · ${section.name}`,
         })),
       );
-    if (subject === 'Room')
+    if (activeSubject === 'Room')
       return rooms.map((room) => ({ id: room.id, label: `${room.code} · ${room.name}` }));
     return areas.map((area) => ({ id: area.id, label: `${area.name} · ${area.pincode}` }));
-  }, [subject, files, rooms, areas]);
+  }, [activeSubject, files, rooms, areas, barcode]);
 
   const { data: payload } = useQuery(
-    () => service.barcodes.payloadFor(subject, targetId),
-    [subject, targetId],
+    () => service.barcodes.payloadFor(activeSubject, targetId),
+    [activeSubject, targetId],
     EMPTY_PAYLOADS,
   );
 
   const queue = async () => {
-    if (!targetId) return;
-    const result = await service.barcodes.createJob({ subject, targetId, quantity });
+    if (!targetId || !canQueuePrint) return;
+    const result = await service.barcodes.createJob({ subject: activeSubject, targetId, quantity });
     if (result.ok) {
       success(`Queued ${result.value.quantity} label(s) for ${result.value.label}.`);
     } else {
@@ -109,7 +149,7 @@ export function BarcodesPage() {
         title="Generate, print and validate labels"
         description="Print Code 128 labels and QR stickers."
         actions={
-          <Button icon={<Printer size={17} />} onClick={print} disabled={!payload}>
+          <Button icon={<Printer size={17} />} onClick={print} disabled={!payload || !canQueuePrint}>
             Print label sheet
           </Button>
         }
@@ -129,20 +169,68 @@ export function BarcodesPage() {
             <Field label="Label subject" htmlFor="barcode-subject">
               <SelectInput
                 id="barcode-subject"
-                value={subject}
+                value={activeSubject}
                 onChange={(event) => {
                   const next = event.target.value as BarcodeSubject;
                   setSubject(next);
                   setTargetId('');
+                  setFileSearch('');
+                  setFilePage(1);
                 }}
               >
-                {subjects.map((item) => (
+                {availableSubjects.map((item) => (
                   <option key={item} value={item}>
                     {item}
                   </option>
                 ))}
               </SelectInput>
             </Field>
+
+            {activeSubject === 'File' && (
+              <>
+                <Field label="Find a file" htmlFor="barcode-file-search">
+                  <TextInput
+                    id="barcode-file-search"
+                    value={fileSearch}
+                    onChange={(event) => {
+                      setFileSearch(event.target.value);
+                      setFilePage(1);
+                      setTargetId('');
+                    }}
+                    placeholder="Search file number, barcode or subject"
+                  />
+                </Field>
+                {filesError ? (
+                  <div className="rounded-xl border border-base p-3" role="alert">
+                    <p className="text-xs font-semibold">File targets could not be loaded.</p>
+                    <p className="muted mt-1 text-xs">{filesError}</p>
+                    <Button className="mt-2" size="sm" variant="secondary" onClick={reloadFiles}>
+                      Retry file search
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="muted text-xs" role="status">
+                    {loadingFiles
+                      ? 'Searching files…'
+                      : `${files.items.length} shown · ${files.total} matching file(s)`}
+                  </p>
+                )}
+                {!filesError && files.total > BARCODE_FILE_PAGE_SIZE && (
+                  <Pagination
+                    page={files.page}
+                    pageSize={files.pageSize}
+                    total={files.total}
+                    collectionTotal={files.collectionTotal}
+                    collectionTotalKind={files.collectionTotalKind}
+                    onPage={(next) => {
+                      setTargetId('');
+                      setFilePage(next);
+                    }}
+                    label="file targets"
+                  />
+                )}
+              </>
+            )}
 
             <Field label="Target" htmlFor="barcode-target" required>
               <SelectInput
@@ -173,11 +261,16 @@ export function BarcodesPage() {
             <Button
               className="w-full"
               onClick={() => void queue()}
-              disabled={!payload}
+              disabled={!payload || !canQueuePrint}
               icon={<Printer size={17} />}
             >
               Queue print job
             </Button>
+            {!canQueuePrint && (
+              <p className="muted text-xs" role="status">
+                Your account can preview this label but cannot queue a print job.
+              </p>
+            )}
           </div>
         </Card>
 
@@ -190,7 +283,7 @@ export function BarcodesPage() {
             {payload ? (
               <div className="rounded-xl border border-base p-5">
                 <p className="text-xs font-bold uppercase tracking-widest text-accent">
-                  {subject} label
+                  {activeSubject} label
                 </p>
                 <p className="mt-2 font-mono text-lg font-bold">{payload.label}</p>
                 <div className="mt-4 text-[var(--rr-text)]">

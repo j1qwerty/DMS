@@ -69,14 +69,41 @@ const STATUS_DOT: Record<string, string> = {
   Active: 'bg-emerald-500',
 };
 
+type StudioPreview = { signature: string; url: string };
+type StudioResetSnapshot = {
+  workspaceRevision: string | null;
+  isAdmin: boolean;
+  pageIds: string[];
+  pageFingerprints: string[];
+  eligibleIds: string[];
+  approvedKeptLabels: string[];
+};
+
+const previewSignature = (page: FileScan) =>
+  JSON.stringify([
+    page.fileId,
+    page.id,
+    page.version,
+    page.sourceRevision ?? '',
+    page.sha256 ?? '',
+    page.hasProcessed === true,
+    page.enhancement ?? '',
+    page.filename,
+    page.pageIndex ?? 0,
+  ]);
+
+const MAX_PREVIEW_LOADS = 4;
+const MAX_CACHED_PREVIEWS = 32;
+
 export function ScanStudioPage() {
   const { fileId } = useParams<{ fileId: string }>();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { allowed } = useSession();
+  const { allowed, user } = useSession();
   const { success, danger } = useFlash();
   const canUploadPages = allowed('digitization.upload');
   const canReview = allowed('digitization.review');
+  const isAdmin = user?.role === 'Admin';
 
   const [scans, setScans] = useState<FileScan[]>([]);
   const approvedBuildPages = new Map<number, FileScan>();
@@ -94,14 +121,23 @@ export function ScanStudioPage() {
   const pendingReviewCount = [...latestPages.values()].filter(
     (scan) => scan.status === 'Pending review',
   ).length;
+  const resetEligiblePages = scans.filter((scan) => isAdmin || scan.status !== 'Approved');
+  const resetApprovedKeptPages = scans.filter((scan) => !isAdmin && scan.status === 'Approved');
   const [derivatives, setDerivatives] = useState<DocumentDerivative[]>([]);
   const [documents, setDocuments] = useState<RecordFileDocument[]>([]);
-  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [previews, setPreviews] = useState<Record<string, StudioPreview>>({});
   const [previewErrors, setPreviewErrors] = useState<Record<string, boolean>>({});
-  const previewCache = useRef<Record<string, { signature: string; url: string }>>({});
+  const previewCache = useRef<Record<string, StudioPreview>>({});
+  const previewGridRef = useRef<HTMLDivElement>(null);
+  const previewQueue = useRef(new Map<string, FileScan>());
+  const previewInFlight = useRef(new Set<string>());
+  const activePreviewLoads = useRef(0);
+  const previewGeneration = useRef(0);
+  const pumpPreviewQueueRef = useRef<() => void>(() => undefined);
   const reloadSequence = useRef(0);
   const [fileNumber, setFileNumber] = useState('');
   const [error, setError] = useState('');
+  const [refreshError, setRefreshError] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Uploads run as a background queue: the grid stays interactive and pages
@@ -115,6 +151,7 @@ export function ScanStudioPage() {
   const [orderConflict, setOrderConflict] = useState(false);
   const scansRef = useRef<FileScan[]>([]);
   const committedOrderRef = useRef<string[] | null>(null);
+  const committedWorkspaceRevisionRef = useRef<string | null>(null);
   const workspaceFileIdRef = useRef<string | null>(null);
   const orderDirtyRef = useRef(false);
   const orderConflictRef = useRef(false);
@@ -131,6 +168,147 @@ export function ScanStudioPage() {
   useEffect(() => {
     scansRef.current = scans;
   }, [scans]);
+
+  const loadPreview = useCallback(async (
+    page: FileScan,
+    signature: string,
+    requestKey: string,
+    generation: number,
+  ) => {
+    const currentPage = scansRef.current.find((row) => row.id === page.id);
+    if (!currentPage || previewSignature(currentPage) !== signature || !page.hasDocument) return;
+
+    let url: string | null = null;
+    try {
+      let blob: Blob;
+      if (page.hasProcessed) {
+        try {
+          blob = await service.digitization.scanBlob(page.id, 'processed');
+        } catch {
+          blob = await service.digitization.scanBlob(page.id, 'original');
+        }
+      } else {
+        blob = await service.digitization.scanBlob(page.id, 'original');
+      }
+
+      if (blob.type === 'application/pdf' || page.filename.toLowerCase().endsWith('.pdf')) {
+        try {
+          const [firstPage] = await extractPdfPagesToImages(
+            blob,
+            page.filename,
+            page.pageIndex ?? 1,
+          );
+          if (firstPage) blob = firstPage;
+        } catch {
+          // Keep the stored PDF as a fallback for the lightbox viewer.
+        }
+      }
+
+      url = URL.createObjectURL(blob);
+      const latestPage = scansRef.current.find((row) => row.id === page.id);
+      if (
+        generation !== previewGeneration.current ||
+        !latestPage ||
+        previewSignature(latestPage) !== signature
+      ) {
+        URL.revokeObjectURL(url);
+        url = null;
+        return;
+      }
+
+      const entry: StudioPreview = { signature, url };
+      const previous = previewCache.current[page.id];
+      if (previous && previous.url !== url) URL.revokeObjectURL(previous.url);
+      const nextCache = { ...previewCache.current };
+      delete nextCache[page.id];
+      nextCache[page.id] = entry;
+      const oldestIds = Object.keys(nextCache).slice(
+        0,
+        Math.max(0, Object.keys(nextCache).length - MAX_CACHED_PREVIEWS),
+      );
+      for (const oldestId of oldestIds) {
+        const oldest = nextCache[oldestId];
+        if (oldest) URL.revokeObjectURL(oldest.url);
+        delete nextCache[oldestId];
+      }
+      previewCache.current = nextCache;
+      setPreviews(nextCache);
+      setPreviewErrors((current) => {
+        if (!current[page.id]) return current;
+        const next = { ...current };
+        delete next[page.id];
+        return next;
+      });
+    } catch {
+      const latestPage = scansRef.current.find((row) => row.id === page.id);
+      if (
+        generation === previewGeneration.current &&
+        latestPage &&
+        previewSignature(latestPage) === signature
+      )
+        setPreviewErrors((current) => ({ ...current, [page.id]: true }));
+    } finally {
+      previewInFlight.current.delete(requestKey);
+      activePreviewLoads.current = Math.max(0, activePreviewLoads.current - 1);
+      pumpPreviewQueueRef.current();
+    }
+  }, []);
+
+  const pumpPreviewQueue = useCallback(() => {
+    while (activePreviewLoads.current < MAX_PREVIEW_LOADS && previewQueue.current.size > 0) {
+      const [requestKey, page] = previewQueue.current.entries().next().value as [string, FileScan];
+      previewQueue.current.delete(requestKey);
+      const signature = previewSignature(page);
+      const latestPage = scansRef.current.find((row) => row.id === page.id);
+      if (!latestPage || previewSignature(latestPage) !== signature || !page.hasDocument) {
+        previewInFlight.current.delete(requestKey);
+        continue;
+      }
+      activePreviewLoads.current += 1;
+      void loadPreview(page, signature, requestKey, previewGeneration.current);
+    }
+  }, [loadPreview]);
+
+  useEffect(() => {
+    pumpPreviewQueueRef.current = pumpPreviewQueue;
+  }, [pumpPreviewQueue]);
+
+  const requestPreview = useCallback((page: FileScan) => {
+    if (!page.hasDocument) return;
+    const signature = previewSignature(page);
+    const cached = previewCache.current[page.id];
+    if (cached?.signature === signature) {
+      const nextCache = { ...previewCache.current };
+      delete nextCache[page.id];
+      nextCache[page.id] = cached;
+      previewCache.current = nextCache;
+      return;
+    }
+    const requestKey = `${page.id}:${signature}`;
+    if (previewInFlight.current.has(requestKey) || previewQueue.current.has(requestKey)) return;
+    previewInFlight.current.add(requestKey);
+    previewQueue.current.set(requestKey, page);
+    pumpPreviewQueue();
+  }, [pumpPreviewQueue]);
+
+  const retryPreview = useCallback((page: FileScan) => {
+    const cached = previewCache.current[page.id];
+    if (cached) URL.revokeObjectURL(cached.url);
+    const nextCache = { ...previewCache.current };
+    delete nextCache[page.id];
+    previewCache.current = nextCache;
+    setPreviews((current) => {
+      const next = { ...current };
+      delete next[page.id];
+      return next;
+    });
+    setPreviewErrors((current) => {
+      const next = { ...current };
+      delete next[page.id];
+      return next;
+    });
+    requestPreview(page);
+  }, [requestPreview]);
 
   // The full-screen preview a card click opens.
   const lightboxId = params.get('page');
@@ -167,6 +345,9 @@ export function ScanStudioPage() {
   const [confirmUnpack, setConfirmUnpack] = useState<UnifiedDocumentVersion | null>(null);
   const [unpackMode, setUnpackMode] = useState<'append' | 'replace'>('append');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [resetSnapshot, setResetSnapshot] = useState<StudioResetSnapshot | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [resetNeedsRefresh, setResetNeedsRefresh] = useState(false);
   const [rejectingPdf, setRejectingPdf] = useState<DocumentDerivative | null>(null);
   const [buildingPdf, setBuildingPdf] = useState(false);
 
@@ -180,7 +361,7 @@ export function ScanStudioPage() {
 
   const reload = useCallback(
     async (discardOrderDraft = false) => {
-      if (!fileId || orderSaveInFlight.current) return;
+      if (!fileId || orderSaveInFlight.current) return false;
       const sequence = ++reloadSequence.current;
       let file: RecordFile | null;
       let pages: FileScan[];
@@ -195,89 +376,65 @@ export function ScanStudioPage() {
         ]);
       } catch (cause) {
         if (sequence === reloadSequence.current) {
-          setError(
+          setRefreshError(
             cause instanceof Error ? cause.message : 'The workspace could not be refreshed.',
           );
         }
-        return;
+        return false;
       }
-      const nextCache: Record<string, { signature: string; url: string }> = {};
-      const needsPreview = pages.filter((page) => page.hasDocument).slice(0, 240);
-      await Promise.all(
-        needsPreview.map(async (page) => {
-          const signature = `${page.version}:${page.hasProcessed}:${page.enhancement ?? ''}:${page.filename}`;
-          const cached = previewCache.current[page.id];
-          if (cached?.signature === signature) {
-            nextCache[page.id] = cached;
-            return;
-          }
-          try {
-            let blob: Blob;
-            if (page.hasProcessed) {
-              try {
-                blob = await service.digitization.scanBlob(page.id, 'processed');
-              } catch {
-                blob = await service.digitization.scanBlob(page.id, 'original');
-              }
-            } else {
-              blob = await service.digitization.scanBlob(page.id, 'original');
-            }
-
-            if (blob.type === 'application/pdf' || page.filename.toLowerCase().endsWith('.pdf')) {
-              try {
-                const [firstPage] = await extractPdfPagesToImages(
-                  blob,
-                  page.filename,
-                  page.pageIndex ?? 1,
-                );
-                if (firstPage) {
-                  nextCache[page.id] = { signature, url: URL.createObjectURL(firstPage) };
-                  return;
-                }
-              } catch {
-                /* fall back to the raw blob url */
-              }
-            }
-            nextCache[page.id] = { signature, url: URL.createObjectURL(blob) };
-          } catch {
-            /* a missing blob keeps the card's placeholder */
-          }
-        }),
-      );
-
       if (sequence !== reloadSequence.current) {
-        Object.values(nextCache).forEach((entry) => {
-          if (!Object.values(previewCache.current).includes(entry)) URL.revokeObjectURL(entry.url);
-        });
-        return;
+        return false;
       }
       setFileNumber(file?.fileNumber ?? fileId);
       const sameWorkspace = workspaceFileIdRef.current === fileId;
+      const serverWorkspaceRevision = pages[0]?.workspaceRevision ?? null;
+      const compositionChanged =
+        sameWorkspace &&
+        !discardOrderDraft &&
+        orderDirtyRef.current &&
+        committedWorkspaceRevisionRef.current !== null &&
+        serverWorkspaceRevision !== committedWorkspaceRevisionRef.current;
       const reconciled = reconcileStudioPages(
         pages,
         sameWorkspace && !discardOrderDraft ? committedOrderRef.current : null,
         sameWorkspace && !discardOrderDraft ? scansRef.current : [],
         sameWorkspace && !discardOrderDraft && orderDirtyRef.current,
-        sameWorkspace && !discardOrderDraft && orderConflictRef.current,
+        sameWorkspace && !discardOrderDraft && (orderConflictRef.current || compositionChanged),
       );
       const serverIds = pages.map((page) => page.id);
       workspaceFileIdRef.current = fileId;
       committedOrderRef.current = serverIds;
+      committedWorkspaceRevisionRef.current = serverWorkspaceRevision;
       scansRef.current = reconciled.pages;
       setScans(reconciled.pages);
       setDerivatives(pdfs);
       setDocuments(docs);
+      setRefreshError('');
+      setResetNeedsRefresh(false);
       if (!sameWorkspace || discardOrderDraft) updateOrderDirty(false);
       updateOrderConflict(reconciled.conflict);
 
-      Object.entries(previewCache.current).forEach(([id, entry]) => {
-        if (nextCache[id]?.url !== entry.url) URL.revokeObjectURL(entry.url);
+      const nextCache: Record<string, StudioPreview> = {};
+      for (const page of reconciled.pages) {
+        const cached = previewCache.current[page.id];
+        if (page.hasDocument && cached?.signature === previewSignature(page))
+          nextCache[page.id] = cached;
+      }
+      const retainedUrls = new Set(Object.values(nextCache).map((entry) => entry.url));
+      Object.values(previewCache.current).forEach((entry) => {
+        if (!retainedUrls.has(entry.url)) URL.revokeObjectURL(entry.url);
       });
       previewCache.current = nextCache;
-      setPreviews(
-        Object.fromEntries(Object.entries(nextCache).map(([id, entry]) => [id, entry.url])),
-      );
+      setPreviews(nextCache);
+      for (const [requestKey, queuedPage] of previewQueue.current) {
+        const currentPage = reconciled.pages.find((page) => page.id === queuedPage.id);
+        if (!currentPage || previewSignature(currentPage) !== previewSignature(queuedPage)) {
+          previewQueue.current.delete(requestKey);
+          previewInFlight.current.delete(requestKey);
+        }
+      }
       setPreviewErrors({});
+      return true;
     },
     [fileId, updateOrderConflict, updateOrderDirty],
   );
@@ -285,6 +442,8 @@ export function ScanStudioPage() {
   useEffect(
     () => () => {
       reloadSequence.current += 1;
+      previewGeneration.current += 1;
+      previewQueue.current.clear();
       Object.values(previewCache.current).forEach((entry) => URL.revokeObjectURL(entry.url));
     },
     [],
@@ -294,6 +453,37 @@ export function ScanStudioPage() {
     const timer = window.setTimeout(() => void reload(), 0);
     return () => window.clearTimeout(timer);
   }, [reload]);
+
+  // Only rasterize cards that are visible or near the current grid viewport.
+  // The request queue caps downloads and PDF raster work at four concurrent
+  // pages, so large workspaces do not issue hundreds of requests at once.
+  useEffect(() => {
+    const root = previewGridRef.current;
+    if (!root) return;
+    const cards = root.querySelectorAll<HTMLElement>('[data-studio-page-id]');
+    if (typeof IntersectionObserver === 'undefined') {
+      cards.forEach((card, index) => {
+        if (index < 8) {
+          const page = scansRef.current.find((scan) => scan.id === card.dataset.studioPageId);
+          if (page) requestPreview(page);
+        }
+      });
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const id = (entry.target as HTMLElement).dataset.studioPageId;
+          const page = scansRef.current.find((scan) => scan.id === id);
+          if (page) requestPreview(page);
+        }
+      },
+      { root, rootMargin: '360px 0px', threshold: 0 },
+    );
+    cards.forEach((card) => observer.observe(card));
+    return () => observer.disconnect();
+  }, [scans, requestPreview]);
 
   // While the API's background OCR pass is running on any page, refresh the
   // grid so the status dots flip to their final colour on their own.
@@ -640,6 +830,14 @@ export function ScanStudioPage() {
   // ---------------------------------------------------------------- lightbox
   const lightboxIndex = lightboxId ? scans.findIndex((scan) => scan.id === lightboxId) : -1;
   const lightboxScan = lightboxIndex >= 0 ? scans[lightboxIndex] : null;
+  const lightboxPreview = lightboxScan ? previews[lightboxScan.id] : undefined;
+  const lightboxPreviewUrl =
+    lightboxScan && lightboxPreview?.signature === previewSignature(lightboxScan)
+      ? lightboxPreview.url
+      : null;
+  useEffect(() => {
+    if (lightboxScan) requestPreview(lightboxScan);
+  }, [lightboxScan?.id, lightboxScan ? previewSignature(lightboxScan) : '', requestPreview]);
 
   useEffect(() => {
     let cancelled = false;
@@ -882,37 +1080,183 @@ export function ScanStudioPage() {
     } else danger(result.error ?? 'Delete failed.');
   };
 
+  const openDiscardDraft = () => {
+    if (!fileId || !canReview || busy || resetNeedsRefresh) return;
+    if (resetEligiblePages.length === 0 && scans.length > 0) {
+      setResetNotice(
+        'Only approved pages remain. They are protected from this account; an Admin must remove them.',
+      );
+      return;
+    }
+    const pageFingerprints = scans
+      .map((scan) =>
+        JSON.stringify([scan.id, scan.status, scan.version, scan.sourceRevision ?? '']),
+      )
+      .sort();
+    setResetSnapshot({
+      workspaceRevision: scans[0]?.workspaceRevision ?? null,
+      isAdmin,
+      pageIds: scans.map((scan) => scan.id).sort(),
+      pageFingerprints,
+      eligibleIds: resetEligiblePages.map((scan) => scan.id),
+      approvedKeptLabels: resetApprovedKeptPages.map(
+        (scan) => `page ${scan.pageNo} v${scan.version}`,
+      ),
+    });
+    setResetNotice(null);
+    setConfirmDiscard(true);
+  };
+
+  const applyResetPageSnapshot = (pages: FileScan[]) => {
+    const sameWorkspace = workspaceFileIdRef.current === fileId;
+    const serverWorkspaceRevision = pages[0]?.workspaceRevision ?? null;
+    const compositionChanged =
+      sameWorkspace &&
+      orderDirtyRef.current &&
+      committedWorkspaceRevisionRef.current !== null &&
+      serverWorkspaceRevision !== committedWorkspaceRevisionRef.current;
+    const reconciled = reconcileStudioPages(
+      pages,
+      sameWorkspace ? committedOrderRef.current : null,
+      sameWorkspace ? scansRef.current : [],
+      sameWorkspace && orderDirtyRef.current,
+      sameWorkspace && (orderConflictRef.current || compositionChanged),
+    );
+    workspaceFileIdRef.current = fileId ?? null;
+    committedOrderRef.current = pages.map((page) => page.id);
+    committedWorkspaceRevisionRef.current = serverWorkspaceRevision;
+    scansRef.current = reconciled.pages;
+    setScans(reconciled.pages);
+    updateOrderConflict(reconciled.conflict);
+    setResetNeedsRefresh(false);
+  };
+
+  const clearResetDraft = (targetFileId: string) => {
+    setStudioDraft(targetFileId, null);
+    setDraft(null);
+    updateOrderDirty(false);
+    updateOrderConflict(false);
+    setResetNotice(null);
+  };
+
+  const pageLabels = (pages: FileScan[]) =>
+    pages.map((page) => `page ${page.pageNo} v${page.version}`).join(', ');
+
   const discardDraft = async () => {
+    const snapshot = resetSnapshot;
     setConfirmDiscard(false);
-    if (!fileId) return;
+    if (!fileId || !snapshot || !canReview || resetNeedsRefresh || busy) return;
     setBusy(true);
+    setResetNotice(null);
     try {
-      const unresolved: number[] = [];
-      for (const scan of scans) {
+      let latestPages: FileScan[];
+      try {
+        latestPages = await service.digitization.list(fileId);
+      } catch (cause) {
+        setResetNeedsRefresh(true);
+        const reason = cause instanceof Error ? ` ${cause.message}` : '';
+        const message = `Studio could not confirm the current workspace. No further reset attempt is allowed until you refresh.${reason}`;
+        setResetNotice(message);
+        danger(message);
+        const refreshed = await reload();
+        if (refreshed)
+          setResetNotice('Workspace refreshed. Review the remaining pages before retrying reset.');
+        return;
+      }
+
+      const latestIds = latestPages.map((page) => page.id).sort();
+      const latestFingerprints = latestPages
+        .map((page) =>
+          JSON.stringify([page.id, page.status, page.version, page.sourceRevision ?? '']),
+        )
+        .sort();
+      const scopeChanged =
+        snapshot.isAdmin !== isAdmin ||
+        snapshot.workspaceRevision !== (latestPages[0]?.workspaceRevision ?? null) ||
+        JSON.stringify(snapshot.pageIds) !== JSON.stringify(latestIds) ||
+        JSON.stringify(snapshot.pageFingerprints) !== JSON.stringify(latestFingerprints);
+      if (scopeChanged) {
+        applyResetPageSnapshot(latestPages);
+        const message =
+          'The Studio workspace changed before reset started. No pages were removed; review the current pages and confirm reset again.';
+        setResetNotice(message);
+        danger(message);
+        await reload();
+        return;
+      }
+
+      let requestIssue: string | null = null;
+      for (const scanId of snapshot.eligibleIds) {
         try {
-          const removed = await service.digitization.remove(scan.id);
-          if (!removed.ok) unresolved.push(scan.pageNo);
-        } catch {
-          unresolved.push(scan.pageNo);
-          // A lost response can mean the server did remove the page. Reload
-          // before applying the reset to any further pages.
+          const removed = await service.digitization.remove(scanId);
+          if (!removed.ok) {
+            requestIssue = removed.error || 'A page could not be removed.';
+            break;
+          }
+        } catch (cause) {
+          requestIssue =
+            cause instanceof Error
+              ? cause.message
+              : 'A removal response was lost; the result must be checked.';
+          // The server may have committed this delete. Stop and read the real set
+          // before retrying or touching another page.
           break;
         }
       }
-      if (unresolved.length > 0) {
-        danger(
-          `Workspace reset could not be completed. Check page(s) ${unresolved.join(', ')} before retrying.`,
-        );
-        await reload(true);
+
+      try {
+        latestPages = await service.digitization.list(fileId);
+      } catch (cause) {
+        setResetNeedsRefresh(true);
+        const reason = cause instanceof Error ? ` ${cause.message}` : '';
+        const message = `Reset outcome is unknown. Draft information is preserved; refresh the workspace before retrying.${reason}`;
+        setResetNotice(message);
+        danger(message);
+        const refreshed = await reload();
+        if (refreshed)
+          setResetNotice('Workspace refreshed. Review the remaining pages before retrying reset.');
         return;
       }
-      setStudioDraft(fileId, null);
-      setDraft(null);
-      updateOrderDirty(false);
-      updateOrderConflict(false);
+
+      applyResetPageSnapshot(latestPages);
       await reload();
-      success('Studio workspace reset.');
+      if (latestPages.length === 0) {
+        clearResetDraft(fileId);
+        success(
+          requestIssue
+            ? 'Studio workspace reset. The refreshed page list confirms that no pages remain.'
+            : 'Studio workspace reset. No stored document versions or attachments were changed.',
+        );
+        return;
+      }
+
+      const eligibleRemaining = latestPages.filter((page) => snapshot.eligibleIds.includes(page.id));
+      const newPages = latestPages.filter((page) => !snapshot.pageIds.includes(page.id));
+      const changedPages = latestPages.filter(
+        (page) =>
+          snapshot.pageIds.includes(page.id) &&
+          !snapshot.pageFingerprints.includes(
+            JSON.stringify([page.id, page.status, page.version, page.sourceRevision ?? '']),
+          ),
+      );
+      const keptApproved = latestPages.filter((page) => !isAdmin && page.status === 'Approved');
+      const details = [
+        eligibleRemaining.length > 0
+          ? `Pages still in the reset scope: ${pageLabels(eligibleRemaining)}.`
+          : '',
+        newPages.length > 0 ? `Pages added during reset: ${pageLabels(newPages)}.` : '',
+        changedPages.length > 0
+          ? `Pages changed during reset and need review: ${pageLabels(changedPages)}.`
+          : '',
+        keptApproved.length > 0 ? `Approved pages kept: ${pageLabels(keptApproved)}.` : '',
+        requestIssue ? `Last removal issue: ${requestIssue}` : '',
+      ].filter(Boolean);
+      const message =
+        `Workspace reset is incomplete. ${details.join(' ')} Draft information is preserved; refresh and review the remaining pages before retrying.`;
+      setResetNotice(message);
+      danger(message);
     } finally {
+      setResetSnapshot(null);
       setBusy(false);
     }
   };
@@ -1015,6 +1359,32 @@ export function ScanStudioPage() {
       {error && (
         <div className="rounded-xl border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3 text-xs font-medium text-[var(--rr-danger)]">
           {error}
+        </div>
+      )}
+
+      {refreshError && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="text-xs font-medium text-[var(--rr-danger)]">
+            Workspace data could not be refreshed. Your current order remains on screen. {refreshError}
+          </p>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void reload()}>
+            Retry refresh
+          </Button>
+        </div>
+      )}
+
+      {resetNotice && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl border border-[color-mix(in_srgb,var(--rr-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--rr-warning)_8%,transparent)] p-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="text-xs font-medium">{resetNotice}</p>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void reload()}>
+            Refresh workspace
+          </Button>
         </div>
       )}
 
@@ -1184,10 +1554,17 @@ export function ScanStudioPage() {
                   )}
                 </div>
               ) : (
-                <div className="grid max-h-[min(58dvh,680px)] gap-3 overflow-y-auto overscroll-contain p-1 min-[360px]:grid-cols-2 lg:max-h-[min(68dvh,820px)] xl:grid-cols-3">
-                  {scans.map((scan, index) => (
+                <div
+                  ref={previewGridRef}
+                  className="grid max-h-[min(58dvh,680px)] gap-3 overflow-y-auto overscroll-contain p-1 min-[360px]:grid-cols-2 lg:max-h-[min(68dvh,820px)] xl:grid-cols-3"
+                >
+                  {scans.map((scan, index) => {
+                    const preview = previews[scan.id];
+                    const previewIsCurrent = preview?.signature === previewSignature(scan);
+                    return (
                     <div
                       key={scan.id}
+                      data-studio-page-id={scan.id}
                       draggable={reorderMode && !busy}
                       onDragStart={() => (dragId.current = scan.id)}
                       onDragOver={(event) => event.preventDefault()}
@@ -1210,9 +1587,9 @@ export function ScanStudioPage() {
                       )}
                     >
                       <div className="grid aspect-[3/4] place-items-center overflow-hidden bg-[var(--rr-surface-2)]">
-                        {previews[scan.id] && !previewErrors[scan.id] ? (
+                        {previewIsCurrent && !previewErrors[scan.id] ? (
                           <img
-                            src={previews[scan.id]}
+                            src={preview?.url}
                             alt={`Page ${scan.pageNo}`}
                             className="max-h-full max-w-full object-contain"
                             onError={() =>
@@ -1233,7 +1610,13 @@ export function ScanStudioPage() {
                                 Preview could not render
                               </span>
                             )}
-                            <span className="muted break-all text-[10px]">{scan.filename}</span>
+                            <span className="muted break-all text-[10px]">
+                              {previewErrors[scan.id]
+                                ? scan.filename
+                                : scan.hasDocument
+                                  ? 'Preview loads on demand'
+                                  : scan.filename}
+                            </span>
                           </div>
                         )}
                       </div>
@@ -1299,7 +1682,8 @@ export function ScanStudioPage() {
                         </div>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </Card>
@@ -1333,15 +1717,25 @@ export function ScanStudioPage() {
                     <Badge tone="warning">Unsaved draft</Badge>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-amber-200/60 pt-2.5 dark:border-amber-800/60">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setConfirmDiscard(true)}
-                      disabled={busy}
-                      className="!h-7 !px-2 text-[11px] text-amber-900 hover:bg-amber-100 dark:text-amber-200 dark:hover:bg-amber-900/50"
-                    >
-                      Discard draft
-                    </Button>
+                    {canReview && (resetEligiblePages.length > 0 || scans.length === 0) ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={openDiscardDraft}
+                        disabled={busy || resetNeedsRefresh}
+                        className="!h-7 !px-2 text-[11px] text-amber-900 hover:bg-amber-100 dark:text-amber-200 dark:hover:bg-amber-900/50"
+                      >
+                        Discard draft{resetEligiblePages.length > 0 ? ` · ${resetEligiblePages.length} page(s)` : ''}
+                      </Button>
+                    ) : !canReview ? (
+                      <span className="muted text-[11px]">
+                        Review permission is required to remove workspace pages.
+                      </span>
+                    ) : (
+                      <span className="muted text-[11px]">
+                        Approved pages are protected from this account. An Admin must remove them.
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
@@ -1672,9 +2066,9 @@ export function ScanStudioPage() {
                   : 'flex',
               )}
             >
-              {previews[lightboxScan.id] && !previewErrors[lightboxScan.id] ? (
+              {lightboxPreviewUrl && !previewErrors[lightboxScan.id] ? (
                 <PageImageViewer
-                  src={previews[lightboxScan.id]}
+                  src={lightboxPreviewUrl}
                   alt={`Page ${lightboxScan.pageNo}`}
                 />
               ) : (
@@ -1687,8 +2081,19 @@ export function ScanStudioPage() {
                     <p className="text-xs text-white/70">
                       {previewErrors[lightboxScan.id]
                         ? 'Preview could not render. Reload Studio or download the source file.'
-                        : 'No preview for this page'}
+                        : lightboxScan.hasDocument
+                          ? 'Loading this page preview…'
+                          : 'No source image is stored for this page'}
                     </p>
+                    {previewErrors[lightboxScan.id] && lightboxScan.hasDocument && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => retryPreview(lightboxScan)}
+                      >
+                        Retry preview
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}
@@ -1771,9 +2176,9 @@ export function ScanStudioPage() {
                   <div className="flex min-h-0 flex-col">
                     <p className="muted mb-1 text-center text-[10px] font-semibold">Processed</p>
                     <div className="grid min-h-0 flex-1 place-items-center overflow-hidden rounded-lg bg-[var(--rr-surface-2)]">
-                      {previews[lightboxScan.id] ? (
+                      {lightboxPreviewUrl ? (
                         <img
-                          src={previews[lightboxScan.id]}
+                          src={lightboxPreviewUrl}
                           alt="Processed copy"
                           className="max-h-full object-contain"
                         />
@@ -1848,10 +2253,22 @@ export function ScanStudioPage() {
 
       <ConfirmDialog
         open={confirmDiscard}
-        title="Discard the studio draft?"
-        description={`All ${scans.length} working page(s) will be removed from the workspace. Stored versions stay as they are.`}
-        confirmLabel="Discard draft"
-        onCancel={() => setConfirmDiscard(false)}
+        title="Reset the Studio workspace?"
+        description={
+          resetSnapshot
+            ? resetSnapshot.eligibleIds.length === 0
+              ? 'No scan pages remain. This clears only the Studio draft metadata. Original document attachments and stored PDF versions stay as they are.'
+              : resetSnapshot.isAdmin
+                ? `Remove all ${resetSnapshot.eligibleIds.length} page(s) from the current workspace, including approved pages. Original document attachments and stored PDF versions stay as they are.`
+                : `Remove ${resetSnapshot.eligibleIds.length} working page(s). ${resetSnapshot.approvedKeptLabels.length} approved page(s) will be kept. Original document attachments and stored PDF versions stay as they are.`
+            : 'Choose which current workspace pages to reset.'
+        }
+        confirmLabel="Reset workspace"
+        busy={busy}
+        onCancel={() => {
+          setConfirmDiscard(false);
+          setResetSnapshot(null);
+        }}
         onConfirm={() => void discardDraft()}
       />
     </div>

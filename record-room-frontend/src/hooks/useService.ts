@@ -86,6 +86,7 @@ export function useQuery<T>(
   deps: readonly unknown[],
   initial: T,
   channels: Channel[] = [],
+  entityIds?: readonly (string | number)[],
 ): QueryState<T> {
   const [nonce, setNonce] = useState(0);
 
@@ -110,20 +111,31 @@ export function useQuery<T>(
   // array identity changes every render and a `[channels]` dependency would
   // resubscribe in a loop.
   const channelKey = channels.join(',');
+  const entityKey = entityIds?.map(String).sort().join(',') ?? '';
 
   useEffect(() => {
     if (channelKey.length === 0) return;
     const list = channelKey.split(',') as Channel[];
+    const scopedEntityIds = entityKey ? new Set(entityKey.split(',')) : null;
     void realtime.join(list);
+    let notificationTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribeNotifications = realtime.subscribe((notification) => {
-      if (notificationMatchesChannels(notification.channel, list)) setNonce((n) => n + 1);
+      if (!notificationMatchesChannels(notification.channel, list)) return;
+      if (scopedEntityIds && (!notification.entityId || !scopedEntityIds.has(notification.entityId)))
+        return;
+      if (notificationTimer !== null) return;
+      notificationTimer = setTimeout(() => {
+        notificationTimer = null;
+        setNonce((n) => n + 1);
+      }, 100);
     });
     const unsubscribeReconnect = realtime.onReconnect(() => setNonce((n) => n + 1));
     return () => {
+      if (notificationTimer !== null) clearTimeout(notificationTimer);
       unsubscribeNotifications();
       unsubscribeReconnect();
     };
-  }, [channelKey]);
+  }, [channelKey, entityKey]);
 
   // Local mode has no SignalR: the in-memory store publishes after every
   // mutation, so refetch straight from it. Without this, a write on one screen
@@ -142,12 +154,21 @@ export function useQuery<T>(
   // or a sleep/wake cycle otherwise leaves the screen on old rows until F5.
   // Cheap and a reliable last line of defence for the http adapter.
   useEffect(() => {
+    if (dataSource !== 'api') return;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const refresh = () => {
-      if (document.visibilityState === 'visible') setNonce((n) => n + 1);
+      if (document.visibilityState !== 'visible' || refreshTimer !== null) return;
+      // Browsers commonly emit focus and visibilitychange for the same return
+      // to the tab. One short debounce prevents two identical requests.
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        if (document.visibilityState === 'visible') setNonce((n) => n + 1);
+      }, 100);
     };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };

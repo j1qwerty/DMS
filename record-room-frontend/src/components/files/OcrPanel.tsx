@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Copy, PencilSimple } from '@phosphor-icons/react';
 import { Document, Page } from 'react-pdf';
 import { usePageKeys } from '../../hooks/usePageKeys';
@@ -10,6 +10,19 @@ import type { FileScan } from '../../types';
 import { Button, LinkButton } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { StatusBadge } from '../ui/Flash';
+import { RECENT_PROFILE, recentScope, type RecentScope } from '../../lib/recent';
+import {
+  readScanOcrDraft,
+  removeScanOcrDraft,
+  scanOcrDraftKey,
+  writeScanOcrDraft,
+  type ScanOcrDraft,
+} from '../../lib/scanOcrDraft';
+import type { ScanOcrRevisionConflict } from '../../services/contracts';
+
+interface ScanOcrEditTarget extends ScanOcrDraft {
+  storageKey: string | null;
+}
 
 const PDF_OPTIONS = {
   cMapUrl: '/cmaps/',
@@ -30,7 +43,12 @@ export function OcrPanel({
   selectedScanId?: string;
   onSelectScan?: (scanId: string) => void;
 }) {
-  const { allowed } = useSession();
+  const { allowed, user } = useSession();
+  const draftScope = useMemo(
+    () =>
+      recentScope(user ? { id: user.id, userName: user.userName } : null, RECENT_PROFILE),
+    [user?.id, user?.userName],
+  );
   const scans = useMemo(
     () => pages.filter((page) => page.hasDocument || page.ocrText?.trim()),
     [pages],
@@ -82,9 +100,11 @@ export function OcrPanel({
       </div>
       <WorkspacePage
         key={page.id}
+        fileId={fileId}
         page={page}
         scans={scans}
         reload={reload}
+        draftScope={draftScope}
         onEditing={(active) => setEditingId(active ? page.id : undefined)}
       />
     </section>
@@ -92,20 +112,29 @@ export function OcrPanel({
 }
 
 function WorkspacePage({
+  fileId,
   page,
   scans,
   reload,
+  draftScope,
   onEditing,
 }: {
+  fileId: string;
   page: FileScan;
   scans: FileScan[];
   reload: () => void;
+  draftScope: RecentScope | null;
   onEditing: (editing: boolean) => void;
 }) {
   const service = useService();
   const { allowed } = useSession();
   const { success, danger } = useFlash();
   const [draft, setDraft] = useState<string | null>(null);
+  const [editTarget, setEditTarget] = useState<ScanOcrEditTarget | null>(null);
+  const [conflict, setConflict] = useState<ScanOcrRevisionConflict | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [confirmExit, setConfirmExit] = useState(false);
+  const [, refreshDraft] = useReducer((version: number) => version + 1, 0);
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<{ url: string; pdf: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -116,8 +145,51 @@ function WorkspacePage({
   const width = useReaderWidth(canvasRef);
   const canEdit = allowed('digitization.upload');
   const isProcessing = page.status === 'Processing';
+  const draftKey = scanOcrDraftKey(draftScope, fileId, page.id, page.pageNo);
+  const recoverableDraft = readScanOcrDraft(draftKey);
+  const editorForScope = editTarget !== null && editTarget.storageKey === draftKey;
+  const visibleDraft = editorForScope ? draft : null;
+  const editIsDirty =
+    editTarget !== null &&
+    editTarget.storageKey === draftKey &&
+    draft !== null &&
+    draft !== editTarget.baseText;
+  const matchingRecoverableDraft =
+    recoverableDraft?.fileId === fileId &&
+    recoverableDraft.scanId === page.id &&
+    recoverableDraft.pageNo === page.pageNo;
   const text =
     confirmed && page.ocrText === confirmed.before ? confirmed.after : (page.ocrText ?? '');
+  const savedBlank =
+    text.length === 0 &&
+    ((page.ocrTextSource === 'manual' && page.ocrText === '') || confirmed?.after === '');
+
+  useEffect(() => {
+    if (!editTarget || !editorForScope || draft === null) return;
+    if (draft === editTarget.baseText) {
+      removeScanOcrDraft(editTarget.storageKey);
+      return;
+    }
+    writeScanOcrDraft(editTarget.storageKey, {
+      fileId: editTarget.fileId,
+      scanId: editTarget.scanId,
+      pageNo: editTarget.pageNo,
+      text: draft,
+      baseText: editTarget.baseText,
+      expectedRevision: editTarget.expectedRevision,
+      expectedSourceRevision: editTarget.expectedSourceRevision,
+    });
+  }, [editorForScope, editTarget, draft]);
+
+  useEffect(() => {
+    if (!editIsDirty) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [editIsDirty]);
 
   useEffect(() => {
     if (!page.hasDocument) return;
@@ -139,27 +211,145 @@ function WorkspacePage({
     };
   }, [page.id, page.hasDocument, page.hasProcessed, page.enhancement, page.sha256, service]);
 
-  const edit = (text: string | null) => {
+  const edit = () => {
+    const target: ScanOcrEditTarget = {
+      fileId,
+      scanId: page.id,
+      pageNo: page.pageNo,
+      text,
+      baseText: text,
+      expectedRevision: page.ocrRevision ?? 0,
+      expectedSourceRevision: page.sourceRevision ?? '1',
+      storageKey: draftKey,
+    };
+    setEditTarget(target);
     setDraft(text);
-    onEditing(text !== null);
+    setSaveError(null);
+    setConflict(null);
+    onEditing(true);
+  };
+
+  const recoverDraft = () => {
+    if (!recoverableDraft) return;
+    if (
+      recoverableDraft.fileId !== fileId ||
+      recoverableDraft.scanId !== page.id ||
+      recoverableDraft.pageNo !== page.pageNo
+    ) {
+      removeScanOcrDraft(draftKey);
+      refreshDraft();
+      return;
+    }
+    setEditTarget({ ...recoverableDraft, storageKey: draftKey });
+    setDraft(recoverableDraft.text);
+    setSaveError(null);
+    const currentRevision = page.ocrRevision ?? 0;
+    const currentSourceRevision = page.sourceRevision ?? '1';
+    setConflict(
+      currentRevision !== recoverableDraft.expectedRevision ||
+        currentSourceRevision !== recoverableDraft.expectedSourceRevision
+        ? {
+            currentRevision,
+            currentText: page.ocrText ?? null,
+            currentTextSource: page.ocrTextSource ?? 'legacy_unknown',
+            currentSourceRevision,
+          }
+        : null,
+    );
+    onEditing(true);
+  };
+
+  const discardEdit = () => {
+    removeScanOcrDraft(editTarget?.storageKey ?? draftKey);
+    setConfirmExit(false);
+    setDraft(null);
+    setEditTarget(null);
+    setConflict(null);
+    setSaveError(null);
+    onEditing(false);
+    refreshDraft();
+  };
+
+  const requestExit = () => {
+    if (editIsDirty) {
+      setConfirmExit(true);
+      return;
+    }
+    discardEdit();
+  };
+
+  const keepDraftAndExit = () => {
+    if (editTarget && editorForScope && draft !== null && editIsDirty)
+      writeScanOcrDraft(editTarget.storageKey, {
+        fileId: editTarget.fileId,
+        scanId: editTarget.scanId,
+        pageNo: editTarget.pageNo,
+        text: draft,
+        baseText: editTarget.baseText,
+        expectedRevision: editTarget.expectedRevision,
+        expectedSourceRevision: editTarget.expectedSourceRevision,
+      });
+    setConfirmExit(false);
+    setDraft(null);
+    setEditTarget(null);
+    setConflict(null);
+    setSaveError(null);
+    onEditing(false);
+    refreshDraft();
   };
 
   const save = async () => {
-    if (draft === null) return;
+    if (draft === null || !editTarget || !editorForScope || conflict) return;
     setSaving(true);
     try {
-      const result = await service.digitization.saveOcrText(page.id, draft);
-      if (result.ok) {
-        setConfirmed({ before: page.ocrText, after: result.value.ocrText ?? draft });
-        edit(null);
-        reload();
-        success(`OCR text saved for page ${page.pageNo}.`);
-      } else danger(result.error);
+      const result = await service.digitization.saveOcrText(
+        editTarget.scanId,
+        draft,
+        editTarget.expectedRevision,
+        editTarget.expectedSourceRevision,
+      );
+      if (!result.ok) {
+        setSaveError(result.error);
+        if (result.conflict) setConflict(result.conflict);
+        return;
+      }
+      setConfirmed({ before: page.ocrText, after: result.value.ocrText ?? draft });
+      removeScanOcrDraft(editTarget.storageKey);
+      setDraft(null);
+      setEditTarget(null);
+      setConflict(null);
+      setSaveError(null);
+      setConfirmExit(false);
+      onEditing(false);
+      refreshDraft();
+      reload();
+      success(`OCR text saved for page ${page.pageNo}.`);
     } catch {
-      danger('Could not save the OCR correction.');
+      setSaveError('Could not save the OCR correction. Your draft is still available.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const resolveConflictAndKeepDraft = () => {
+    if (!editTarget || !conflict) return;
+    setEditTarget((current) =>
+      current
+        ? {
+            ...current,
+            baseText: conflict.currentText ?? '',
+            expectedRevision: conflict.currentRevision,
+            expectedSourceRevision: conflict.currentSourceRevision,
+          }
+        : current,
+    );
+    setConflict(null);
+    setSaveError(null);
+  };
+
+  const discardStoredDraft = () => {
+    removeScanOcrDraft(draftKey);
+    refreshDraft();
   };
 
   const rerun = async () => {
@@ -246,7 +436,8 @@ function WorkspacePage({
           <div>
             <p className="text-sm font-semibold">OCR text</p>
             <p className="muted mt-0.5 text-xs">
-              Page {page.pageNo} · v{page.version}
+              Page {page.pageNo} · v{page.version} · text revision {page.ocrRevision ?? 0}
+              {page.ocrTextSource === 'manual' ? ' · manual correction' : ''}
             </p>
           </div>
           <StatusBadge status={page.status} />
@@ -260,7 +451,7 @@ function WorkspacePage({
             <OcrRunStatus label="OCR is processing this page…" active />
           ) : null}
           <div className="flex flex-wrap gap-2">
-            {!!text.trim() && (
+            {!!text.trim() && visibleDraft === null && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -270,7 +461,8 @@ function WorkspacePage({
                 Copy
               </Button>
             )}
-            {(!!text.trim() || scans.some((scan) => scan.ocrText?.trim())) && (
+            {visibleDraft === null &&
+              (!!text.trim() || scans.some((scan) => scan.ocrText?.trim())) && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -288,12 +480,12 @@ function WorkspacePage({
                 Copy all
               </Button>
             )}
-            {canEdit && draft === null && (
-              <Button size="sm" variant="secondary" disabled={running} onClick={() => edit(text)}>
+            {canEdit && visibleDraft === null && !matchingRecoverableDraft && (
+              <Button size="sm" variant="secondary" disabled={running} onClick={edit}>
                 Edit text
               </Button>
             )}
-            {allowed('studio.use') && page.hasDocument && draft === null && (
+            {allowed('studio.use') && page.hasDocument && visibleDraft === null && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -304,20 +496,100 @@ function WorkspacePage({
               </Button>
             )}
           </div>
-          {draft !== null ? (
+          {matchingRecoverableDraft && draft === null && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-base bg-[var(--rr-bg)] p-3">
+              <p className="muted text-xs">
+                An unsaved correction for this scan page is saved in this browser tab.
+              </p>
+              <div className="flex gap-2">
+                <Button size="sm" variant="secondary" onClick={recoverDraft}>
+                  Recover draft
+                </Button>
+                <Button size="sm" variant="ghost" onClick={discardStoredDraft}>
+                  Discard draft
+                </Button>
+              </div>
+            </div>
+          )}
+          {visibleDraft !== null ? (
             <>
+              <p className="muted text-xs">
+                Editing this scan page at text revision {editTarget?.expectedRevision ?? 0} and
+                source revision {editTarget?.expectedSourceRevision ?? 'unknown'}.
+              </p>
               <textarea
-                value={draft}
+                value={visibleDraft}
                 onChange={(event) => setDraft(event.target.value)}
+                disabled={saving}
                 rows={14}
                 aria-label="OCR correction"
                 className="focus-ring min-h-48 w-full rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-sm leading-6"
               />
+              {saveError && (
+                <p className="text-xs text-[var(--rr-danger)]" role="alert">
+                  {saveError}
+                </p>
+              )}
+              {conflict && editTarget && (
+                <div
+                  role="alert"
+                  className="space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3"
+                >
+                  <p className="text-xs font-semibold text-[var(--rr-danger)]">
+                    {conflict.currentSourceRevision !== editTarget.expectedSourceRevision
+                      ? 'The scan source changed while you were editing.'
+                      : 'OCR text changed while you were editing.'}{' '}
+                    Your draft is safe and was not saved.
+                  </p>
+                  <p className="muted text-xs">
+                    Latest saved text · revision {conflict.currentRevision} · source{' '}
+                    {conflict.currentSourceRevision} · {conflict.currentTextSource}:
+                  </p>
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--rr-bg)] p-2 text-xs leading-5">
+                    {conflict.currentText === ''
+                      ? '(saved blank)'
+                      : conflict.currentText ?? '(no saved OCR text for this page)'}
+                  </pre>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => void copy(visibleDraft)}>
+                      Copy my draft
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={resolveConflictAndKeepDraft}>
+                      Keep my draft for latest version
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {confirmExit && editIsDirty && (
+                <div
+                  role="alert"
+                  aria-labelledby="scan-ocr-exit-warning"
+                  className="rounded-lg border border-[color-mix(in_srgb,var(--rr-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--rr-warning)_8%,transparent)] p-3"
+                >
+                  <p id="scan-ocr-exit-warning" className="text-xs font-semibold">
+                    This OCR correction has unsaved changes.
+                  </p>
+                  <p className="muted mt-1 text-xs leading-5">
+                    Keep it in this browser tab to recover later, discard it, or continue editing.
+                  </p>
+                  <div className="mt-3 flex flex-wrap justify-end gap-2">
+                    <Button size="sm" variant="ghost" disabled={saving} onClick={() => setConfirmExit(false)}>
+                      Keep editing
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={saving} onClick={discardEdit}>
+                      Discard draft
+                    </Button>
+                    <Button size="sm" variant="secondary" disabled={saving} onClick={keepDraftAndExit}>
+                      Keep draft and close
+                    </Button>
+                  </div>
+                </div>
+              )}
               <div className="flex justify-end gap-2">
-                <Button size="sm" variant="ghost" disabled={saving} onClick={() => edit(null)}>
+                <Button size="sm" variant="ghost" disabled={saving} onClick={requestExit}>
                   Cancel
                 </Button>
-                <Button size="sm" disabled={saving} onClick={() => void save()}>
+                <Button size="sm" disabled={saving || conflict !== null} onClick={() => void save()}>
                   {saving ? 'Saving…' : 'Save correction'}
                 </Button>
               </div>
@@ -325,7 +597,11 @@ function WorkspacePage({
           ) : (
             <p className="whitespace-pre-wrap break-words text-sm leading-6">
               {text.trim() ||
-                (isProcessing ? 'OCR is processing.' : 'No saved text for this page.')}
+                (savedBlank
+                  ? 'A saved manual correction deliberately leaves this scan page blank.'
+                  : isProcessing
+                    ? 'OCR is processing.'
+                    : 'No saved text for this page.')}
             </p>
           )}
         </div>

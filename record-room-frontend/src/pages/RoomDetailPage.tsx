@@ -8,14 +8,21 @@ import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { StatusBadge } from '../components/ui/Flash';
 import { EmptyState } from '../components/ui/EmptyState';
-import { LinkButton } from '../components/ui/Button';
+import { Button, LinkButton } from '../components/ui/Button';
+import { Pagination } from '../components/ui/Pagination';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useQuery, useService } from '../hooks/useService';
 import { cn } from '../lib/utils';
 import type { Page } from '../services/contracts';
 import type { RecordFile } from '../types';
 
-const EMPTY_PAGE: Page<RecordFile> = { items: [], total: 0, page: 1, pageSize: 200 };
+const ROOM_FILE_PAGE_SIZE = 50;
+const EMPTY_PAGE: Page<RecordFile> = {
+  items: [],
+  total: 0,
+  page: 1,
+  pageSize: ROOM_FILE_PAGE_SIZE,
+};
 
 export function RoomDetailPage() {
   const { barcode } = useFeatures();
@@ -23,6 +30,7 @@ export function RoomDetailPage() {
   const service = useService();
   const [sectionId, setSectionId] = useState('');
   const [unitId, setUnitId] = useState('');
+  const [page, setPage] = useState(1);
 
   // Room and files come from the service layer — the local `useDb()` snapshot
   // is empty under the HTTP adapter, which made every room page read
@@ -32,9 +40,14 @@ export function RoomDetailPage() {
     [roomId],
     null,
   );
-  const { data: filesPage } = useQuery(
-    () => service.files.list({ roomId, pageSize: 200 }),
-    [roomId],
+  const {
+    data: filesPage,
+    loading: loadingFiles,
+    error: filesError,
+    reload: reloadFiles,
+  } = useQuery(
+    () => service.files.list({ roomId, page, pageSize: ROOM_FILE_PAGE_SIZE }),
+    [roomId, page],
     EMPTY_PAGE,
   );
 
@@ -80,7 +93,7 @@ export function RoomDetailPage() {
           label="Shelves"
           value={String(room.storageUnits.flatMap((item) => item.shelves).length)}
         />
-        <Metric label="Files loaded" value={String(filesInRoom.length)} />
+        <Metric label="Files in room" value={String(filesPage.total)} />
       </div>
 
       <div className="grid gap-5 xl:grid-cols-[1.2fr_.8fr]">
@@ -146,7 +159,7 @@ export function RoomDetailPage() {
                       />
                     </div>
                     <p className="muted mt-1 text-[10px]">
-                      {occupied}/{capacity} approx. occupied
+                      {occupied}/{capacity} occupied
                     </p>
                   </button>
                 );
@@ -204,12 +217,12 @@ export function RoomDetailPage() {
               <ShelfView unit={selected} />
               <div className="mt-4 space-y-2 border-t border-base pt-4">
                 {selected.shelves.map((shelf) => {
-                  const count = filesInRoom.filter((file) => file.shelfId === shelf.id).length;
+                  const count = shelf.occupied;
                   return (
                     <div key={shelf.id} className="flex items-center justify-between gap-3 text-xs">
                       {barcode && <span className="font-mono">{shelf.barcode}</span>}
                       <span className="muted">
-                        {count} file(s) · {shelf.status}
+                        {count} file(s) assigned · {shelf.status}
                       </span>
                     </div>
                   );
@@ -223,8 +236,18 @@ export function RoomDetailPage() {
               <Buildings size={18} className="text-accent" />
               <p className="text-sm font-semibold">Files in this room</p>
             </div>
-            {filesInRoom.length === 0 ? (
-              <p className="muted mt-3 text-xs">No loaded registry rows point at this room.</p>
+            {filesError ? (
+              <div className="mt-3 rounded-xl border border-base p-3" role="alert">
+                <p className="text-xs font-semibold">Files in this room could not be loaded.</p>
+                <p className="muted mt-1 text-xs">{filesError}</p>
+                <Button className="mt-2" size="sm" variant="secondary" onClick={reloadFiles}>
+                  Retry
+                </Button>
+              </div>
+            ) : loadingFiles && filesInRoom.length === 0 ? (
+              <p className="muted mt-3 text-xs">Loading room files…</p>
+            ) : filesInRoom.length === 0 ? (
+              <p className="muted mt-3 text-xs">No registry files are assigned to this room.</p>
             ) : (
               <ul className="mt-3 space-y-2">
                 {filesInRoom.map((file) => (
@@ -236,6 +259,19 @@ export function RoomDetailPage() {
                   </li>
                 ))}
               </ul>
+            )}
+            {!filesError && filesPage.total > ROOM_FILE_PAGE_SIZE && (
+              <div className="mt-4">
+                <Pagination
+                  page={filesPage.page}
+                  pageSize={filesPage.pageSize}
+                  total={filesPage.total}
+                  collectionTotal={filesPage.collectionTotal}
+                  collectionTotalKind={filesPage.collectionTotalKind}
+                  onPage={setPage}
+                  label="files in room"
+                />
+              </div>
             )}
           </Card>
         </div>
