@@ -101,6 +101,7 @@ export function ScanStudioPage() {
   const queueBusy = useRef(false);
 
   const [reorderMode, setReorderMode] = useState(false);
+  const [orderAnnouncement, setOrderAnnouncement] = useState('');
   const [orderDirty, setOrderDirty] = useState(false);
   const [orderConflict, setOrderConflict] = useState(false);
   const scansRef = useRef<FileScan[]>([]);
@@ -807,6 +808,7 @@ export function ScanStudioPage() {
     next.splice(toIndex, 0, moved);
     scansRef.current = next;
     setScans(next);
+    setOrderAnnouncement(`Moved page ${moved.pageNo} to position ${toIndex + 1} of ${next.length}.`);
     updateOrderDirty(true);
   };
 
@@ -924,9 +926,14 @@ export function ScanStudioPage() {
                 </p>
                 <p className="muted mt-0.5 text-xs">
                   {reorderMode
-                    ? 'Drag the cards into the right order, then save.'
+                    ? 'Drag cards or use the Earlier and Later buttons, then save the order.'
                     : 'Open a page to edit, compare or run OCR.'}
                 </p>
+                {reorderMode && (
+                  <p className="sr-only" role="status" aria-live="polite">
+                    {orderAnnouncement}
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {canUploadPages && (
@@ -1123,6 +1130,9 @@ export function ScanStudioPage() {
                             size="sm"
                             variant="secondary"
                             disabled={busy || index === 0}
+                            aria-label={`Move page ${scan.pageNo} earlier`}
+                            title={`Move page ${scan.pageNo} earlier`}
+                            className="min-h-11"
                             onClick={() => move(scan.id, scans[index - 1].id)}
                           >
                             Earlier
@@ -1131,6 +1141,9 @@ export function ScanStudioPage() {
                             size="sm"
                             variant="secondary"
                             disabled={busy || index === scans.length - 1}
+                            aria-label={`Move page ${scan.pageNo} later`}
+                            title={`Move page ${scan.pageNo} later`}
+                            className="min-h-11"
                             onClick={() => move(scan.id, scans[index + 1].id)}
                           >
                             Later

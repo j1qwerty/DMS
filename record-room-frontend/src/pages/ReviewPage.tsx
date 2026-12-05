@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ArrowRight, CheckCircle, FilePdf } from '@phosphor-icons/react';
-import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, FilePdf } from '@phosphor-icons/react';
+import { Link } from 'react-router-dom';
 import { Badge } from '../components/ui/Badge';
 import { Card } from '../components/ui/Card';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -25,7 +25,6 @@ import type { ReviewFileGroup } from '../services/contracts';
 export function ReviewPage() {
   const service = useService();
   const { allowed } = useSession();
-  const navigate = useNavigate();
   const [search, setSearch] = useState('');
 
   const { data: groups, loading } = useQuery(
@@ -91,11 +90,7 @@ export function ReviewPage() {
               </thead>
               <tbody className="divide-y divide-[var(--rr-border)]">
                 {groups.map((group) => (
-                  <tr
-                    key={group.fileId}
-                    className="cursor-pointer transition hover:bg-[var(--rr-surface-2)]"
-                    onClick={() => navigate(`/review/${group.fileId}`)}
-                  >
+                  <tr key={group.fileId} className="transition hover:bg-[var(--rr-surface-2)]">
                     <td className="max-w-[22rem] px-5 py-3.5">
                       <Link
                         to={`/files/${group.fileId}`}
@@ -137,13 +132,13 @@ export function ReviewPage() {
                       {new Date(group.lastActivityAt).toLocaleString()}
                     </td>
                     <td className="px-5 py-3.5 text-right align-top">
-                      {canReview ? (
-                        <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent">
-                          Review <ArrowRight size={14} />
-                        </span>
-                      ) : (
-                        <span className="muted text-xs">Read-only</span>
-                      )}
+                      <Link
+                        to={`/review/${group.fileId}`}
+                        aria-label={`${canReview ? 'Review' : 'View'} file ${group.fileNumber || group.fileBarcode}`}
+                        className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-[13px] font-semibold text-accent hover:bg-[var(--rr-surface-2)]"
+                      >
+                        {canReview ? 'Review' : 'View'} <ArrowRight size={14} />
+                      </Link>
                     </td>
                   </tr>
                 ))}
@@ -190,14 +185,14 @@ export function ReviewPage() {
                     </div>
                     <div className="flex items-center justify-between">
                       {canReview ? null : <span className="muted text-xs">Read-only</span>}
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/review/${group.fileId}`)}
-                        className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-surface)] px-3 py-1.5 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)]"
+                      <Link
+                        to={`/review/${group.fileId}`}
+                        aria-label={`${canReview ? 'Review' : 'View'} file ${group.fileNumber || group.fileBarcode}`}
+                        className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)]"
                       >
-                        <CheckCircle size={15} className="text-accent" />
-                        Review
-                      </button>
+                        <ArrowRight size={15} className="text-accent" />
+                        {canReview ? 'Review' : 'View'}
+                      </Link>
                     </div>
                   </div>
                 </li>
