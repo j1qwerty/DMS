@@ -177,3 +177,17 @@ Frontend production build passed. Automated tests and browser checks were not ru
 ## FE-22.2 implementation commit `417a10a41d2731c8dd725207839be9cbf82a4ec4`
 
 The frontend production build passed. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the manual checks above; exact server-side import retry semantics remain outside the exposed contract.
+
+## FE-13.2 — scoped single-file review status
+
+Frontend production build passed. Automated tests and browser checks were not run under the current policy. Verify in API and local demo modes:
+
+- **Pending review:** Open `/review/<fileId>` for a file with pending scan pages, pending PDF deliverables, or both. Confirm its summary includes only that file's pending items and that the page uses the existing per-file scan and PDF reads.
+- **Completed review:** Open a file with no pending pages or PDF deliverables. Confirm “Review complete” appears only after the file and both scoped lists load successfully.
+- **Read failure:** Interrupt or deny one scoped list read. Confirm the page shows “Could not load review status,” does not claim review is complete, and Retry recovers when access returns.
+- **Decision refresh:** Approve or reject the pending pages/PDFs allowed for the account. Confirm the detail summary refreshes and changes to “Review complete” only once no pending items remain.
+- **File load distinction:** Use a missing or inaccessible file ID. Confirm its file read error/not-found state remains distinct from review-complete status.
+
+## FE-13.2 implementation commit `9a4acf1760c13ef57fc58d985c6e55aac73073ab`
+
+The frontend production build passed. No automated tests or browser checks were run under the current policy. The implementation is pushed to `v2c`. Follow the manual checks above; review queue paging and a combined per-file summary contract remain open.

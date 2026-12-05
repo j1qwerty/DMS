@@ -198,6 +198,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-13.1.** After an operator changes the selection, the review view keeps those choices within the eligible set and leaves newly pending pages unselected. The selection tests passed. Scoped summary reads and review queue paging remain open.
 
+**FE-13.2 implementation.** The single-file review route now reads only that file's scans and PDF deliverables, then derives its pending summary from those records. It shows separate loading and error/retry states, so a failed summary read cannot appear as “Review complete.” These are two existing per-file reads rather than a combined summary endpoint; global queue paging and manual verification remain open.
+
 ### [ ] FE-14 · P1 · Page the digitization worklist and distinguish jobs from page states
 
 **Observed.** `DigitizationPage.Worklist` reads the full `digitization.progress({search})` array. It filters locally and tallies processing scans plus pending imports as “OCR and PDF imports running.” Attention counts rejected/duplicate pages; it has no failed attachment OCR/import state. Batches is currently the label for the Custody register tab; the nested view labels itself Custody register.
