@@ -120,7 +120,7 @@ The Windows x64 API build passed with 0 errors and 2 existing nullable warnings.
 - **Physical mapping:** Use a mix of shelf-assigned and unlocated records. Confirm `mappedRecords` counts only records with a shelf, `mappingDenominator` equals the measured registry count, and `mappedPercent` equals the rounded ratio. Confirm the dashboard shows numerator, denominator, and UTC as-of time.
 - **Local demo honesty:** In local mode, confirm the historical registry reference is labeled “estimated demo registry size” and the dashboard calls map coverage “Demo sample mapped,” states “sample only,” and uses the local dataset denominator rather than implying production coverage.
 
-## BE-13B implementation commit `PENDING` — measured registry total and demo labeling
+## BE-13B implementation commit `d89a0ff71c092c4d0de04e4c67b567269d0225a5` — measured registry total and demo labeling
 
 API and frontend production builds passed. No tests or HTTP harnesses were run; manual verification remains pending.
 
