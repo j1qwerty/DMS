@@ -11,7 +11,7 @@ Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and
 | BE-01 attachment engine snapshot | Apply migration `20261207120000_AddAttachmentOcrEngineSnapshot` in the intended SQL environment. Queue an attachment OCR job and verify its DTO and row capture engine, languages and a safe model label without a server filesystem path. Change configured engine/language before a queued job runs and confirm its retry uses the saved snapshot. Confirm pre-migration jobs with null values use current defaults and still complete. |
 | FE-10 Studio direct page selection | At 1280×720, 768px and 390px in light/dark, open the Studio lightbox and jump directly among 1, 10 and 150 pages using the selector. Confirm position/page/filename labels, URL-backed page identity, Previous/Next behavior, selected OCR and Compare context, and that selection survives other Studio actions. Capture screenshots. |
 
-Commit and push details will be added after this build-passing batch is committed.
+Commit `d94dbb5` (`fix(gaps): snapshot attachment OCR engines`) is pushed to `origin/v2c`.
 
 ## Batch 21 — build-only implementation; 2026-12-07
 
