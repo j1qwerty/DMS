@@ -25,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `32f744e` `fix(gaps): refresh partial OCR results safely` | FE-04, BE-12 | Reader and Studio now reload persisted scan text after both Completed and Failed OCR jobs, exposing page results saved before a later failure. Studio immediately shows accepted job source revision and page counts. The shared attachment/import worker read now applies the 48 MiB bound and returns `resource_limit` before changing OCR or adding import pages, preserving committed checkpoints. Frontend build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL/migrations, API/HTTP runtime, browser, lint or format checks. Compression and Studio service reads remain unbounded. | See Batch 52 in the manual plan. |
 | `5aab0a6` `fix(gaps): bound OCR reads and align admin access` | BE-12, FE-17 | Synchronous and queued scan/attachment OCR now use a bounded 48 MiB stream read; oversized OCR is reported as `resource_limit` without false blank/success outcomes. The Administration sidebar no longer shows its route to users with only `audit.fileViews` when the route requires `audit.view`. Frontend production build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, HTTP/API runtime, browser, lint or format checks. Shared attachment-import, Studio and compression reads remain open under BE-12. | See Batch 51 in the manual plan. |
 | `6339163` `fix(frontend): bound search and identifier flows` | FE-16, FE-21 | Search page URLs now accept only positive safe integer pages and replace out-of-range pages with the last page after a successful filtered read, preserving filters. New File no longer previews/submits a fabricated zero barcode when barcode support is disabled and delegates identifier allocation to the existing adapter. Frontend production build passed (5,277 modules; existing Rollup warnings). No tests, browser, API, SQL, lint or format checks. | See Batch 50 in the manual plan. |
 | `a4f0c77` `fix(gaps): harden uploads and report workflows` | FE-10, FE-21, FE-23, BE-10 | Studio upload progress is a polite atomic live region. Maps-disabled direct links retain file context and explain the unavailable feature. Reports use the authorized HTTP CSV endpoint in API mode, local export in demo mode, and expose safe filename/count/truncation headers through CORS. SQL Server attachment uploads serialize per-record version allocation, recheck operation receipts after lock acquisition and check ambiguous commits before deleting staged blobs. Frontend build passed (5,277 modules; existing Rollup warnings) after removing an unused type import caught by the first build; API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API/HTTP runtime, browser, lint or format checks. | See Batch 49 in the manual plan. |
@@ -111,7 +112,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | ID | Status | Latest implementation reference |
 |---|---|---|
 | FE-02 | PARTIAL | `b197762` (plus `cf2e5b4` and `63be29c`) |
-| FE-04 | PARTIAL | `2706f64` (plus `69dc127`, `8401071`, `dd2450b` and `a5942d2`) |
+| FE-04 | PARTIAL | `32f744e` (plus `2706f64`, `69dc127`, `8401071`, `dd2450b` and `a5942d2`) |
 | FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `a4f0c77` (plus `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
@@ -127,7 +128,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `5aab0a6` (plus `b197762`, `cf2e5b4` and `ba6ed3b`) |
+| BE-12 | PARTIAL | `32f744e` (plus `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
 | BE-13 | PARTIAL | `a83d60d` |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
