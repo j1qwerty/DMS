@@ -90,10 +90,13 @@ public class DeliverablesController(IScanStudioService studio, AppDbContext? db 
         if (fileId > 0 && !await db.Files.AnyAsync(
                 file => file.Id == fileId && file.Barcode == snapshot.Barcode, ct))
             return Results.NotFound();
-        if (!string.Equals(snapshot.Status, input.ExpectedStatus, StringComparison.Ordinal))
+        if (!string.Equals(snapshot.Status, "Pending approval", StringComparison.Ordinal)
+            || !string.Equals(snapshot.Status, input.ExpectedStatus, StringComparison.Ordinal))
         {
             var conflict = new ApiResponse<DeliverableReviewConflict>(false, new(snapshot.Status),
-                [new("This deliverable changed while you were reviewing it. Reload the latest status before deciding.",
+                [new(snapshot.Status == "Pending approval"
+                    ? "This deliverable changed while you were reviewing it. Reload the latest status before deciding."
+                    : $"This deliverable is already {snapshot.Status.ToLowerInvariant()}. Reload its status before deciding.",
                     "expectedStatus")]);
             return Results.Conflict(conflict);
         }

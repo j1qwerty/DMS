@@ -2,6 +2,18 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 23 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution (0 errors, 2 existing nullable warnings in Redis registration and rate limiting). No tests, migrations, SQL requests, browser checks, or screenshots were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| FE-10 Studio workflow overview | Capture Studio main workspace and page lightbox at 1280×720, 768px and 390px in light/dark. Check four-step overview, file identity, counts, pending import/processing/review labels, and action changes. Try a pending import, review-required workspace, saved order, dirty order, order conflict and refresh failure. Confirm Build PDF is blocked until order is saved or conflict/refresh is resolved; verify Save order is primary when required. Check keyboard/screen reader and dark-canvas contrast. |
+| BE-11 large deliverable lineage | Apply `20261207130000_RemoveDerivativeSourceVersionsLimit`. Build from 150+ approved pages and confirm derivative page count, ordered lineage, source hashes/variants and OCR revisions match the exact rendered inputs. A missing/unreadable approved blob must name the page and create no deliverable. Change a source during composition; expect conflict and temporary blob cleanup, then retry after refresh and compare lineage. |
+| BE-11 single-winner review | In two SQL Server sessions, submit approve vs reject against one pending derivative with `ExpectedStatus: Pending approval`. Expect one success and one typed 409 with winner status; confirm one reviewer stamp and one review audit. Replay requests after terminal status with both expected pending and current terminal value; both remain 409 and do not mutate the winner. Confirm reject note is mandatory and validation creates no audit/status change. |
+
+Commit and push details will be added after this build-passing batch is committed.
+
 ## Batch 22 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution (0 errors, 2 existing nullable warnings in Redis registration and rate limiting). No tests, migration commands, SQL queries, API harness, browser checks, or screenshots were run.

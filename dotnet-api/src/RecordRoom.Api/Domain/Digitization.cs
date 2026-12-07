@@ -112,7 +112,7 @@ public class DocumentDerivative
     public long? SizeBytes { get; set; }
     public string? Sha256 { get; set; }
     public int PageCount { get; set; }
-    /// <summary>Which scan versions the deliverable was built from ("scanId:v2, scanId:v1"), for provenance.</summary>
+    /// <summary>Compact lineage summary; detailed ordered per-page sources live in SourceLineageJson.</summary>
     public string SourceVersions { get; set; } = string.Empty;
     public bool IncludesOcrText { get; set; }
     /// <summary>Structured immutable source and per-page text-layer provenance for newly built PDFs.</summary>

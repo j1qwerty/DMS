@@ -1359,6 +1359,37 @@ export function ScanStudioPage() {
     });
   };
 
+  const latestProcessingCount = [...latestPages.values()].filter(
+    (scan) => scan.status === 'Processing',
+  ).length;
+  const latestReviewComplete =
+    latestPages.size > 0 && [...latestPages.values()].every((scan) => scan.status === 'Approved');
+  const pendingImportCount = documents.filter((document) => document.studioImportPending).length;
+  const workflowCurrentStep =
+    scans.length === 0
+      ? 1
+      : orderDirty || orderConflict || Boolean(refreshError)
+        ? 2
+        : !latestReviewComplete || buildablePageCount === 0
+          ? 3
+          : 4;
+  const workflowSummary =
+    scans.length === 0
+      ? pendingImportCount > 0
+        ? 'A stored version is being imported. Its pages will appear when processing finishes.'
+        : 'Start by adding scanned pages or loading a stored version.'
+      : pendingImportCount > 0
+        ? `${pendingImportCount} stored version import(s) are in progress; ${scans.length} page(s) are currently in the workspace.`
+        : pendingReviewCount > 0
+          ? `${pendingReviewCount} latest page(s) await review; ${buildablePageCount} approved page(s) can be built.`
+          : latestProcessingCount > 0
+            ? `${latestProcessingCount} latest page(s) are still processing. Their OCR status will refresh automatically.`
+            : orderDirty
+              ? 'The page order has unsaved changes. Save it before building.'
+              : buildablePageCount > 0
+                ? `${buildablePageCount} approved page(s) are available to build.`
+                : 'No approved pages are currently available to build.';
+
   return (
     <div className="space-y-5">
       <input
@@ -1369,6 +1400,229 @@ export function ScanStudioPage() {
         onChange={onUploadChange}
         className="hidden"
       />
+
+      {!lightboxId && (
+        <section
+          aria-labelledby="studio-workflow-title"
+          className="overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--rr-accent)_28%,var(--rr-border))] bg-[var(--rr-surface)] shadow-sm"
+        >
+          <div className="flex flex-col gap-4 border-b border-base bg-accent-soft/20 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+                File {fileNumber || fileId}
+              </p>
+              <h1 id="studio-workflow-title" className="mt-1 text-lg font-bold tracking-tight">
+                Scan Studio
+              </h1>
+              <p className="muted mt-1 max-w-2xl text-xs leading-5">{workflowSummary}</p>
+            </div>
+            <div
+              role="group"
+              aria-label="Workspace summary"
+              className="flex shrink-0 flex-wrap items-center gap-2"
+            >
+              <Badge tone={scans.length > 0 ? 'info' : 'neutral'}>{scans.length} pages</Badge>
+              {pendingReviewCount > 0 && <Badge tone="warning">{pendingReviewCount} to review</Badge>}
+              {buildablePageCount > 0 && (
+                <Badge tone="success">{buildablePageCount} buildable</Badge>
+              )}
+              {orderDirty && <Badge tone="warning">Order unsaved</Badge>}
+            </div>
+          </div>
+
+          <ol
+            aria-label="Studio workflow steps"
+            className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 lg:grid-cols-4 lg:p-4"
+          >
+            <WorkflowStep
+              number={1}
+              title="Import"
+              current={workflowCurrentStep === 1}
+              state={
+                pendingImportCount > 0
+                  ? scans.length > 0
+                    ? `Importing · ${scans.length} loaded`
+                    : 'Import in progress'
+                  : scans.length > 0
+                    ? `${scans.length} page(s) loaded`
+                    : 'No pages loaded'
+              }
+              complete={scans.length > 0 && pendingImportCount === 0}
+              detail={
+                pendingImportCount > 0
+                  ? `${pendingImportCount} stored version import(s) pending.`
+                  : scans.length > 0
+                    ? 'Sources are in this workspace.'
+                    : 'Add scans or select a stored version.'
+              }
+            />
+            <WorkflowStep
+              number={2}
+              title="Arrange"
+              current={workflowCurrentStep === 2}
+              state={
+                refreshError
+                  ? 'Refresh required'
+                  : orderConflict
+                    ? 'Order conflict · reload required'
+                    : orderDirty
+                      ? 'Order needs saving'
+                      : scans.length > 1
+                        ? 'Review page order'
+                        : 'Order can be reviewed'
+              }
+              detail={
+                scans.length > 1
+                  ? 'Reorder pages before you build.'
+                  : 'Composition order is shown below.'
+              }
+            />
+            <WorkflowStep
+              number={3}
+              title="OCR / review"
+              current={workflowCurrentStep === 3}
+              state={
+                latestProcessingCount > 0
+                  ? `${latestProcessingCount} processing`
+                  : pendingReviewCount > 0
+                    ? `${pendingReviewCount} awaiting review`
+                    : latestReviewComplete
+                      ? 'Latest pages approved'
+                      : scans.length > 0
+                        ? 'Check page status'
+                        : 'Waiting for pages'
+              }
+              detail={
+                canReview
+                  ? 'Review status is shown on each page.'
+                  : 'Review permission is required for review actions.'
+              }
+              complete={latestReviewComplete}
+            />
+            <WorkflowStep
+              number={4}
+              title="Build"
+              current={workflowCurrentStep === 4}
+              state={
+                refreshError
+                  ? 'Refresh required first'
+                  : orderConflict
+                    ? 'Resolve order conflict first'
+                    : orderDirty
+                      ? 'Save order first'
+                      : buildablePageCount > 0
+                        ? `${buildablePageCount} approved page(s) ready`
+                        : 'Waiting for approved pages'
+              }
+              complete={false}
+              detail={
+                refreshError
+                  ? 'Refresh workspace data before building.'
+                  : orderConflict
+                    ? 'Reload the server order before building.'
+                    : orderDirty
+                      ? 'Save the pending page order before building.'
+                      : buildablePageCount > 0
+                        ? 'Build creates a deliverable PDF.'
+                        : 'Only approved scan pages can be included.'
+              }
+            />
+          </ol>
+
+          <div className="flex flex-col gap-3 border-t border-base bg-[var(--rr-bg)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <p className="muted text-xs">
+              {refreshError
+                ? 'Refresh the workspace before continuing.'
+                : orderConflict
+                  ? 'Resolve the order conflict before continuing.'
+                  : orderDirty
+                    ? 'Save the page order before building.'
+                    : workflowCurrentStep === 1
+                      ? 'Next step: import pages'
+                      : workflowCurrentStep === 2
+                        ? 'Review the page order before continuing.'
+                        : workflowCurrentStep === 3
+                          ? 'Next step: finish OCR or review'
+                          : 'Next step: build the approved pages'}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {refreshError ? (
+                <Button size="sm" disabled={busy} onClick={() => void reload()}>
+                  Retry refresh
+                </Button>
+              ) : orderConflict ? (
+                <Button size="sm" disabled={busy} onClick={reloadServerOrder}>
+                  Reload server order
+                </Button>
+              ) : orderDirty ? (
+                <Button
+                  size="sm"
+                  icon={<FloppyDisk size={15} />}
+                  disabled={busy || orderConflict || Boolean(refreshError)}
+                  onClick={saveOrder}
+                >
+                  Save order
+                </Button>
+              ) : buildablePageCount > 0 ? (
+                <Button
+                  size="sm"
+                  icon={<FilePdf size={15} />}
+                  disabled={
+                    busy ||
+                    queue !== null ||
+                    orderDirty ||
+                    orderConflict ||
+                    Boolean(refreshError)
+                  }
+                  onClick={() => setBuildingPdf(true)}
+                >
+                  Build PDF
+                </Button>
+              ) : pendingReviewCount > 0 && canReview ? (
+                <Button size="sm" onClick={() => navigate(`/review/${fileId}`)}>
+                  Review pages
+                </Button>
+              ) : scans.length === 0 && canUploadPages ? (
+                <Button
+                  size="sm"
+                  icon={<Plus size={15} />}
+                  onClick={() => uploadRef.current?.click()}
+                  disabled={queue !== null}
+                >
+                  Add pages
+                </Button>
+              ) : (
+                <span className="muted text-xs">
+                  {pendingReviewCount > 0
+                    ? 'Review access required'
+                    : 'Build unavailable until pages are approved'}
+                </span>
+              )}
+              {buildablePageCount > 0 && (orderDirty || orderConflict || Boolean(refreshError)) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled
+                  title={
+                    refreshError
+                      ? 'Refresh the workspace before building.'
+                      : orderConflict
+                        ? 'Resolve the order conflict before building.'
+                        : 'Save the page order before building.'
+                  }
+                >
+                  Build PDF
+                </Button>
+              )}
+              {buildablePageCount > 0 && pendingReviewCount > 0 && canReview && (
+                <Button size="sm" variant="secondary" onClick={() => navigate(`/review/${fileId}`)}>
+                  Review pending pages
+                </Button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {requestedVersion && !lightboxId && (
         <div className="flex flex-col gap-3 rounded-xl border border-[var(--rr-accent)] bg-accent-soft/20 p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1528,34 +1782,6 @@ export function ScanStudioPage() {
                   >
                     Save order
                   </Button>
-                )}
-                <Button
-                  size="sm"
-                  icon={<FilePdf size={15} />}
-                  disabled={busy || queue !== null || buildablePageCount === 0}
-                  onClick={() => setBuildingPdf(true)}
-                  title="Approve at least one Studio page before building a PDF"
-                >
-                  Build PDF
-                </Button>
-                {buildablePageCount === 0 && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--rr-surface-2)] px-2.5 py-2">
-                    <span className="muted text-[11px]">
-                      {pendingReviewCount > 0
-                        ? `${pendingReviewCount} latest page(s) need review before a PDF can be built.`
-                        : 'No latest approved pages are available to build a PDF.'}
-                    </span>
-                    {canReview && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="!h-8"
-                        onClick={() => navigate(`/review/${fileId}`)}
-                      >
-                        Review pages
-                      </Button>
-                    )}
-                  </div>
                 )}
               </div>
             </div>
@@ -2396,6 +2622,57 @@ export function ScanStudioPage() {
         onConfirm={() => void discardDraft()}
       />
     </div>
+  );
+}
+
+function WorkflowStep({
+  number,
+  title,
+  state,
+  detail,
+  current,
+  complete = false,
+}: {
+  number: number;
+  title: string;
+  state: string;
+  detail: string;
+  current: boolean;
+  complete?: boolean;
+}) {
+  return (
+    <li
+      aria-current={current ? 'step' : undefined}
+      className={cn(
+        'min-w-0 rounded-xl border p-3 transition-colors',
+        current
+          ? 'border-[var(--rr-accent)] bg-accent-soft/25 shadow-sm'
+          : 'border-base bg-[var(--rr-bg)]',
+      )}
+    >
+      <div className="flex items-start gap-2.5">
+        <span
+          className={cn(
+            'grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold',
+            complete
+              ? 'bg-[color-mix(in_srgb,var(--rr-success)_14%,transparent)] text-[var(--rr-success)]'
+              : current
+                ? 'bg-[var(--rr-accent-fill)] text-white'
+                : 'bg-[var(--rr-surface-2)] text-[var(--rr-muted)]',
+          )}
+          aria-hidden="true"
+        >
+          {number}
+        </span>
+        <div className="min-w-0">
+          <p className="text-xs font-semibold">{title}</p>
+          <p className={cn('mt-1 text-[11px] font-semibold', complete ? 'text-[var(--rr-success)]' : current ? 'text-accent' : 'muted')}>
+            {state}
+          </p>
+          <p className="muted mt-1 text-[10px] leading-4">{detail}</p>
+        </div>
+      </div>
+    </li>
   );
 }
 

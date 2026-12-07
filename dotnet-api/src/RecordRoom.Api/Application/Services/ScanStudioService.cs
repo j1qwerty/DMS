@@ -740,8 +740,9 @@ public sealed class ScanStudioService(
                 SizeBytes = stored.Value.SizeBytes,
                 Sha256 = stored.Value.Sha256,
                 PageCount = stored.Value.PageCount ?? sheets.Count,
-                // Keep lineage tied to exactly the approved sheets actually rendered.
-                SourceVersions = $"Structured lineage v1; pages={sources.Count}",
+                // provenancePages is appended in the same order and only when a sheet is
+                // added to the render list, so saved lineage matches the exact PDF inputs.
+                SourceVersions = $"Structured lineage v1; pages={provenancePages.Count}",
                 IncludesOcrText = includesOcr,
                 SourceLineageJson = JsonSerializer.Serialize(new PdfDerivativeProvenanceDto(
                     1, "studio_build", "approved_scan_pages", null, null, null, null, null, null, provenancePages),

@@ -470,8 +470,7 @@ namespace RecordRoom.Api.Migrations
 
                     b.Property<string>("SourceVersions")
                         .IsRequired()
-                        .HasMaxLength(1000)
-                        .HasColumnType("nvarchar(1000)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("TextLayerOutcome")
                         .HasMaxLength(40)
