@@ -2,6 +2,14 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 54 — reader page-number validation; 2026-12-08
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-02 shared PageStepper | In Document, Full page and stored OCR views, enter page 0, a negative value, a decimal, text, and a page beyond the document total; confirm the allowed page range is visible and announced, the value remains editable, no navigation occurs, and the current source/page stays intact. Correct the value and verify the same source-qualified URL navigation as before. Check keyboard Enter/Escape/blur, 200% zoom, narrow width, high contrast, screen reader descriptions and multiple steppers across tabs. |
+
+Batch 54 frontend source change is pending production build. No tests, browser, screenshots, lint or format checks should run during implementation.
+
 ## Batch 53 — Studio and compression source byte bounds; 2026-12-07
 
 | Finding | Manual acceptance checklist |
