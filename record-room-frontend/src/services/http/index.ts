@@ -41,6 +41,7 @@ import { buildLevelEstimates, COMPRESSION_LEVELS } from '../../lib/compression-l
 import {
   attempt,
   attemptWithOcrConflict,
+  attemptWithWorkspaceConflict,
   attemptForm,
   ApiError,
   get,
@@ -1103,6 +1104,20 @@ export const httpDigitizationService: ScanApi = {
       },
     );
     return result.ok ? ok(result.value.map((dto) => toFileScan({ ...dto, fileId }))) : result;
+  },
+
+  async resetWorkspace(fileId, eligibleScanIds, expectedWorkspaceRevision) {
+    const result = await attemptWithWorkspaceConflict<Dto[]>(
+      'POST',
+      `/api/files/${toApiId(fileId, 'file')}/scans/reset-workspace`,
+      {
+        eligibleScanIds: eligibleScanIds.map((id) => toApiId(id, 'scan')),
+        expectedWorkspaceRevision,
+      },
+    );
+    return result.ok
+      ? ok(result.value.map((dto) => toFileScan({ ...dto, fileId })))
+      : result;
   },
 
   async rotate(scanId, degrees, expectedSourceRevision) {

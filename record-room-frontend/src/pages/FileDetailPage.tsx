@@ -591,6 +591,39 @@ function FileRecord({ fileId }: { fileId: string }) {
     </div>
   );
 
+  const selectedWorkspaceScan = scanPages.find((page) => page.id === workspacePageId);
+  const studioReaderParams = new URLSearchParams({ return: readerReturnHref() });
+  if (workspaceSelected && workspacePageId) {
+    studioReaderParams.set('page', workspacePageId);
+  } else if (selectedKey) {
+    studioReaderParams.set('source', selectedKey);
+  }
+  const returnToStudioHref = `${base}/studio?${studioReaderParams.toString()}`;
+  const readerContext = (
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-base bg-[var(--rr-surface)] px-3 py-2.5 sm:px-4">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-0">{versionSelect}</div>
+        <p className="muted min-w-0 text-xs" aria-live="polite">
+          {workspaceSelected
+            ? selectedWorkspaceScan
+              ? `Studio scan · page ${selectedWorkspaceScan.pageNo}`
+              : 'Studio workspace · select a scan to set the page location'
+            : selectedVersion
+              ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel} · page ${pageNumber}`
+              : 'Choose a source to set the reader location'}
+        </p>
+      </div>
+      {canStudio && (
+        <Link
+          to={returnToStudioHref}
+          className="focus-ring inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-semibold text-accent hover:bg-[var(--rr-surface-2)]"
+        >
+          Return to Studio
+        </Link>
+      )}
+    </div>
+  );
+
   const actionsFor = (version: UnifiedDocumentVersion) => {
     const { rawDoc, rawDeriv } = version;
     const studioParams = new URLSearchParams({
@@ -629,7 +662,6 @@ function FileRecord({ fileId }: { fileId: string }) {
       mobileViewKey={tab}
       headerActions={
         <>
-          {versionSelect}
           {tab !== 'preview' && (
             <DocumentVersionActions filename={version.filename} {...actionsFor(version)} />
           )}
@@ -734,11 +766,15 @@ function FileRecord({ fileId }: { fileId: string }) {
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link className="focus-ring rounded text-sm font-semibold text-accent" to={backHref}>
+          <Link
+            className="focus-ring rounded text-sm font-semibold text-accent"
+            to={fromStudio ? returnToStudioHref : backHref}
+          >
             {fromStudio ? '← Back to Studio' : fromOcr ? '← Back to OCR' : '← Back to document'}
           </Link>
           <span className="muted text-xs">{file.fileNumber}</span>
         </div>
+        {readerContext}
         {selectedVersion ? renderVersion(selectedVersion) : noVersion}
       </div>
     );
@@ -841,22 +877,25 @@ function FileRecord({ fileId }: { fileId: string }) {
 
       {tab === 'scan' &&
         (selectedVersion ? (
-          <div
-            className={cn(
-              'grid min-w-0 grid-cols-1 gap-4',
-              !ocrOpen && 'lg:grid-cols-[minmax(0,1fr)_300px]',
-            )}
-          >
-            <div className="min-w-0">{renderVersion(selectedVersion)}</div>
-            {!ocrOpen && (
-              <DocumentVersionRail
-                versions={allVersions}
-                selectedKey={selectedKey}
-                onSelect={pick}
-                actionsFor={actionsFor}
-                draftHref={draft ? `${base}/studio` : undefined}
-              />
-            )}
+          <div className="space-y-3">
+            {readerContext}
+            <div
+              className={cn(
+                'grid min-w-0 grid-cols-1 gap-4',
+                !ocrOpen && 'lg:grid-cols-[minmax(0,1fr)_300px]',
+              )}
+            >
+              <div className="min-w-0">{renderVersion(selectedVersion)}</div>
+              {!ocrOpen && (
+                <DocumentVersionRail
+                  versions={allVersions}
+                  selectedKey={selectedKey}
+                  onSelect={pick}
+                  actionsFor={actionsFor}
+                  draftHref={draft ? `${base}/studio` : undefined}
+                />
+              )}
+            </div>
           </div>
         ) : allVersions.length > 0 && !versionsLoading && !versionsError ? (
           <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
@@ -1147,7 +1186,7 @@ function FileRecord({ fileId }: { fileId: string }) {
       {tab === 'ocr' &&
         (workspaceSelected ? (
           <div className="space-y-3">
-            {allVersions.length > 0 && versionSelect}
+            {readerContext}
             <OcrPanel
               fileId={file.id}
               pages={scanPages}
@@ -1157,7 +1196,10 @@ function FileRecord({ fileId }: { fileId: string }) {
             />
           </div>
         ) : selectedVersion ? (
-          renderVersion(selectedVersion)
+          <div className="space-y-3">
+            {readerContext}
+            {renderVersion(selectedVersion)}
+          </div>
         ) : (
           noVersion
         ))}

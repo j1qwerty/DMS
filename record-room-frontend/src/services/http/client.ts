@@ -20,6 +20,7 @@ import {
   type FieldIssue,
   type Result,
   type ScanOcrRevisionConflict,
+  type ScanWorkspaceResetConflict,
 } from '../contracts';
 import { realtime } from '../realtime';
 import { session } from '../impl/session';
@@ -298,6 +299,38 @@ export async function attemptWithOcrConflict<T>(
       error: first?.message ?? 'The scan changed while you were editing.',
       field: first?.field ?? undefined,
       conflict: envelope.data as ScanOcrRevisionConflict,
+    };
+  }
+  if (first) return err(first.message, first.field ?? undefined);
+  if (response.status === 403) return err('Your role does not permit that action.');
+  return err(`Request failed (${response.status}).`);
+}
+
+/** Preserves the latest Studio membership returned with a stale reset conflict. */
+export async function attemptWithWorkspaceConflict<T>(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<ConflictAwareResult<T, ScanWorkspaceResetConflict>> {
+  const response = await raw(path, method, body);
+  if (response.status === 401) {
+    handleUnauthorized();
+    return err('Your session has expired. Sign in again.');
+  }
+
+  const envelope = await parse(response);
+  if (envelope.success && response.ok) return ok(envelope.data as T);
+  const first = envelope.errors?.[0];
+  if (response.status === 409 && envelope.data && typeof envelope.data === 'object') {
+    const data = envelope.data as { currentRevision?: unknown; currentScanIds?: unknown };
+    return {
+      ok: false,
+      error: first?.message ?? 'The Studio workspace changed while it was being reset.',
+      field: first?.field ?? undefined,
+      conflict: {
+        currentRevision: typeof data.currentRevision === 'string' ? data.currentRevision : null,
+        currentScanIds: Array.isArray(data.currentScanIds) ? data.currentScanIds.map(String) : [],
+      },
     };
   }
   if (first) return err(first.message, first.field ?? undefined);

@@ -129,6 +129,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-05 implementation, commit `1884677`.** Attachment and scan editors now preserve recoverable, scoped drafts, guard dirty close/navigation actions, protect deliberate blank text, send expected OCR/source revisions, and show a stale-write conflict with the current text/source and copy/keep recovery. Local scan rerun now reports manual and non-empty legacy text as protected rather than replacing it. Reader-wide stale correction and reload acceptance remain open.
 
+**FE-05.2 implementation.** When a newer OCR revision arrives while the current draft is dirty, the editor now keeps the draft visible and blocks a stale save. It offers explicit copy-draft, reload-latest, or keep-and-rebase actions; reload observes intentional blank markers and remains bound to the selected source/page. Build passed in Batch 18; editor conflict and reconnect behavior remains manual-pending.
+
 ### [ ] FE-06 · P1 · Make reader Find and download practical for large PDFs
 
 **Observed.** `PageOcrViewer.runSearch` already cancels stale Find results with a generation guard and lists clickable pages with snippets plus PDF/OCR source labels. It extracts PDF text serially across every page and caches the whole version as searched. `copyAll` has no generation guard and can finish after navigation. Reader loads use full authenticated blobs. `DocumentViewer` and `PdfDocumentViewer` use their own options and error states. Current PDF render failures with an existing blob suggest downloading.
@@ -196,6 +198,16 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-12.1.** Studio now merges refreshed page data into a dirty order by scan ID and protects the draft when the server order or membership changes. A conflict blocks Save and offers a server reload. Thumbnails use the processed orientation directly. Server-side revision enforcement and preview loading limits remain open.
 
 **FE-12.2 implementation, commit `1884677`.** Preview loads now use a visible/near-visible queue with four concurrent loads, a 32-item object-URL cache, source signatures, stale-result disposal and retry. Dirty-order membership/revision changes remain explicit conflicts. Multi-desk manual acceptance and backend enforcement remain open.
+
+**FE-12.3 implementation.** A failed workspace refresh retains the visible pages and pending order, explains that the data is stale, and pauses order saving until a successful refresh. Conflict feedback identifies the changed workspace revision and/or page membership (including added/removed page IDs), or a server order change; the explicit reload action replaces the local order only after an authoritative read succeeds. Rotate and revert now evict the affected preview immediately and invalidate in-flight work for that page, with source variant and source revision included in its cache signature. This is same-session recovery only; staged order persistence across a full reload or handoff remains the separate N4 feature and is not included. Manual acceptance remains open.
+
+**FE-28.1 implementation.** The Studio reset now confirms and submits one explicit eligible-page set against the loaded workspace revision. The API removes the selected rows and writes their audit entries in one serializable transaction, refuses stale membership and protects approved pages from non-admin removal; original attachments and built PDFs are not part of reset. The client preserves draft state on conflicts or uncertain outcomes. Page-blob cleanup occurs after commit and can leave an orphan if storage deletion fails. Build passed in Batch 18; two-desk and lost-response acceptance remains manual-pending.
+
+**FE-12.4 implementation.** Studio query refreshes retain the current workspace and local order on failure, identify revision and membership changes, and only replace a pending order after an explicit successful reload. Rotate/revert invalidate only the affected preview using source revision and variant. Build passed in Batch 18; visual and multi-desk acceptance remains manual-pending.
+
+**FE-02.2 implementation.** The routed reader now carries a consistent source/version/page context strip across document, full-page and stored-OCR views, with a permission-gated return to Studio. PDF controls are grouped and labeled for page navigation, zoom/fit, find and download. Build passed in Batch 18; responsive layout, keyboard, bookmark and navigation acceptance remains manual-pending.
+
+**FE-19.5 implementation.** Entity-scoped queries retain bounded `files:<id>` and `digitization:<id>` SignalR groups and release them on unmount or query change. Reconnect restores desired groups and refreshes active queries once; wake refreshes are debounced. The attachment OCR job hook subscribes to the exact document resource. Build passed in Batch 18; event isolation, reconnect and wake behavior remains manual-pending.
 
 ### [ ] FE-28 · P0 · Make Studio reset honest and recoverable
 

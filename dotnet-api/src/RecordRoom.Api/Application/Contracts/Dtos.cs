@@ -332,6 +332,9 @@ public sealed record ScanOrderInput(long[] ScanIds, string? ExpectedWorkspaceRev
 public sealed record ScanWorkspaceReplaceInput(
     long[] PreviousScanIds, long[] StagedScanIds, string? ExpectedWorkspaceRevision = null);
 
+/// <summary>Explicit page scope for an atomic Studio reset.</summary>
+public sealed record ScanWorkspaceResetInput(long[] EligibleScanIds, string? ExpectedWorkspaceRevision = null);
+
 /// <summary>Body of POST /api/scans/{id}/rotate.</summary>
 public sealed record ScanRotateInput(int Degrees, string? ExpectedSourceRevision = null);
 

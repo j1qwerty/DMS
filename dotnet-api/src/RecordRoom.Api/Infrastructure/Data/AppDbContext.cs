@@ -224,6 +224,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Status).HasMaxLength(24).IsRequired();
             e.Property(x => x.Stage).HasMaxLength(32).IsRequired();
             e.Property(x => x.FailureCode).HasMaxLength(64);
+            e.Property(x => x.AttemptCount).HasDefaultValue(0);
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt, x.RequestedAt });
+            e.HasIndex(x => new { x.Status, x.HeartbeatAt });
             e.HasIndex(x => new { x.ScanId, x.RequestedAt });
             e.HasIndex(x => new { x.ScanId, x.SourceRevision, x.SourceVariant })
                 .IsUnique()

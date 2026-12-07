@@ -210,6 +210,12 @@ export function PageOcrViewer({
 
   const editIsDirty =
     editTarget !== null && editingText !== null && editingText !== editTarget.baseText;
+  const visibleConflict =
+    conflict ??
+    (editTarget && editIsDirty && loadedDocOcr &&
+    loadedDocOcr.revision > editTarget.expectedRevision
+      ? { latest: loadedDocOcr }
+      : null);
   useEffect(() => {
     if (!editTarget || editingText === null) return;
     if (editingText === editTarget.baseText) {
@@ -436,6 +442,27 @@ export function PageOcrViewer({
     } finally {
       setSaving(false);
     }
+  };
+
+  const reloadLatestCorrection = () => {
+    if (!editTarget || !visibleConflict) return;
+    const latest = visibleConflict.latest;
+    const latestText = latest.correctedPages.includes(editTarget.pageNo)
+      ? (latest.pages[editTarget.pageNo] ?? '')
+      : (latest.pages[editTarget.pageNo] ??
+        (embedded.page === editTarget.pageNo ? embedded.text : ''));
+    setEditingText(latestText);
+    setEditTarget((current) =>
+      current
+        ? {
+            ...current,
+            baseText: latestText,
+            expectedRevision: latest.revision,
+          }
+        : current,
+    );
+    setConflict(null);
+    setSaveError(null);
   };
 
   const copyAll = async () => {
@@ -1053,7 +1080,7 @@ export function PageOcrViewer({
                       {saveError}
                     </p>
                   )}
-                  {conflict && editTarget && (
+                  {visibleConflict && editTarget && (
                     <div
                       role="alert"
                       className="space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3"
@@ -1064,20 +1091,20 @@ export function PageOcrViewer({
                       </p>
                       <p className="muted text-xs">
                         Latest saved OCR
-                        {conflict.latest.correctedPages.includes(editTarget.pageNo)
+                        {visibleConflict.latest.correctedPages.includes(editTarget.pageNo)
                           ? ' correction'
                           : ''}
                         :
                       </p>
                       <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--rr-bg)] p-2 text-xs leading-5">
                         {Object.prototype.hasOwnProperty.call(
-                          conflict.latest.pages,
+                          visibleConflict.latest.pages,
                           editTarget.pageNo,
                         )
-                          ? conflict.latest.pages[editTarget.pageNo] === ''
+                          ? visibleConflict.latest.pages[editTarget.pageNo] === ''
                             ? '(saved blank)'
-                            : conflict.latest.pages[editTarget.pageNo]
-                          : conflict.latest.correctedPages.includes(editTarget.pageNo)
+                            : visibleConflict.latest.pages[editTarget.pageNo]
+                          : visibleConflict.latest.correctedPages.includes(editTarget.pageNo)
                             ? '(saved blank)'
                             : '(no saved OCR text for this page)'}
                       </pre>
@@ -1089,17 +1116,20 @@ export function PageOcrViewer({
                         >
                           Copy my draft
                         </Button>
+                        <Button size="sm" variant="ghost" onClick={reloadLatestCorrection}>
+                          Reload latest text
+                        </Button>
                         <Button
                           size="sm"
                           variant="secondary"
                           onClick={() => {
-                            const latestText = conflict.latest.pages[editTarget.pageNo] ?? '';
+                            const latestText = visibleConflict.latest.pages[editTarget.pageNo] ?? '';
                             setEditTarget((current) =>
                               current
                                 ? {
                                     ...current,
                                     baseText: latestText,
-                                    expectedRevision: conflict.latest.revision,
+                                    expectedRevision: visibleConflict.latest.revision,
                                   }
                                 : current,
                             );
@@ -1118,7 +1148,7 @@ export function PageOcrViewer({
                     </Button>
                     <Button
                       size="sm"
-                      disabled={saving || conflict !== null}
+                      disabled={saving || visibleConflict !== null}
                       onClick={() => void saveCorrection()}
                     >
                       {saving ? 'Saving…' : 'Save correction'}

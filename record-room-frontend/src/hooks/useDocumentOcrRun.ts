@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { dataSource } from '../services';
-import { realtime } from '../services/realtime';
+import { realtime, realtimeGroupsForQuery } from '../services/realtime';
 import type { DocumentOcrJob } from '../types';
 import { useQuery, useService } from './useService';
 
@@ -46,7 +46,7 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
   // page counts advance even though the server only announces final text saves.
   useEffect(() => {
     if (!supported || !fileId || !documentId) return;
-    void realtime.join(['digitization']);
+    const releaseGroup = realtime.retain(realtimeGroupsForQuery(['digitization'], [documentId]));
     const unsubscribeNotification = realtime.subscribe((notification) => {
       if (
         notification.channel === 'digitization' &&
@@ -61,6 +61,7 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
     return () => {
       unsubscribeNotification();
       unsubscribeReconnect();
+      releaseGroup();
       window.removeEventListener('online', refreshWhenOnline);
     };
   }, [supported, fileId, documentId, reload]);

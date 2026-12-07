@@ -2,6 +2,25 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 18 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,274 modules). API project build passed with `dotnet build src/RecordRoom.Api/RecordRoom.Api.csproj -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch18-api` (0 errors, 2 nullable warnings in `Program.cs` and `RateLimitMiddleware.cs`). No tests, lint, formatting, HTTP harness, migration execution, or browser checks were run.
+
+The code changes in this batch are grouped under commit `pending` until the commit is created. Manual checks are pending for all rows:
+
+| Finding | Manual checks to run |
+|---|---|
+| FE-02 reader context | At 1280px, tablet and 390px, open a selected older attachment/build and page 2 in Document, Full page and OCR. Confirm source/version/page strip agrees across views, URL selection survives reload and Back/Forward, 200% zoom and keyboard navigation remain usable, long OCR text scrolls independently, and permission-gated Return to Studio preserves the source/page context. |
+| FE-05 OCR draft safety | Edit a stored OCR page, trigger a newer OCR revision from another session, and verify the dirty draft stays visible while stale save is blocked. Try copy draft, reload latest including an intentional blank, keep-and-rebase, failed network save, source/page switch and concurrent editor conflict. |
+| FE-12 Studio conflict and refresh | Reorder pages without saving, fail a refresh, and confirm visible pages/order remain while Save is disabled. Change order or membership on another desk and confirm conflict identifies affected IDs; reload only after authoritative refresh. Rotate/revert one page during preview load and verify only its preview refreshes. |
+| FE-19 scoped realtime | Open unrelated file and digitization queries, publish an update to only one entity, and verify only its query refreshes. Change selected entity and confirm old group is released. Drop/reconnect SignalR and return from sleep; confirm desired groups rejoin and each active query refreshes once. Check browser tab sleep/wake and an exhausted-then-fresh connection. |
+| FE-28 atomic reset | Reset a mixed pending/approved workspace as Admin and non-admin. Confirm the exact scope before reset; verify approved pages are retained for non-admins and removals/audit rows are atomic. Race reset against a second desk's add/reorder/review; simulate a lost response and reload. Confirm original attachments and built PDFs remain. Check storage cleanup failure handling/orphan follow-up. |
+| BE-02 scan OCR recovery | Exercise job dispatch outage after the durable row is saved, worker termination after claim, stale heartbeat recovery, transient retry/backoff and the three-attempt bound, missing source, disabled/unavailable engine, legacy `Processing` rows with/without bytes, and correction made during OCR. Confirm progress/status and latest text after restart. |
+| BE-07B realtime access | For each role, request broad and resource groups with allowed, denied and revoked grants; verify invalid/unknown groups are ignored, 32 total subscription limit, re-subscribe rechecks permission, payload contains no filename/OCR/actor/summary, resource events reach only the matching file/page, and reconnect reauthorizes. Verify multi-instance Redis deployment separately. |
+| BE-07 bulk jobs | As users with/without `files.bulkImport`, request both `/api/bulk/jobs` and `/api/bulk/jobs/{id}` directly and through the UI; confirm denied roles cannot read history/detail and permitted import operators retain paging/detail access. |
+
+Build-only acceptance does not mark these items fully done; role, persistence, visual, concurrency and operational checks remain manual-pending.
+
 ## Batch 17 — commits and manual acceptance (build-only; 2026-12-05)
 
 Build evidence: `pnpm build` passed (5,274 modules). API project build passed with `dotnet build src/RecordRoom.Api/RecordRoom.Api.csproj -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch17-api` (0 errors, 2 existing nullable warnings). No tests, lint, format, HTTP harness, migration application, or browser checks were run.

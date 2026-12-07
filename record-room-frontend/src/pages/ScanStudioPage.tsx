@@ -74,22 +74,22 @@ type StudioResetSnapshot = {
   workspaceRevision: string | null;
   isAdmin: boolean;
   pageIds: string[];
-  pageFingerprints: string[];
   eligibleIds: string[];
   approvedKeptLabels: string[];
 };
 
-const previewSignature = (page: FileScan) =>
+const previewSignature = (page: FileScan, invalidation = 0) =>
   JSON.stringify([
     page.fileId,
     page.id,
     page.version,
+    page.hasProcessed === true ? 'processed' : 'original',
     page.sourceRevision ?? '',
     page.sha256 ?? '',
-    page.hasProcessed === true,
     page.enhancement ?? '',
     page.filename,
     page.pageIndex ?? 0,
+    invalidation,
   ]);
 
 const MAX_PREVIEW_LOADS = 4;
@@ -150,6 +150,7 @@ export function ScanStudioPage() {
   const previewInFlight = useRef(new Set<string>());
   const activePreviewLoads = useRef(0);
   const previewGeneration = useRef(0);
+  const previewInvalidations = useRef<Record<string, number>>({});
   const pumpPreviewQueueRef = useRef<() => void>(() => undefined);
   const reloadSequence = useRef(0);
   const [fileNumber, setFileNumber] = useState('');
@@ -166,20 +167,57 @@ export function ScanStudioPage() {
   const [orderAnnouncement, setOrderAnnouncement] = useState('');
   const [orderDirty, setOrderDirty] = useState(false);
   const [orderConflict, setOrderConflict] = useState(false);
+  const [orderConflictMessage, setOrderConflictMessage] = useState('');
   const scansRef = useRef<FileScan[]>([]);
   const committedOrderRef = useRef<string[] | null>(null);
   const committedWorkspaceRevisionRef = useRef<string | null>(null);
   const workspaceFileIdRef = useRef<string | null>(null);
   const orderDirtyRef = useRef(false);
   const orderConflictRef = useRef(false);
+  const orderConflictMessageRef = useRef('');
   const orderSaveInFlight = useRef(false);
+  const getPreviewSignature = useCallback(
+    (page: FileScan) => previewSignature(page, previewInvalidations.current[page.id] ?? 0),
+    [],
+  );
+  const invalidatePreview = useCallback((pageId: string) => {
+    previewInvalidations.current[pageId] = (previewInvalidations.current[pageId] ?? 0) + 1;
+    const cached = previewCache.current[pageId];
+    if (cached) URL.revokeObjectURL(cached.url);
+    const nextCache = { ...previewCache.current };
+    delete nextCache[pageId];
+    previewCache.current = nextCache;
+    setPreviews((current) => {
+      const next = { ...current };
+      delete next[pageId];
+      return next;
+    });
+    setPreviewErrors((current) => {
+      const next = { ...current };
+      delete next[pageId];
+      return next;
+    });
+    for (const [requestKey, queuedPage] of previewQueue.current) {
+      if (queuedPage.id === pageId) {
+        previewQueue.current.delete(requestKey);
+        previewInFlight.current.delete(requestKey);
+      }
+    }
+  }, []);
   const updateOrderDirty = useCallback((dirty: boolean) => {
     orderDirtyRef.current = dirty;
     setOrderDirty(dirty);
   }, []);
-  const updateOrderConflict = useCallback((conflict: boolean) => {
+  const updateOrderConflict = useCallback((conflict: boolean, message = '') => {
     orderConflictRef.current = conflict;
     setOrderConflict(conflict);
+    if (!conflict) {
+      orderConflictMessageRef.current = '';
+      setOrderConflictMessage('');
+    } else if (message) {
+      orderConflictMessageRef.current = message;
+      setOrderConflictMessage(message);
+    }
   }, []);
 
   useEffect(() => {
@@ -193,7 +231,7 @@ export function ScanStudioPage() {
     generation: number,
   ) => {
     const currentPage = scansRef.current.find((row) => row.id === page.id);
-    if (!currentPage || previewSignature(currentPage) !== signature || !page.hasDocument) return;
+    if (!currentPage || getPreviewSignature(currentPage) !== signature || !page.hasDocument) return;
 
     let url: string | null = null;
     try {
@@ -226,7 +264,7 @@ export function ScanStudioPage() {
       if (
         generation !== previewGeneration.current ||
         !latestPage ||
-        previewSignature(latestPage) !== signature
+        getPreviewSignature(latestPage) !== signature
       ) {
         URL.revokeObjectURL(url);
         url = null;
@@ -261,7 +299,7 @@ export function ScanStudioPage() {
       if (
         generation === previewGeneration.current &&
         latestPage &&
-        previewSignature(latestPage) === signature
+        getPreviewSignature(latestPage) === signature
       )
         setPreviewErrors((current) => ({ ...current, [page.id]: true }));
     } finally {
@@ -269,22 +307,22 @@ export function ScanStudioPage() {
       activePreviewLoads.current = Math.max(0, activePreviewLoads.current - 1);
       pumpPreviewQueueRef.current();
     }
-  }, []);
+  }, [getPreviewSignature]);
 
   const pumpPreviewQueue = useCallback(() => {
     while (activePreviewLoads.current < MAX_PREVIEW_LOADS && previewQueue.current.size > 0) {
       const [requestKey, page] = previewQueue.current.entries().next().value as [string, FileScan];
       previewQueue.current.delete(requestKey);
-      const signature = previewSignature(page);
+      const signature = getPreviewSignature(page);
       const latestPage = scansRef.current.find((row) => row.id === page.id);
-      if (!latestPage || previewSignature(latestPage) !== signature || !page.hasDocument) {
+      if (!latestPage || getPreviewSignature(latestPage) !== signature || !page.hasDocument) {
         previewInFlight.current.delete(requestKey);
         continue;
       }
       activePreviewLoads.current += 1;
       void loadPreview(page, signature, requestKey, previewGeneration.current);
     }
-  }, [loadPreview]);
+  }, [getPreviewSignature, loadPreview]);
 
   useEffect(() => {
     pumpPreviewQueueRef.current = pumpPreviewQueue;
@@ -292,7 +330,7 @@ export function ScanStudioPage() {
 
   const requestPreview = useCallback((page: FileScan) => {
     if (!page.hasDocument) return;
-    const signature = previewSignature(page);
+    const signature = getPreviewSignature(page);
     const cached = previewCache.current[page.id];
     if (cached?.signature === signature) {
       const nextCache = { ...previewCache.current };
@@ -306,7 +344,7 @@ export function ScanStudioPage() {
     previewInFlight.current.add(requestKey);
     previewQueue.current.set(requestKey, page);
     pumpPreviewQueue();
-  }, [pumpPreviewQueue]);
+  }, [getPreviewSignature, pumpPreviewQueue]);
 
   const retryPreview = useCallback((page: FileScan) => {
     const cached = previewCache.current[page.id];
@@ -405,12 +443,28 @@ export function ScanStudioPage() {
       setFileNumber(file?.fileNumber ?? fileId);
       const sameWorkspace = workspaceFileIdRef.current === fileId;
       const serverWorkspaceRevision = pages[0]?.workspaceRevision ?? null;
+      const previousWorkspaceRevision = committedWorkspaceRevisionRef.current;
+      const previousServerIds = committedOrderRef.current;
+      const serverIds = pages.map((page) => page.id);
+      const membershipChanged =
+        sameWorkspace &&
+        previousServerIds !== null &&
+        (previousServerIds.length !== serverIds.length ||
+          previousServerIds.some((id) => !serverIds.includes(id)));
+      const serverOrderChanged =
+        sameWorkspace &&
+        previousServerIds !== null &&
+        !membershipChanged &&
+        previousServerIds.some((id, index) => serverIds[index] !== id);
+      const revisionChanged =
+        sameWorkspace &&
+        previousWorkspaceRevision !== null &&
+        serverWorkspaceRevision !== previousWorkspaceRevision;
       const compositionChanged =
         sameWorkspace &&
         !discardOrderDraft &&
         orderDirtyRef.current &&
-        committedWorkspaceRevisionRef.current !== null &&
-        serverWorkspaceRevision !== committedWorkspaceRevisionRef.current;
+        revisionChanged;
       const reconciled = reconcileStudioPages(
         pages,
         sameWorkspace && !discardOrderDraft ? committedOrderRef.current : null,
@@ -418,7 +472,6 @@ export function ScanStudioPage() {
         sameWorkspace && !discardOrderDraft && orderDirtyRef.current,
         sameWorkspace && !discardOrderDraft && (orderConflictRef.current || compositionChanged),
       );
-      const serverIds = pages.map((page) => page.id);
       workspaceFileIdRef.current = fileId;
       committedOrderRef.current = serverIds;
       committedWorkspaceRevisionRef.current = serverWorkspaceRevision;
@@ -429,12 +482,34 @@ export function ScanStudioPage() {
       setRefreshError('');
       setResetNeedsRefresh(false);
       if (!sameWorkspace || discardOrderDraft) updateOrderDirty(false);
-      updateOrderConflict(reconciled.conflict);
+      const changedDetails: string[] = [];
+      if (revisionChanged)
+        changedDetails.push(
+          `Workspace revision changed (${previousWorkspaceRevision} → ${serverWorkspaceRevision ?? 'unavailable'}).`,
+        );
+      if (membershipChanged) {
+        const oldIds = new Set(previousServerIds ?? []);
+        const newIds = new Set(serverIds);
+        const added = serverIds.filter((id) => !oldIds.has(id));
+        const removed = (previousServerIds ?? []).filter((id) => !newIds.has(id));
+        changedDetails.push(
+          `Page membership changed: ${added.length} added${added.length ? ` (${added.join(', ')})` : ''}, ${removed.length} removed${removed.length ? ` (${removed.join(', ')})` : ''}.`,
+        );
+      } else if (serverOrderChanged) {
+        changedDetails.push('The server page order changed.');
+      }
+      if (reconciled.conflict) {
+        const message = changedDetails.length
+          ? `${changedDetails.join(' ')} Your local order is preserved; reload the server order before saving.`
+          : orderConflictMessageRef.current ||
+            'The workspace changed while your local order was pending. Reload the server order before saving.';
+        updateOrderConflict(true, message);
+      } else updateOrderConflict(false);
 
       const nextCache: Record<string, StudioPreview> = {};
       for (const page of reconciled.pages) {
         const cached = previewCache.current[page.id];
-        if (page.hasDocument && cached?.signature === previewSignature(page))
+        if (page.hasDocument && cached?.signature === getPreviewSignature(page))
           nextCache[page.id] = cached;
       }
       const retainedUrls = new Set(Object.values(nextCache).map((entry) => entry.url));
@@ -445,7 +520,7 @@ export function ScanStudioPage() {
       setPreviews(nextCache);
       for (const [requestKey, queuedPage] of previewQueue.current) {
         const currentPage = reconciled.pages.find((page) => page.id === queuedPage.id);
-        if (!currentPage || previewSignature(currentPage) !== previewSignature(queuedPage)) {
+        if (!currentPage || getPreviewSignature(currentPage) !== getPreviewSignature(queuedPage)) {
           previewQueue.current.delete(requestKey);
           previewInFlight.current.delete(requestKey);
         }
@@ -453,7 +528,7 @@ export function ScanStudioPage() {
       setPreviewErrors({});
       return true;
     },
-    [fileId, updateOrderConflict, updateOrderDirty],
+    [fileId, getPreviewSignature, updateOrderConflict, updateOrderDirty],
   );
 
   useEffect(
@@ -849,12 +924,12 @@ export function ScanStudioPage() {
   const lightboxScan = lightboxIndex >= 0 ? scans[lightboxIndex] : null;
   const lightboxPreview = lightboxScan ? previews[lightboxScan.id] : undefined;
   const lightboxPreviewUrl =
-    lightboxScan && lightboxPreview?.signature === previewSignature(lightboxScan)
+    lightboxScan && lightboxPreview?.signature === getPreviewSignature(lightboxScan)
       ? lightboxPreview.url
       : null;
   useEffect(() => {
     if (lightboxScan) requestPreview(lightboxScan);
-  }, [lightboxScan?.id, lightboxScan ? previewSignature(lightboxScan) : '', requestPreview]);
+  }, [lightboxScan?.id, lightboxScan ? getPreviewSignature(lightboxScan) : '', getPreviewSignature, requestPreview]);
 
   useEffect(() => {
     let cancelled = false;
@@ -987,6 +1062,7 @@ export function ScanStudioPage() {
       lightboxScan.sourceRevision ?? '',
     );
     if (result.ok) {
+      invalidatePreview(lightboxScan.id);
       patch(lightboxScan.id, () => result.value);
       await reload();
     } else danger(result.error ?? 'Rotation failed.');
@@ -1000,6 +1076,7 @@ export function ScanStudioPage() {
       lightboxScan.sourceRevision ?? '',
     );
     if (result.ok) {
+      invalidatePreview(lightboxScan.id);
       patch(lightboxScan.id, () => result.value);
       await reload();
     } else danger(result.error ?? 'Enhancement failed.');
@@ -1081,6 +1158,7 @@ export function ScanStudioPage() {
       lightboxScan.sourceRevision ?? '',
     );
     if (result.ok) {
+      invalidatePreview(lightboxScan.id);
       patch(lightboxScan.id, () => result.value);
       await reload();
     } else danger(result.error ?? 'Revert failed.');
@@ -1105,16 +1183,10 @@ export function ScanStudioPage() {
       );
       return;
     }
-    const pageFingerprints = scans
-      .map((scan) =>
-        JSON.stringify([scan.id, scan.status, scan.version, scan.sourceRevision ?? '']),
-      )
-      .sort();
     setResetSnapshot({
       workspaceRevision: scans[0]?.workspaceRevision ?? null,
       isAdmin,
-      pageIds: scans.map((scan) => scan.id).sort(),
-      pageFingerprints,
+      pageIds: scans.map((scan) => scan.id),
       eligibleIds: resetEligiblePages.map((scan) => scan.id),
       approvedKeptLabels: resetApprovedKeptPages.map(
         (scan) => `page ${scan.pageNo} v${scan.version}`,
@@ -1166,13 +1238,60 @@ export function ScanStudioPage() {
     setBusy(true);
     setResetNotice(null);
     try {
+      if (snapshot.eligibleIds.length === 0 && scans.length === 0) {
+        clearResetDraft(fileId);
+        success(
+          'Studio workspace is already empty. Stored document attachments and built PDFs were left unchanged.',
+        );
+        return;
+      }
+      if (snapshot.workspaceRevision === null) {
+        setResetNotice('The current workspace revision is unavailable. Refresh before resetting.');
+        setResetNeedsRefresh(true);
+        return;
+      }
+      const resetResult = await service.digitization.resetWorkspace(
+        fileId,
+        snapshot.eligibleIds,
+        snapshot.workspaceRevision,
+      );
+      if (resetResult.ok) {
+        const remaining = resetResult.value;
+        applyResetPageSnapshot(remaining);
+        const eligibleRemain = remaining.some((page) => snapshot.eligibleIds.includes(page.id));
+        if (!eligibleRemain) {
+          clearResetDraft(fileId);
+          const keptApproved = remaining.filter(
+            (page) => !snapshot.isAdmin && page.status === 'Approved',
+          );
+          const newPages = remaining.filter((page) => !snapshot.pageIds.includes(page.id));
+          const addedPagesNote = newPages.length
+            ? ` ${newPages.length} page(s) were added during reset and remain in the workspace.`
+            : '';
+          success(
+            `${keptApproved.length > 0 ? `Studio workspace reset. ${keptApproved.length} approved page(s) were kept.` : 'Studio workspace reset.'}${addedPagesNote} Stored document attachments and built PDFs were left unchanged.`,
+          );
+        } else {
+          setResetNotice(
+            'The reset response still contains eligible pages. Draft information is preserved; refresh and review the workspace.',
+          );
+          danger('The workspace reset could not be confirmed. Review the remaining pages before retrying.');
+        }
+        await reload();
+        return;
+      }
+
+      const conflictIds = resetResult.conflict?.currentScanIds;
+      const conflictText = conflictIds ? ` Current membership contains ${conflictIds.length} page(s).` : '';
       let latestPages: FileScan[];
       try {
         latestPages = await service.digitization.list(fileId);
       } catch (cause) {
         setResetNeedsRefresh(true);
         const reason = cause instanceof Error ? ` ${cause.message}` : '';
-        const message = `Studio could not confirm the current workspace. No further reset attempt is allowed until you refresh.${reason}`;
+        const message = resetResult.conflict
+          ? `The workspace changed before reset; no pages were removed. Current membership is available after refresh.${conflictText}${reason}`
+          : `Reset outcome is unknown. Draft information is preserved; refresh the workspace before retrying.${reason}`;
         setResetNotice(message);
         danger(message);
         const refreshed = await reload();
@@ -1180,96 +1299,11 @@ export function ScanStudioPage() {
           setResetNotice('Workspace refreshed. Review the remaining pages before retrying reset.');
         return;
       }
-
-      const latestIds = latestPages.map((page) => page.id).sort();
-      const latestFingerprints = latestPages
-        .map((page) =>
-          JSON.stringify([page.id, page.status, page.version, page.sourceRevision ?? '']),
-        )
-        .sort();
-      const scopeChanged =
-        snapshot.isAdmin !== isAdmin ||
-        snapshot.workspaceRevision !== (latestPages[0]?.workspaceRevision ?? null) ||
-        JSON.stringify(snapshot.pageIds) !== JSON.stringify(latestIds) ||
-        JSON.stringify(snapshot.pageFingerprints) !== JSON.stringify(latestFingerprints);
-      if (scopeChanged) {
-        applyResetPageSnapshot(latestPages);
-        const message =
-          'The Studio workspace changed before reset started. No pages were removed; review the current pages and confirm reset again.';
-        setResetNotice(message);
-        danger(message);
-        await reload();
-        return;
-      }
-
-      let requestIssue: string | null = null;
-      for (const scanId of snapshot.eligibleIds) {
-        try {
-          const removed = await service.digitization.remove(scanId);
-          if (!removed.ok) {
-            requestIssue = removed.error || 'A page could not be removed.';
-            break;
-          }
-        } catch (cause) {
-          requestIssue =
-            cause instanceof Error
-              ? cause.message
-              : 'A removal response was lost; the result must be checked.';
-          // The server may have committed this delete. Stop and read the real set
-          // before retrying or touching another page.
-          break;
-        }
-      }
-
-      try {
-        latestPages = await service.digitization.list(fileId);
-      } catch (cause) {
-        setResetNeedsRefresh(true);
-        const reason = cause instanceof Error ? ` ${cause.message}` : '';
-        const message = `Reset outcome is unknown. Draft information is preserved; refresh the workspace before retrying.${reason}`;
-        setResetNotice(message);
-        danger(message);
-        const refreshed = await reload();
-        if (refreshed)
-          setResetNotice('Workspace refreshed. Review the remaining pages before retrying reset.');
-        return;
-      }
-
       applyResetPageSnapshot(latestPages);
       await reload();
-      if (latestPages.length === 0) {
-        clearResetDraft(fileId);
-        success(
-          requestIssue
-            ? 'Studio workspace reset. The refreshed page list confirms that no pages remain.'
-            : 'Studio workspace reset. No stored document versions or attachments were changed.',
-        );
-        return;
-      }
-
-      const eligibleRemaining = latestPages.filter((page) => snapshot.eligibleIds.includes(page.id));
-      const newPages = latestPages.filter((page) => !snapshot.pageIds.includes(page.id));
-      const changedPages = latestPages.filter(
-        (page) =>
-          snapshot.pageIds.includes(page.id) &&
-          !snapshot.pageFingerprints.includes(
-            JSON.stringify([page.id, page.status, page.version, page.sourceRevision ?? '']),
-          ),
-      );
-      const keptApproved = latestPages.filter((page) => !isAdmin && page.status === 'Approved');
-      const details = [
-        eligibleRemaining.length > 0
-          ? `Pages still in the reset scope: ${pageLabels(eligibleRemaining)}.`
-          : '',
-        newPages.length > 0 ? `Pages added during reset: ${pageLabels(newPages)}.` : '',
-        changedPages.length > 0
-          ? `Pages changed during reset and need review: ${pageLabels(changedPages)}.`
-          : '',
-        keptApproved.length > 0 ? `Approved pages kept: ${pageLabels(keptApproved)}.` : '',
-        requestIssue ? `Last removal issue: ${requestIssue}` : '',
-      ].filter(Boolean);
-      const message =
-        `Workspace reset is incomplete. ${details.join(' ')} Draft information is preserved; refresh and review the remaining pages before retrying.`;
+      const message = resetResult.conflict
+        ? `The Studio workspace changed before reset. No pages were removed; review the current membership (${pageLabels(latestPages) || 'no pages'}), then confirm reset again.`
+        : `Workspace reset could not be confirmed (${resetResult.error}). Draft information is preserved; review the remaining pages before retrying.`;
       setResetNotice(message);
       danger(message);
     } finally {
@@ -1385,7 +1419,7 @@ export function ScanStudioPage() {
           className="flex flex-col gap-3 rounded-xl border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <p className="text-xs font-medium text-[var(--rr-danger)]">
-            Workspace data could not be refreshed. Your current order remains on screen. {refreshError}
+            Workspace data could not be refreshed. Current pages and any unsaved order remain on screen; saving that order is paused until a refresh confirms the server revision. {refreshError}
           </p>
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => void reload()}>
             Retry refresh
@@ -1411,8 +1445,7 @@ export function ScanStudioPage() {
           className="flex flex-col gap-3 rounded-xl border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <p className="text-xs font-medium text-[var(--rr-danger)]">
-            The server workspace order or page membership changed. Your local order is preserved;
-            reload the server order before saving.
+            {orderConflictMessage || 'The workspace changed while your local order was pending. Reload the server order before saving.'}
           </p>
           <Button size="sm" variant="secondary" disabled={busy} onClick={reloadServerOrder}>
             Reload server order
@@ -1490,7 +1523,7 @@ export function ScanStudioPage() {
                   <Button
                     size="sm"
                     icon={<FloppyDisk size={15} />}
-                    disabled={!orderDirty || orderConflict || busy}
+                    disabled={!orderDirty || orderConflict || busy || Boolean(refreshError)}
                     onClick={saveOrder}
                   >
                     Save order
@@ -1587,7 +1620,7 @@ export function ScanStudioPage() {
                 >
                   {scans.map((scan, index) => {
                     const preview = previews[scan.id];
-                    const previewIsCurrent = preview?.signature === previewSignature(scan);
+                    const previewIsCurrent = preview?.signature === getPreviewSignature(scan);
                     return (
                     <div
                       key={scan.id}

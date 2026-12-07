@@ -107,17 +107,13 @@ public sealed class ScanOcrJobService(
         {
             backgroundJobs.Enqueue<ScanProcessingJobs>(worker =>
                 worker.ProcessScanOcrJobAsync(scanId, job.Id, CancellationToken.None));
+            job.LastEnqueuedAt = DateTime.UtcNow;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Could not queue scan OCR job {JobId} for scan {ScanId}.", job.Id, scanId);
-            job.Status = "Failed";
-            job.Stage = "Failed";
             job.FailureCode = "dispatch_failed";
-            job.FailedPages = 1;
-            job.FinishedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-            return Result<ScanOcrJobDto>.Fail("Could not queue OCR. Try again.", "ocr");
+            job.LastEnqueuedAt = DateTime.UtcNow;
         }
 
         await audit.LogAsync(db, AuditAction.Update, "FileScanPage", scanId.ToString(),

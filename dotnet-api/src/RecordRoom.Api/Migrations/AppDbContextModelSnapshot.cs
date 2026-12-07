@@ -587,6 +587,11 @@ namespace RecordRoom.Api.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("AttemptCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<int>("BlankPages")
                         .HasColumnType("int");
 
@@ -608,6 +613,12 @@ namespace RecordRoom.Api.Migrations
                     b.Property<DateTime?>("FinishedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("HeartbeatAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastEnqueuedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Languages")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -625,6 +636,9 @@ namespace RecordRoom.Api.Migrations
                         .HasColumnType("int");
 
                     b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("NextAttemptAt")
                         .HasColumnType("datetime2");
 
                     b.Property<int>("SavedPages")
@@ -674,6 +688,10 @@ namespace RecordRoom.Api.Migrations
                         .HasFilter("[Status] IN ('Queued', 'Running')");
 
                     b.HasIndex("ScanId", "RequestedAt");
+
+                    b.HasIndex("Status", "NextAttemptAt", "RequestedAt");
+
+                    b.HasIndex("Status", "HeartbeatAt");
 
                     b.ToTable("ScanOcrJobs", (string)null);
                 });

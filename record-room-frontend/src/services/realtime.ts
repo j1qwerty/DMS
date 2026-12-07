@@ -27,6 +27,12 @@ export type Channel =
   | 'dashboard'
   | 'uploads';
 
+export type RealtimeGroup = Channel | `files:${number}` | `digitization:${number}`;
+
+const MAX_GROUPS_PER_CONNECTION = 32;
+// The hub adds `dashboard` on connection, leaving 31 slots for client groups.
+const MAX_CLIENT_GROUPS = MAX_GROUPS_PER_CONNECTION - 1;
+
 export interface Notification {
   channel: string;
   action: string;
@@ -44,20 +50,34 @@ export function notificationMatchesChannels(
   return channels.some((subscribed) => subscribed === channel);
 }
 
+/**
+ * Resolves query channels to the backend's exact group catalog. Supplying an
+ * entity list scopes files/digitization to those positive API IDs; all other
+ * channels remain broad because they represent collection-wide invalidation.
+ */
+export function realtimeGroupsForQuery(
+  channels: readonly Channel[],
+  entityIds?: readonly (string | number)[],
+): RealtimeGroup[] {
+  const ids = entityIds?.map(normalizeResourceId).filter((id): id is string => id !== null);
+  const groups = new Set<RealtimeGroup>();
+  for (const channel of channels) {
+    if (entityIds !== undefined && (channel === 'files' || channel === 'digitization')) {
+      for (const id of ids ?? []) groups.add(`${channel}:${id}` as RealtimeGroup);
+    } else {
+      groups.add(channel);
+    }
+  }
+  return [...groups];
+}
+
+function normalizeResourceId(value: string | number): string | null {
+  const id = typeof value === 'number' ? value : /^\d+$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647 ? String(id) : null;
+}
+
 type Listener = (notification: Notification) => void;
 type ReconnectListener = () => void;
-
-const ALL: Channel[] = [
-  'config',
-  'dashboard',
-  'files',
-  'issues',
-  'movements',
-  'locations',
-  'digitization',
-  'uploads',
-  'audit',
-];
 
 class RealtimeClient {
   private accessToken: string | null = null;
@@ -67,13 +87,30 @@ class RealtimeClient {
   private readonly reconnectListeners = new Set<ReconnectListener>();
   /** True after any successful connection, so a later wake/restart is a recovery. */
   private everConnected = false;
-  /** What is currently subscribed, so a re-subscribe is idempotent. */
-  private joined = new Set<Channel>();
+  /** Groups currently on the connection, so repeated joins are idempotent. */
+  private joined = new Set<RealtimeGroup>();
+  /** Explicit joins persist for the session; retained groups follow mounted queries. */
+  private readonly permanent = new Set<RealtimeGroup>();
+  private readonly retained = new Map<RealtimeGroup, number>();
+  private syncTask: Promise<void> | null = null;
+  private desiredRevision = 0;
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
       const handleWake = () => {
-        if (document.visibilityState === 'visible') void this.ensure();
+        if (document.visibilityState !== 'visible') return;
+        if (this.wakeTimer !== null) clearTimeout(this.wakeTimer);
+        this.wakeTimer = setTimeout(() => {
+          this.wakeTimer = null;
+          const wasConnected = this.connected;
+          void this.ensure().then(() => this.syncGroups()).then(() => {
+            // A reconnect/fresh start already notifies listeners. If the live
+            // connection survived the wake, refresh them once here instead.
+            if (wasConnected && this.connected)
+              for (const listener of this.reconnectListeners) listener();
+          });
+        }, 100);
       };
 
       document.addEventListener('visibilitychange', handleWake);
@@ -105,42 +142,81 @@ class RealtimeClient {
   }
 
   /**
-   * Joins the channels a view depends on.
-   *
-   * The hub always joins `dashboard` on connect, so the stat cards stay live
-   * wherever the user is.
+   * Joins persistent groups for callers that manage their own lifecycle.
    */
-  async join(channels: Channel[]): Promise<void> {
+  async join(groups: RealtimeGroup[]): Promise<void> {
     if (!isHttpMode()) return;
-    await this.ensure();
-
-    const connection = this.connection;
-    if (!connection) return;
-    await this.subscribeChannels(connection, channels);
-  }
-
-  private async subscribeChannels(connection: HubConnection, channels: Channel[]): Promise<void> {
-    const wanted = channels.filter((channel) => !this.joined.has(channel));
-    if (wanted.length === 0) return;
-
-    try {
-      await connection.invoke('Subscribe', wanted);
-      if (this.connection === connection) {
-        for (const channel of wanted) this.joined.add(channel);
+    for (const group of groups) {
+      if (!this.permanent.has(group)) {
+        this.permanent.add(group);
+        this.desiredRevision += 1;
       }
-    } catch {
-      // A failed subscribe is recoverable: the next attempt re-runs on reload.
     }
+    await this.ensure();
+    await this.syncGroups();
   }
 
-  async leave(channels: Channel[]): Promise<void> {
-    if (!this.connection || channels.length === 0) return;
-    const leaving = channels.filter((channel) => this.joined.delete(channel));
-    if (leaving.length === 0) return;
+  /** Retains groups for a mounted query and releases them on cleanup. */
+  retain(groups: RealtimeGroup[]): () => void {
+    for (const group of groups) {
+      this.retained.set(group, (this.retained.get(group) ?? 0) + 1);
+      this.desiredRevision += 1;
+    }
+    if (isHttpMode()) void this.ensure().then(() => this.syncGroups());
+    return () => {
+      for (const group of groups) {
+        const count = this.retained.get(group) ?? 0;
+        if (count <= 1) this.retained.delete(group);
+        else this.retained.set(group, count - 1);
+        this.desiredRevision += 1;
+      }
+      void this.syncGroups();
+    };
+  }
+
+  private desiredGroups(): RealtimeGroup[] {
+    const groups = new Set([...this.permanent, ...this.retained.keys()]);
+    return [...groups].slice(0, MAX_CLIENT_GROUPS);
+  }
+
+  private async syncGroups(): Promise<void> {
+    const connection = this.connection;
+    if (!connection || connection.state !== 'Connected') return;
+    if (this.syncTask) return this.syncTask;
+
+    const revision = this.desiredRevision;
+    const task = (async () => {
+      const desired = new Set(this.desiredGroups());
+      const leaving = [...this.joined].filter((group) => !desired.has(group));
+      if (leaving.length > 0) {
+        try {
+          await connection.invoke('Unsubscribe', leaving);
+          if (this.connection === connection) for (const group of leaving) this.joined.delete(group);
+        } catch {
+          // The group expires with the connection if it cannot be removed now.
+        }
+      }
+
+      const wanted = this.desiredGroups().filter((group) => !this.joined.has(group));
+      if (wanted.length === 0) return;
+
+      try {
+        // Keep one request below the server's per-request and per-connection cap.
+        await connection.invoke('Subscribe', wanted.slice(0, MAX_CLIENT_GROUPS));
+        if (this.connection === connection) {
+          for (const group of wanted.slice(0, MAX_CLIENT_GROUPS)) this.joined.add(group);
+        }
+      } catch {
+        // A failed subscribe is recoverable on reconnect or a later retain.
+      }
+    })();
+    this.syncTask = task;
     try {
-      await this.connection.invoke('Unsubscribe', leaving);
-    } catch {
-      /* the group expires with the connection anyway */
+      await task;
+    } finally {
+      if (this.syncTask === task) this.syncTask = null;
+      if (this.connection === connection && this.desiredRevision !== revision)
+        void this.syncGroups();
     }
   }
 
@@ -174,9 +250,10 @@ class RealtimeClient {
         connection.onreconnected(() => {
           if (this.connection !== connection) return;
           // The server forgets group membership on a new connection, so re-join.
-          const channels = [...this.joined];
           this.joined.clear();
-          void this.join(channels.length > 0 ? channels : ALL).finally(() => {
+          this.syncTask = null;
+          this.desiredRevision += 1;
+          void this.syncGroups().finally(() => {
             if (this.connection !== connection) return;
             for (const listener of this.reconnectListeners) listener();
           });
@@ -192,7 +269,7 @@ class RealtimeClient {
         try {
           await connection.start();
           if (this.connection === connection) {
-            await this.subscribeChannels(connection, ALL);
+            await this.syncGroups();
             const recovered = this.everConnected;
             this.everConnected = true;
             // Automatic reconnect calls onreconnected above. This covers the
@@ -223,6 +300,10 @@ class RealtimeClient {
     this.listeners.clear();
     this.reconnectListeners.clear();
     this.everConnected = false;
+    this.permanent.clear();
+    this.retained.clear();
+    if (this.wakeTimer !== null) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
     await this.disconnect();
   }
 
@@ -231,6 +312,7 @@ class RealtimeClient {
     this.connection = null;
     this.starting = null;
     this.joined.clear();
+    this.syncTask = null;
     try {
       await connection?.stop();
     } catch {

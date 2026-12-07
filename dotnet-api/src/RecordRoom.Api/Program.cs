@@ -459,6 +459,12 @@ if (app.Configuration.GetValue("Hangfire:EnableScheduling", true))
         Cron.Minutely(),
         new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
+    recurring.AddOrUpdate<ScanProcessingJobs>(
+        "reconcile-scan-ocr-jobs",
+        job => job.ReconcileScanOcrJobsAsync(CancellationToken.None),
+        Cron.Minutely(),
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
     app.Logger.LogInformation(
         "Hangfire recurring jobs scheduled: overdue receipts '{OverdueCron}', audit retention '{PruneCron}' (UTC).",
         overdueCron,
@@ -546,7 +552,7 @@ app.MapGet("/api/health", async (
             var staleAttachmentJobs = await db.DocumentOcrJobs.AsNoTracking().CountAsync(job =>
                 job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore));
             var staleScanJobs = await db.ScanOcrJobs.AsNoTracking().CountAsync(job =>
-                job.Status == "Running" && (job.StartedAt == null || job.StartedAt <= staleBefore));
+                job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore));
             stuckOcrJobs = staleAttachmentJobs + staleScanJobs;
         }
         catch

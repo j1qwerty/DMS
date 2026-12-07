@@ -113,6 +113,25 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
         }
         return ApiResults.FromResult(result);
     }
+
+    [Authorize(Policy = "perm:digitization.review")]
+    [HttpPost("reset-workspace")]
+    public async Task<IResult> ResetWorkspace(int fileId, ScanWorkspaceResetInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+            return ApiResults.FromResult(Result<FileScanPageDto[]>.Fail(
+                "Reload the workspace before resetting it.", "expectedWorkspaceRevision"));
+        var result = await studio.ResetWorkspaceAsync(
+            fileId, input.EligibleScanIds ?? [], input.ExpectedWorkspaceRevision, ct);
+        if (!result.IsSuccess && result.Errors.Any(error => error.Field == "expectedWorkspaceRevision"))
+        {
+            var latest = await scans.ListByFileAsync(fileId, ct);
+            return Results.Conflict(new ApiResponse<ScanWorkspaceResetConflict>(false,
+                new(latest.FirstOrDefault()?.WorkspaceRevision, latest.Select(page => page.Id).ToArray()),
+                result.Errors));
+        }
+        return ApiResults.FromResult(result);
+    }
 }
 
 [ApiController]
@@ -311,6 +330,7 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
 }
 
 public sealed record ScanRevisionConflict(string? CurrentRevision);
+public sealed record ScanWorkspaceResetConflict(string? CurrentRevision, long[] CurrentScanIds);
 public sealed record ScanOcrRevisionConflict(
     int CurrentRevision, string? CurrentText, string CurrentTextSource, string CurrentSourceRevision);
 
@@ -377,10 +397,12 @@ public class UploadsController(IUploadsService uploads, IDocumentAccessAudit acc
 [Tags("Bulk")]
 public class BulkController(IBulkService bulk) : ControllerBase
 {
+    [Authorize(Policy = "perm:files.bulkImport")]
     [HttpGet("jobs")]
     public async Task<IResult> Jobs([FromQuery] int page = 1, [FromQuery] int pageSize = 25, CancellationToken ct = default) =>
         Results.Ok(ApiResponse<PagedResult<BulkJobSummaryDto>>.Ok(await bulk.JobsAsync(page, pageSize, ct)));
 
+    [Authorize(Policy = "perm:files.bulkImport")]
     [HttpGet("jobs/{id:long}")]
     public async Task<IResult> Job(long id, CancellationToken ct)
     {

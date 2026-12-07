@@ -31,6 +31,10 @@ public interface IScanStudioService
         int fileId, long[] previousScanIds, long[] stagedScanIds,
         string? expectedWorkspaceRevision = null, CancellationToken ct = default);
 
+    /// <summary>Atomically removes the explicitly eligible pages from a revision-guarded workspace.</summary>
+    Task<Result<FileScanPageDto[]>> ResetWorkspaceAsync(
+        int fileId, long[] eligibleScanIds, string? expectedWorkspaceRevision = null, CancellationToken ct = default);
+
     /// <summary>Writes a rotated processed copy (quarter turns).</summary>
     Task<Result<FileScanPageDto>> RotateAsync(long scanId, ScanRotateInput input, CancellationToken ct = default);
 
@@ -268,6 +272,77 @@ public sealed class ScanStudioService(
         var workspaceRevision = ScanRevision.Workspace(currentPages);
         return Result<FileScanPageDto[]>.Ok(
             await fileRefs.EnrichAsync(currentPages.Select(page => ToDto(page, file) with
+            {
+                WorkspaceRevision = workspaceRevision,
+            }).ToArray(), ct));
+    }
+
+    public async Task<Result<FileScanPageDto[]>> ResetWorkspaceAsync(
+        int fileId, long[] eligibleScanIds, string? expectedWorkspaceRevision, CancellationToken ct)
+    {
+        if (eligibleScanIds is null || eligibleScanIds.Distinct().Count() != eligibleScanIds.Length)
+            return Result<FileScanPageDto[]>.Fail("Eligible scan ids must not contain duplicates.", "eligibleScanIds");
+        if (string.IsNullOrWhiteSpace(expectedWorkspaceRevision))
+            return Result<FileScanPageDto[]>.Fail("Reload the workspace before resetting it.", "expectedWorkspaceRevision");
+
+        var file = await FileByIdAsync(fileId, ct);
+        if (file is null) return Result<FileScanPageDto[]>.Fail("File not found.", "fileId");
+
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (!await ScanRevision.LockWorkspaceAsync(db, fileId, ct))
+            return Result<FileScanPageDto[]>.Fail("A workspace update is in progress. Reload and retry.", "expectedWorkspaceRevision");
+
+        var pages = await db.ScanPages
+            .Where(page => page.Barcode == file.Barcode)
+            .OrderBy(page => page.OrderIndex).ThenBy(page => page.Id)
+            .ToListAsync(ct);
+        var revision = ScanRevision.Workspace(pages);
+        if (!string.Equals(revision, expectedWorkspaceRevision, StringComparison.Ordinal))
+            return Result<FileScanPageDto[]>.Fail(
+                $"The workspace changed (current revision {revision}). Reload before resetting it.",
+                "expectedWorkspaceRevision");
+
+        var eligibleIds = eligibleScanIds.ToHashSet();
+        if (pages.Any(page => eligibleIds.Contains(page.Id) && page.Status == PageStatus.Approved
+            && !current.IsInRole(Role.Admin)))
+            return Result<FileScanPageDto[]>.Fail("Approved scans can only be removed by an admin.", "eligibleScanIds");
+        if (pages.Count(page => eligibleIds.Contains(page.Id)) != eligibleIds.Count)
+            return Result<FileScanPageDto[]>.Fail(
+                "Every eligible scan id must belong to the current workspace. Reload and retry.", "eligibleScanIds");
+
+        var removed = pages.Where(page => eligibleIds.Contains(page.Id)).ToArray();
+        if (removed.Length > 0)
+        {
+            var storageKeys = removed
+                .SelectMany(page => new[] { page.StorageKey, page.ProcessedStorageKey })
+                .Where(key => !string.IsNullOrWhiteSpace(key)).Cast<string>().Distinct().ToArray();
+            db.ScanPages.RemoveRange(removed);
+            foreach (var page in removed)
+                await audit.LogAsync(db, AuditAction.Delete, "FileScanPage", page.Id.ToString(),
+                    $"{page.FileName} v{page.Version}", "removed by Studio workspace reset",
+                    $"Studio reset removed page {page.PageNo} v{page.Version} from {file.Barcode}", ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
+            catch
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+
+            // Workspace page bytes are separate from the original file attachments and built PDFs.
+            foreach (var key in storageKeys) await TryDeleteAsync(key);
+        }
+
+        var remaining = await db.ScanPages.AsNoTracking()
+            .Where(page => page.Barcode == file.Barcode)
+            .OrderBy(page => page.OrderIndex).ThenBy(page => page.PageNo).ThenBy(page => page.Version)
+            .ToListAsync(ct);
+        var workspaceRevision = ScanRevision.Workspace(remaining);
+        return Result<FileScanPageDto[]>.Ok(
+            await fileRefs.EnrichAsync(remaining.Select(page => ToDto(page, file) with
             {
                 WorkspaceRevision = workspaceRevision,
             }).ToArray(), ct));

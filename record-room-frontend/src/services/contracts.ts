@@ -71,6 +71,11 @@ export interface ScanOcrRevisionConflict {
   currentSourceRevision: string;
 }
 
+export interface ScanWorkspaceResetConflict {
+  currentRevision: string | null;
+  currentScanIds: string[];
+}
+
 export type ConflictAwareResult<T, Conflict> =
   | { ok: true; value: T }
   | { ok: false; error: string; field?: string; conflict?: Conflict };
@@ -438,6 +443,12 @@ export interface ScanApi {
     stagedScanIds: string[],
     expectedWorkspaceRevision: string,
   ): Promise<Result<FileScan[]>>;
+  /** Atomically removes only the requested current pages, with stale membership returned on conflict. */
+  resetWorkspace(
+    fileId: string,
+    eligibleScanIds: string[],
+    expectedWorkspaceRevision: string,
+  ): Promise<ConflictAwareResult<FileScan[], ScanWorkspaceResetConflict>>;
   /** Writes a rotated processed copy (quarter turns); the original is kept. */
   rotate(scanId: string, degrees: 90 | 180 | 270, expectedSourceRevision: string): Promise<Result<FileScan>>;
   /** Applies deskew / despeckle / binarize / crop / contrast as the processed copy. */

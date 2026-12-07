@@ -13,7 +13,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { service, store, dataSource, type RecordRoomService } from '../services';
 import { session } from '../services/impl/session';
-import { notificationMatchesChannels, realtime, type Channel } from '../services/realtime';
+import {
+  notificationMatchesChannels,
+  realtime,
+  realtimeGroupsForQuery,
+  type Channel,
+} from '../services/realtime';
 import { pushToast } from '../lib/toastStore';
 import type { DbShape } from '../services/store';
 import type { AppUser, Role } from '../types';
@@ -112,12 +117,17 @@ export function useQuery<T>(
   // resubscribe in a loop.
   const channelKey = channels.join(',');
   const entityKey = entityIds?.map(String).sort().join(',') ?? '';
+  const hasEntityScope = entityIds !== undefined;
 
   useEffect(() => {
     if (channelKey.length === 0) return;
     const list = channelKey.split(',') as Channel[];
-    const scopedEntityIds = entityKey ? new Set(entityKey.split(',')) : null;
-    void realtime.join(list);
+    const scopedEntityIds = hasEntityScope
+      ? new Set(entityKey ? entityKey.split(',').map((id) => String(Number(id))) : [])
+      : null;
+    const releaseGroups = realtime.retain(
+      realtimeGroupsForQuery(list, scopedEntityIds ? [...scopedEntityIds] : undefined),
+    );
     let notificationTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribeNotifications = realtime.subscribe((notification) => {
       if (!notificationMatchesChannels(notification.channel, list)) return;
@@ -134,8 +144,9 @@ export function useQuery<T>(
       if (notificationTimer !== null) clearTimeout(notificationTimer);
       unsubscribeNotifications();
       unsubscribeReconnect();
+      releaseGroups();
     };
-  }, [channelKey, entityKey]);
+  }, [channelKey, entityKey, hasEntityScope]);
 
   // Local mode has no SignalR: the in-memory store publishes after every
   // mutation, so refetch straight from it. Without this, a write on one screen
@@ -147,30 +158,6 @@ export function useQuery<T>(
     const unsubscribe = store.subscribe(() => setNonce((n) => n + 1));
     return () => {
       unsubscribe();
-    };
-  }, []);
-
-  // Refetch when the tab becomes visible again: a dropped realtime connection
-  // or a sleep/wake cycle otherwise leaves the screen on old rows until F5.
-  // Cheap and a reliable last line of defence for the http adapter.
-  useEffect(() => {
-    if (dataSource !== 'api') return;
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    const refresh = () => {
-      if (document.visibilityState !== 'visible' || refreshTimer !== null) return;
-      // Browsers commonly emit focus and visibilitychange for the same return
-      // to the tab. One short debounce prevents two identical requests.
-      refreshTimer = setTimeout(() => {
-        refreshTimer = null;
-        if (document.visibilityState === 'visible') setNonce((n) => n + 1);
-      }, 100);
-    };
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      if (refreshTimer !== null) clearTimeout(refreshTimer);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
     };
   }, []);
 

@@ -34,6 +34,12 @@ public static class RealtimeChannels
         Files, Config, Locations, Issues, Movements, Digitization, Audit,
         Dashboard, Uploads,
     }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>Channels whose events can also target a single numeric resource.</summary>
+    public static readonly FrozenSet<string> ResourceScoped = new[]
+    {
+        Files, Digitization,
+    }.ToFrozenSet(StringComparer.Ordinal);
 }
 
 /// <summary>

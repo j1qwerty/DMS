@@ -3,6 +3,7 @@ import {
   ArrowClockwise,
   CaretLeft,
   CaretRight,
+  DownloadSimple,
   MagnifyingGlass,
   MagnifyingGlassMinus,
   MagnifyingGlassPlus,
@@ -235,7 +236,11 @@ function PdfViewerInner({
   return (
     <div className={`flex flex-col ${heightClassName}`}>
       <div className="flex-shrink-0 flex flex-wrap items-center gap-2 border-b border-base px-3 py-2 bg-[var(--rr-surface)]">
-        <div className="flex items-center rounded-lg border border-base bg-[var(--rr-surface)]">
+        <div
+          role="group"
+          aria-label="Page navigation"
+          className="flex items-center rounded-lg border border-base bg-[var(--rr-surface)]"
+        >
           <button
             type="button"
             onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
@@ -267,7 +272,11 @@ function PdfViewerInner({
         </div>
         <span className="muted text-xs font-semibold">of {numPages || '…'}</span>
 
-        <div className="flex items-center rounded-lg border border-base bg-[var(--rr-surface)]">
+        <div
+          role="group"
+          aria-label="Zoom and fit"
+          className="flex items-center rounded-lg border border-base bg-[var(--rr-surface)]"
+        >
           <button
             type="button"
             onClick={() => {
@@ -352,45 +361,59 @@ function PdfViewerInner({
           <ArrowClockwise size={16} />
         </button>
 
-        <div className="ml-auto flex min-w-40 items-center gap-1 rounded-lg border border-base bg-[var(--rr-surface)] pl-2">
-          <MagnifyingGlass size={14} className="muted" />
-          <input
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setSearchMessage(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void findNext(query);
-              }
-            }}
-            placeholder="Search in document"
-            aria-label="Search in document"
-            className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--rr-muted)]"
-          />
-          <button
-            type="button"
-            onClick={() => void findNext(query)}
-            disabled={searching || !pdf || !query.trim()}
-            className="focus-ring m-1 rounded-md px-2 py-1 text-xs font-semibold hover:bg-[var(--rr-surface-2)] disabled:opacity-50"
+        <div className="ml-auto flex min-w-40 flex-wrap items-center gap-1">
+          <div
+            role="group"
+            aria-label="Find in document"
+            className="flex min-w-40 flex-1 items-center gap-1 rounded-lg border border-base bg-[var(--rr-surface)] pl-2"
           >
-            {searching ? '…' : 'Find'}
-          </button>
-          {query.trim() && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
+            <MagnifyingGlass size={14} className="muted" />
+            <input
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
                 setSearchMessage(null);
               }}
-              aria-label="Clear search"
-              className="focus-ring m-1 rounded-md p-1 hover:bg-[var(--rr-surface-2)]"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void findNext(query);
+                }
+              }}
+              placeholder="Search in document"
+              aria-label="Search in document"
+              className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--rr-muted)]"
+            />
+            <button
+              type="button"
+              onClick={() => void findNext(query)}
+              disabled={searching || !pdf || !query.trim()}
+              className="focus-ring m-1 rounded-md px-2 py-1 text-xs font-semibold hover:bg-[var(--rr-surface-2)] disabled:opacity-50"
             >
-              <X size={12} />
+              {searching ? '…' : 'Find'}
             </button>
-          )}
+            {query.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setSearchMessage(null);
+                }}
+                aria-label="Clear search"
+                className="focus-ring m-1 rounded-md p-1 hover:bg-[var(--rr-surface-2)]"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+          <a
+            href={src}
+            download={filename}
+            className="focus-ring inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-base px-2.5 text-xs font-semibold hover:bg-[var(--rr-surface-2)]"
+            aria-label={`Download ${filename}`}
+          >
+            <DownloadSimple size={15} /> Download
+          </a>
         </div>
         {searchMessage && (
           <p role="status" className="basis-full px-1 text-xs muted">

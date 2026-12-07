@@ -46,7 +46,10 @@ function workspaceRevisionOf(rows: FileScan[]): string {
       (a, b) =>
         (a.orderIndex ?? a.pageNo) - (b.orderIndex ?? b.pageNo) || a.id.localeCompare(b.id),
     )
-    .map((row) => `${row.id}:${row.orderIndex ?? row.pageNo}`)
+    .map(
+      (row) =>
+        `${row.id}:${row.orderIndex ?? row.pageNo}:${row.status}:${sourceRevisionOf(row)}`,
+    )
     .join('|');
 }
 
@@ -796,6 +799,66 @@ export const scansService: ScanApi = {
       });
     });
     return ok(await scansService.list(fileId));
+  },
+
+  async resetWorkspace(fileId, eligibleScanIds, expectedWorkspaceRevision) {
+    const role = session.role();
+    if (!can(role, 'digitization.review')) {
+      return {
+        ok: false,
+        error: 'Studio workspace reset requires review access.',
+        field: 'permission',
+      };
+    }
+    const file = await filesService.get(fileId);
+    if (!file) return { ok: false, error: 'File not found.', field: 'fileId' };
+    if (new Set(eligibleScanIds).size !== eligibleScanIds.length) {
+      return {
+        ok: false,
+        error: 'Eligible scan ids must not contain duplicates.',
+        field: 'eligibleScanIds',
+      };
+    }
+
+    const existing = store.getState().scanPages.filter((row) => row.fileBarcode === file.fileBarcode);
+    if (workspaceRevisionOf(existing) !== expectedWorkspaceRevision) {
+      return {
+        ok: false,
+        error: 'The workspace changed. Review its current pages before resetting.',
+        field: 'expectedWorkspaceRevision',
+        conflict: {
+          currentRevision: workspaceRevisionOf(existing),
+          currentScanIds: existing.map((row) => row.id),
+        },
+      };
+    }
+    const eligibleIds = new Set(eligibleScanIds);
+    const removed = existing.filter((row) => eligibleIds.has(row.id));
+    if (removed.length !== eligibleIds.size) {
+      return {
+        ok: false,
+        error: 'Every eligible scan id must belong to the current workspace.',
+        field: 'eligibleScanIds',
+      };
+    }
+    if (removed.some((row) => row.status === 'Approved' && role !== 'Admin')) {
+      return { ok: false, error: 'Approved scans can only be removed by an admin.', field: 'eligibleScanIds' };
+    }
+
+    store.update((draft) => {
+      draft.scanPages = draft.scanPages.filter((row) => !eligibleIds.has(row.id));
+      for (const page of removed) {
+        log(draft, {
+          action: 'Delete',
+          entity: 'FileScanPage',
+          entityId: page.id,
+          before: `${page.filename} · v${page.version}`,
+          after: 'removed by Studio workspace reset',
+          summary: `Studio reset removed page ${page.pageNo} v${page.version} from ${file.fileBarcode}`,
+        });
+      }
+    });
+    return { ok: true, value: await scansService.list(fileId) };
   },
 
   async runOcr(scanId) {

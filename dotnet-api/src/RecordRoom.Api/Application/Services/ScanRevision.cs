@@ -14,7 +14,7 @@ internal static class ScanRevision
 
     public static string Workspace(IEnumerable<FileScanPage> pages) => Hash(string.Join(";",
         pages.OrderBy(page => page.OrderIndex).ThenBy(page => page.Id)
-            .Select(page => $"{page.Id}:{page.OrderIndex}")));
+            .Select(page => $"{page.Id}:{page.OrderIndex}:{page.Status}:{Source(page)}")));
 
     private static string Hash(string value) => Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(value)));
