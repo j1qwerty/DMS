@@ -278,6 +278,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 
 **FE-16 implementation, commit `1884677`.** Search query/filter/page state is URL-backed, result ranges use returned totals, empty results differ from request errors, retry is available, the inert AI toggle is removed, and the UI says standalone attachment OCR is not indexed. BE-06 indexing and manual coverage remain open.
 
+**FE-16 feature-gate continuation.** When the Rooms & Shelves feature is disabled, registry room/section/shelf filters, physical-location columns, location export fields and the rooms lookup request are now hidden/skipped. Stale location query parameters no longer silently constrain those searches, and page help text describes only currently available location data. Frontend production build passed; attachment OCR search indexing (BE-06) and role/flag profile checks remain open.
+
 ### [ ] FE-17 · P1 · Restore registry filters and make navigation consistent
 
 **Observed.** `App.KeyedFilesPage` remounts on URL `q|status`; `FilesPage` initializes those values from the URL and keeps sort, other filters and pagination in component state. Browser Back can therefore lose the operator's filtered place. `FilesPage.patch` already clears page-local selection. `useBackTarget` counts path navigation types and lacks a review parent; same-path history and browser-forward need reproduction. `AppShell` scrolls to the top on each pathname. The palette declares command permissions but currently uses only the barcode feature in its command filter. Its stored search results are addressed in FE-31.

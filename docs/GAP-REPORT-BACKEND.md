@@ -159,6 +159,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-06 attachment OCR search continuation.** Registry search now includes persisted attachment `OcrPagesJson` for the newest version of each record. SQL Server full-text search uses an auto-tracked `RecordFileDocuments` index when all search-source indexes are present; the no-FTS path uses the same paged record query with substring matching. `MatchedVia` evaluates OCR source matches using that same engine and newest-version rule. This closes the stored-JSON search path, but does not yet normalize legacy sidecar-only OCR into page rows, add page snippets, or complete BE-06 visibility/permission and SQL Server coverage requirements.
 
+**BE-06 deterministic paging slice.** Registry sort fields now include the record ID as a tie-breaker in both ascending and descending sorts, keeping equal-value records stable across page boundaries. Exact barcode/file-number lookup priority and sidecar-only OCR indexing remain open. API production build passed; SQL Server paging/search verification remains pending.
+
 **BE-06.1 implementation, commit `bb885b3`.** The backend production build passed after fixing one search-flag scope error found by that build. No SQL Server/FTS execution or tests were run. The manual plan covers exact source version, correction/clear, stale older-version removal, full-text and LIKE paths.
 
 ### [ ] BE-07 · P0 · Enforce document and review permissions at reads and mutations
@@ -252,6 +254,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Pass when** a mixed image/PDF registration can retry only failed items against the same file, a disconnect after commit yields one version, parallel deliberate versions remain distinct, and a rejected upload leaves no visible ready scan or leaked blob. Depends on BE-02/12 and FE-11.
 
 **BE-10.1 implementation, commit `03cac89`.** A document upload accepts a record-scoped operation GUID. A matching replay returns the committed document version and removes its duplicate temporary blob; reusing that key with different content or upload mode returns a conflict. The registration UI reuses the same key and the local adapter follows the same rule. Frontend and API builds passed. Page-scan idempotency, distinct concurrent version allocation, upload/page limits and orphan cleanup remain open.
+
+**BE-10 upload retry continuation.** After safely storing the retried payload, the service now checks for an already-committed operation before allocating the next version. A matching retry returns that exact row and removes the duplicate blob; mismatched payload/mode continues to return a conflict. The unique-index conflict recovery remains for concurrent first attempts. API production build passed; concurrent SQL retry and orphan-cleanup acceptance remain pending.
 
 ### [ ] BE-10B · P2 · Amend registry metadata with authorization and history (N11)
 
@@ -378,6 +382,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Pass when** an operator can see a failed job's safe reason and resume according to policy, alert/workload signals match known fixture runs, and the console cannot expose another user's protected source. Depends on BE-01/02/07B, coordinates FE-22.
 
 **Implemented observability slice, commit `482a620`.** Attachment and scan OCR logs now expose stable job IDs, bounded failure categories, queue age, duration, retry attempt/delay and page counters without OCR text or provider exception details. Startup logs report storage writability and OCR engine availability. `/api/health` reports stale running OCR-job count when measurable and `null` when the database/metric is unavailable (never a misleading zero). Windows x64 API project build passed with 0 errors and 2 existing nullable warnings. Health behavior and log redaction are manual-pending; no N7 job console or retry/cancel API was added.
+
+**BE-15 session attribution continuation.** Successful document-byte access audits now resolve the authenticated `jti` to the exact open successful login-history row and include only its numeric `loginHistoryId` in the audit summary, never the token identifier. The existing two-minute source/mode/actor dedupe is now also session-row-specific so concurrent sessions do not suppress one another. API production build passed; document route coverage, SQL multi-session acceptance, retention and real access-log review remain pending.
 
 ### [ ] BE-18 · P0 · Put the actual production dependencies into verification
 

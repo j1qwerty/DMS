@@ -2,6 +2,19 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 25 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution with 0 errors and two existing nullable warnings (`Program.cs` Redis registration, `RateLimitMiddleware.cs`). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| BE-06 stable registry pages | Seed records that tie on every sortable value. Request consecutive pages in both sort directions while records remain unchanged; verify no duplicate or omitted row and stable ordering by record ID. Run this on SQL Server alongside search/FTS and fallback lanes. Exact-code priority and legacy sidecar indexing remain open. |
+| BE-10 lost upload response | Upload a document with an operation ID, discard the response, retry the same bytes/name/content type/import mode, and confirm the original version is returned with no additional row and no lingering duplicate blob. Reuse the operation ID with changed bytes, filename, mode and record; confirm conflict. Race first attempts in two SQL sessions and inspect temporary/orphan blobs. |
+| BE-15 session-specific document access | Open/download the same protected source from two concurrent logins for one actor within two minutes. Confirm each session gets one event and repeated reads only dedupe within its own session. Verify audit contains numeric loginHistoryId but no raw jti/token; close a session, check no active session attribution and ensure a later valid session records separately. Cover attachment, scan, map and derivative routes. |
+| FE-16 Rooms & Shelves feature gate | Turn Rooms & Shelves on/off with role profiles. Confirm filters/columns/mobile card/location export fields and lookup calls follow the flag; stale location query parameters do not filter while off and are preserved/restored appropriately when on. Confirm search results and API totals remain accurate. |
+
+The API solution compiled with the test project, but no tests were executed. Commit and push details will be recorded after the build-passing batch is committed.
+
 ## Batch 24 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the API solution (0 warnings/errors). The first frontend build caught TypeScript inference errors in the new job summary; they were fixed before the passing build. No tests, API calls, SQL scenarios, browser checks or screenshots were run.

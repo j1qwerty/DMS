@@ -206,14 +206,32 @@ public sealed class FilesService(
         var descending = string.Equals(q.Direction, "desc", StringComparison.OrdinalIgnoreCase);
         query = (q.Sort?.ToLower()) switch
         {
-            "subject" => descending ? query.OrderByDescending(f => f.Subject) : query.OrderBy(f => f.Subject),
-            "filebarcode" => descending ? query.OrderByDescending(f => f.Barcode) : query.OrderBy(f => f.Barcode),
-            "year" => descending ? query.OrderByDescending(f => f.Year) : query.OrderBy(f => f.Year),
-            "department" => descending ? query.OrderByDescending(f => f.Department) : query.OrderBy(f => f.Department),
-            "lastmovement" => descending ? query.OrderByDescending(f => f.LastMovementAt) : query.OrderBy(f => f.LastMovementAt),
-            "shelf" => descending ? query.OrderByDescending(f => f.Shelf!.Code) : query.OrderBy(f => f.Shelf!.Code),
-            "status" => descending ? query.OrderByDescending(f => f.Status) : query.OrderBy(f => f.Status),
-            _ => descending ? query.OrderByDescending(f => f.FileNumber) : query.OrderBy(f => f.FileNumber),
+            // Include the primary key as a stable tie-break so rows cannot jump
+            // between pages when their selected sort value is identical.
+            "subject" => descending
+                ? query.OrderByDescending(f => f.Subject).ThenBy(f => f.Id)
+                : query.OrderBy(f => f.Subject).ThenBy(f => f.Id),
+            "filebarcode" => descending
+                ? query.OrderByDescending(f => f.Barcode).ThenBy(f => f.Id)
+                : query.OrderBy(f => f.Barcode).ThenBy(f => f.Id),
+            "year" => descending
+                ? query.OrderByDescending(f => f.Year).ThenBy(f => f.Id)
+                : query.OrderBy(f => f.Year).ThenBy(f => f.Id),
+            "department" => descending
+                ? query.OrderByDescending(f => f.Department).ThenBy(f => f.Id)
+                : query.OrderBy(f => f.Department).ThenBy(f => f.Id),
+            "lastmovement" => descending
+                ? query.OrderByDescending(f => f.LastMovementAt).ThenBy(f => f.Id)
+                : query.OrderBy(f => f.LastMovementAt).ThenBy(f => f.Id),
+            "shelf" => descending
+                ? query.OrderByDescending(f => f.Shelf!.Code).ThenBy(f => f.Id)
+                : query.OrderBy(f => f.Shelf!.Code).ThenBy(f => f.Id),
+            "status" => descending
+                ? query.OrderByDescending(f => f.Status).ThenBy(f => f.Id)
+                : query.OrderBy(f => f.Status).ThenBy(f => f.Id),
+            _ => descending
+                ? query.OrderByDescending(f => f.FileNumber).ThenBy(f => f.Id)
+                : query.OrderBy(f => f.FileNumber).ThenBy(f => f.Id),
         };
 
         var total = await query.CountAsync(ct);

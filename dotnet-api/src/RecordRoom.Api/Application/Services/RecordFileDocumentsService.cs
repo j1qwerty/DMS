@@ -84,6 +84,42 @@ public sealed class RecordFileDocumentsService(
         var storedResult = await documentStore.SaveAsync(document, ct);
         if (!storedResult.IsSuccess) return Result<RecordFileDocumentDto>.Fail(storedResult.Errors);
         var stored = storedResult.Value;
+        var requestedImportToStudio = importToStudio && stored.ContentType == "application/pdf";
+
+        // Resolve a completed operation before allocating another version. This is the common
+        // path after the server committed an upload but the client lost its response.
+        if (uploadOperationId is { } existingOperationId)
+        {
+            RecordFileDocument? committed;
+            try
+            {
+                committed = await db.FileDocuments.AsNoTracking()
+                    .FirstOrDefaultAsync(candidate => candidate.RecordFileId == fileId
+                        && candidate.UploadOperationId == existingOperationId, ct);
+            }
+            catch
+            {
+                await TryDeleteAsync(stored.StorageKey);
+                throw;
+            }
+
+            if (committed is not null)
+            {
+                await TryDeleteAsync(stored.StorageKey);
+                if (committed.Sha256 == stored.Sha256
+                    && committed.SizeBytes == stored.SizeBytes
+                    && committed.OriginalFileName == stored.OriginalFileName
+                    && committed.ContentType == stored.ContentType
+                    && committed.ImportToStudio == requestedImportToStudio)
+                {
+                    return Result<RecordFileDocumentDto>.Ok(ToDto(committed, file.Barcode));
+                }
+                return Result<RecordFileDocumentDto>.Fail(
+                    "This upload operation was already used for different file content. Start a new upload.",
+                    "uploadOperationId");
+            }
+        }
+
         var version = (await db.FileDocuments.AsNoTracking().Where(d => d.RecordFileId == fileId)
             .Select(d => (int?)d.Version).MaxAsync(ct) ?? 0) + 1;
         var row = new RecordFileDocument
@@ -93,7 +129,7 @@ public sealed class RecordFileDocumentsService(
             StorageKey = stored.StorageKey, ContentType = stored.ContentType, SizeBytes = stored.SizeBytes,
             Sha256 = stored.Sha256, UploadedAt = DateTime.UtcNow, UploadedBy = current.UserName,
             PageCount = stored.PageCount,
-            ImportToStudio = importToStudio && stored.ContentType == "application/pdf"
+            ImportToStudio = requestedImportToStudio
         };
         db.FileDocuments.Add(row);
         await audit.LogAsync(db, AuditAction.Create, "RecordFileDocument", "pending", "-",
@@ -117,7 +153,7 @@ public sealed class RecordFileDocumentsService(
                         && committed.SizeBytes == stored.SizeBytes
                         && committed.OriginalFileName == stored.OriginalFileName
                         && committed.ContentType == stored.ContentType
-                        && committed.ImportToStudio == (importToStudio && stored.ContentType == "application/pdf"))
+                        && committed.ImportToStudio == requestedImportToStudio)
                     {
                         return Result<RecordFileDocumentDto>.Ok(ToDto(committed, file.Barcode));
                     }

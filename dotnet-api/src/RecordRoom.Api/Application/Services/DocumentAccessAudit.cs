@@ -25,6 +25,20 @@ public sealed class DocumentAccessAudit(
         try
         {
             var actor = current.UserName;
+            var sessionId = current.SessionId;
+            var loginHistoryId = string.IsNullOrWhiteSpace(sessionId)
+                ? null
+                : await db.LoginHistory.AsNoTracking()
+                    .Where(entry => entry.SessionId == sessionId
+                        && entry.UserName == actor
+                        && entry.Outcome == LoginOutcome.Success
+                        && entry.LogoutAt == null)
+                    .OrderByDescending(entry => entry.Id)
+                    .Select(entry => (long?)entry.Id)
+                    .FirstOrDefaultAsync(ct);
+            var summary = loginHistoryId is long id
+                ? $"Authenticated document bytes accessed; loginHistoryId={id}."
+                : "Authenticated document bytes accessed.";
             var since = DateTime.UtcNow - DedupeWindow;
             var recent = await db.Audit.AsNoTracking().AnyAsync(entry =>
                 entry.Action == AuditAction.DocumentAccess
@@ -32,11 +46,12 @@ public sealed class DocumentAccessAudit(
                 && entry.EntityId == source
                 && entry.Actor == actor
                 && entry.After == (download ? "download" : "open")
+                && entry.Summary == summary
                 && entry.At >= since, ct);
             if (recent) return;
 
             await audit.LogAsync(db, AuditAction.DocumentAccess, "DocumentAccess", source,
-                "-", download ? "download" : "open", "Authenticated document bytes accessed.", ct);
+                "-", download ? "download" : "open", summary, ct);
             await db.SaveChangesAsync(ct);
         }
         catch (Exception ex)

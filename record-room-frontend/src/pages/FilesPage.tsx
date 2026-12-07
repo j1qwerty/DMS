@@ -113,7 +113,7 @@ function positiveInteger(value: string | null, fallback: number, max: number): n
   return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= max ? parsed : fallback;
 }
 
-function fileQueryFromParams(params: URLSearchParams): FileQuery {
+function fileQueryFromParams(params: URLSearchParams, recordRoom: boolean): FileQuery {
   const status = params.get('status') as FileStatus | null;
   const kind = params.get('kind') as RecordKind | null;
   const fileType = params.get('type') as FileType | null;
@@ -128,10 +128,10 @@ function fileQueryFromParams(params: URLSearchParams): FileQuery {
     fileType: fileType && FILE_TYPES.includes(fileType) ? fileType : 'All',
     eOfficeStatus:
       eOfficeStatus && ['Linked', 'Not linked'].includes(eOfficeStatus) ? eOfficeStatus : 'All',
-    roomId: params.get('room') || undefined,
-    sectionId: params.get('section') || undefined,
-    shelfId: params.get('shelf') || undefined,
-    area: params.get('area') || undefined,
+    roomId: recordRoom ? params.get('room') || undefined : undefined,
+    sectionId: recordRoom ? params.get('section') || undefined : undefined,
+    shelfId: recordRoom ? params.get('shelf') || undefined : undefined,
+    area: recordRoom ? params.get('area') || undefined : undefined,
     sort: sort && SORT_FIELDS.includes(sort) ? sort : DEFAULT_QUERY.sort,
     direction: params.get('dir') === 'desc' ? 'desc' : 'asc',
     page: positiveInteger(params.get('page'), DEFAULT_QUERY.page ?? 1, 1_000_000),
@@ -180,11 +180,11 @@ export function FilesPage() {
   const service = useService();
   const { allowed, user } = useSession();
   const { success } = useFlash();
-  const { barcode } = useFeatures();
+  const { barcode, recordRoom } = useFeatures();
 
   // Dashboard shortcuts link here with ?status=Missing or ?q=...
   const [params, setParams] = useSearchParams();
-  const query = fileQueryFromParams(params);
+  const query = fileQueryFromParams(params, recordRoom);
   const queryParamKey = params.toString();
 
   // E8: every registry search — from the topbar, the dashboard or the palette —
@@ -250,7 +250,11 @@ export function FilesPage() {
     ['files', 'issues'],
   );
   const { data: departments } = useQuery(() => service.files.departments(), [], [] as string[]);
-  const { data: rooms } = useQuery(() => service.locations.listRooms(), [], [] as Room[]);
+  const { data: rooms } = useQuery(
+    () => (recordRoom ? service.locations.listRooms() : Promise.resolve([] as Room[])),
+    [recordRoom],
+    [] as Room[],
+  );
 
   const selectedRows = result.items.filter((file) => selected.has(file.id));
   const allOnPageSelected = result.items.length > 0 && selectedRows.length === result.items.length;
@@ -302,9 +306,9 @@ export function FilesPage() {
     query.department !== 'All',
     query.fileType !== 'All',
     query.eOfficeStatus !== 'All',
-    Boolean(query.roomId),
-    Boolean(query.sectionId),
-    Boolean(query.shelfId),
+    recordRoom && Boolean(query.roomId),
+    recordRoom && Boolean(query.sectionId),
+    recordRoom && Boolean(query.shelfId),
   ].filter(Boolean).length;
   const anythingSet =
     activeFilters > 0 ||
@@ -357,7 +361,10 @@ export function FilesPage() {
       file.lastMovement,
     ]);
     // Barcode columns (0 and 15) are dropped when barcode features are off.
-    const keep = (_: unknown, index: number) => barcode || (index !== 0 && index !== 15);
+    const keep = (_: unknown, index: number) =>
+      (barcode || (index !== 0 && index !== 15)) &&
+      (recordRoom || ![11, 12, 13, 14].includes(index)) &&
+      (recordRoom || index !== 15);
     downloadCsv(
       `documents-${fileNameSuffix}.csv`,
       toCsv(
@@ -371,7 +378,11 @@ export function FilesPage() {
     <div className="space-y-4">
       <PageHeader
         title="Documents"
-        description="Find a document, open its scan or map, and see where the physical file is kept."
+        description={
+          recordRoom
+            ? 'Find a document, open its scan or map, and see where the physical file is kept.'
+            : 'Find a document and open its scan or map.'
+        }
         actions={
           <>
             <Button
@@ -575,60 +586,66 @@ export function FilesPage() {
                     />
                   </div>
                 </Field>
-                <Field label="Room" htmlFor="f-room">
-                  <SelectInput
-                    id="f-room"
-                    value={query.roomId ?? ''}
-                    onChange={(event) =>
-                      patch({
-                        roomId: event.target.value || undefined,
-                        sectionId: undefined,
-                        shelfId: undefined,
-                      })
-                    }
-                  >
-                    <option value="">All rooms</option>
-                    {rooms.map((room) => (
-                      <option key={room.id} value={room.id}>
-                        {room.code} — {room.name}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </Field>
-                <Field label="Section" htmlFor="f-section">
-                  <SelectInput
-                    id="f-section"
-                    value={query.sectionId ?? ''}
-                    onChange={(event) =>
-                      patch({ sectionId: event.target.value || undefined, shelfId: undefined })
-                    }
-                    disabled={!query.roomId}
-                  >
-                    <option value="">{query.roomId ? 'All sections' : 'Pick a room first'}</option>
-                    {sectionOptions.map((section) => (
-                      <option key={section.id} value={section.id}>
-                        {section.code} — {section.name}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </Field>
-                <Field label="Shelf" htmlFor="f-shelf" className="sm:col-span-2">
-                  <SelectInput
-                    id="f-shelf"
-                    value={query.shelfId ?? ''}
-                    onChange={(event) => patch({ shelfId: event.target.value || undefined })}
-                    disabled={!query.sectionId}
-                  >
-                    <option value="">
-                      {query.sectionId ? 'All shelves' : 'Pick a section first'}
-                    </option>
-                    {shelfOptions.map((shelf) => (
-                      <option key={shelf.id} value={shelf.id}>
-                        {shelf.label}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </Field>
+                {recordRoom && (
+                  <>
+                    <Field label="Room" htmlFor="f-room">
+                      <SelectInput
+                        id="f-room"
+                        value={query.roomId ?? ''}
+                        onChange={(event) =>
+                          patch({
+                            roomId: event.target.value || undefined,
+                            sectionId: undefined,
+                            shelfId: undefined,
+                          })
+                        }
+                      >
+                        <option value="">All rooms</option>
+                        {rooms.map((room) => (
+                          <option key={room.id} value={room.id}>
+                            {room.code} — {room.name}
+                          </option>
+                        ))}
+                      </SelectInput>
+                    </Field>
+                    <Field label="Section" htmlFor="f-section">
+                      <SelectInput
+                        id="f-section"
+                        value={query.sectionId ?? ''}
+                        onChange={(event) =>
+                          patch({ sectionId: event.target.value || undefined, shelfId: undefined })
+                        }
+                        disabled={!query.roomId}
+                      >
+                        <option value="">
+                          {query.roomId ? 'All sections' : 'Pick a room first'}
+                        </option>
+                        {sectionOptions.map((section) => (
+                          <option key={section.id} value={section.id}>
+                            {section.code} — {section.name}
+                          </option>
+                        ))}
+                      </SelectInput>
+                    </Field>
+                    <Field label="Shelf" htmlFor="f-shelf" className="sm:col-span-2">
+                      <SelectInput
+                        id="f-shelf"
+                        value={query.shelfId ?? ''}
+                        onChange={(event) => patch({ shelfId: event.target.value || undefined })}
+                        disabled={!query.sectionId}
+                      >
+                        <option value="">
+                          {query.sectionId ? 'All shelves' : 'Pick a section first'}
+                        </option>
+                        {shelfOptions.map((shelf) => (
+                          <option key={shelf.id} value={shelf.id}>
+                            {shelf.label}
+                          </option>
+                        ))}
+                      </SelectInput>
+                    </Field>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -728,20 +745,22 @@ export function FilesPage() {
                     Columns
                   </summary>
                   <div className="absolute right-0 z-20 mt-1 w-44 rounded-xl border border-base bg-[var(--rr-surface)] p-3 shadow-lg">
-                    {COLUMN_DEFS.map((def) => (
-                      <label
-                        key={def.id}
-                        className="flex cursor-pointer items-center gap-2 py-1 text-xs"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={!hiddenColumns.has(def.id)}
-                          onChange={() => toggleColumn(def.id)}
-                          className="size-3.5 accent-[var(--rr-accent)]"
-                        />
-                        {def.label}
-                      </label>
-                    ))}
+                    {COLUMN_DEFS.filter((def) => def.id !== 'location' || recordRoom).map(
+                      (def) => (
+                        <label
+                          key={def.id}
+                          className="flex cursor-pointer items-center gap-2 py-1 text-xs"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={!hiddenColumns.has(def.id)}
+                            onChange={() => toggleColumn(def.id)}
+                            className="size-3.5 accent-[var(--rr-accent)]"
+                          />
+                          {def.label}
+                        </label>
+                      ),
+                    )}
                   </div>
                 </details>
               </div>
@@ -769,7 +788,7 @@ export function FilesPage() {
                       {!hiddenColumns.has('status') && (
                         <th className="px-4 py-3 font-semibold">Status</th>
                       )}
-                      {!hiddenColumns.has('location') && (
+                      {recordRoom && !hiddenColumns.has('location') && (
                         <th className="px-4 py-3 font-semibold">Location</th>
                       )}
                       <th className="px-4 py-3 font-semibold">Actions</th>
@@ -859,7 +878,7 @@ export function FilesPage() {
                               )}
                             </td>
                           )}
-                          {!hiddenColumns.has('location') && (
+                          {recordRoom && !hiddenColumns.has('location') && (
                             <td className="max-w-[220px] px-4 py-3.5">
                               <p className="text-[13px] leading-5">{file.location}</p>
                               <p className="muted mt-0.5 text-xs">Moved {file.lastMovement}</p>
@@ -921,10 +940,12 @@ export function FilesPage() {
                           {file.department} · {file.year}
                         </dd>
                       </div>
-                      <div className="col-span-2">
-                        <dt className="muted text-xs">Shelved at</dt>
-                        <dd className="mt-0.5">{file.location}</dd>
-                      </div>
+                      {recordRoom && (
+                        <div className="col-span-2">
+                          <dt className="muted text-xs">Shelved at</dt>
+                          <dd className="mt-0.5">{file.location}</dd>
+                        </div>
+                      )}
                       {file.status === 'Issued' && file.holder && (
                         <div className="col-span-2">
                           <dt className="muted text-xs">Held by</dt>
