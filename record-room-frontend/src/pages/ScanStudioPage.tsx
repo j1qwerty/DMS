@@ -2003,7 +2003,7 @@ export function ScanStudioPage() {
               </div>
             </div>
 
-            {/* Center page stepper */}
+            {/* Page stepper and direct page selection */}
             <div className="flex self-start items-center gap-1 rounded-lg border border-white/15 bg-white/5 p-1 sm:self-auto">
               <button
                 type="button"
@@ -2015,9 +2015,19 @@ export function ScanStudioPage() {
               >
                 <ArrowLeft size={14} />
               </button>
-              <span className="min-w-24 text-center text-xs font-semibold">
-                Position {lightboxIndex + 1} of {scans.length}
-              </span>
+              <select
+                value={lightboxScan.id}
+                onChange={(event) => setLightboxId(event.target.value)}
+                aria-label="Jump to a page in the Studio workspace"
+                title="Jump to a page in the Studio workspace"
+                className="focus-ring h-8 max-w-[min(48vw,15rem)] rounded-md border border-white/15 bg-slate-900 px-2 text-xs font-semibold text-white"
+              >
+                {scans.map((scan, index) => (
+                  <option key={scan.id} value={scan.id} className="text-[var(--rr-text)]">
+                    Position {index + 1} of {scans.length} · Page {scan.pageNo} · {scan.filename}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => stepLightbox(1)}

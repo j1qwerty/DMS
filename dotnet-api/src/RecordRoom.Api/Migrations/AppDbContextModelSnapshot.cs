@@ -506,7 +506,15 @@ namespace RecordRoom.Api.Migrations
                     b.Property<long>("DocumentId")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("Engine")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Languages")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
@@ -545,6 +553,10 @@ namespace RecordRoom.Api.Migrations
 
                     b.Property<int>("RecordFileId")
                         .HasColumnType("int");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
 
                     b.Property<DateTime>("RequestedAt")
                         .HasColumnType("datetime2");

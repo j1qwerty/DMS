@@ -20,7 +20,6 @@ public interface IScanOcrJobService
 public sealed class ScanOcrJobService(
     AppDbContext db,
     IOcrEngineSelector engines,
-    IConfiguration configuration,
     IBackgroundJobClient backgroundJobs,
     IAuditWriter audit,
     ILogger<ScanOcrJobService> logger) : IScanOcrJobService
@@ -68,9 +67,7 @@ public sealed class ScanOcrJobService(
         if (active is not null) return Result<ScanOcrJobDto>.Ok(ToDto(active));
 
         var engine = await engines.GetAsync(ct);
-        var model = engine.Name == OcrEngineNames.Paddle
-            ? configuration["Ocr:Paddle:ModelDirectory"] ?? "PP-OCRv5 Mobile"
-            : engine.Describe().TessDataPath ?? configuration["Ocr:TessDataPath"] ?? "tessdata";
+        var model = OcrEngineNames.ModelLabel(engine.Name);
         var job = new ScanOcrJob
         {
             Id = Guid.NewGuid(),

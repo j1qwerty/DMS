@@ -2,6 +2,17 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 22 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution (0 errors, 2 existing nullable warnings in Redis registration and rate limiting). No tests, migration commands, SQL queries, API harness, browser checks, or screenshots were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| BE-01 attachment engine snapshot | Apply migration `20261207120000_AddAttachmentOcrEngineSnapshot` in the intended SQL environment. Queue an attachment OCR job and verify its DTO and row capture engine, languages and a safe model label without a server filesystem path. Change configured engine/language before a queued job runs and confirm its retry uses the saved snapshot. Confirm pre-migration jobs with null values use current defaults and still complete. |
+| FE-10 Studio direct page selection | At 1280×720, 768px and 390px in light/dark, open the Studio lightbox and jump directly among 1, 10 and 150 pages using the selector. Confirm position/page/filename labels, URL-backed page identity, Previous/Next behavior, selected OCR and Compare context, and that selection survives other Studio actions. Capture screenshots. |
+
+Commit and push details will be added after this build-passing batch is committed.
+
 ## Batch 21 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution (0 warnings, 0 errors). No tests, lint, formatting, browser checks, API harness, database queries or deployment checks were run.

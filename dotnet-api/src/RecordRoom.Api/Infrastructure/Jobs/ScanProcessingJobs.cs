@@ -576,9 +576,7 @@ public class ScanProcessingJobs(
                 if (page.StorageKey is not null && job is null)
                 {
                     var engine = await selector.GetAsync(ct);
-                    var model = engine.Name == OcrEngineNames.Paddle
-                        ? configuration["Ocr:Paddle:ModelDirectory"] ?? "PP-OCRv5 Mobile"
-                        : engine.Describe().TessDataPath ?? configuration["Ocr:TessDataPath"] ?? "tessdata";
+                    var model = OcrEngineNames.ModelLabel(engine.Name);
                     job = new ScanOcrJob
                     {
                         Id = Guid.NewGuid(), ScanId = scanId, SourceRevision = revision,
@@ -698,7 +696,9 @@ public class ScanProcessingJobs(
             buffer.ToArray(), doc.ContentType, ct,
             resumeAfterPage: completedPages is null ? job.PagesCompleted : 0,
             completedPages: completedPages,
-            recordPageOutcome: RecordPageAsync);
+            recordPageOutcome: RecordPageAsync,
+            engineName: job.Engine,
+            languages: job.Languages);
         if (error is not null)
             logger.LogWarning("OCR pass ended early for job {JobId} with category {FailureCategory}.",
                 job.Id, ClassifyOcrFailure(error));

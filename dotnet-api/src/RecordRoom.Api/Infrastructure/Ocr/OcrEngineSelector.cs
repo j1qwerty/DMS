@@ -6,6 +6,13 @@ public static class OcrEngineNames
 {
     public const string Tesseract = "tesseract";
     public const string Paddle = "paddleocr";
+
+    public static string ModelLabel(string engineName) => engineName switch
+    {
+        Paddle => "PaddleOCR model",
+        Tesseract => "Tesseract traineddata",
+        _ => "unknown",
+    };
 }
 
 public interface IOcrEngineSelector

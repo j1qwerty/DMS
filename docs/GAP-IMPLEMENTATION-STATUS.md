@@ -4,7 +4,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 ## Progress
 
-- **53 approved existing-fix/UI tasks:** 4 done, 4 build-pass, 45 partial, 0 untouched.
+- **53 approved existing-fix/UI tasks:** 3 done, 4 build-pass, 46 partial, 0 untouched.
 - **10 optional feature additions:** deferred by owner. Do not implement without renewed approval.
 - **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
 - `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
@@ -13,6 +13,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| Pending Batch 22 commit | FE-10, BE-01 | Studio lightbox direct page selection and attachment OCR engine/language/model snapshots are implemented; the OCR worker honors captured settings. Frontend build passed (5,275 modules); solution build passed (0 errors, 2 existing nullable warnings). No tests or migration execution. BE-01 status corrected from DONE to PARTIAL because attachment snapshot migration and manual acceptance remain outstanding. | See Batch 22 in the manual plan. |
 | `dd2450b` `fix(gaps): surface OCR runs and gate commands` | FE-04/17, BE-03; BE-16 source review; FE-23 existing safeguard confirmed | Workspace OCR progress/recovery, palette permission rechecks and recoverable per-page OCR outcomes implemented. Frontend build passed (5,275 modules); solution build passed (0 warnings/errors). No tests or runtime checks were run. BE-16 code gates and FE-23 CSV sanitization were found already implemented by source review; operational/import checks remain pending. | See Batch 21 in the manual plan. |
 | `dec0270` `fix(gaps): retain failed attachment recovery` | FE-11, BE-07 | Upload-retry visibility and map-route authorization slices committed and pushed. Frontend build passed (5,274 modules; known bundler warnings); solution build passed (0 errors, 2 existing nullable warnings). Tasks remain partial; manual checks are pending. | See Batch 20 in the manual plan. |
 | `e5dfc18` `fix(gaps): protect review and stale sessions` | FE-03/10/13/19/31, BE-04/07/09/16/16A | Partial slices committed and pushed. `pnpm build` passed; `dotnet build` solution passed (0 warnings/errors). Stale test-project calls were updated only so the solution compiles; no tests were run. | See Batch 19 in the manual plan for attachment OCR recovery, Studio screenshots/layout, review selection, wake dedup, correction audit, route access, review races, session revocation, capability refresh and restore rehearsal. |
@@ -39,6 +40,8 @@ Batch 20 build results: frontend `pnpm build` passed (5,274 modules; known Signa
 
 Batch 21 build results: frontend `pnpm build` passed (5,275 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution with 0 warnings and 0 errors. No tests, API harness, database checks, or browser checks were run.
 
+Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution with 0 errors and 2 existing nullable warnings (`Program.cs` Redis registration and `RateLimitMiddleware.cs`). No tests, migrations, SQL checks, or browser checks were run.
+
 ## P0 — release, authorization and data integrity
 
 | ID | Status | Latest implementation reference |
@@ -47,7 +50,7 @@ Batch 21 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-00B | DONE | `885a97e` |
 | FE-01 | PARTIAL | `4887f00` |
 | BE-00 | DONE | `eeae9dd` |
-| BE-01 | DONE | `2afe223` |
+| BE-01 | PARTIAL | Batch 22 pending (plus `2afe223`) |
 | BE-04 | PARTIAL | `e5dfc18` |
 | BE-02 | PARTIAL | `bb885b3` |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938`) |
@@ -77,7 +80,7 @@ Batch 21 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-04 | PARTIAL | `dd2450b` (plus `a5942d2`) |
 | FE-06 | PARTIAL | `c51f2e9` |
 | FE-07 | PARTIAL | `b3fad3f` |
-| FE-10 | PARTIAL | `e5dfc18` |
+| FE-10 | PARTIAL | Batch 22 pending (plus `e5dfc18`) |
 | FE-11 | PARTIAL | `dec0270` (plus `03cac89`) |
 | FE-14 | PARTIAL | `1884677` |
 | FE-16 | PARTIAL | `1884677` |

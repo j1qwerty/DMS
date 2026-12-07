@@ -87,6 +87,9 @@ public class DocumentOcrJob
     public int RecordFileId { get; set; }
     public long DocumentId { get; set; }
     public int SourceVersion { get; set; }
+    public string? Engine { get; set; }
+    public string? Languages { get; set; }
+    public string? Model { get; set; }
     public string Status { get; set; } = "Queued";
     public string Stage { get; set; } = "Queued";
     public DateTime RequestedAt { get; set; } = DateTime.UtcNow;

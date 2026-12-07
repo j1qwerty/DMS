@@ -9,6 +9,7 @@ using RecordRoom.Api.Infrastructure.Auth;
 using RecordRoom.Api.Infrastructure.Data;
 using RecordRoom.Api.Infrastructure.Jobs;
 using RecordRoom.Api.Infrastructure.Realtime;
+using RecordRoom.Api.Infrastructure.Ocr;
 
 namespace RecordRoom.Api.Application.Services;
 
@@ -36,13 +37,14 @@ public sealed record DocumentOcrCorrectionOutcome(bool Applied, int Revision);
 public sealed class RecordFileDocumentsService(
     AppDbContext db, IPrivateDocumentStore documentStore, IAuditWriter audit,
     ICurrentUserAccessor current, ILogger<RecordFileDocumentsService> logger,
-    IBackgroundJobClient backgroundJobs) : IRecordFileDocumentsService
+    IBackgroundJobClient backgroundJobs, IOcrEngineSelector? engines = null) : IRecordFileDocumentsService
 {
     private static RecordFileDocumentDto ToDto(RecordFileDocument d, string barcode) =>
         new(d.Id, d.RecordFileId, barcode, d.Version, d.OriginalFileName, d.ContentType, d.SizeBytes, d.Sha256, d.UploadedAt, d.UploadedBy, d.PageCount, d.ImportToStudio);
 
     private static DocumentOcrJobDto ToJobDto(DocumentOcrJob job) =>
-        new(job.Id, job.RecordFileId, job.DocumentId, job.SourceVersion, job.Status, job.Stage,
+        new(job.Id, job.RecordFileId, job.DocumentId, job.SourceVersion, job.Engine, job.Languages,
+            job.Model, job.Status, job.Stage,
             job.RequestedAt, job.StartedAt, job.FinishedAt, job.TotalPages, job.PagesCompleted,
             job.PagesSucceeded, job.PagesBlank, job.PagesFailed,
             ReadPageOutcomes(job.PageOutcomesJson), job.ResultRevision, job.FailureCode);
@@ -170,6 +172,9 @@ public sealed class RecordFileDocumentsService(
             .FirstOrDefaultAsync(ct);
         if (active is not null) return Result<DocumentOcrJobDto>.Ok(ToJobDto(active));
 
+        var engine = engines is null ? null : await engines.GetAsync(ct);
+        var model = engine is null ? null : OcrEngineNames.ModelLabel(engine.Name);
+
         var now = DateTime.UtcNow;
         var job = new DocumentOcrJob
         {
@@ -177,6 +182,9 @@ public sealed class RecordFileDocumentsService(
             RecordFileId = fileId,
             DocumentId = documentId,
             SourceVersion = document.Version,
+            Engine = engine?.Name,
+            Languages = engine?.Languages,
+            Model = model,
             RequestedAt = now,
             TotalPages = document.PageCount ?? (document.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ? 1 : null),
         };

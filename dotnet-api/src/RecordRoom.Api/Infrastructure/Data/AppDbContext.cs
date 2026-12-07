@@ -290,6 +290,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.ToTable("DocumentOcrJobs");
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.Engine).HasMaxLength(32);
+            e.Property(x => x.Languages).HasMaxLength(64);
+            e.Property(x => x.Model).HasMaxLength(256);
             e.Property(x => x.Status).HasMaxLength(24).IsRequired();
             e.Property(x => x.Stage).HasMaxLength(32).IsRequired();
             e.Property(x => x.FailureCode).HasMaxLength(64);

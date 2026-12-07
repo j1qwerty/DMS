@@ -99,7 +99,9 @@ public sealed class OcrTextExtractor(
         Func<int, string, CancellationToken, Task>? savePage = null,
         int resumeAfterPage = 0,
         IReadOnlyCollection<int>? completedPages = null,
-        Func<int, string?, string, string?, CancellationToken, Task>? recordPageOutcome = null)
+        Func<int, string?, string, string?, CancellationToken, Task>? recordPageOutcome = null,
+        string? engineName = null,
+        string? languages = null)
     {
         var result = new Dictionary<int, string>();
         if (!Enabled) return (result, new OcrEngineDisabledException("OCR is disabled by configuration."));
@@ -122,7 +124,10 @@ public sealed class OcrTextExtractor(
 
         try
         {
-            var engine = await engines.GetAsync(ct);
+            var engine = engineName is null
+                ? await engines.GetAsync(ct)
+                : await engines.GetAsync(engineName, ct);
+            var selectedLanguages = languages ?? engine.Languages;
             if (contentType == "application/pdf")
             {
                 var pageCount = GetPdfPageCount(blob);
@@ -150,7 +155,8 @@ public sealed class OcrTextExtractor(
                 try
                 {
                     rawText = await RunEngineAsync(
-                        token => engine.RunAsync(image, token), callerCancellation, timeout, engine.Name);
+                        token => engine.RunAsync(image, selectedLanguages, token),
+                        callerCancellation, timeout, engine.Name);
                     if (rawText is null)
                         throw new OcrEngineException($"{engine.Name} returned no result for page {page}.");
                 }
