@@ -22,6 +22,8 @@ public interface IRecordFileDocumentsService
     Task<Result<bool>> DeleteAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<Dictionary<int, string>?> GetOcrAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<DocumentOcrSnapshotDto?> GetOcrSnapshotAsync(int fileId, long documentId, CancellationToken ct = default);
+    Task<AttachmentOcrSidecarBackfillResult> BackfillOcrSidecarsAsync(
+        long? afterDocumentId, int batchSize, CancellationToken ct = default);
     Task<Result<DocumentOcrJobDto>> QueueOcrJobAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<DocumentOcrJobDto?> GetLatestOcrJobAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<DocumentOcrJobDto?> GetOcrJobAsync(int fileId, long documentId, Guid jobId, CancellationToken ct = default);
@@ -32,6 +34,8 @@ public interface IRecordFileDocumentsService
 
 public sealed record DocumentOcrSnapshotDto(Dictionary<int, string> Pages, int[] CorrectedPages, int Revision);
 public sealed record DocumentOcrCorrectionOutcome(bool Applied, int Revision);
+public sealed record AttachmentOcrSidecarBackfillResult(
+    int Scanned, int Materialized, int Skipped, long? NextAfterDocumentId, bool HasMore);
 
 /// <summary>File-level attachments, versioned independently from page-by-page digitization.</summary>
 public sealed class RecordFileDocumentsService(
@@ -42,6 +46,7 @@ public sealed class RecordFileDocumentsService(
     // Keep manual OCR corrections bounded when a PDF page count could not be read.
     // This is the hard ceiling used by OCR extraction, independent of its lower configurable limit.
     private const int MaxOcrPageWhenPdfPageCountUnknown = 100;
+    private const int MaxOcrSidecarBackfillBatchSize = 100;
 
     private static RecordFileDocumentDto ToDto(RecordFileDocument d, string barcode) =>
         new(
@@ -207,7 +212,7 @@ public sealed class RecordFileDocumentsService(
         if (row is null) return null;
 
         var pages = await ReadSavedOcrAsync(row, documentStore, logger, ct);
-        if (row.OcrPagesJson is null && pages.Count > 0)
+        if (row.OcrPagesJson is null && HasNonEmptyOcrText(pages))
         {
             // Older attachment OCR lives in a private <GUID>.ocr.json sidecar.
             // Materialize it into the indexed SQL column on first read so registry
@@ -223,6 +228,56 @@ public sealed class RecordFileDocumentsService(
         return new DocumentOcrSnapshotDto(pages,
             ReadCorrectedOcrPages(row).Order().ToArray(), row.OcrRevision);
     }
+
+    /// <summary>
+    /// Explicit Admin maintenance continuation for legacy attachment OCR sidecars.
+    /// Every call examines at most 100 rows and never runs during API startup.
+    /// </summary>
+    public async Task<AttachmentOcrSidecarBackfillResult> BackfillOcrSidecarsAsync(
+        long? afterDocumentId, int batchSize, CancellationToken ct = default)
+    {
+        var size = Math.Clamp(batchSize, 1, MaxOcrSidecarBackfillBatchSize);
+        var candidates = await db.FileDocuments.AsNoTracking()
+            .Where(document => document.OcrPagesJson == null
+                && (afterDocumentId == null || document.Id > afterDocumentId.Value))
+            .OrderBy(document => document.Id)
+            .Take(size + 1)
+            .ToListAsync(ct);
+        var hasMore = candidates.Count > size;
+        var batch = candidates.Take(size).ToArray();
+        var materialized = 0;
+
+        foreach (var document in batch)
+        {
+            try
+            {
+                var pages = await ReadSavedOcrAsync(document, documentStore, logger, ct);
+                if (!HasNonEmptyOcrText(pages)) continue;
+
+                var json = JsonSerializer.Serialize(pages);
+                materialized += await db.FileDocuments
+                    .Where(candidate => candidate.Id == document.Id
+                        && candidate.RecordFileId == document.RecordFileId
+                        && candidate.OcrPagesJson == null)
+                    .ExecuteUpdateAsync(update => update.SetProperty(candidate => candidate.OcrPagesJson, json), ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not materialize legacy OCR sidecar for document {DocumentId}.", document.Id);
+            }
+        }
+
+        var nextCursor = batch.Length > 0 ? batch[^1].Id : afterDocumentId;
+        return new AttachmentOcrSidecarBackfillResult(
+            batch.Length, materialized, batch.Length - materialized, nextCursor, hasMore);
+    }
+
+    private static bool HasNonEmptyOcrText(IReadOnlyDictionary<int, string> pages) =>
+        pages.Values.Any(text => !string.IsNullOrWhiteSpace(text));
 
     public async Task<Result<DocumentOcrJobDto>> QueueOcrJobAsync(
         int fileId, long documentId, CancellationToken ct = default)

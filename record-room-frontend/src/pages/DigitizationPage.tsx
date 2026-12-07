@@ -250,7 +250,15 @@ function Notice({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-type WorkFilter = 'all' | 'processing' | 'review' | 'attention';
+type WorkFilter =
+  | 'all'
+  | 'processing'
+  | 'review'
+  | 'attention'
+  | 'attachment-ocr-failed'
+  | 'studio-import-queued'
+  | 'studio-import-failed'
+  | 'marked-for-studio';
 
 function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   const service = useService();
@@ -377,15 +385,39 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
     reloadStudioImportJobs,
   ]);
 
-  const visible = rows.filter((row) =>
-    filter === 'processing'
-      ? processing(row) > 0
-      : filter === 'review'
-        ? reviewing(row) > 0
-        : filter === 'attention'
-          ? row.pagesRejected + row.pagesDuplicate > 0
-          : true,
-  );
+  const attachmentFilterReady =
+    canReadAttachmentJobs && !attachmentJobsLoading && !attachmentJobsError;
+  const studioImportFilterReady =
+    canReadStudioImportJobs && !studioImportJobsLoading && !studioImportJobsError;
+  const attachmentFilterSelected = filter === 'attachment-ocr-failed';
+  const studioImportFilterSelected =
+    filter === 'studio-import-queued' || filter === 'studio-import-failed';
+  const selectedJobFilterLoading =
+    (attachmentFilterSelected && canReadAttachmentJobs && attachmentJobsLoading) ||
+    (studioImportFilterSelected && canReadStudioImportJobs && studioImportJobsLoading);
+  const selectedJobFilterError =
+    (attachmentFilterSelected && canReadAttachmentJobs && Boolean(attachmentJobsError)) ||
+    (studioImportFilterSelected && canReadStudioImportJobs && Boolean(studioImportJobsError));
+  const visible = rows.filter((row) => {
+    switch (filter) {
+      case 'processing':
+        return processing(row) > 0;
+      case 'review':
+        return reviewing(row) > 0;
+      case 'attention':
+        return row.pagesRejected + row.pagesDuplicate > 0;
+      case 'attachment-ocr-failed':
+        return attachmentFilterReady && (attachmentJobs[row.fileId]?.failed ?? 0) > 0;
+      case 'studio-import-queued':
+        return studioImportFilterReady && (studioImportJobs[row.fileId]?.queued ?? 0) > 0;
+      case 'studio-import-failed':
+        return studioImportFilterReady && (studioImportJobs[row.fileId]?.failed ?? 0) > 0;
+      case 'marked-for-studio':
+        return row.importsPending > 0;
+      default:
+        return true;
+    }
+  });
   const searchPending = query.trim() !== search;
 
   return (
@@ -451,10 +483,27 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
             <option value="processing">Processing</option>
             <option value="review">Awaiting review</option>
             <option value="attention">Needs attention</option>
+            {canReadAttachmentJobs && (
+              <option value="attachment-ocr-failed" disabled={!attachmentFilterReady}>
+                Attachment OCR failed
+              </option>
+            )}
+            {canReadStudioImportJobs && (
+              <>
+                <option value="studio-import-queued" disabled={!studioImportFilterReady}>
+                  Studio import queued
+                </option>
+                <option value="studio-import-failed" disabled={!studioImportFilterReady}>
+                  Studio import failed
+                </option>
+              </>
+            )}
+            <option value="marked-for-studio">PDFs marked for Studio</option>
           </SelectInput>
         </div>
         <p className="muted px-4 pb-3 text-xs">
-          Stage filters apply to the current page. Search totals and paging include every matching file.
+          Status filters apply to the current page. Search totals and paging include every matching
+          file.
         </p>
 
         {error && (
@@ -487,7 +536,16 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
             Studio PDF import job tracking is unsupported in local demo mode.
           </p>
         )}
-        {(loading || searchPending) && rows.length === 0 ? (
+        {selectedJobFilterLoading ? (
+          <p className="muted px-4 pb-4 text-sm" role="status">
+            Loading job states for this page before applying the selected filter…
+          </p>
+        ) : selectedJobFilterError ? (
+          <p className="muted px-4 pb-4 text-sm" role="status">
+            This status filter is unavailable until its job states load. Retry above or choose another
+            filter.
+          </p>
+        ) : (loading || searchPending) && rows.length === 0 ? (
           <div className="p-4">
             <RowSkeleton rows={4} />
           </div>
@@ -499,11 +557,11 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
                   ? search || filter !== 'all'
                     ? 'No matching files'
                     : 'The worklist is empty'
-                  : 'No files on this page match the stage filter'
+                  : 'No files on this page match the status filter'
               }
               description={
                 result.total > 0
-                  ? 'Clear the stage filter or move to another page of the matching worklist.'
+                  ? 'Clear the status filter or move to another page of the matching worklist.'
                   : search || filter !== 'all'
                     ? 'Adjust the search or status filter.'
                     : 'Open a record in Studio to add scan pages.'
@@ -511,7 +569,7 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
               action={
                 result.total > 0 && filter !== 'all' ? (
                   <Button size="sm" variant="ghost" onClick={() => setFilter('all')}>
-                    Clear stage filter
+                    Clear status filter
                   </Button>
                 ) : !search && filter === 'all' && allowed('studio.use') ? (
                   <Button size="sm" icon={<Scan size={16} />} onClick={onOpenStudio}>

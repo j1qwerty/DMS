@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 44 — truthful worklist status filters and OCR sidecar backfill; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-14 digitization status filters | On pages with mixed rows, filter to attachment OCR failed, Studio import queued, Studio import failed and PDFs marked for Studio. Include a PDF with no scan rows. Confirm filters apply only to the current server page while the total/paging still describe all search matches. As a role without `files.view`, confirm persisted OCR/import options are absent. Delay or fail a status read while a persisted-job filter is selected; confirm no unrelated rows appear and guidance says loading/unavailable, then retry and verify matching rows. Confirm the local demo explicitly marks durable import job tracking unsupported. |
+| BE-06 Admin sidecar OCR backfill | On a disposable SQL Server database with FTS configured, seed legacy OCR sidecars with valid nonblank pages, blank pages, malformed JSON, missing sidecars and a concurrent correction candidate. Confirm non-admin and anonymous callers are denied and Admin succeeds. Invoke with default, 1, 100 and greater-than-100 batch sizes; each response must report counts, a forward continuation cursor and `HasMore`, while no request scans more than 100 document rows. Continue until `HasMore=false`; verify valid sidecars materialize into `OcrPagesJson`, blank/malformed/missing files are skipped, and concurrent saved correction remains authoritative. Repeat the same complete run and confirm it is idempotent. Verify full-text and fallback registry search return only authorized latest-version OCR matches, with no stale/deleted content. Confirm no API-startup sweep or broad sidecar read is triggered. |
+
+Batch 44 production builds passed: frontend `pnpm build` passed with 5,277 modules (existing SignalR annotation and empty `pretext` chunk warnings); API `dotnet build` passed with 0 errors and 2 existing nullable warnings, compiling the test project without executing it. No tests, SQL, HTTP/API runtime, migration, browser, lint or format checks were run. Manual SQL/search and worklist acceptance remains pending.
+
 ## Batch 43 — built-PDF text provenance and review queue recovery; 2026-12-07
 
 | Finding | Manual acceptance checklist |

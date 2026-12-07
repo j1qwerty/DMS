@@ -316,6 +316,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-14 persisted OCR continuation.** The worklist now counts the latest persisted attachment OCR jobs on the current page as queued, running and failed, separate from scan-page Processing/review counts and pending PDF imports. Per-row badges and summary counts are permission-gated to `files.view`; status reads are bounded to four files and four documents per file at once. A read failure has its own retry state. No aggregate job-summary endpoint exists, so failed Studio PDF import jobs without scan rows remain unrepresented. Frontend build and manual page/search/permission checks remain pending.
 
+**FE-14 worklist status filters (Batch 44).** Operators can filter the current worklist page to failed attachment OCR, queued/failed Studio imports, or PDFs marked for Studio. The option list follows existing `files.view` capability gates; persisted-job filters are disabled until their state query succeeds. If a selected status read is loading or fails, the worklist does not show unfiltered rows or claim there are no matches; it explains the unavailable state and exposes the existing retry. Search totals and server paging remain unchanged. Build passed; current-page, permission and failure-state acceptance remains pending. Aggregate summaries and import failures for PDFs without a scan row remain open.
+
 ### [ ] FE-15 · P2 · Optional N5 OCR quality queue
 
 Base the queue on measurable signals such as engine error, blank OCR on a confirmed nonblank image or a reviewer flag. Open the exact source and page, preserve valid blank pages and capture a resolution. Dependency BE-05 benchmark and FE-03/04 states.
