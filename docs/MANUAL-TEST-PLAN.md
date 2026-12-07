@@ -11,7 +11,7 @@ Build evidence: the first `pnpm build` found unsupported `title` props on `Badge
 | FE-10 Studio current-step hierarchy | Capture overview at 1280×720, 768px and 390px in light and dark. Verify exactly the current step has the accent outline and label, completed steps show checkmarks/success styling, and pending/failure steps stay neutral. Try all four workflow states and check contrast, wrapping and screen reader text. |
 | FE-16 truthful OCR search | Run exact metadata, scan-page OCR-only, newest attachment OCR-only and combined metadata/OCR queries in API mode; confirm badges only appear for OCR-only results. Run local mode and confirm wording does not imply attachment OCR support there. Confirm legacy sidecar-only text and PDF binary text limitations are accurately disclosed. Check keyboard/mobile result layouts. |
 
-Commit and push details will be recorded after the build-passing batch is committed.
+Commit `31c1bff` (`fix(frontend): clarify Studio and OCR search states`) is pushed to `origin/v2c`. Use these checks during the final manual pass; no SQL work was performed in this batch.
 
 ## Batch 28 — build-only implementation; 2026-12-07
 

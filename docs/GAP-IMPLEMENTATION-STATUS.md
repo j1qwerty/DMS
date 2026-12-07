@@ -13,6 +13,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `31c1bff` `fix(frontend): clarify Studio and OCR search states` | FE-10, FE-16 | Studio workflow step hierarchy is clearer; search coverage reflects saved attachment OCR and OCR-only matches. Frontend build passed (5,275 modules; one compile issue fixed before the successful build). No tests/browser checks. | See Batch 29 in the manual plan. |
 | `e3743d6` `feat(gaps): dispatch Studio imports and preserve reader links` | BE-03B, FE-31 | Studio import requests now dispatch, recover and commit imported pages/job state atomically; signed-out reader source/page links survive login through shared safe path capture. Frontend build passed (5,275 modules); API solution build passed (0 errors, 2 existing nullable warnings). No tests/SQL/browser checks. | See Batch 28 in the manual plan. |
 | `bbedff8` `fix(frontend): gate barcode print actions` | FE-21 | Barcode label preview remains available without `barcodes.print`; print, queue and history actions are hidden and permission guidance is shown. Frontend production build passed (5,275 modules). No tests/browser checks. | See Batch 27 in the manual plan. |
 | `cf2e5b4` `fix(gaps): improve reader and recovery flows` | BE-06, BE-12, FE-02, FE-11 | Exact identity search ranking/stable pages; stale pending-write cleanup; narrow reader context and explicit upload retry targets/states. Frontend build passed (5,275 modules); full API solution build passed (0 errors, 2 existing nullable warnings). No tests/SQL/API/browser checks. | See Batch 26 in the manual plan. |
@@ -86,10 +87,10 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-04 | PARTIAL | `dd2450b` (plus `a5942d2`) |
 | FE-06 | PARTIAL | `c51f2e9` |
 | FE-07 | PARTIAL | `b3fad3f` |
-| FE-10 | PARTIAL | `8c57bd7` (plus `d94dbb5`) |
+| FE-10 | PARTIAL | `31c1bff` (plus `8c57bd7` and `d94dbb5`) |
 | FE-11 | PARTIAL | `cf2e5b4` (plus `03cac89`) |
 | FE-14 | PARTIAL | `1884677` |
-| FE-16 | PARTIAL | `81e53e6` (plus `1884677`) |
+| FE-16 | PARTIAL | `31c1bff` (plus `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
 | FE-21 | PARTIAL | `bbedff8` (plus `1884677`) |
 | FE-23 | PARTIAL | `b443773` |
