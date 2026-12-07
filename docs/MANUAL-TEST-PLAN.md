@@ -6,7 +6,7 @@ This file tracks what to verify manually while implementation continues. Automat
 
 Build evidence: `pnpm build` passed (5,274 modules). API project build passed with `dotnet build src/RecordRoom.Api/RecordRoom.Api.csproj -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch18-api` (0 errors, 2 nullable warnings in `Program.cs` and `RateLimitMiddleware.cs`). No tests, lint, formatting, HTTP harness, migration execution, or browser checks were run.
 
-The code changes in this batch are grouped under commit `pending` until the commit is created. Manual checks are pending for all rows:
+Commit `1fbe3b2` (`fix(gaps): recover OCR and harden Studio workflows`) is pushed to `origin/v2c`. Manual checks are pending for all rows:
 
 | Finding | Manual checks to run |
 |---|---|

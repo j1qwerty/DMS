@@ -1,6 +1,6 @@
 # v2c gap implementation status
 
-Updated 2026-12-05. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
+Updated 2026-12-07. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
 
 ## Progress
 
@@ -13,6 +13,7 @@ Updated 2026-12-05. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `1fbe3b2` `fix(gaps): recover OCR and harden Studio workflows` | FE-02/05/12/19/28, BE-02/07/07B | Implementation slices committed; frontend/API production builds passed (0 errors). Tasks remain partial pending manual acceptance and remaining scope. | See Batch 18 in the manual plan for reader, OCR conflict, Studio reset/refresh, entity realtime, scan recovery, permissions and reconnect cases. |
 | `4ffaadf` `feat(frontend): clarify scan studio workspace` | FE-10 | Partial; frontend production build passed | 1280×720, 768px and 390×844, light/dark; Studio page position/source/status, reorder, query selection, OCR and Compare, import prompts; capture screenshots. |
 | `b3fad3f` `fix(frontend): require deliberate PDF source selection` | FE-07 | Partial; frontend production build passed | Rejected-only, approved plus rejected, explicit source selection, source-qualified bookmarks across Document/Preview/OCR. |
 | `a83d60d` `feat(api): page bulk import job history` | BE-13 | Partial; API + frontend production builds passed | 201+ jobs, 25-item page, size clamping, out-of-range page, stable tie-break, totals, detail endpoint, Previous/Next. |
@@ -26,6 +27,8 @@ Updated 2026-12-05. This is the durable replacement for the temporary status tra
 | `f40ccb9` `fix(frontend): align capability route gates` | FE-31 | Partial; frontend production build passed | Movement issue-only/return-only/neither, route/palette feature parity, protected deep links and fail-closed capabilities. |
 
 Batch 17 build results: frontend `pnpm build` passed (5,274 modules); API Windows x64 project build passed with 0 errors and 2 existing nullable warnings. No tests or browser checks were run.
+
+Batch 18 build results: frontend `pnpm build` passed (5,274 modules); API Windows x64 project build passed with 0 errors and 2 nullable warnings (`Program.cs`, `RateLimitMiddleware.cs`). No tests, lint, format, migration application, harness or browser checks were run. Commit `1fbe3b2` was pushed to `origin/v2c`.
 
 ## P0 — release, authorization and data integrity
 
