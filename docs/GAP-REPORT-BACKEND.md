@@ -205,6 +205,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-07.4 implementation, Batch 24.** Controller inventory found additional class-authentication-only reads: employee list/departments/detail, managed department list, room list/detail, area list, and layout revision history. Those now require their existing `employees.view` or `locations.view` matrix grants. Barcode payload/validation/QR/job list/create/cancel routes require `barcodes.print`; report definitions/data require `reports.view` while export remains `reports.export`. Anonymous routes and explicitly authenticated-only custody, issue, movement, dashboard, support inquiry and media-link routes were preserved. No route-parent mismatch was found beyond prior slices. API solution production build passed (0 warnings/errors); role/direct-request checks remain manual-pending.
 
+**BE-07.5 implementation (Batch 36).** `GET /api/movements/file/{fileId}` now requires the existing `files.view` policy, aligning file-specific custody history with registry/document reads. API build passed; direct allowed/denied role checks and grant revocation remain pending.
+
 ### [ ] BE-08 · P0 · Make issue and return state changes atomic
 
 **Observed.** The active receipt lookup by exact file already exists. `IssuesService.NextReceiptNumberAsync` reads the year's numbers and computes max plus one. `IssueAsync` reads availability and chooses a number before its transaction. `ReturnAsync` loads the receipt and lines before opening its transaction. EF's receipt uniqueness and receipt-line key constrain those rows but do not enforce one active loan per file across receipts.

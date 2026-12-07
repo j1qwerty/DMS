@@ -84,6 +84,7 @@ public class MovementsController(IReadService read) : ControllerBase
         Results.Ok(ApiResponse<MovementDto[]>.Ok(await read.MovementsAsync(kind, search, limit, ct)));
 
     [HttpGet("file/{fileId:int}")]
+    [Authorize(Policy = "perm:files.view")]
     public async Task<IResult> ForFile(int fileId, CancellationToken ct) =>
         Results.Ok(ApiResponse<MovementDto[]>.Ok(await read.FileMovementsAsync(fileId, ct)));
 }

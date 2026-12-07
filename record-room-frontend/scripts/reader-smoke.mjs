@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { chromium, request } from 'playwright';
 
 const frontendUrl = requiredUrl('RR_SMOKE_FRONTEND_URL');
@@ -33,6 +34,7 @@ let api;
 let recordId;
 let documentIds = [];
 let failure;
+const ocrMarker = `OCRPERSIST${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`;
 
 try {
   await page.goto(new URL('/login', frontendUrl).href, { waitUntil: 'domcontentloaded' });
@@ -53,7 +55,7 @@ try {
   recordId = await createSyntheticRecord(api);
 
   for (const version of ['v1', 'v2']) {
-    const pdf = await createPdf(context, version);
+    const pdf = await createPdf(context, version, version === 'v2' ? ocrMarker : null);
     const response = await api.post(`/api/files/${recordId}/documents?importToStudio=true`, {
       multipart: {
         document: {
@@ -85,7 +87,7 @@ try {
     }
   }
   if (process.env.RR_SMOKE_OCR === '1') {
-    await verifyOcrRun(page, recordId, documentIds.at(-1));
+    await verifyOcrRun(page, api, recordId, documentIds.at(-1), ocrMarker);
     await verifyStudioInspector(page, recordId);
     assert.deepEqual(pageErrors, [], 'The OCR and Studio flow raised browser errors.');
   }
@@ -204,9 +206,10 @@ async function verifyReaderRoute(page, frontendUrl, recordId, route, documentIds
   assert.ok(selectedSource, `${route} did not change to another document version.`);
 }
 
-async function verifyOcrRun(page, recordId, documentId) {
+async function verifyOcrRun(page, api, recordId, documentId, ocrMarker) {
   const route = new URL(`/files/${recordId}/ocr`, frontendUrl);
   route.searchParams.set('v', `document:${documentId}`);
+  route.searchParams.set('p', '2');
   await page.goto(route.href, { waitUntil: 'domcontentloaded' });
   const rerun = page.getByRole('button', { name: 'Re-run OCR', exact: true });
   const accepted = page.waitForResponse(
@@ -216,11 +219,64 @@ async function verifyOcrRun(page, recordId, documentId) {
         `/api/files/${recordId}/documents/${documentId}/ocr/jobs`,
   );
   await rerun.click();
-  assert.equal((await accepted).status(), 202, 'The OCR job was not accepted.');
+  const acceptedResponse = await accepted;
+  assert.equal(acceptedResponse.status(), 202, 'The OCR job was not accepted.');
+  const acceptedJobId = (await acceptedResponse.json()).data?.id;
+  assert.ok(acceptedJobId, 'The accepted OCR job response did not include a job ID.');
+  assert.match(String(acceptedJobId), /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
+  const completedJob = await waitForOcrJob(api, recordId, documentId, acceptedJobId);
+  assert.equal(completedJob.status, 'Completed', 'The accepted OCR job did not complete.');
   await page.getByText('OCR complete', { exact: true }).waitFor({ timeout: 90_000 });
   await page.getByText('3 / 3 pages processed', { exact: true }).waitFor();
+
+  const snapshotResponse = await api.get(
+    `/api/files/${recordId}/documents/${documentId}/ocr/snapshot`,
+  );
+  assert.equal(snapshotResponse.status(), 200, 'Could not read the persisted OCR snapshot.');
+  const snapshot = (await snapshotResponse.json()).data;
+  const pageTwoText = snapshot?.pages?.['2'];
+  assert.equal(typeof pageTwoText, 'string', 'The OCR snapshot did not persist page 2 text.');
+  const normalizedMarker = normalizeOcrText(ocrMarker);
+  assert.ok(
+    normalizeOcrText(pageTwoText).includes(normalizedMarker),
+    'The persisted page 2 OCR text did not include its unique fixture marker.',
+  );
+
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByText('OCR complete', { exact: true }).waitFor();
+  const textPanel = page.locator('#reader-text-panel');
+  await page.waitForFunction(
+    (marker) => {
+      const panel = globalThis.document.querySelector('#reader-text-panel');
+      return panel?.innerText.replace(/[^a-z0-9]/gi, '').toUpperCase().includes(marker);
+    },
+    normalizedMarker,
+    { timeout: 30_000 },
+  );
+  assert.ok(await textPanel.isVisible(), 'Saved OCR text was not visible after reload.');
+}
+
+function normalizeOcrText(text) {
+  return text.replace(/[^a-z0-9]/gi, '').toUpperCase();
+}
+
+async function waitForOcrJob(api, recordId, documentId, jobId) {
+  const deadline = Date.now() + 90_000;
+  const jobUrl = `/api/files/${recordId}/documents/${documentId}/ocr/jobs/${jobId}`;
+  while (Date.now() < deadline) {
+    const response = await api.get(jobUrl);
+    assert.equal(response.status(), 200, `Could not inspect accepted OCR job ${jobId}.`);
+    const job = (await response.json()).data;
+    assert.ok(job, `Accepted OCR job ${jobId} was not found.`);
+    assert.equal(String(job.id).toLowerCase(), String(jobId).toLowerCase());
+    if (job.status === 'Completed' || job.status === 'Failed') return job;
+    assert.ok(
+      job.status === 'Queued' || job.status === 'Running',
+      `Accepted OCR job ${jobId} had unexpected status ${job.status}.`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  assert.fail(`Accepted OCR job ${jobId} did not finish within 90 seconds.`);
 }
 
 async function verifyStudioInspector(page, recordId) {
@@ -288,13 +344,14 @@ async function createSyntheticRecord(api) {
   return String(body.data.id);
 }
 
-async function createPdf(context, version) {
+async function createPdf(context, version, pageTwoMarker = null) {
   const fixture = await context.newPage();
   const pages = [1, 2, 3]
     .map(
       (page) =>
         `<section><h1>FE-01 ${version.toUpperCase()} · page ${page}</h1>` +
         `<p>Distinct reader fixture ${version} page ${page}.</p>` +
+        (page === 2 && pageTwoMarker ? `<p>${pageTwoMarker}</p>` : '') +
         `<p lang="hi">हिंदी नमूना पृष्ठ ${page}</p></section>`,
     )
     .join('');

@@ -2,6 +2,16 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 36 — exact lookup failures and movement read authorization; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-01 OCR persistence smoke | On the disposable local API with an OCR worker, configure the existing `RR_SMOKE_FRONTEND_URL`, `RR_SMOKE_API_URL`, `RR_SMOKE_USER`, `RR_SMOKE_PASSWORD`, and `RR_SMOKE_OCR=1`; later run `pnpm test:reader-smoke`. Confirm the accepted OCR job ID is polled directly to terminal completion, its exact page-2 unique marker is in the persisted snapshot, and the marker remains visible in the page-2 OCR panel after reload. Confirm temporary records/scans are cleaned up on success and failure. This smoke was not run during implementation. |
+| FE-19 receipt lookup semantics | Open an existing receipt, then a nonexistent receipt. Existing data renders; a resolved 404 shows the not-found state rather than a loading skeleton. Exercise 401, 403, 500 and API-offline lookup: each must show the existing error and Retry path, and Retry must recover when the service returns. `tests/http-issue-lookup-errors.test.ts` was added for 404/401/403/500/network cases and remains unexecuted until final testing. |
+| BE-07 file movement authorization | Directly request `GET /api/movements/file/{fileId}` with no token, a signed-in role without `files.view`, and a role with `files.view`. Confirm denial for the first two and only that record's movement history for the permitted user. Revoke the grant and confirm the next request is denied. No SQL migration is involved. |
+
+Batch 36 production builds passed: frontend `pnpm build` transformed 5,276 modules with the existing SignalR annotation and empty `pretext` chunk warnings; API `dotnet build` passed with 0 errors and the 2 existing nullable warnings. No tests, API/HTTP calls, SQL, browser, smoke, lint or format checks were run. FE-01 and FE-19 gained implementation slices; BE-07 gained the file movement grant. All remain PARTIAL pending outstanding scope and final manual/runtime acceptance.
+
 ## Batch 35 — resumable imports and registration recovery; 2026-12-07
 
 | Finding | Manual acceptance checklist |

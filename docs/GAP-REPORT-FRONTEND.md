@@ -79,6 +79,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-01.1.** `pnpm test:reader-smoke` uses an explicitly selected local API and frontend. It creates and cleans up a synthetic record with two generated three-page PDFs, then verifies actual version selection, page navigation and SPA unmount in Preview and OCR at 1280×720 and 390×844. The installed-Chrome run passed. Studio editing, OCR progress and recovery, and CSS or performance measurements remain follow-up test paths.
 
+**FE-01.2 implementation (Batch 36).** The existing opt-in OCR smoke path now captures the accepted job ID, polls that exact authorized job to completion, verifies a unique marker from page two in the persisted OCR snapshot, reloads the reader on page two and confirms the text remains visible. The harness was not run under the current build-only policy; the rest of FE-01's route, screenshot, role, blank/failure and performance coverage remains open.
+
 ### [ ] FE-02 · P1 · Organize the routed reader around the selected source
 
 **Observed.** `App.tsx` routes Document, OCR and Full page to `FileDetailPage`. `renderVersion` already mounts one `PageOcrViewer` keyed by file and source-qualified version. `v`, `p` and `text` preserve the stored reader's context for existing links. Opening Page text trades the version rail for a selector, and OCR uses that reader for stored PDFs. Workspace OCR has its own toolbar and local selection. Map and review preview have a separate generic viewer. `FileViewerPage.tsx` has no route or import.
@@ -341,6 +343,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **FE-19.4 implementation, commit `1884677`.** Query subscriptions can include entity IDs; reconnect and visibility recovery coalesce bursts before refreshing scoped queries. Exhausted-retry/new-connection recovery and live multi-user acceptance remain open.
 
 **FE-19.5 implementation.** Entity-scoped queries retain bounded `files:<id>` and `digitization:<id>` SignalR groups and release them on unmount or query change. Reconnect restores desired groups and refreshes active queries once; wake refreshes are debounced. The attachment OCR job hook subscribes to the exact document resource. A fresh connection during a wake now counts as the recovery notification so it does not trigger a duplicate refresh. The code from the prior build did not include this final deduplication change; it will be covered by the next frontend build. Entity isolation and reconnect/wake behavior remain manual-pending.
+
+**FE-19.6 implementation (Batch 36).** HTTP receipt lookup now maps only `404` to known absence and propagates authentication, permission, server and transport failures into the query error state. The physical return desk distinguishes a resolved missing receipt from loading. Focused regression test source was added but not executed; collection and route behavior remain manual-pending.
 
 
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope

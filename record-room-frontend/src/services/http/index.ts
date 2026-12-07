@@ -698,8 +698,9 @@ export const httpIssuesService: IssueApi = {
   async get(id) {
     try {
       return toIssue(await get<Dto>(`/api/issues/${id}`));
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
     }
   },
 

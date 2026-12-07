@@ -799,10 +799,12 @@ function ReturnSection({
                 Retry
               </Button>
             </div>
-          ) : loadingReceipt || !receiptView ? (
+          ) : loadingReceipt ? (
             <div className="mt-3">
               <RowSkeleton rows={3} />
             </div>
+          ) : !receiptView ? (
+            <p className="muted mt-3 text-xs">This receipt was not found or is no longer available.</p>
           ) : (
             <div className="mt-3 space-y-4">
               <div className="rounded-xl bg-[var(--rr-bg)] p-3.5">
