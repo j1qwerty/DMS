@@ -12,7 +12,7 @@ Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and
 | BE-11 large deliverable lineage | Apply `20261207130000_RemoveDerivativeSourceVersionsLimit`. Build from 150+ approved pages and confirm derivative page count, ordered lineage, source hashes/variants and OCR revisions match the exact rendered inputs. A missing/unreadable approved blob must name the page and create no deliverable. Change a source during composition; expect conflict and temporary blob cleanup, then retry after refresh and compare lineage. |
 | BE-11 single-winner review | In two SQL Server sessions, submit approve vs reject against one pending derivative with `ExpectedStatus: Pending approval`. Expect one success and one typed 409 with winner status; confirm one reviewer stamp and one review audit. Replay requests after terminal status with both expected pending and current terminal value; both remain 409 and do not mutate the winner. Confirm reject note is mandatory and validation creates no audit/status change. |
 
-Commit and push details will be added after this build-passing batch is committed.
+Commit `8c57bd7` (`fix(gaps): clarify Studio and protect deliverable review`) is pushed to `origin/v2c`.
 
 ## Batch 22 — build-only implementation; 2026-12-07
 

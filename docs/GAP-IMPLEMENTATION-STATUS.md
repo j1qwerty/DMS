@@ -13,7 +13,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
-| Pending Batch 23 commit | FE-10, BE-11 | Studio workflow overview now reflects actual import/order/OCR/review/build state and blocks build on stale order; deliverable lineage is unbounded and ordered from rendered inputs; review is single-winner with 409 for already-decided rows. Builds pending. No tests/migrations/SQL checks. | See Batch 23 in the manual plan. |
+| `8c57bd7` `fix(gaps): clarify Studio and protect deliverable review` | FE-10, BE-11 | State-aware Studio workflow overview, unbounded ordered deliverable lineage and non-pending review 409 guard committed/pushed. Frontend build passed (5,275 modules); solution build passed (0 errors, 2 existing nullable warnings). No tests, migrations or SQL checks. | See Batch 23 in the manual plan. |
 | `d94dbb5` `fix(gaps): snapshot attachment OCR engines` | FE-10, BE-01 | Studio lightbox direct page selection and attachment OCR engine/language/model snapshots are implemented; the OCR worker honors captured settings. Frontend build passed (5,275 modules); solution build passed (0 errors, 2 existing nullable warnings). No tests or migration execution. BE-01 status corrected from DONE to PARTIAL because the attachment snapshot migration and manual acceptance remain outstanding. | See Batch 22 in the manual plan. |
 | `dd2450b` `fix(gaps): surface OCR runs and gate commands` | FE-04/17, BE-03; BE-16 source review; FE-23 existing safeguard confirmed | Workspace OCR progress/recovery, palette permission rechecks and recoverable per-page OCR outcomes implemented. Frontend build passed (5,275 modules); solution build passed (0 warnings/errors). No tests or runtime checks were run. BE-16 code gates and FE-23 CSV sanitization were found already implemented by source review; operational/import checks remain pending. | See Batch 21 in the manual plan. |
 | `dec0270` `fix(gaps): retain failed attachment recovery` | FE-11, BE-07 | Upload-retry visibility and map-route authorization slices committed and pushed. Frontend build passed (5,274 modules; known bundler warnings); solution build passed (0 errors, 2 existing nullable warnings). Tasks remain partial; manual checks are pending. | See Batch 20 in the manual plan. |
@@ -67,7 +67,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-12 | PARTIAL | `1884677` |
 | FE-28 | PARTIAL | `1884677` |
 | FE-13 | PARTIAL | `e5dfc18` |
-| BE-11 | PARTIAL | `0bb0c69` |
+| BE-11 | PARTIAL | `8c57bd7` (plus `0bb0c69`) |
 | FE-31 | PARTIAL | `e5dfc18` |
 | FE-20 | PARTIAL | `a355a7e` |
 | BE-16 | PARTIAL | `e5dfc18` |
@@ -81,7 +81,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-04 | PARTIAL | `dd2450b` (plus `a5942d2`) |
 | FE-06 | PARTIAL | `c51f2e9` |
 | FE-07 | PARTIAL | `b3fad3f` |
-| FE-10 | PARTIAL | `d94dbb5` (plus `e5dfc18`) |
+| FE-10 | PARTIAL | `8c57bd7` (plus `d94dbb5`) |
 | FE-11 | PARTIAL | `dec0270` (plus `03cac89`) |
 | FE-14 | PARTIAL | `1884677` |
 | FE-16 | PARTIAL | `1884677` |
