@@ -12,6 +12,8 @@ This file tracks what to verify manually while implementation continues. Automat
 
 Batch 37 production builds passed: frontend `pnpm build` transformed 5,276 modules with existing SignalR and empty `pretext` warnings; API `dotnet build` passed with 0 errors and 2 existing nullable warnings. API test project compiled, but no tests were executed. No SQL, migration application, API requests, browser checks, lint or formatting ran. FE-05, BE-04 and BE-08 remain PARTIAL pending remaining scope and final acceptance.
 
+Implementation commit `672128d77120ae0234eb82d9b03166441edc927c` (`fix(gaps): guard OCR edits and replay issue creates`) was pushed to `origin/v2c`. No runtime checks were run.
+
 ## Batch 36 — exact lookup failures and movement read authorization; 2026-12-07
 
 | Finding | Manual acceptance checklist |
