@@ -12,6 +12,8 @@ This file tracks what to verify manually while implementation continues. Automat
 
 Batch 36 production builds passed: frontend `pnpm build` transformed 5,276 modules with the existing SignalR annotation and empty `pretext` chunk warnings; API `dotnet build` passed with 0 errors and the 2 existing nullable warnings. No tests, API/HTTP calls, SQL, browser, smoke, lint or format checks were run. FE-01 and FE-19 gained implementation slices; BE-07 gained the file movement grant. All remain PARTIAL pending outstanding scope and final manual/runtime acceptance.
 
+Implementation commit `21a72d981d4348135436bae904909ba50cc1428a` (`fix(gaps): preserve lookup errors and movement access`) was pushed to `origin/v2c`. No runtime checks were run.
+
 ## Batch 35 — resumable imports and registration recovery; 2026-12-07
 
 | Finding | Manual acceptance checklist |

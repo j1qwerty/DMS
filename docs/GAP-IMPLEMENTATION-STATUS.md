@@ -9,7 +9,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 - **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
 - `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
 
-| `BATCH36` `fix(gaps): preserve exact lookup and read access` | FE-01, FE-19, BE-07 | FE-01 opt-in smoke now waits on the accepted OCR job ID and verifies unique page-two OCR text persists and survives reload; FE-19 receipt lookup maps only 404 to absence and keeps transport/auth/server failures retryable; BE-07 file movement reads require `files.view`. Frontend/API production builds passed; no tests/API/SQL/browser checks. | See Batch 36 in the manual plan. Commit hash to be recorded after commit. |
+| `21a72d9` `fix(gaps): preserve lookup errors and movement access` | FE-01, FE-19, BE-07 | FE-01 opt-in smoke now waits on the accepted OCR job ID and verifies unique page-two OCR text persists and survives reload; FE-19 receipt lookup maps only 404 to absence and keeps transport/auth/server failures retryable; BE-07 file movement reads require `files.view`. Frontend/API production builds passed; no tests/API/SQL/browser checks. | See Batch 36 in the manual plan. |
 | `e4a24c9` `fix(gaps): resume imports and attachment uploads` | FE-10, FE-11, BE-03B | Studio rail now begins at 1280px and stacks below it; registration persists account-scoped attachment recovery metadata, verifies reselected content, reconciles reserved scan rows, blocks overwriting unresolved recovery, and guards account-switch continuations; same-job Studio import persists each page checkpoint and resumes from committed page rows. Frontend build passed (5,276 modules; existing Rollup warnings); API solution build passed (0 errors; final incremental build 0 warnings). No tests/API/SQL/browser checks. | See Batch 35 in the manual plan. |
 | `889adc4` `fix(gaps): make scan uploads replay-safe` | FE-21, BE-10, BE-19 | Searchable barcode target empty/loading/error states; scan upload operation receipts and replay handling; retired unused sample forecast controller/model. Frontend build passed (5,275 modules). First API build exposed nullable wrapper returns in recovery; fixed, then full solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 31 in the manual plan. |
 | `b197762` `fix(gaps): improve OCR and document workflows` | FE-02, FE-03, FE-10, BE-06, BE-07, BE-12 | Reader source selection, visible attachment OCR activity, Studio latest-page OCR coverage, lazy legacy OCR-sidecar indexing, deleted-attachment import-status guard, and recurring abandoned-upload-temp cleanup. Frontend production build passed (5,275 modules). API solution build passed after updating four constructor call sites in test fixtures for the logger dependency (0 errors; final incremental build reported 0 warnings). No tests/API/SQL/browser checks. | See Batch 32 in the manual plan. |
@@ -65,7 +65,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 |---|---|---|
 | FE-29 | DONE | `e7681be` |
 | BE-00B | DONE | `885a97e` |
-| FE-01 | PARTIAL | Batch 36 (plus `4887f00`) |
+| FE-01 | PARTIAL | `21a72d9` (plus `4887f00`) |
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | PARTIAL | `d94dbb5` (plus `2afe223`) |
 | BE-04 | PARTIAL | `e5dfc18` |
@@ -73,8 +73,8 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938`) |
 | FE-03 | PARTIAL | `b197762` (plus `e5dfc18`) |
 | FE-05 | PARTIAL | `1884677` |
-| FE-19 | PARTIAL | Batch 36 (plus `e5dfc18`) |
-| BE-07 | PARTIAL | Batch 36 (plus `b197762` and `dec0270`) |
+| FE-19 | PARTIAL | `21a72d9` (plus `e5dfc18`) |
+| BE-07 | PARTIAL | `21a72d9` (plus `b197762` and `dec0270`) |
 | BE-07B | PARTIAL | `37d9a32` (plus `8a9f761`) |
 | BE-16A | PARTIAL | `e5dfc18` |
 | BE-08 | PARTIAL | `2158883` |
