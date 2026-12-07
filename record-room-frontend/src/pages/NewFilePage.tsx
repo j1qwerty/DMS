@@ -23,6 +23,7 @@ import {
   clearAttachmentRecovery,
   readAttachmentRecovery,
   writeAttachmentRecovery,
+  MAX_RECOVERABLE_ATTACHMENTS,
   type AttachmentRecoveryItem,
   type AttachmentRecoveryRecord,
 } from '../lib/attachmentRecovery';
@@ -403,7 +404,15 @@ export function NewFilePage() {
       setError('Resume or dismiss the previous attachment recovery before creating another file.');
       return;
     }
+    if (selectedDocuments.length > MAX_RECOVERABLE_ATTACHMENTS) {
+      setError(`Choose no more than ${MAX_RECOVERABLE_ATTACHMENTS} attachments per registration so every retry target can be recovered safely.`);
+      return;
+    }
     for (const document of selectedDocuments) {
+      if (document.name.length > 512 || document.type.length > 128) {
+        setError(`${document.name.slice(0, 100)}: filename or media type is too long to recover safely.`);
+        return;
+      }
       const documentError = validateDocumentFile(document);
       if (documentError) {
         setError(`${document.name}: ${documentError}`);
@@ -652,9 +661,17 @@ export function NewFilePage() {
 
   const retryAttachment = async (outcome: AttachmentOutcome, recordId = createdId) => {
     const ownerId = user?.id ?? null;
-    if (!recordId || retryingAttachment !== null || activeUserId.current !== ownerId) return;
+    if (
+      !recordId ||
+      retryingAttachment !== null ||
+      activeUserId.current !== ownerId ||
+      !allowed('digitization.upload')
+    ) return;
     setRetryingAttachment(outcome.key);
     try {
+      const contentHash = outcome.sha256 ?? (await fingerprint(outcome.file));
+      if (activeUserId.current !== ownerId) return;
+      if (!contentHash) throw new Error('The attachment could not be fingerprinted. Inspect the record before retrying.');
       if (outcome.kind === 'page scan') {
         let scanId = outcome.scanId;
         if (!scanId) {
@@ -687,6 +704,35 @@ export function NewFilePage() {
             { pageNo: outcome.pageNo, scanId },
           );
         }
+        const currentPages = await service.digitization.list(recordId);
+        if (activeUserId.current !== ownerId) return;
+        const currentTarget = currentPages.find((scan) => scan.id === scanId);
+        if (!currentTarget) {
+          throw new Error('The saved scan target is no longer present. Open the record and inspect its scans before retrying.');
+        }
+        if (currentTarget.hasDocument) {
+          if (
+            currentTarget.filename === outcome.file.name &&
+            currentTarget.sizeBytes === outcome.file.size &&
+            currentTarget.sha256?.toLowerCase() === contentHash.toLowerCase()
+          ) {
+            const message = `Already stored as page ${currentTarget.pageNo}; confirmed from the saved scan.`;
+            setAttachmentOutcomes((current) =>
+              current.map((item) =>
+                item.key === outcome.key
+                  ? { ...item, scanId: currentTarget.id, status: 'stored', message }
+                  : item,
+              ),
+            );
+            updateRecoveryItem(recordId, outcome.key, 'stored', message, {
+              pageNo: currentTarget.pageNo,
+              scanId: currentTarget.id,
+            });
+            setAttachmentMessage({ tone: 'success', text: `${outcome.file.name} was already stored.` });
+            return;
+          }
+          throw new Error('The saved scan target contains different or unverifiable content. Open the record and inspect it before retrying.');
+        }
         const stored = await service.digitization.addDocument(
           scanId,
           outcome.file,
@@ -708,6 +754,33 @@ export function NewFilePage() {
           `Stored as page ${stored.value.pageNo}.`,
         );
       } else {
+        const currentDocuments = await service.files.listDocuments(recordId);
+        if (activeUserId.current !== ownerId) return;
+        const operationMatches = currentDocuments.filter(
+          (document) => document.uploadOperationId === outcome.uploadOperationId,
+        );
+        if (operationMatches.length > 1) {
+          throw new Error('More than one saved document matches this upload operation. Open the record and inspect its versions.');
+        }
+        if (operationMatches.length === 1) {
+          const committed = operationMatches[0];
+          if (
+            committed.filename === outcome.file.name &&
+            committed.sizeBytes === outcome.file.size &&
+            committed.sha256.toLowerCase() === contentHash.toLowerCase()
+          ) {
+            const message = `Already stored as document version ${committed.version}; confirmed from the saved record.`;
+            setAttachmentOutcomes((current) =>
+              current.map((item) =>
+                item.key === outcome.key ? { ...item, status: 'stored', message } : item,
+              ),
+            );
+            updateRecoveryItem(recordId, outcome.key, 'stored', message);
+            setAttachmentMessage({ tone: 'success', text: `${outcome.file.name} was already stored.` });
+            return;
+          }
+          throw new Error('The saved document operation has different or unverifiable content. Open the record and inspect its versions.');
+        }
         const uploaded = await service.files.uploadDocument(
           recordId,
           outcome.file,
@@ -837,7 +910,7 @@ export function NewFilePage() {
           )}
           <ul className="mt-4 space-y-2" aria-label="Recovered attachment operations">
             {recovery.items.map((item) => {
-              const canResume = item.status !== 'stored' && Boolean(item.sha256) &&
+              const canResume = allowed('digitization.upload') && item.status !== 'stored' && Boolean(item.sha256) &&
                 (item.kind === 'PDF document' || item.pageNo !== undefined);
               const target = item.kind === 'PDF document'
                 ? `Record ${recovery.recordId} · operation ${item.uploadOperationId}`
@@ -888,6 +961,12 @@ export function NewFilePage() {
             <p className="muted mt-3 text-sm">
               Finish or dismiss this recovery before creating another file. This keeps saved retry
               details attached to the correct record.
+            </p>
+          )}
+          {hasPendingRecovery && !allowed('digitization.upload') && (
+            <p className="muted mt-2 text-sm">
+              The digitization upload permission is required to resume these attachments. The
+              record remains available for review.
             </p>
           )}
         </Card>
@@ -953,7 +1032,7 @@ export function NewFilePage() {
                           <span className="muted block text-xs">{outcome.message}</span>
                           <span className="muted block text-xs">Target: {retryTarget}. {retryAction}</span>
                         </span>
-                        {outcome.status !== 'stored' && (
+                        {outcome.status !== 'stored' && allowed('digitization.upload') && (
                           <Button
                             variant="ghost"
                             disabled={retryingAttachment !== null}
@@ -967,6 +1046,12 @@ export function NewFilePage() {
                     })}
                   </ul>
                 )}
+                {attachmentOutcomes.some((outcome) => outcome.status !== 'stored') &&
+                  !allowed('digitization.upload') && (
+                    <p className="muted mt-2 text-sm">
+                      The digitization upload permission is required to retry these attachments.
+                    </p>
+                  )}
               </div>
             </div>
             <div className="flex flex-wrap gap-2">

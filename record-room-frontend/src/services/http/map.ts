@@ -491,6 +491,7 @@ export function toRecordFileDocument(dto: Record<string, unknown>): RecordFileDo
     uploadedBy: str(dto.uploadedBy),
     pageCount: dto.pageCount == null ? undefined : num(dto.pageCount),
     studioImportPending: dto.studioImportPending === true,
+    uploadOperationId: dto.uploadOperationId ? str(dto.uploadOperationId) : undefined,
   };
 }
 

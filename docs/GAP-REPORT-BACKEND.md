@@ -157,6 +157,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-05 outcome slice, commit `b4016ac`.** OCR now distinguishes `engine_disabled`, `engine_unavailable`/`engine_failed`, `engine_timeout`, `format_invalid`, `resource_limit`, recognized text, valid blank, and preserved correction outcomes. A one-to-three-character Tesseract result is no longer discarded by a hard-coded cutoff. Scan-job DTOs expose an outcome alongside measured page counters; manual corrections and page checkpoints remain protected. The API build passed with two existing nullable warnings. Anonymized CER/WER and runtime/memory benchmarks, per-language/scan-type analysis, offline Paddle verification, and embedded-PDF text source comparison remain open; no confidence/quality score is claimed.
 
+**BE-05 baseline harness slice (Batch 40).** The opt-in native OCR source tests now emit structured per-provider records with engine, model label, language, elapsed milliseconds, recognized/blank/failed/timeout outcome and expected Hindi/English marker results. Tesseract requires `RR_TEST_TESSERACT`; Paddle requires both `RR_TEST_PADDLE_PYTHON` and `RR_TEST_PADDLE_MODELS`, so the baseline lane uses explicitly provisioned local models and does not rely on downloading them. An unset provider is reported as skipped; a configured but unavailable provider or missing expected marker fails. The marker check is a smoke baseline, not CER/WER or a corpus quality score. The recorded Paddle first-call time includes worker/model startup. This source change was not executed; model availability, emitted records and runtime remain unverified. It does not close the approved-corpus, language/scan-type, memory, or embedded-PDF comparison work.
+
 ## 4. Search, access and physical integrity
 
 ### [ ] BE-06 · P1 · Index the actual stored OCR sources
@@ -347,9 +349,9 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 ### [ ] BE-13C · P1 · Make newly generated file numbers unambiguous at scale
 
-**Observed.** `FilesService.CreateAsync` and `BulkService.CommitAsync` use the last four barcode characters in generated public file numbers. `impl/files.ts` and `impl/bulk.ts` mirror the short values. EF's `Files.FileNumber` index is nonunique and `FileRefs.ResolveAsync` refuses ambiguous numbers. This can strand exact lookups when barcodes are disabled, even with correct internal barcode uniqueness.
+**Observed.** Manual and bulk creation in the API and local adapters now assign the full normalized barcode as the public file number. The SQL `FileNumber` index remains nonunique; the unique `Barcode` index protects newly generated numbers. Historical duplicate file numbers can still exist, and API lookup rejects ambiguous matches instead of choosing one. The report's original short-suffix description is stale.
 
-**Change.** Agree on stable public file numbers for new manual and bulk records, using a full-width unique identity with SQL backing. Keep historical recorded references and resolve collisions through explicit identity selection backed by stable IDs. Carry the same behavior into the local adapter. Treat this separately from concurrent receipt/barcode allocation (BE-08/10).
+**Change implemented in `b443773`.** Manual and bulk creation were aligned across the API and local adapters on full-barcode file numbers. Historical references remain unchanged, and ambiguous references are rejected explicitly. This is separate from concurrent receipt/barcode allocation (BE-08/10).
 
 **Pass when** two same-department/year barcodes with the same suffix yield distinct numbers, a legacy ambiguous number does not pick an arbitrary record, and both issue and registry lookup work by exact public reference with barcodes off. Test manual creation, bulk commit and old history.
 

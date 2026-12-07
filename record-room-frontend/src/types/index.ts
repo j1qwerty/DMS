@@ -524,7 +524,7 @@ export interface RecordFileDocument {
   /** Pages in a stored PDF; absent when the count is unknown. */
   pageCount?: number;
   studioImportPending?: boolean;
-  /** Local adapter retry identity; the HTTP API keeps this in upload metadata. */
+  /** Stable upload identity used to reconcile a retry with the server record. */
   uploadOperationId?: string;
 }
 

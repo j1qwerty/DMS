@@ -31,7 +31,13 @@ import { Button } from '../ui/Button';
 import { PageStepper } from './PageStepper';
 import { DocumentOcrRunStatus, OcrRunStatus } from './OcrRunStatus';
 import { useReaderWidth } from '../../hooks/useReaderWidth';
-import { PageTextCache, readPageTexts } from '../../lib/pageTextTasks';
+import {
+  copyPageText,
+  matchPageText,
+  PageTextCache,
+  readPageTexts,
+  type PageTextRead,
+} from '../../lib/pageTextTasks';
 import { cn } from '../../lib/utils';
 import { RECENT_PROFILE, recentScope } from '../../lib/recent';
 import {
@@ -157,7 +163,11 @@ export function PageOcrViewer({
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
-  const [results, setResults] = useState<{ term: string; hits: SearchHit[] } | null>(null);
+  const [results, setResults] = useState<{
+    term: string;
+    hits: SearchHit[];
+    extractionFailures: number;
+  } | null>(null);
   const [searchProgress, setSearchProgress] = useState<{
     request: number;
     docKey: string;
@@ -178,6 +188,7 @@ export function PageOcrViewer({
     docKey: string;
     completed: number;
     total: number;
+    extractionFailures: number;
   } | null>(null);
   const copyRequest = useRef(0);
   const [, refreshDraft] = useReducer((version: number) => version + 1, 0);
@@ -281,12 +292,13 @@ export function PageOcrViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKey, filename, loadRevision]);
 
-  const pdfTextOf = useCallback(
-    async (pageNo: number, isCurrent?: () => boolean): Promise<string> => {
+  const pdfTextReadOf = useCallback(
+    async (pageNo: number, isCurrent?: () => boolean): Promise<PageTextRead> => {
       const cached = textCache.current.get(pageNo);
-      if (cached !== undefined) return cached;
+      if (cached !== undefined) return { text: cached, extractionFailed: false };
       const pdf = pdfRef.current;
-      if (!pdf || pageNo < 1 || pageNo > pdf.numPages) return '';
+      if (!pdf || pageNo < 1 || pageNo > pdf.numPages)
+        return { text: '', extractionFailed: false };
       try {
         const page = await pdf.getPage(pageNo);
         const content = await page.getTextContent();
@@ -295,12 +307,17 @@ export function PageOcrViewer({
           .join('')
           .trim();
         if (!isCurrent || isCurrent()) textCache.current.set(pageNo, text);
-        return text;
+        return { text, extractionFailed: false };
       } catch {
-        return '';
+        return { text: '', extractionFailed: true };
       }
     },
     [],
+  );
+  const pdfTextOf = useCallback(
+    async (pageNo: number, isCurrent?: () => boolean) =>
+      (await pdfTextReadOf(pageNo, isCurrent)).text,
+    [pdfTextReadOf],
   );
 
   const { data: embedded } = useQuery(
@@ -476,28 +493,55 @@ export function PageOcrViewer({
 
   const copyAll = async () => {
     const request = ++copyRequest.current;
-    setCopyProgress({ request, docKey, completed: 0, total: numPages });
+    setCopyProgress({ request, docKey, completed: 0, total: numPages, extractionFailures: 0 });
     try {
       const pages: string[] = [];
+      let extractionFailures = 0;
       const completed = await readPageTexts(
         numPages,
         async (page) => {
           const saved = docOcr.pages[page];
-          return docOcr.correctedPages.includes(page)
-            ? (saved ?? '')
-            : saved !== undefined
-              ? saved
-              : pdfTextOf(page, () => copyRequest.current === request);
+          const corrected = docOcr.correctedPages.includes(page);
+          const pdfText =
+            !corrected && saved === undefined
+              ? await pdfTextReadOf(page, () => copyRequest.current === request)
+              : { text: '', extractionFailed: false };
+          const result = copyPageText(saved, corrected, pdfText);
+          if (result.extractionFailed && copyRequest.current === request) {
+            extractionFailures += 1;
+            setCopyProgress({
+              request,
+              docKey,
+              completed: page - 1,
+              total: numPages,
+              extractionFailures,
+            });
+          }
+          return result.text;
         },
         () => copyRequest.current === request,
         (page, text) => {
           if (text.length > 0) pages.push(`Page ${page}\n${text}`);
         },
-        (completed, total) => setCopyProgress({ request, docKey, completed, total }),
+        (completed, total) =>
+          setCopyProgress({ request, docKey, completed, total, extractionFailures }),
       );
       if (!completed || copyRequest.current !== request) return;
-      if (pages.length > 0) await copyText(pages.join('\n\n'));
-      else danger('No text is available to copy.');
+      if (pages.length > 0) {
+        const partialNotice =
+          extractionFailures > 0
+            ? `Text copied from available pages; PDF text extraction failed on ${extractionFailures} page(s).`
+            : 'Text copied.';
+        const blockedNotice =
+          extractionFailures > 0
+            ? `The browser blocked clipboard access. PDF text extraction also failed on ${extractionFailures} page(s).`
+            : 'The browser blocked clipboard access.';
+        await copyText(pages.join('\n\n'), partialNotice, blockedNotice);
+      } else if (extractionFailures > 0) {
+        danger(
+          `No text was available to copy. PDF text extraction failed on ${extractionFailures} page(s).`,
+        );
+      } else danger('No text is available to copy.');
     } finally {
       if (copyRequest.current === request) setCopyProgress(null);
     }
@@ -524,28 +568,28 @@ export function PageOcrViewer({
     setSearching(true);
     setSearchProgress({ request, docKey, completed: 0, total: numPages });
     const hits: SearchHit[] = [];
+    let extractionFailures = 0;
 
     try {
       for (let page = 1; page <= numPages; page += 1) {
         if (searchRequest.current !== request) return;
         const ocrText = (docOcr.pages[page] ?? '').normalize('NFC');
-        const pdfText = (await pdfTextOf(page, () => searchRequest.current === request)).normalize(
-          'NFC',
-        );
+        const pdfRead = await pdfTextReadOf(page, () => searchRequest.current === request);
         if (searchRequest.current !== request) return;
-        const inOcr = ocrText.toLowerCase().includes(needle);
-        const inPdf = pdfText.toLowerCase().includes(needle);
+        const match = matchPageText(ocrText, pdfRead, needle);
+        const { inOcr, inPdf } = match;
+        if (match.extractionFailed) extractionFailures += 1;
         if (inOcr || inPdf) {
           hits.push({
             page,
             source: inOcr && inPdf ? 'PDF + OCR' : inOcr ? 'OCR text' : 'PDF text',
-            snippet: snippetAround(inOcr ? ocrText : pdfText, needle),
+            snippet: snippetAround(inOcr ? ocrText : pdfRead.text, needle),
           });
         }
         setSearchProgress({ request, docKey, completed: page, total: numPages });
       }
       if (searchRequest.current !== request) return;
-      setResults({ term, hits });
+      setResults({ term, hits, extractionFailures });
     } finally {
       if (searchRequest.current === request) {
         setSearching(false);
@@ -561,12 +605,16 @@ export function PageOcrViewer({
     setResults(null);
   };
 
-  const copyText = async (text: string) => {
+  const copyText = async (
+    text: string,
+    successMessage = 'Text copied.',
+    blockedMessage = 'The browser blocked clipboard access.',
+  ) => {
     try {
       await navigator.clipboard.writeText(text);
-      success('Text copied.');
+      success(successMessage);
     } catch {
-      danger('The browser blocked clipboard access.');
+      danger(blockedMessage);
     }
   };
 
@@ -733,7 +781,7 @@ export function PageOcrViewer({
           )}
           {ocrError && (
             <p role="status" className="muted mt-2 text-xs">
-              Saved OCR could not be refreshed. Search still reads the PDF text layer.
+              Saved OCR could not be refreshed; PDF text search is reported separately.
             </p>
           )}
           {(searching || results) && (
@@ -744,9 +792,13 @@ export function PageOcrViewer({
                     numPages,
                   )} of ${numPages}…`
                 : results &&
-                  (results.hits.length === 0
-                    ? `No matches for “${results.term}”.`
-                    : `${results.hits.length} matching pages`)}
+                  (results.extractionFailures > 0
+                    ? results.hits.length === 0
+                      ? `No matches in readable text for “${results.term}”; PDF text extraction failed on ${results.extractionFailures} page(s).`
+                      : `${results.hits.length} matching page(s); PDF text extraction failed on ${results.extractionFailures} page(s).`
+                    : results.hits.length === 0
+                      ? `No matches for “${results.term}”.`
+                      : `${results.hits.length} matching pages`)}
             </p>
           )}
           {searching && (
@@ -1121,6 +1173,8 @@ export function PageOcrViewer({
                         Reading page{' '}
                         {Math.min(activeCopyProgress.completed + 1, activeCopyProgress.total)} of{' '}
                         {activeCopyProgress.total}
+                        {activeCopyProgress.extractionFailures > 0 &&
+                          ` · ${activeCopyProgress.extractionFailures} PDF page(s) unreadable`}
                       </p>
                       <Button type="button" size="sm" variant="ghost" onClick={cancelCopyAll}>
                         Cancel copy

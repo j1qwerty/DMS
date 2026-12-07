@@ -31,6 +31,34 @@ export class PageTextCache {
   }
 }
 
+export interface PageTextRead {
+  text: string;
+  extractionFailed: boolean;
+}
+
+export function matchPageText(
+  ocrText: string,
+  pdfText: PageTextRead,
+  needle: string,
+): { inOcr: boolean; inPdf: boolean; extractionFailed: boolean } {
+  const normalizedNeedle = needle.normalize('NFC').toLowerCase();
+  return {
+    inOcr: ocrText.normalize('NFC').toLowerCase().includes(normalizedNeedle),
+    inPdf: pdfText.text.normalize('NFC').toLowerCase().includes(normalizedNeedle),
+    extractionFailed: pdfText.extractionFailed,
+  };
+}
+
+export function copyPageText(
+  savedText: string | undefined,
+  corrected: boolean,
+  pdfText: PageTextRead,
+): PageTextRead {
+  if (corrected) return { text: savedText ?? '', extractionFailed: false };
+  if (savedText !== undefined) return { text: savedText, extractionFailed: false };
+  return pdfText;
+}
+
 /** Reads page text sequentially and stops before publishing stale task results. */
 export async function readPageTexts(
   pageCount: number,

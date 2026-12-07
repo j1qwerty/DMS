@@ -44,7 +44,20 @@ public sealed class RecordFileDocumentsService(
     private const int MaxOcrPageWhenPdfPageCountUnknown = 100;
 
     private static RecordFileDocumentDto ToDto(RecordFileDocument d, string barcode) =>
-        new(d.Id, d.RecordFileId, barcode, d.Version, d.OriginalFileName, d.ContentType, d.SizeBytes, d.Sha256, d.UploadedAt, d.UploadedBy, d.PageCount, d.ImportToStudio);
+        new(
+            d.Id,
+            d.RecordFileId,
+            barcode,
+            d.Version,
+            d.OriginalFileName,
+            d.ContentType,
+            d.SizeBytes,
+            d.Sha256,
+            d.UploadedAt,
+            d.UploadedBy,
+            d.PageCount,
+            d.ImportToStudio,
+            d.UploadOperationId);
 
     private static DocumentOcrJobDto ToJobDto(DocumentOcrJob job) =>
         new(job.Id, job.RecordFileId, job.DocumentId, job.SourceVersion, job.Engine, job.Languages,
