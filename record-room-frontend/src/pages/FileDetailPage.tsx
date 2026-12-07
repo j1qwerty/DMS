@@ -664,6 +664,16 @@ function FileRecord({ fileId }: { fileId: string }) {
       }
       filename={version.filename}
       attachment={version.source === 'document' ? { fileId: file.id, id: version.id } : undefined}
+      builtPdfSnapshot={version.source === 'derivative'}
+      snapshotProvenance={version.source === 'derivative' ? version.rawDeriv?.provenance : undefined}
+      sourceScanStudioHref={
+        canStudio && version.source === 'derivative' && version.rawDeriv?.provenance
+          ? (scanId) => {
+              const studioParams = new URLSearchParams({ page: scanId, return: readerReturnHref() });
+              return `${base}/studio?${studioParams.toString()}`;
+            }
+          : undefined
+      }
       pageNumber={pageNumber}
       onNavigatePage={setPageNumber}
       mobileViewKey={tab}
@@ -698,6 +708,9 @@ function FileRecord({ fileId }: { fileId: string }) {
                 ? ''
                 : ` · ${version.rawDeriv.savedPercent}% smaller`}
             </span>
+          )}
+          {version.source === 'derivative' && (
+            <span className="muted text-xs">Any embedded text is a build-time snapshot</span>
           )}
         </>
       }

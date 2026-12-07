@@ -139,6 +139,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-04 shared scan OCR status (Batch 42).** Reader workspace and Studio now use one scan-job presentation helper for source variant/revision, queued/running stage, committed page counts, and terminal blank, preserved-correction, partial-failure or failure outcomes. The same persisted job therefore has consistent wording and progress in either view; queue, polling and recovery contracts are unchanged. Cross-view refresh and saved-text preservation remain manual-pending. Built-PDF text snapshot labeling and linking to an eligible source remain open.
 
+**FE-04 built-PDF text snapshot continuation (Batch 43).** A Studio-generated PDF now labels displayed embedded text as a build-time snapshot. For a current output page with schema-v1 `approved_scan_pages` provenance and a valid source scan ID, the OCR panel offers a permission-gated link to that exact scan in Studio. Missing or non-scan provenance shows the snapshot explanation without a guessed link; rerunning the derivative itself is not offered. Frontend build passed; manual navigation acceptance remains pending.
+
 ### [ ] FE-05 · P0 · Protect OCR corrections and deliberate blanks
 
 **Observed.** `PageOcrViewer.saveCorrection` sends the current page number and a string draft without revision. The page stepper and Find hits are disabled during the edit. Source switching, route changes and panel closure have no dirty-draft protection. `savedText || embedded` and `copyAll` prefer a nonempty stored value, so a deliberately empty correction renders the earlier embedded text. `OcrPanel` uses an override keyed only by previous string equality.
@@ -295,6 +297,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-13 accessibility continuation.** The review selection's All/Changed toggle exposes its pressed state, the page checkbox names the page and version, and the bulk-select label clarifies that it targets the current pending set. Existing selection reconciliation keeps pages newly eligible after an explicit selection out of the bulk action. Keyboard announcement and background-refresh acceptance remain manual-pending.
 
 **FE-13 page-list failure continuation (Batch 39).** A failed child scan-list query now shows its own error and Retry action rather than the empty-page message, and review controls remain hidden until the page set is authoritative. Failed or ambiguous review responses retain the submitted identity/version selection while parent summaries and the page list reload. New or revised pending pages therefore remain unselected after a background refresh. Production build passed; error/retry and stale-selection browser acceptance remains pending.
+
+**FE-13 global queue failure continuation (Batch 43).** When refreshing the global review queue fails, retained stale rows, counts and pagination are hidden; the heading and error panel say the queue is unavailable and offer Retry. Successfully loaded empty queues retain their distinct empty state. Frontend build passed; stale-row and retry acceptance remain manual-pending.
 
 ### [ ] FE-14 · P1 · Page the digitization worklist and distinguish jobs from page states
 

@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 43 — built-PDF text provenance and review queue recovery; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-04 built-PDF snapshot source link | Open a built PDF with `approved_scan_pages` provenance and move between output pages. Confirm the OCR pane labels text as a build-time snapshot and each page's link opens the matching source scan ID in Studio. Confirm the return path brings the operator back to the same reader/source/page. Open a derivative without scan provenance and verify it shows the snapshot notice without a link. As a user without `studio.use`, confirm the source link is absent while the snapshot label remains. |
+| FE-13 review queue stale-data recovery | Load the global review queue successfully, then force the next refresh to fail. Verify retained rows, totals, per-page counts and pagination disappear while the heading/error panel clearly says the queue is unavailable. Restore the service and use Retry; verify authoritative rows/counts return. Separately confirm a valid empty response still shows “Nothing to review.” |
+
+Batch 43 frontend production build passed after fixing a missing JSX fallback branch in the review queue conditional. The successful build transformed 5,277 modules with the existing SignalR annotation and empty `pretext` chunk warnings. No tests, browser, API, SQL, lint, or format checks were run. Manual acceptance remains pending.
+
 ## Batch 42 — consistent scan OCR status in Reader and Studio; 2026-12-07
 
 | Finding | Manual acceptance checklist |

@@ -54,7 +54,9 @@ export function ReviewPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Review</h1>
           <p className="muted mt-1 text-sm">
-            {queue.total > 0
+            {error
+              ? 'The current review queue is unavailable until it reloads successfully.'
+              : queue.total > 0
               ? `${queue.total.toLocaleString('en-IN')} matching file(s) · ${pageScanCount} pending scan page(s) and ${pagePdfCount} PDF build(s) on this page`
               : 'Page changes and deliverable builds awaiting sign-off'}
           </p>
@@ -82,11 +84,11 @@ export function ReviewPage() {
             </Button>
           </div>
         )}
-        {loading && queue.items.length === 0 ? (
+        {!error && loading && queue.items.length === 0 ? (
           <div className="p-4">
             <RowSkeleton rows={4} />
           </div>
-        ) : queue.items.length === 0 && !error ? (
+        ) : !error && queue.items.length === 0 ? (
           <div className="p-6">
             <EmptyState
               title="Nothing to review"
@@ -97,7 +99,7 @@ export function ReviewPage() {
               }
             />
           </div>
-        ) : error && queue.items.length === 0 ? null : (
+        ) : !error ? (
           <>
             {/* Desktop: a real queue table — file, what changed, when, action. */}
             <table className="hidden w-full text-left text-sm xl:table">
@@ -219,8 +221,8 @@ export function ReviewPage() {
               ))}
             </ul>
           </>
-        )}
-        {queue.total > 0 && !error && (
+        ) : null}
+        {!error && queue.total > 0 && (
           <Pagination
             page={queue.page}
             pageSize={queue.pageSize}

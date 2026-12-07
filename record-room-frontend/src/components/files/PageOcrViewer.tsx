@@ -24,6 +24,7 @@ import { pdfjs, Document, Page } from 'react-pdf';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import type { PdfDerivativeProvenance } from '../../types';
 import { useFlash, useQuery, useService, useSession } from '../../hooks/useService';
 import { usePageKeys } from '../../hooks/usePageKeys';
 import { useDocumentOcrRun } from '../../hooks/useDocumentOcrRun';
@@ -100,6 +101,9 @@ export function PageOcrViewer({
   filename,
   meta,
   attachment,
+  builtPdfSnapshot = false,
+  snapshotProvenance,
+  sourceScanStudioHref,
   ocrTabHref,
   fullPreviewHref,
   editMode = false,
@@ -117,6 +121,9 @@ export function PageOcrViewer({
   filename: string;
   meta?: ReactNode;
   attachment?: { fileId: string; id: string };
+  builtPdfSnapshot?: boolean;
+  snapshotProvenance?: PdfDerivativeProvenance;
+  sourceScanStudioHref?: (scanId: string) => string;
   ocrTabHref?: string;
   fullPreviewHref?: string;
   editMode?: boolean;
@@ -151,6 +158,21 @@ export function PageOcrViewer({
   const [loadRevision, setLoadRevision] = useState(0);
   const [numPages, setNumPages] = useState(0);
   const currentPage = Math.min(pageNumber, Math.max(1, numPages));
+  const pageProvenance =
+    builtPdfSnapshot &&
+    snapshotProvenance?.schemaVersion === 1 &&
+    snapshotProvenance.sourceKind === 'approved_scan_pages'
+      ? snapshotProvenance.pages.find((page) => page.outputPage === currentPage)
+      : undefined;
+  const sourceScanId =
+    typeof pageProvenance?.scanId === 'string' && pageProvenance.scanId.trim()
+      ? pageProvenance.scanId.trim()
+      : typeof pageProvenance?.scanId === 'number' &&
+          Number.isSafeInteger(pageProvenance.scanId) &&
+          pageProvenance.scanId > 0
+        ? String(pageProvenance.scanId)
+        : undefined;
+  const snapshotSourceHref = sourceScanId ? sourceScanStudioHref?.(sourceScanId) : undefined;
   const draftKey = documentOcrDraftKey(
     recentsScope,
     attachment?.fileId ?? '',
@@ -1049,6 +1071,25 @@ export function PageOcrViewer({
               mobilePane !== 'text' && 'hidden lg:flex',
             )}
           >
+            {builtPdfSnapshot && (
+              <div
+                role="note"
+                className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-base bg-[var(--rr-bg)] px-3 py-2.5"
+              >
+                <p className="muted text-xs leading-5">
+                  Build-time text snapshot · this page’s embedded text reflects the scan text when
+                  this PDF was built.
+                </p>
+                {snapshotSourceHref && (
+                  <Link
+                    to={snapshotSourceHref}
+                    className="focus-ring shrink-0 rounded font-semibold text-accent hover:underline"
+                  >
+                    Open source scan in Studio
+                  </Link>
+                )}
+              </div>
+            )}
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-base px-3 py-2.5">
               <p className="flex items-center gap-1.5 text-xs font-semibold">
                 <TextAa size={14} className="text-accent" />
