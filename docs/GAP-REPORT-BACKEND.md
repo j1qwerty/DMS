@@ -235,6 +235,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-08 issue-create idempotency continuation (Batch 37).** Issue submissions now require a client request GUID. The API stores a SHA-256 fingerprint and receipt ID keyed by authenticated issuer plus request ID in `IssueCreateOperations`; an exact replay returns the current enriched receipt, changed-payload key reuse returns typed `409 issueRequestConflict`, and a distinct request still respects the active-file conflict. Both frontend issue surfaces retain the same request ID for an unchanged pending attempt, and the in-memory adapter matches the key/fingerprint behavior. A migration and API/frontend regression test source were added. API/frontend builds passed; tests, migration application, SQL concurrency/lost-response and UI acceptance remain pending.
 
+**BE-08 retry/return source audit (Batch 47).** Review of `IssuesService`, the issue-operation entity/migration and frontend request-ID parity found no additional code defect to patch: exact retries replay the issuer-scoped receipt, changed-payload reuse conflicts, and partial/full returns serialize on the receipt while mutating only lines still open. SQL Server race/lost-response execution and manual UI acceptance remain deferred to the final test phase.
+
 ### [ ] BE-08B · P0 · Protect count-based custody and location invariants
 
 **Observed.** `CustodyService.ReturnAgainstAsync` reads the intake and current sum, then saves a return. Simultaneous writes can each spend the same remaining count. `ReconcileAsync` and `SignOffAsync` similarly apply updates after a read-side check. The existing location hierarchy and active/inactive restrictions must also hold when relocation and location disable happen together.

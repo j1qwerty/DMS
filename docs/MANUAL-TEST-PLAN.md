@@ -2,6 +2,16 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 47 — upload recovery checkpoint and review selection visibility; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-11 reserved scan page recovery | During New File image upload, simulate a lost response from scan metadata creation after the server commits. Reload before byte transfer, reselect the exact source file and confirm its saved SHA-256/metadata is verified, reserved page is retained, and server reconciliation targets that page without creating a duplicate. Repeat with metadata request failure before commit and with another account; confirm no false stored state and no cross-account recovery. Verify permission-denied recovery cannot retry. |
+| FE-13 selected version cue | In a file with several pending scan pages and different versions, explicitly select a subset. Confirm only those pending cards show `Selected vN`, while unselected, approved and read-only cards do not. Deselect/select, use Select all current pending pages, then receive a background refresh with a new/revised page; confirm the label and eventual decision set remain version-bound and the new page is not silently selected. Check keyboard, screen reader announcement and narrow layout. |
+| BE-08 issue/return final acceptance | On disposable SQL Server, race issue claims on one file across separate connections, issue distinct files concurrently, replay identical/changed request IDs after lost responses, and race partial/full returns plus replay/reissue. Confirm one active line per file, unique receipt numbers, changed-key 409, exact-replay receipt identity, no double return/movement/audit, and atomic rollback. The source review did not execute these scenarios. |
+
+Batch 47 implementation source changes are pending production builds. No tests, SQL Server, API/HTTP runtime, browser, screenshots, lint or format checks should run during implementation.
+
 ## Batch 46 — OCR queued-stage guidance and deterministic job ordering; 2026-12-07
 
 | Finding | Manual acceptance checklist |

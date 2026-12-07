@@ -423,13 +423,18 @@ export function FilePagesPreview({
                 >
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold">Page {page.pageNo}</span>
-                    {changed ? (
-                      <Badge tone={kind === 'updated' ? 'warning' : 'info'}>
-                        {kind === 'updated' ? 'Updated' : 'New'}
-                      </Badge>
-                    ) : (
-                      <StatusBadge status={page.status} />
-                    )}
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {changed ? (
+                        <Badge tone={kind === 'updated' ? 'warning' : 'info'}>
+                          {kind === 'updated' ? 'Updated' : 'New'}
+                        </Badge>
+                      ) : (
+                        <StatusBadge status={page.status} />
+                      )}
+                      {changed && canReview && isSelected && (
+                        <Badge tone="success">Selected v{page.version}</Badge>
+                      )}
+                    </div>
                   </div>
 
                   <button

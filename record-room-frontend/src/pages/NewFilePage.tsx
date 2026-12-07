@@ -516,6 +516,33 @@ export function NewFilePage() {
             if (!stillOwner()) return;
             pageNo = pages.reduce((max, row) => Math.max(max, row.pageNo), 0) + 1;
             outcome.pageNo = pageNo;
+            // Save the reserved page before asking the server to create its
+            // metadata row. If that request succeeds but its response is lost,
+            // a reload can still reconcile this exact page instead of losing
+            // the target and requiring a manual search through the record.
+            const reservedTarget: AttachmentRecoveryRecord = {
+              ...initialRecovery,
+              updatedAt: new Date().toISOString(),
+              items: outcomes.map((current) => ({
+                key: current.key,
+                name: current.file.name,
+                kind: current.kind,
+                status: current.status,
+                message:
+                  current.key === outcome.key
+                    ? `Reserved page ${pageNo}; confirming its scan target before upload.`
+                    : current.message,
+                pageNo: current.pageNo,
+                scanId: current.scanId,
+                uploadOperationId: current.uploadOperationId,
+                size: current.file.size,
+                lastModified: current.file.lastModified,
+                mimeType: current.file.type,
+                sha256: current.sha256,
+              })),
+            };
+            publishRecovery(user?.id ?? null, reservedTarget);
+            writeAttachmentRecovery(user, reservedTarget);
             const added = await service.digitization.add(result.value.id, {
               pageNo,
               filename: document.name,
