@@ -4,6 +4,7 @@ using Hangfire;
 using Hangfire.MemoryStorage;
 using Hangfire.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -99,6 +100,26 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
         options.Events = new JwtBearerEvents
         {
+            OnTokenValidated = async context =>
+            {
+                try
+                {
+                    var sessions = context.HttpContext.RequestServices
+                        .GetRequiredService<ISessionStateValidator>();
+                    if (!await sessions.IsCurrentAsync(
+                            context.Principal, context.HttpContext.RequestAborted))
+                        context.Fail("The session is no longer active.");
+                }
+                catch (Exception ex)
+                {
+                    // A database or session-store failure must never turn into an
+                    // accepted bearer token. The exception message contains no token.
+                    var logger = context.HttpContext.RequestServices
+                        .GetRequiredService<ILoggerFactory>().CreateLogger("JwtSessionValidation");
+                    logger.LogError(ex, "JWT session state check failed; request denied.");
+                    context.Fail("The session could not be verified.");
+                }
+            },
             OnMessageReceived = context =>
             {
                 // Browser WebSockets and EventSource cannot set the bearer header.
@@ -202,6 +223,8 @@ builder.Services.AddScoped<IFileRefs, FileRefs>();
 // Scoped, not singleton: it stamps audit rows with the caller identity, which comes from IHttpContextAccessor.
 builder.Services.AddScoped<IAuditWriter, AuditWriter>();
 builder.Services.AddScoped<IDocumentAccessAudit, DocumentAccessAudit>();
+builder.Services.AddScoped<ISessionStateValidator, SessionStateValidator>();
+builder.Services.AddScoped<SessionRevocationHubFilter>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ICurrentUserAccessor, CurrentUserAccessor>();
 builder.Services.AddScoped<ILocationsService, LocationsService>();
@@ -267,6 +290,8 @@ builder.Services.AddControllers()
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(
     new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var signalR = builder.Services.AddSignalR();
+signalR.AddHubOptions<RecordRoomHub>(options =>
+    options.AddFilter(typeof(SessionRevocationHubFilter)));
 
 // Redis backplane for SignalR. Without it, realtime events raised on one API
 // node never reach a client connected to another, so a second node silently

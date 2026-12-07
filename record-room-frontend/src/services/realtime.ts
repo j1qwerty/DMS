@@ -78,6 +78,7 @@ function normalizeResourceId(value: string | number): string | null {
 
 type Listener = (notification: Notification) => void;
 type ReconnectListener = () => void;
+type SessionRevokedListener = () => void;
 
 class RealtimeClient {
   private accessToken: string | null = null;
@@ -85,6 +86,7 @@ class RealtimeClient {
   private starting: Promise<void> | null = null;
   private readonly listeners = new Set<Listener>();
   private readonly reconnectListeners = new Set<ReconnectListener>();
+  private readonly sessionRevokedListeners = new Set<SessionRevokedListener>();
   /** True after any successful connection, so a later wake/restart is a recovery. */
   private everConnected = false;
   /** Groups currently on the connection, so repeated joins are idempotent. */
@@ -95,6 +97,7 @@ class RealtimeClient {
   private syncTask: Promise<void> | null = null;
   private desiredRevision = 0;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectNotificationVersion = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -104,11 +107,16 @@ class RealtimeClient {
         this.wakeTimer = setTimeout(() => {
           this.wakeTimer = null;
           const wasConnected = this.connected;
+          const notificationVersion = this.reconnectNotificationVersion;
           void this.ensure().then(() => this.syncGroups()).then(() => {
             // A reconnect/fresh start already notifies listeners. If the live
             // connection survived the wake, refresh them once here instead.
-            if (wasConnected && this.connected)
-              for (const listener of this.reconnectListeners) listener();
+            if (
+              wasConnected &&
+              this.connected &&
+              this.reconnectNotificationVersion === notificationVersion
+            )
+              this.notifyReconnectListeners();
           });
         }, 100);
       };
@@ -139,6 +147,17 @@ class RealtimeClient {
   onReconnect(listener: ReconnectListener): () => void {
     this.reconnectListeners.add(listener);
     return () => this.reconnectListeners.delete(listener);
+  }
+
+  /** Runs when the server revokes this exact authenticated session. */
+  onSessionRevoked(listener: SessionRevokedListener): () => void {
+    this.sessionRevokedListeners.add(listener);
+    return () => this.sessionRevokedListeners.delete(listener);
+  }
+
+  private notifyReconnectListeners(): void {
+    this.reconnectNotificationVersion += 1;
+    for (const listener of this.reconnectListeners) listener();
   }
 
   /**
@@ -247,6 +266,11 @@ class RealtimeClient {
           for (const listener of this.listeners) listener(payload);
         });
 
+        connection.on('session.revoked', () => {
+          if (this.connection !== connection) return;
+          for (const listener of this.sessionRevokedListeners) listener();
+        });
+
         connection.onreconnected(() => {
           if (this.connection !== connection) return;
           // The server forgets group membership on a new connection, so re-join.
@@ -255,7 +279,7 @@ class RealtimeClient {
           this.desiredRevision += 1;
           void this.syncGroups().finally(() => {
             if (this.connection !== connection) return;
-            for (const listener of this.reconnectListeners) listener();
+            this.notifyReconnectListeners();
           });
         });
 
@@ -276,7 +300,7 @@ class RealtimeClient {
             // separate case where SignalR exhausts retries, onclose clears the
             // connection, then a later focus/wake creates a fresh connection.
             if (recovered && this.connection === connection)
-              for (const listener of this.reconnectListeners) listener();
+              this.notifyReconnectListeners();
           }
         } catch {
           // No hub reachable: the app still works, it just stops updating itself.
@@ -299,6 +323,7 @@ class RealtimeClient {
   async reset(): Promise<void> {
     this.listeners.clear();
     this.reconnectListeners.clear();
+    this.sessionRevokedListeners.clear();
     this.everConnected = false;
     this.permanent.clear();
     this.retained.clear();

@@ -385,12 +385,14 @@ export interface ScanApi {
     scanId: string,
     decision: 'Approved' | 'Rejected',
     note: string,
+    expectedWorkspaceRevision: string,
   ): Promise<Result<FileScan>>;
   /** Reviews every pending page of one file at once. */
   reviewAll(
     fileId: string,
     decision: 'Approved' | 'Rejected',
     note: string,
+    expectedWorkspaceRevision: string,
   ): Promise<Result<number>>;
   /** The pending-review queue across all files. */
   pending(query?: { search?: string }): Promise<FileScan[]>;
@@ -408,9 +410,10 @@ export interface ScanApi {
   reviewScans(
     scanIds: string[],
     decision: 'Approved' | 'Rejected',
-    note?: string,
-    /** Known by the review page; lets the HTTP adapter use the batch endpoint. */
-    fileId?: string,
+    note: string,
+    /** Required to bind the selected identities to the exact workspace shown to the reviewer. */
+    fileId: string,
+    expectedWorkspaceRevision: string,
   ): Promise<Result<number>>;
   /** Stores a manual correction against the exact OCR and scan-source revisions. */
   saveOcrText(

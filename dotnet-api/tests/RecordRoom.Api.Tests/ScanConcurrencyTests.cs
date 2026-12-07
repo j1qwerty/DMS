@@ -89,7 +89,7 @@ public sealed class ScanConcurrencyTests
         public string UserName => "qa";
         public string Role => "Supervisor";
         public string Ip => "127.0.0.1";
-        public bool IsInRole(Role role) => role == Role.Supervisor;
+        public bool IsInRole(Role role) => role == RecordRoom.Api.Domain.Role.Supervisor;
     }
 
     private sealed class NoopAudit : IAuditWriter

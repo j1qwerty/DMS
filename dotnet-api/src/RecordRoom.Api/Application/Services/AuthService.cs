@@ -10,6 +10,7 @@ using RecordRoom.Api.Infrastructure.Auth;
 using RecordRoom.Api.Infrastructure.Cache;
 using RecordRoom.Api.Infrastructure.Features;
 using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Realtime;
 
 namespace RecordRoom.Api.Application.Services;
 
@@ -53,7 +54,8 @@ public sealed class AuthService(
     ICacheService cache,
     IAuditWriter audit,
     IPermissionService permissions,
-    ILogger<AuthService> logger) : IAuthService
+    ILogger<AuthService> logger,
+    IRealtimePublisher? realtime = null) : IAuthService
 {
     private readonly JwtOptions _jwt = jwt.Value;
     private readonly bool _demoAuthEnabled = demoAuth.Enabled;
@@ -312,6 +314,8 @@ public sealed class AuthService(
         await audit.LogAsync(db, AuditAction.Logout, "Session", open.Id.ToString(),
             "session=active", "session=closed", $"{user.UserName} signed out");
         await db.SaveChangesAsync(ct);
+        if (realtime is not null)
+            await realtime.PublishSessionRevokedAsync(sessionId);
     }
 
     public static UserDto ToDto(AppUser user) => new(

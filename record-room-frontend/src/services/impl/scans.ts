@@ -228,9 +228,16 @@ export const scansService: ScanApi = {
     return ok(true);
   },
 
-  async review(scanId, decision, note) {
+  async review(scanId, decision, note, expectedWorkspaceRevision) {
     const page = store.getState().scanPages.find((row) => row.id === scanId);
     if (!page) return err('Scan page not found.', 'scanId');
+    const workspace = store.getState().scanPages.filter((row) => row.fileBarcode === page.fileBarcode);
+    if (!expectedWorkspaceRevision || workspaceRevisionOf(workspace) !== expectedWorkspaceRevision) {
+      return err('The workspace or page status changed. Reload before deciding.', 'expectedWorkspaceRevision');
+    }
+    if (page.status === 'Processing') {
+      return err('This page is still processing its scan — try again in a moment.', 'scanId');
+    }
     if (decision === 'Rejected' && !note.trim()) {
       return err('A rejection reason is required.', 'note');
     }
@@ -255,9 +262,13 @@ export const scansService: ScanApi = {
     return ok(updated);
   },
 
-  async reviewAll(fileId, decision, note) {
+  async reviewAll(fileId, decision, note, expectedWorkspaceRevision) {
     const file = await filesService.get(fileId);
     if (!file) return err('File not found.', 'fileId');
+    const workspace = store.getState().scanPages.filter((row) => row.fileBarcode === file.fileBarcode);
+    if (!expectedWorkspaceRevision || workspaceRevisionOf(workspace) !== expectedWorkspaceRevision) {
+      return err('The workspace changed. Reload before deciding pages.', 'expectedWorkspaceRevision');
+    }
     if (decision === 'Rejected' && !note.trim()) {
       return err('A rejection reason is required.', 'note');
     }
@@ -382,15 +393,22 @@ export const scansService: ScanApi = {
     };
   },
 
-  async reviewScans(scanIds, decision, note = '') {
+  async reviewScans(scanIds, decision, note, fileId, expectedWorkspaceRevision) {
     if (scanIds.length === 0) return err('Select at least one page.', 'scanIds');
+    const file = await filesService.get(fileId);
+    if (!file) return err('File not found.', 'fileId');
+    const workspace = store.getState().scanPages.filter((row) => row.fileBarcode === file.fileBarcode);
+    if (!expectedWorkspaceRevision || workspaceRevisionOf(workspace) !== expectedWorkspaceRevision) {
+      return err('The workspace changed. Reload before deciding pages.', 'expectedWorkspaceRevision');
+    }
     if (decision === 'Rejected' && !note.trim()) {
       return err('A rejection reason is required.', 'note');
     }
     const trimmed = note.trim();
     const rows = store.getState().scanPages.filter((row) => scanIds.includes(row.id));
-    if (rows.length !== scanIds.length) {
-      return err('Some of the selected pages are no longer in the queue.', 'scanIds');
+    if (rows.length !== scanIds.length || rows.some((row) => row.fileBarcode !== file.fileBarcode)
+      || rows.some((row) => row.status !== 'Pending review')) {
+      return err('Selected page membership or status changed. Reload before deciding.', 'expectedWorkspaceRevision');
     }
     const status = decision === 'Approved' ? 'Approved' : 'Rejected';
     store.update((draft) => {

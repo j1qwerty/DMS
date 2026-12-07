@@ -90,6 +90,11 @@ configuration profile, HTTP status and readiness fields, OCR provider, and
 fixture checksums/results. Never record secret values or production document
 content.
 
+The database and document-store restore rehearsal is described in
+[`docs/PRODUCTION-BACKUP-RESTORE-RUNBOOK.md`](../docs/PRODUCTION-BACKUP-RESTORE-RUNBOOK.md).
+That runbook is a procedure only; an operator must record a real staging restore
+before treating restore integrity as demonstrated.
+
 This checklist does not establish SQL Server full-text-search availability,
 multi-instance feature propagation, backup/restore integrity, least-privilege
 permissions, performance at collection scale, or reverse-proxy security

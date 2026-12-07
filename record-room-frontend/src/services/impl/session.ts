@@ -87,6 +87,14 @@ export const session = {
     // its callback already sees the new session.
     listeners.forEach((listener) => listener());
   },
+  /** Applies a session value written by another tab without writing it back. */
+  syncFromStorage(raw: string | null): { previous: AppUser | null; current: AppUser | null } {
+    const previous = session.get();
+    const next = parseStored(raw);
+    current = next;
+    listeners.forEach((listener) => listener());
+    return { previous, current: next };
+  },
   /**
    * Subscribes to sign-in and sign-out.
    *
@@ -120,3 +128,11 @@ export const session = {
     return session.get() !== null;
   },
 };
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== SESSION_KEY) return;
+    const change = session.syncFromStorage(event.newValue);
+    window.dispatchEvent(new CustomEvent('rr-session-storage', { detail: change }));
+  });
+}

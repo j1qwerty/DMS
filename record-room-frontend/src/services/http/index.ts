@@ -48,6 +48,7 @@ import {
   getBlob,
   getPlain,
   getToken,
+  invalidateAuthSession,
   post,
   qs,
   send,
@@ -112,6 +113,15 @@ const list = <T>(value: unknown, map: (dto: Dto) => T): T[] =>
   Array.isArray(value) ? (value as Dto[]).map(map) : [];
 let capabilityRequestSequence = 0;
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('rr-auth-invalidated', () => {
+    capabilityRequestSequence++;
+  });
+  window.addEventListener('rr-auth-token-change', () => {
+    capabilityRequestSequence++;
+  });
+}
+
 // ------------------------------------------------------------------- auth
 
 // `session` is the single source of truth for who is signed in: the route guard,
@@ -130,12 +140,9 @@ export const httpAuthService: AuthApi = {
     const previous = session.get();
     if (previous && (previous.id !== user.id || previous.userName !== user.userName))
       clearRecentData(recentScope(previous));
-    permissionsStore.setCallerPermissions(
-      user.id,
-      user.role,
-      Array.isArray(data.permissions) ? data.permissions.map(String) : [],
-    );
+    permissionsStore.beginCallerLoad(user.id, user.role);
     session.set(user);
+    void httpAuthService.refreshCapabilities();
     return ok(user);
   },
 
@@ -148,19 +155,22 @@ export const httpAuthService: AuthApi = {
       const body = await get<{ user?: Dto; permissions?: unknown }>('/api/auth/me');
       if (requestSequence !== capabilityRequestSequence)
         return err<Permission[]>('A newer permissions check replaced this result.');
-      if (session.get()?.id !== user.id)
+      const activeUser = session.get();
+      if (!activeUser)
         return err<Permission[]>('The signed-in account changed. Sign in again.');
       if (!body.user || !Array.isArray(body.permissions))
         throw new Error('The API did not return the signed-in user permissions.');
       const currentUser = toAppUser(body.user);
-      if (currentUser.id !== user.id) {
-        setToken(null);
-        permissionsStore.clearCaller();
-        session.set(null);
+      if (activeUser.id !== user.id && activeUser.id !== currentUser.id)
         return err<Permission[]>('The signed-in account changed. Sign in again.');
+      if (currentUser.active === false) {
+        invalidateAuthSession();
+        return err<Permission[]>('This account is inactive. Sign in with an active account.');
       }
-      if (currentUser.userName !== user.userName) clearRecentData(recentScope(user));
+      if (currentUser.id !== user.id || currentUser.userName !== user.userName)
+        clearRecentData(recentScope(user));
       if (
+        currentUser.id !== user.id ||
         currentUser.userName !== user.userName ||
         currentUser.displayName !== user.displayName ||
         currentUser.role !== user.role ||
@@ -205,12 +215,9 @@ export const httpAuthService: AuthApi = {
     const previous = session.get();
     if (previous && (previous.id !== user.id || previous.userName !== user.userName))
       clearRecentData(recentScope(previous));
-    permissionsStore.setCallerPermissions(
-      user.id,
-      user.role,
-      Array.isArray(result.value.permissions) ? result.value.permissions.map(String) : [],
-    );
+    permissionsStore.beginCallerLoad(user.id, user.role);
     session.set(user);
+    void httpAuthService.refreshCapabilities();
     return ok(user);
   },
 
@@ -223,12 +230,9 @@ export const httpAuthService: AuthApi = {
     const previous = session.get();
     if (previous && (previous.id !== user.id || previous.userName !== user.userName))
       clearRecentData(recentScope(previous));
-    permissionsStore.setCallerPermissions(
-      user.id,
-      user.role,
-      Array.isArray(result.value.permissions) ? result.value.permissions.map(String) : [],
-    );
+    permissionsStore.beginCallerLoad(user.id, user.role);
     session.set(user);
+    void httpAuthService.refreshCapabilities();
     return ok(user);
   },
 
@@ -263,11 +267,8 @@ export const httpAuthService: AuthApi = {
     // Local state is cleared without waiting on the network. Signing out must
     // never be gated on a round trip: the route guard redirects as soon as the
     // session becomes null.
-    setToken(null);
+    invalidateAuthSession();
     capabilityRequestSequence++;
-    clearRecentData(recentScope(session.get()));
-    permissionsStore.clearCaller();
-    session.set(null);
 
     await notified;
   },
@@ -866,15 +867,16 @@ export const httpDigitizationService: ScanApi = {
     return wrapTrue(await attempt<Dto>('DELETE', `/api/scans/${toApiId(scanId, 'scan')}`));
   },
 
-  async review(scanId, decision, note) {
+  async review(scanId, decision, note, expectedWorkspaceRevision) {
     const result = await attempt<Dto>('POST', `/api/scans/${toApiId(scanId, 'scan')}/review`, {
       decision,
       note,
+      expectedWorkspaceRevision,
     });
     return result.ok ? ok(toFileScan(result.value)) : result;
   },
 
-  async reviewAll(fileId, decision, note) {
+  async reviewAll(fileId, decision, note, expectedWorkspaceRevision) {
     // The API answers with the number of pages that moved, not a row.
     const result = await attempt<number>(
       'POST',
@@ -882,6 +884,7 @@ export const httpDigitizationService: ScanApi = {
       {
         decision,
         note,
+        expectedWorkspaceRevision,
       },
     );
     return result.ok ? ok(result.value) : result;
@@ -943,32 +946,22 @@ export const httpDigitizationService: ScanApi = {
     };
   },
 
-  async reviewScans(scanIds, decision, note, fileId) {
+  async reviewScans(scanIds, decision, note, fileId, expectedWorkspaceRevision) {
     if (scanIds.length === 0) return err('Select at least one page.', 'scanIds');
     if (decision === 'Rejected' && !note?.trim()) {
       return err('A rejection reason is required.', 'note');
     }
-    // One batch call for the whole selection when the caller knows the file
-    // (the review page does); the per-page endpoint covers callers that do not.
-    if (fileId) {
-      const result = await attempt<number>(
-        'POST',
-        `/api/files/${toApiId(fileId, 'file')}/scans/review-set`,
-        {
-          scanIds: scanIds.map((id) => toApiId(id, 'scan')),
-          decision,
-          note: note ?? '',
-        },
-      );
-      return result.ok ? ok(result.value) : result;
-    }
-    let done = 0;
-    for (const scanId of scanIds) {
-      const result = await this.review(scanId, decision, note ?? '');
-      if (!result.ok) return result;
-      done += 1;
-    }
-    return ok(done);
+    const result = await attempt<number>(
+      'POST',
+      `/api/files/${toApiId(fileId, 'file')}/scans/review-set`,
+      {
+        scanIds: scanIds.map((id) => toApiId(id, 'scan')),
+        decision,
+        note: note ?? '',
+        expectedWorkspaceRevision,
+      },
+    );
+    return result.ok ? ok(result.value) : result;
   },
 
   async saveOcrText(scanId, text, expectedRevision, expectedSourceRevision): Promise<ScanOcrSaveResult> {

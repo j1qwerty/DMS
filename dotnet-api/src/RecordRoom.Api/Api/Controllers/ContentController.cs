@@ -6,6 +6,7 @@ using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
 using RecordRoom.Api.Infrastructure.Features;
 using RecordRoom.Api.Infrastructure.Auth;
+using RecordRoom.Api.Infrastructure.Data;
 
 namespace RecordRoom.Api.Api.Controllers;
 
@@ -59,8 +60,14 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
 
     [Authorize(Policy = "perm:digitization.review")]
     [HttpPost("review-all")]
-    public async Task<IResult> ReviewAll(int fileId, PageReviewInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await scans.ReviewAllAsync(fileId, input, ct));
+    public async Task<IResult> ReviewAll(int fileId, PageReviewInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+            return Results.BadRequest(ApiResponse<ScanReviewConflict>.Fail(
+                [new("Reload the workspace before deciding pages.", "expectedWorkspaceRevision")]));
+        var result = await scans.ReviewAllAsync(fileId, input, ct);
+        return await ScanReviewHttpResults.FromResult(result, fileId, scans, ct);
+    }
 
     /// <summary>
     /// Decides a chosen selection of this file's pages in one call — the review
@@ -69,13 +76,16 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
     /// </summary>
     [Authorize(Policy = "perm:digitization.review")]
     [HttpPost("review-set")]
-    public async Task<IResult> ReviewSet(int fileId, PageSetReviewInput input, CancellationToken ct) =>
-        ApiResults.FromResult(
-            await scans.ReviewSetAsync(
-                fileId,
-                input.ScanIds ?? [],
-                new PageReviewInput(input.Decision, input.Note),
-                ct));
+    public async Task<IResult> ReviewSet(int fileId, PageSetReviewInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+            return Results.BadRequest(ApiResponse<ScanReviewConflict>.Fail(
+                [new("Reload the workspace before deciding pages.", "expectedWorkspaceRevision")]));
+        var result = await scans.ReviewSetAsync(
+            fileId, input.ScanIds ?? [],
+            new PageReviewInput(input.Decision, input.Note, input.ExpectedWorkspaceRevision), ct);
+        return await ScanReviewHttpResults.FromResult(result, fileId, scans, ct);
+    }
 
     /// <summary>Scan studio (§3.4): persists the composition order of the file's pages.</summary>
     [Authorize(Policy = "perm:studio.use")]
@@ -206,8 +216,21 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
 
     [Authorize(Policy = "perm:digitization.review")]
     [HttpPost("{scanId:long}/review")]
-    public async Task<IResult> Review(long scanId, PageReviewInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await scans.ReviewAsync(scanId, input, ct));
+    public async Task<IResult> Review(long scanId, PageReviewInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+            return Results.BadRequest(ApiResponse<ScanReviewConflict>.Fail(
+                [new("Reload the workspace before deciding this page.", "expectedWorkspaceRevision")]));
+        var result = await scans.ReviewAsync(scanId, input, ct);
+        if (result.IsSuccess || result.Errors.All(error => error.Field != "expectedWorkspaceRevision"))
+            return ApiResults.FromResult(result);
+        var fileId = await db.ScanPages.AsNoTracking().Where(page => page.Id == scanId)
+            .Join(db.Files.AsNoTracking(), page => page.Barcode, file => file.Barcode,
+                (_, file) => (int?)file.Id).FirstOrDefaultAsync(ct);
+        return fileId is null
+            ? ApiResults.FromResult(result)
+            : await ScanReviewHttpResults.FromResult(result, fileId.Value, scans, ct);
+    }
 
     // ------------------------------------------------------------ scan studio
 
@@ -335,6 +358,24 @@ public sealed record ScanOcrRevisionConflict(
     int CurrentRevision, string? CurrentText, string CurrentTextSource, string CurrentSourceRevision);
 
 public sealed record ScanOcrTextInput(string? Text, int? ExpectedRevision, string? ExpectedSourceRevision);
+
+internal static class ScanReviewHttpResults
+{
+    public static async Task<IResult> FromResult<T>(
+        Result<T> result, int fileId, IFileScansService scans, CancellationToken ct)
+    {
+        if (result.IsSuccess || result.Errors.All(error => error.Field != "expectedWorkspaceRevision"))
+            return ApiResults.FromResult(result);
+
+        var pages = await scans.ListByFileAsync(fileId, ct);
+        var conflict = new ScanReviewConflict(
+            fileId,
+            pages.FirstOrDefault()?.WorkspaceRevision ?? ScanRevision.Workspace([]),
+            pages.Select(page => new ScanReviewPageState(page.Id, page.Status)).ToArray(),
+            pages.Where(page => page.Status == "Pending review").Select(page => page.Id).ToArray());
+        return Results.Conflict(new ApiResponse<ScanReviewConflict>(false, conflict, result.Errors));
+    }
+}
 
 internal static class DocumentHttpHeaders
 {

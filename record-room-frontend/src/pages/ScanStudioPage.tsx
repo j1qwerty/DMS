@@ -1983,6 +1983,9 @@ export function ScanStudioPage() {
                 </button>
               )}
               <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-white/60">
+                  Selected page
+                </p>
                 <p className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-semibold">
                   <span className="max-w-[min(60vw,24rem)] truncate" title={lightboxScan.filename}>
                     {lightboxScan.filename}
@@ -2041,102 +2044,129 @@ export function ScanStudioPage() {
           <div
             role="group"
             aria-label="Page tools"
-            className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-slate-950/95 px-4 py-2"
+            className="flex flex-wrap items-start gap-2 border-b border-white/10 bg-slate-900 px-3 py-2 sm:gap-3 sm:px-4"
           >
-            <button
-              type="button"
-              onClick={() => void lightboxRotate(270)}
-              disabled={busy}
-              className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-              title="Rotate 90° left"
-            >
-              <ArrowCounterClockwise size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => void lightboxRotate(90)}
-              disabled={busy}
-              className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-              title="Rotate 90° right"
-            >
-              <ArrowClockwise size={15} />
-            </button>
-            <select
-              className="h-9 rounded-lg border border-white/20 bg-white/10 px-2 text-xs font-semibold text-white outline-none"
-              defaultValue=""
-              disabled={busy}
-              aria-label="Enhance page"
-              onChange={(event) => {
-                const operation = event.target.value;
-                event.target.value = '';
-                if (operation) void lightboxEnhance(operation);
-              }}
-            >
-              <option value="" className="text-[var(--rr-text)]">
-                Enhance…
-              </option>
-              {ENHANCEMENTS.map((operation) => (
-                <option key={operation} value={operation} className="text-[var(--rr-text)]">
-                  {operation}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => (showOcr ? setShowOcr(false) : showOcrInspector())}
-              className={cn(
-                'focus-ring inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
-                showOcr
-                  ? 'bg-[var(--rr-accent-fill)] text-white'
-                  : 'bg-white/10 text-white hover:bg-white/20',
-              )}
-              aria-pressed={showOcr}
-            >
-              <TextAa size={15} /> OCR text
-            </button>
-            {lightboxScan.hasProcessed && (
-              <>
+            <div role="group" aria-label="Adjust page" className="min-w-0">
+              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
+                Adjust
+              </p>
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void lightboxCompare()}
+                  onClick={() => void lightboxRotate(270)}
+                  disabled={busy}
+                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
+                  title="Rotate this page 90° left"
+                  aria-label="Rotate page 90 degrees left"
+                >
+                  <ArrowCounterClockwise size={15} /> Left
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void lightboxRotate(90)}
+                  disabled={busy}
+                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
+                  title="Rotate this page 90° right"
+                  aria-label="Rotate page 90 degrees right"
+                >
+                  <ArrowClockwise size={15} /> Right
+                </button>
+                <select
+                  className="h-9 max-w-full rounded-lg border border-white/20 bg-white/10 px-2 text-xs font-semibold text-white outline-none"
+                  defaultValue=""
+                  disabled={busy}
+                  aria-label="Choose page enhancement"
+                  onChange={(event) => {
+                    const operation = event.target.value;
+                    event.target.value = '';
+                    if (operation) void lightboxEnhance(operation);
+                  }}
+                >
+                  <option value="" className="text-[var(--rr-text)]">
+                    Enhance…
+                  </option>
+                  {ENHANCEMENTS.map((operation) => (
+                    <option key={operation} value={operation} className="text-[var(--rr-text)]">
+                      {operation}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div role="group" aria-label="Inspect page" className="min-w-0">
+              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
+                Inspect
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => (showOcr ? setShowOcr(false) : showOcrInspector())}
                   className={cn(
-                    'focus-ring inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
-                    compareUrl
+                    'focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
+                    showOcr
                       ? 'bg-[var(--rr-accent-fill)] text-white'
                       : 'bg-white/10 text-white hover:bg-white/20',
                   )}
-                  title="Compare the processed copy with the original"
+                  aria-pressed={showOcr}
                 >
-                  <ArrowsInLineHorizontal size={15} /> Compare
+                  <TextAa size={15} /> {showOcr ? 'Hide OCR text' : 'View OCR text'}
+                </button>
+                {lightboxScan.hasProcessed && (
+                  <button
+                    type="button"
+                    onClick={() => void lightboxCompare()}
+                    className={cn(
+                      'focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
+                      compareUrl
+                        ? 'bg-[var(--rr-accent-fill)] text-white'
+                        : 'bg-white/10 text-white hover:bg-white/20',
+                    )}
+                    title="Compare the processed copy with the original"
+                  >
+                    <ArrowsInLineHorizontal size={15} /> Compare copies
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div role="group" aria-label="Manage page" className="min-w-0">
+              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
+                Manage
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {lightboxScan.hasProcessed && (
+                  <button
+                    type="button"
+                    onClick={() => void lightboxRevert()}
+                    disabled={busy}
+                    className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
+                    title="Remove the processed copy and use the original scan"
+                  >
+                    Restore original
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void lightboxDuplicate()}
+                  disabled={busy}
+                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
+                  title="Create a separate copy of this page"
+                  aria-label={`Duplicate page ${lightboxScan.pageNo}`}
+                >
+                  <Copy size={15} /> Duplicate
                 </button>
                 <button
                   type="button"
-                  onClick={() => void lightboxRevert()}
-                  disabled={busy}
-                  className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-                  title="Drop the processed copy, serve the original again"
+                  onClick={() => setDeleteTarget(lightboxScan)}
+                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--rr-danger)_25%,transparent)] px-3 py-2 text-xs font-semibold text-white hover:bg-[color-mix(in_srgb,var(--rr-danger)_45%,transparent)]"
+                  title="Permanently remove this page from the workspace"
+                  aria-label={`Delete page ${lightboxScan.pageNo}`}
                 >
-                  Original
+                  <Trash size={15} /> Delete page
                 </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => void lightboxDuplicate()}
-              disabled={busy}
-              className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-              title="Duplicate this page"
-            >
-              <Copy size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDeleteTarget(lightboxScan)}
-              className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--rr-danger)_25%,transparent)] px-3 py-2 text-xs font-semibold text-white hover:bg-[color-mix(in_srgb,var(--rr-danger)_45%,transparent)]"
-              title="Delete this page"
-            >
-              <Trash size={15} />
-            </button>
+              </div>
+            </div>
           </div>
 
           {/* Body: page canvas + optional OCR panel */}

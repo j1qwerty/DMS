@@ -1052,12 +1052,14 @@ public sealed class Round4FlowTests
         var file = await h.CreateFileAsync("RF-00001041");
         var page = await h.Scans.AddAsync(file.Id, new ScanAddInput("scan.png", 1, "A4"));
 
-        var corrected = await h.Scans.SaveOcrTextAsync(page.Value.Id, "operator corrected text");
+        var corrected = await h.Scans.SaveOcrTextAsync(
+            page.Value.Id, "operator corrected text", page.Value.OcrRevision, page.Value.SourceRevision!);
         Assert.True(corrected.IsSuccess);
         Assert.Equal("operator corrected text", corrected.Value.OcrText);
         Assert.Equal("operator corrected text", (await h.Db.ScanPages.FindAsync(page.Value.Id))!.OcrText);
 
-        var cleared = await h.Scans.SaveOcrTextAsync(page.Value.Id, "");
+        var cleared = await h.Scans.SaveOcrTextAsync(
+            page.Value.Id, "", corrected.Value.OcrRevision, corrected.Value.SourceRevision!);
         Assert.True(cleared.IsSuccess);
         Assert.Equal(string.Empty, cleared.Value.OcrText);
         Assert.Contains(await h.Db.Audit.ToListAsync(), row =>

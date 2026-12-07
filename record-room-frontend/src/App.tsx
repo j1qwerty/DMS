@@ -118,12 +118,17 @@ export function App() {
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
+    const refreshForTokenChange = () => {
+      if (session.get()) void service.auth.refreshCapabilities();
+    };
     const timer = window.setInterval(refresh, 60_000);
     window.addEventListener('focus', refresh);
+    window.addEventListener('rr-auth-token-change', refreshForTokenChange);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('rr-auth-token-change', refreshForTokenChange);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
   }, []);

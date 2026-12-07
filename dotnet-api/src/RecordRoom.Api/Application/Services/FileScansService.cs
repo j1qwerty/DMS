@@ -1,5 +1,6 @@
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
+using System.Data;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
@@ -481,15 +482,23 @@ public sealed class FileScansService(
                 "OCR text changed while you were editing. Reload the current text before saving.",
                 "expectedRevision");
 
-        var before = $"revision={page.OcrRevision}; source={page.OcrTextSource}; "
-            + (string.IsNullOrWhiteSpace(page.OcrText) ? "no text" : $"{page.OcrText.Length} characters");
+        var sourceRevision = ScanRevision.Source(page);
+        var before = $"revision={page.OcrRevision}; sourceRevision={sourceRevision}; "
+            + $"scanVersion={page.Version}; origin={page.OcrTextSource}; "
+            + (string.IsNullOrWhiteSpace(page.OcrText)
+                ? "textState=blank; characters=0"
+                : $"textState=present; characters={page.OcrText.Length}");
         page.OcrText = text ?? string.Empty;
         page.OcrRevision++;
         page.OcrTextSource = "manual";
-        var after = $"revision={page.OcrRevision}; source=manual; "
-            + (string.IsNullOrWhiteSpace(page.OcrText) ? "cleared" : $"{page.OcrText.Length} characters");
+        var after = $"revision={page.OcrRevision}; sourceRevision={sourceRevision}; "
+            + $"scanVersion={page.Version}; origin=manual; "
+            + (string.IsNullOrWhiteSpace(page.OcrText)
+                ? "textState=blank; characters=0"
+                : $"textState=present; characters={page.OcrText.Length}");
         await audit.LogAsync(db, AuditAction.Update, "FileScanPage", page.Id.ToString(), before, after,
-            $"OCR text corrected by {current.User?.DisplayName ?? current.UserName} for page {page.PageNo} of {page.Barcode}", ct);
+            $"OCR text corrected by {current.User?.DisplayName ?? current.UserName} "
+                + $"for page {page.PageNo} version {page.Version} of {page.Barcode}", ct);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -537,109 +546,104 @@ public sealed class FileScansService(
 
     public async Task<Result<FileScanPageDto>> ReviewAsync(long scanId, PageReviewInput input, CancellationToken ct)
     {
-        var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
-        if (page is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
-
-        // A decision on a page whose OCR pass is still running would approve a
-        // page the reviewer has not seen finished processing.
-        if (page.Status == PageStatus.Processing)
-            return Result<FileScanPageDto>.Fail(
-                "This page is still processing its scan — try again in a moment.", "scanId");
-
+        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+            return Result<FileScanPageDto>.Fail("Reload the workspace before deciding this page.", "expectedWorkspaceRevision");
         var approve = string.Equals(input.Decision, "Approved", StringComparison.OrdinalIgnoreCase);
         if (!approve && string.IsNullOrWhiteSpace(input.Note))
             return Result<FileScanPageDto>.Fail("A rejection reason is required.", "note");
 
+        var barcode = await db.ScanPages.AsNoTracking().Where(p => p.Id == scanId)
+            .Select(p => p.Barcode).FirstOrDefaultAsync(ct);
+        if (barcode is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+        var fileId = await db.Files.AsNoTracking().Where(f => f.Barcode == barcode)
+            .Select(f => (int?)f.Id).FirstOrDefaultAsync(ct);
+        if (fileId is null) return Result<FileScanPageDto>.Fail("File not found.", "fileId");
+
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (!await ScanRevision.LockWorkspaceAsync(db, fileId.Value, ct))
+            return Result<FileScanPageDto>.Fail("The workspace is being updated. Reload before deciding.", "expectedWorkspaceRevision");
+        var file = await db.Files.FirstOrDefaultAsync(f => f.Id == fileId.Value, ct);
+        var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
+        if (file is null || page is null || page.Barcode != file.Barcode)
+            return Result<FileScanPageDto>.Fail("The workspace changed. Reload before deciding.", "expectedWorkspaceRevision");
+
+        var workspace = await db.ScanPages.Where(p => p.Barcode == file.Barcode)
+            .OrderBy(p => p.OrderIndex).ThenBy(p => p.Id).ToListAsync(ct);
+        if (!string.Equals(ScanRevision.Workspace(workspace), input.ExpectedWorkspaceRevision, StringComparison.Ordinal)
+            || page.Status != PageStatus.PendingReview)
+            return Result<FileScanPageDto>.Fail("The workspace or page status changed. Reload before deciding.", "expectedWorkspaceRevision");
+
         var before = Display.Page(page.Status);
         page.Status = approve ? PageStatus.Approved : PageStatus.Rejected;
         if (!string.IsNullOrWhiteSpace(input.Note)) page.Note = input.Note.Trim();
-
-        var fileId = await db.Files.Where(f => f.Barcode == page.Barcode).Select(f => (int?)f.Id).FirstOrDefaultAsync(ct) ?? 0;
         await audit.LogAsync(db, approve ? AuditAction.Approve : AuditAction.Reject,
             "FileScanPage", scanId.ToString(), $"status={before}", $"status={Display.Page(page.Status)}",
             $"{page.FileName} {Display.Page(page.Status).ToLower()}");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Digitization,
             approve ? "page.approved" : "page.rejected", scanId.ToString(),
             $"{page.FileName} {Display.Page(page.Status).ToLower()}");
-
-        return Result<FileScanPageDto>.Ok((await fileRefs.EnrichAsync(new[] { ToPage(page, fileId) }, ct))[0]);
+        return Result<FileScanPageDto>.Ok((await fileRefs.EnrichAsync(new[] { ToPage(page, file.Id) }, ct))[0]);
     }
 
     public async Task<Result<int>> ReviewAllAsync(int fileId, PageReviewInput input, CancellationToken ct)
     {
-        var file = await db.Files.FirstOrDefaultAsync(f => f.Id == fileId, ct);
-        if (file is null) return Result<int>.Fail("File not found.", "fileId");
-
-        var approve = string.Equals(input.Decision, "Approved", StringComparison.OrdinalIgnoreCase);
-        if (!approve && string.IsNullOrWhiteSpace(input.Note))
-            return Result<int>.Fail("A rejection reason is required.", "note");
-
-        var pending = await db.ScanPages
-            .Where(p => p.Barcode == file.Barcode && p.Status == PageStatus.PendingReview)
-            .ToListAsync(ct);
-        if (pending.Count == 0)
-            return Result<int>.Fail("No pages are awaiting review.", "fileId");
-
-        foreach (var page in pending)
-        {
-            page.Status = approve ? PageStatus.Approved : PageStatus.Rejected;
-            if (!string.IsNullOrWhiteSpace(input.Note)) page.Note = input.Note.Trim();
-        }
-
-        await audit.LogAsync(db, approve ? AuditAction.Approve : AuditAction.Reject,
-            "FileScanPage", file.Id.ToString(),
-            $"pending={pending.Count}",
-            $"{(approve ? "approved" : "rejected")}={pending.Count}",
-            $"{file.Barcode}: {pending.Count} page(s) {(approve ? "approved" : "rejected")}");
-        await db.SaveChangesAsync(ct);
-        await audit.AnnounceAsync(RealtimeChannels.Digitization,
-            approve ? "page.approved" : "page.rejected", file.Id.ToString(),
-            $"{file.Barcode}: {pending.Count} page(s) {(approve ? "approved" : "rejected")}");
-
-        return Result<int>.Ok(pending.Count);
+        return await ReviewPagesAsync(fileId, null, input, ct);
     }
 
     public async Task<Result<int>> ReviewSetAsync(int fileId, long[] scanIds, PageReviewInput input, CancellationToken ct)
     {
-        var file = await db.Files.FirstOrDefaultAsync(f => f.Id == fileId, ct);
-        if (file is null) return Result<int>.Fail("File not found.", "fileId");
         if (scanIds.Length == 0) return Result<int>.Fail("Select at least one page.", "scanIds");
+        if (scanIds.Distinct().Count() != scanIds.Length)
+            return Result<int>.Fail("Selected page identities must be unique.", "scanIds");
+        return await ReviewPagesAsync(fileId, scanIds, input, ct);
+    }
 
+    private async Task<Result<int>> ReviewPagesAsync(
+        int fileId, long[]? selectedIds, PageReviewInput input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+            return Result<int>.Fail("Reload the workspace before deciding pages.", "expectedWorkspaceRevision");
         var approve = string.Equals(input.Decision, "Approved", StringComparison.OrdinalIgnoreCase);
         if (!approve && string.IsNullOrWhiteSpace(input.Note))
             return Result<int>.Fail("A rejection reason is required.", "note");
+        var file = await db.Files.FirstOrDefaultAsync(f => f.Id == fileId, ct);
+        if (file is null) return Result<int>.Fail("File not found.", "fileId");
 
-        // The ids must belong to this file's pages; anything else is ignored so
-        // a stale review screen cannot decide on rows that moved elsewhere.
-        // Pages still running their background OCR pass are skipped for the
-        // same reason as the single-page review.
-        var pages = (await db.ScanPages
-                .Where(p => p.Barcode == file.Barcode && scanIds.Contains(p.Id))
-                .ToListAsync(ct))
-            .Where(p => p.Status != PageStatus.Processing)
-            .ToList();
-        if (pages.Count == 0)
-            return Result<int>.Fail(
-                "None of the selected pages are ready to review (they may still be processing).",
-                "scanIds");
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (!await ScanRevision.LockWorkspaceAsync(db, fileId, ct))
+            return Result<int>.Fail("The workspace is being updated. Reload before deciding.", "expectedWorkspaceRevision");
+        var workspace = await db.ScanPages.Where(p => p.Barcode == file.Barcode)
+            .OrderBy(p => p.OrderIndex).ThenBy(p => p.Id).ToListAsync(ct);
+        if (!string.Equals(ScanRevision.Workspace(workspace), input.ExpectedWorkspaceRevision, StringComparison.Ordinal))
+            return Result<int>.Fail("The workspace changed. Reload before deciding pages.", "expectedWorkspaceRevision");
+
+        var pending = workspace.Where(page => page.Status == PageStatus.PendingReview).ToList();
+        var pages = selectedIds is null
+            ? pending
+            : pending.Where(page => selectedIds.Contains(page.Id)).ToList();
+        if (selectedIds is null && pages.Count == 0)
+            return Result<int>.Fail("No pages are awaiting review.", "fileId");
+        if (selectedIds is not null && (pages.Count == 0 || pages.Count != selectedIds.Length))
+            return Result<int>.Fail("Selected page membership or status changed. Reload before deciding.", "expectedWorkspaceRevision");
 
         foreach (var page in pages)
         {
             page.Status = approve ? PageStatus.Approved : PageStatus.Rejected;
             if (!string.IsNullOrWhiteSpace(input.Note)) page.Note = input.Note.Trim();
         }
-
+        var scope = selectedIds is null ? "pending" : "selected";
         await audit.LogAsync(db, approve ? AuditAction.Approve : AuditAction.Reject,
             "FileScanPage", file.Id.ToString(),
-            $"selected={pages.Count}",
+            $"{scope}={pages.Count}",
             $"{(approve ? "approved" : "rejected")}={pages.Count}",
-            $"{file.Barcode}: {pages.Count} selected page(s) {(approve ? "approved" : "rejected")}");
+            $"{file.Barcode}: {pages.Count} page(s) {(approve ? "approved" : "rejected")}");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Digitization,
             approve ? "page.approved" : "page.rejected", file.Id.ToString(),
-            $"{file.Barcode}: {pages.Count} selected page(s) {(approve ? "approved" : "rejected")}");
-
+            $"{file.Barcode}: {pages.Count} page(s) {(approve ? "approved" : "rejected")}");
         return Result<int>.Ok(pages.Count);
     }
 

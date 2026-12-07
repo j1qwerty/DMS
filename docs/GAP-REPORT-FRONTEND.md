@@ -95,6 +95,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-02.3 implementation, commit `63be29c`.** Reader → Studio links now carry a same-record validated return path with the selected attachment version/page or exact workspace scan ID. Studio returns to that reader context from the grid or exact-scan lightbox; OCR workspace selection is stable through scan reorder. Shared-layout consolidation and responsive/200% zoom acceptance remain open.
 
+**FE-02.4 implementation.** The routed reader now carries a consistent source/version/page context strip across document, full-page and stored-OCR views, with a permission-gated return to Studio. PDF controls are grouped and labeled for page navigation, zoom/fit, find and download. Responsive layout, keyboard, bookmark and navigation acceptance remains manual-pending.
+
 ### [ ] FE-03 · P0 · Show attachment rerun progress and updated saved text
 
 **Observed.** `PageOcrViewer.rerunOcr` waits only for `files.rerunDocumentOcr`, which returns `Result<true>` in `contracts.ts` and `http/index.ts`. It shows a queue toast and ends the busy state as soon as the HTTP request returns. The reader queries a text-only map while the text panel or Find is open. It has no job ID, progress, failure or resumed-run state. The current implementation observes a refresh when the digitization channel invalidates the saved map, and the local adapter explicitly reports that attachment rerun requires the API. Chrome API-backed verification returned HTTP 200 with `data: true`, displayed a toast and re-enabled the button without showing progress. At 390×844 the rerun control was y=1000px, below the preview and initial viewport.
@@ -106,6 +108,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 **FE-03.1.** The attachment OCR inspector starts the persisted job, shows actual queue/running/terminal status, and refreshes the same document's saved text when the committed revision changes. It polls active work and reopens the latest result from the server. The Chrome OCR smoke verified start, terminal count and reload. The backend paused-worker test verified page text and 1-page progress while the job was still running. Failure and reconnect browser coverage and deterministic local jobs remain open.
 
 **FE-03.2 implementation, commit `53d450f`.** The rerun action now sits beside persisted job status above the OCR text scroll area, query invalidation is scoped to the selected attachment, and persisted job state refreshes when network connectivity returns. Active-job navigation/reopen and manual browser acceptance remain open; deterministic local attachment jobs are not delivered.
+
+**FE-03.3 implementation.** The visible OCR job must match both the selected record and exact attachment version, so a late response or route switch cannot display another source's job. Reopening a selected attachment reads the persisted latest state and active runs continue polling/reconnect refresh. Local mode now states that OCR recognition requires the API and does not fabricate recognition output. Active-job switching/reopen, failure and reconnect behavior remain manual-pending; local attachment OCR is intentionally unsupported.
 
 ### [ ] FE-04 · P1 · Share the rerun workflow between Studio and workspace OCR
 
@@ -177,6 +181,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-10.3 Studio hierarchy, commit `4ffaadf`.** Page cards now show composition position, source filename, page number and review state, with reorder actions moved below their details. The focused page labels its position and source; narrow layouts keep the preview reachable beside OCR and stack compare panes. Existing imports and URL-backed selection are preserved. Frontend production build passed; screenshot and layout acceptance remain manual-pending.
 
+**FE-10.4 implementation.** The selected-page inspector now names its context explicitly and groups page actions into Adjust, Inspect and Manage. Rotation, OCR, copy comparison, duplicate, restore-original and delete actions have readable accessible names and consequence labels; controls have a larger touch target and wrap on narrow layouts. Existing handlers, permissions, revisions, import and review rules are unchanged. Manual screenshots at 1280×720, 768 and 390 in light/dark remain pending; check dark canvas contrast on mobile.
+
 ### [ ] FE-11 · P1 · Make upload, import and build stages recoverable
 
 **Observed.** `NewFilePage.submit` creates the record and then uploads attachments. For images both it and Studio create metadata before attaching bytes. Studio `addPages` reports transfer progress by file, slices its failure summaries and uses an import-pending flag for PDFs. `unpackVersionIntoStudio` currently rasterizes a stored PDF in the browser and creates real scan rows one by one before replacement. A failed replacement explicitly asks staff to check whether it succeeded; the staging namespace is shared with regular scans. `executeBuildPdf` awaits the existing synchronous build. The UI already records append vs replace and the API checks approved-page removal and the prior scan set.
@@ -201,13 +207,7 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-12.3 implementation.** A failed workspace refresh retains the visible pages and pending order, explains that the data is stale, and pauses order saving until a successful refresh. Conflict feedback identifies the changed workspace revision and/or page membership (including added/removed page IDs), or a server order change; the explicit reload action replaces the local order only after an authoritative read succeeds. Rotate and revert now evict the affected preview immediately and invalidate in-flight work for that page, with source variant and source revision included in its cache signature. This is same-session recovery only; staged order persistence across a full reload or handoff remains the separate N4 feature and is not included. Manual acceptance remains open.
 
-**FE-28.1 implementation.** The Studio reset now confirms and submits one explicit eligible-page set against the loaded workspace revision. The API removes the selected rows and writes their audit entries in one serializable transaction, refuses stale membership and protects approved pages from non-admin removal; original attachments and built PDFs are not part of reset. The client preserves draft state on conflicts or uncertain outcomes. Page-blob cleanup occurs after commit and can leave an orphan if storage deletion fails. Build passed in Batch 18; two-desk and lost-response acceptance remains manual-pending.
-
 **FE-12.4 implementation.** Studio query refreshes retain the current workspace and local order on failure, identify revision and membership changes, and only replace a pending order after an explicit successful reload. Rotate/revert invalidate only the affected preview using source revision and variant. Build passed in Batch 18; visual and multi-desk acceptance remains manual-pending.
-
-**FE-02.2 implementation.** The routed reader now carries a consistent source/version/page context strip across document, full-page and stored-OCR views, with a permission-gated return to Studio. PDF controls are grouped and labeled for page navigation, zoom/fit, find and download. Build passed in Batch 18; responsive layout, keyboard, bookmark and navigation acceptance remains manual-pending.
-
-**FE-19.5 implementation.** Entity-scoped queries retain bounded `files:<id>` and `digitization:<id>` SignalR groups and release them on unmount or query change. Reconnect restores desired groups and refreshes active queries once; wake refreshes are debounced. The attachment OCR job hook subscribes to the exact document resource. Build passed in Batch 18; event isolation, reconnect and wake behavior remains manual-pending.
 
 ### [ ] FE-28 · P0 · Make Studio reset honest and recoverable
 
@@ -222,6 +222,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-28.2 implementation, commit `1884677`.** Reset now confirms the exact eligible page scope, preserves approved pages for non-admins, checks the workspace snapshot before removal, halts on failed/ambiguous results, rereads authoritative membership, and only clears draft/order metadata after the workspace is confirmed empty. Atomic reset and multi-desk manual acceptance remain open.
 
 
+**FE-28.3 implementation.** Reset now confirms and submits one explicit eligible-page set against the loaded workspace revision. The API removes selected rows and writes audit entries in one serializable transaction, refuses stale membership and protects approved pages from non-admin removal; original attachments and built PDFs are not part of reset. The client preserves draft state on conflicts or uncertain outcomes. Page-blob cleanup occurs after commit and can leave an orphan if storage deletion fails. Build passed in Batch 18; two-desk and lost-response acceptance remains manual-pending.
+
 ### [ ] FE-13 · P0 · Keep a review decision bound to the operator’s selection
 
 **Observed.** `FilePagesPreview` sets selected IDs to all pending items whenever its pending membership key changes. A background refresh can make a page the operator explicitly excluded eligible for a bulk decision again. Its batch review endpoint is already scoped by file. On `/review/:fileId`, `ReviewFilePage` fetches the global pending group list and uses file-loading status to decide when to show “Review complete.” A delayed or failed group query can make that empty state false. `httpDigitizationService.pendingByFile` calls the two pending endpoints and then GETs each group's record individually.
@@ -235,6 +237,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-13.2 implementation.** The single-file review route now reads only that file's scans and PDF deliverables, then derives its pending summary from those records. It shows separate loading and error/retry states, so a failed summary read cannot appear as “Review complete.” These are two existing per-file reads rather than a combined summary endpoint; global queue paging and manual verification remain open.
 
 **FE-13.3 implementation, commit `1884677`.** Preview selection is bound to scan identity/version and only submits the current eligible explicit selection; newly eligible or changed pages are not automatically added. Review queue paging is delivered in this batch under FE-14; manual stale-selection acceptance remains open.
+
+**FE-13 accessibility continuation.** The review selection's All/Changed toggle exposes its pressed state, the page checkbox names the page and version, and the bulk-select label clarifies that it targets the current pending set. Existing selection reconciliation keeps pages newly eligible after an explicit selection out of the bulk action. Keyboard announcement and background-refresh acceptance remain manual-pending.
 
 ### [ ] FE-14 · P1 · Page the digitization worklist and distinguish jobs from page states
 
@@ -295,6 +299,9 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **FE-19.3 implementation.** On an automatic SignalR reconnect, the client now restores its joined groups and then invalidates each active channel-backed query once so it can recover writes missed while disconnected. The existing notification matching remains channel-scoped. Entity-level event routing, burst coalescing and recovery after an exhausted reconnect sequence remain open; build passed and manual verification is pending.
 
 **FE-19.4 implementation, commit `1884677`.** Query subscriptions can include entity IDs; reconnect and visibility recovery coalesce bursts before refreshing scoped queries. Exhausted-retry/new-connection recovery and live multi-user acceptance remain open.
+
+**FE-19.5 implementation.** Entity-scoped queries retain bounded `files:<id>` and `digitization:<id>` SignalR groups and release them on unmount or query change. Reconnect restores desired groups and refreshes active queries once; wake refreshes are debounced. The attachment OCR job hook subscribes to the exact document resource. A fresh connection during a wake now counts as the recovery notification so it does not trigger a duplicate refresh. The code from the prior build did not include this final deduplication change; it will be covered by the next frontend build. Entity isolation and reconnect/wake behavior remain manual-pending.
+
 
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope
 

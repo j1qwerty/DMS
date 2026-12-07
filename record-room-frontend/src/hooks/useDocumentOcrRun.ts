@@ -33,12 +33,17 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
   const visibleSubmitError = submitError?.sourceKey === sourceKey ? submitError.message : null;
   const acceptedForSource =
     accepted?.fileId === fileId && accepted?.documentId === documentId ? accepted : null;
+  // Keep the UI source-scoped even if an adapter or a delayed response ever
+  // returns a job for a different attachment than the requested key.
+  const latestForSource =
+    latest?.fileId === fileId && latest?.documentId === documentId ? latest : null;
   const job =
     acceptedForSource &&
-    (!latest ||
-      (latest.id !== acceptedForSource.id && latest.requestedAt <= acceptedForSource.requestedAt))
+    (!latestForSource ||
+      (latestForSource.id !== acceptedForSource.id &&
+        latestForSource.requestedAt <= acceptedForSource.requestedAt))
       ? acceptedForSource
-      : latest;
+      : latestForSource;
   const active = job?.status === 'Queued' || job?.status === 'Running';
 
   // Rejoin the digitization feed after reconnect and refresh this attachment's

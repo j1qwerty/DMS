@@ -320,10 +320,21 @@ public sealed record FileScanPageDto(
     string OcrTextSource = "legacy_unknown");
 
 public sealed record ScanAddInput(string FileName, int PageNo, string? DocumentSize = null, string? Note = null);
-public sealed record PageReviewInput(string Decision, string Note = "");
+public sealed record PageReviewInput(
+    string Decision, string Note = "", string? ExpectedWorkspaceRevision = null);
 
 /// <summary>Body of POST /api/files/{fileId}/scans/review-set: the reviewer's page selection decided in one call.</summary>
-public sealed record PageSetReviewInput(long[] ScanIds, string Decision, string Note = "");
+public sealed record PageSetReviewInput(
+    long[] ScanIds, string Decision, string Note = "", string? ExpectedWorkspaceRevision = null);
+
+/// <summary>Authoritative workspace state returned when a scan review precondition is stale.</summary>
+public sealed record ScanReviewConflict(
+    int FileId,
+    string CurrentWorkspaceRevision,
+    ScanReviewPageState[] CurrentPages,
+    long[] PendingScanIds);
+
+public sealed record ScanReviewPageState(long Id, string Status);
 
 /// <summary>Body of PUT /api/files/{fileId}/scans/order: the studio's persisted page order.</summary>
 public sealed record ScanOrderInput(long[] ScanIds, string? ExpectedWorkspaceRevision = null);

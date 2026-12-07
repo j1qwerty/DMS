@@ -189,6 +189,11 @@ export function FilePagesPreview({
   const decide = async (decision: 'Approved' | 'Rejected') => {
     if (selectedPageIds.length === 0) return;
     if (decision === 'Rejected' && !remark.trim()) return;
+    const expectedWorkspaceRevision = pages[0]?.workspaceRevision;
+    if (!expectedWorkspaceRevision) {
+      danger('Reload the page list before deciding on scans.');
+      return;
+    }
     setBusy(true);
     try {
       // One batch call — the fileId lets the adapter hit the review-set endpoint.
@@ -197,6 +202,7 @@ export function FilePagesPreview({
         decision,
         remark,
         fileId,
+        expectedWorkspaceRevision,
       );
       if (!result.ok) {
         danger(result.error);
@@ -337,6 +343,7 @@ export function FilePagesPreview({
                 key={key}
                 type="button"
                 onClick={() => setMode(key)}
+                aria-pressed={mode === key}
               className={cn(
                   'focus-ring min-h-11 rounded-md px-3 text-xs font-semibold transition',
                   mode === key
@@ -354,7 +361,7 @@ export function FilePagesPreview({
               onClick={() => setSelection({ explicit: true, ids: new Set(pendingIds) })}
               className="focus-ring inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-semibold text-accent underline"
             >
-              Select all pending pages
+              Select all current pending pages
             </button>
           )}
         </div>
@@ -430,6 +437,7 @@ export function FilePagesPreview({
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => toggle(page)}
+                          aria-label={`Select page ${page.pageNo}, version ${page.version}`}
                           className="size-4 accent-[var(--rr-accent)]"
                         />
                         Select

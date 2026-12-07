@@ -7,7 +7,10 @@ using RecordRoom.Api.Infrastructure.Features;
 namespace RecordRoom.Api.Infrastructure.Realtime;
 
 /// <summary>Real-time push for anything another screen may be showing.</summary>
-public class RecordRoomHub(IPermissionService permissions, IFeatureFlags flags) : Hub
+public class RecordRoomHub(
+    IPermissionService permissions,
+    IFeatureFlags flags,
+    ISessionStateValidator sessions) : Hub
 {
     private const string SubscriptionStateKey = "recordroom:subscriptions";
 
@@ -87,6 +90,35 @@ public class RecordRoomHub(IPermissionService permissions, IFeatureFlags flags) 
 
     public override async Task OnConnectedAsync()
     {
+        // The bearer handler has already checked the session against storage.
+        // Join only the caller's exact session group so sibling tabs can hear
+        // about logout without exposing the session identifier in the event.
+        var sessionId = Context.User?.FindFirst("jti")?.Value;
+        var sessionGroup = SessionGroupNames.For(sessionId);
+        if (sessionGroup is null)
+        {
+            Context.Abort();
+            return;
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, sessionGroup);
+        try
+        {
+            // Recheck after joining to close the race where logout commits and
+            // publishes between bearer validation and group membership.
+            if (!await sessions.IsCurrentAsync(Context.User, Context.ConnectionAborted))
+            {
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, sessionGroup);
+                Context.Abort();
+                return;
+            }
+        }
+        catch
+        {
+            Context.Abort();
+            throw;
+        }
+
         // Every authenticated connection starts on the broadly-readable
         // dashboard channel so its stat cards and activity list stay live.
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupNames.Of([RealtimeChannels.Dashboard]));
@@ -151,6 +183,15 @@ public static class GroupNames
         string.Join("|", channels.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().Select(c => $"rr:{c}"));
 }
 
+/// <summary>Builds a private group name for one valid JWT session identifier.</summary>
+public static class SessionGroupNames
+{
+    public static string? For(string? sessionId) =>
+        Guid.TryParseExact(sessionId, "N", out var id) && id != Guid.Empty
+            ? $"rr:session:{id:N}"
+            : null;
+}
+
 /// <summary>
 /// Thin wrapper so services can publish without depending on Hub instances.
 /// Publishing is best-effort: a SignalR failure must never fail the write that
@@ -159,6 +200,7 @@ public static class GroupNames
 public interface IRealtimePublisher
 {
     Task PublishAsync(string channel, string action, string? entityId, string summary, string actor);
+    Task PublishSessionRevokedAsync(string sessionId) => Task.CompletedTask;
 }
 
 public sealed class RealtimePublisher(
@@ -188,6 +230,22 @@ public sealed class RealtimePublisher(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Realtime publish to {Channel} failed; the write itself succeeded.", channel);
+        }
+    }
+
+    public async Task PublishSessionRevokedAsync(string sessionId)
+    {
+        var group = SessionGroupNames.For(sessionId);
+        if (group is null) return;
+
+        try
+        {
+            // No user, resource, or session details are sent with this event.
+            await hub.Clients.Group(group).SendAsync("session.revoked");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Realtime session-revocation notification failed.");
         }
     }
 }

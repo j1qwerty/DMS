@@ -131,6 +131,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Attachment correction slice.** A versioned OCR snapshot returns the saved page map, explicit corrected-page markers, and revision. Saves require the loaded revision, audit before/after metadata without text, and return `409` with the current revision on a stale save. Native regression tests cover competing edits and intentional blank text. Workspace scan correction revisions and full live HTTP verification remain open.
 
+**Scan correction implementation continuation.** Existing scan correction writes use an expected OCR revision, EF concurrency token, source write lock and typed `409` response carrying current text/source metadata. An intentional empty correction is persisted as manual text; OCR job writes preserve text changed after queueing. Correction audit metadata now includes the scan version, source revision, text origin, and present/blank state while excluding OCR text itself. Build/manual race acceptance remains pending.
+
 ### [ ] BE-05 · P1 · Distinguish OCR failures and measure recognition quality
 
 **Observed.** `OcrEngineSelector`, `TesseractOcrEngine` and `PaddleOcrEngine` already provide selectable local Hindi/English engines. The Paddle worker uses pinned Python dependencies, known detection/recognition model names, one gated subprocess, startup/request timeouts and a warm-up option. Explicit local model folders are optional. `TesseractOcrEngine.RunAsync` can return `null` both for engine failure and short/empty recognition. `ExtractAsync` uses `none` for missing engine and blank, and current raster extraction does not read the embedded PDF text layer despite older scope text describing it.
@@ -164,6 +166,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Pass when** direct allowed and denied requests for each configured role match the policy, a correct derivative ID under a different file returns `404`, revoking a grant applies on the next authorized read, and filtered queues/search never reveal a denied page. Add permission-matrix tests against the SQL HTTP lane. Coordinates BE-11 and FE-19.
 
 **BE-07.1.** Nested deliverable content reads now enforce the exact parent when one is present. The legacy generic read remains available through its authorized route. The flow test passed for valid, mismatched, missing and invalid numeric parents and the generic read. The broader role matrix and scoped resource policies remain open.
+
+**BE-07 route inventory continuation.** Current source also applies `files.view` to deliverable list/content and attachment/OCR/import-job read paths; nested deliverable reads match derivative and parent file, and attachment/OCR/import-job reads match both file and document/job identity. Upload, OCR rerun and correction use `digitization.upload`; attachment delete uses `files.edit`; bulk-import job list/detail use `files.bulkImport`. No additional endpoint was added. These source-level policies narrow the implementation gap, but the complete controller inventory, authorization matrix and live direct-request checks remain open.
 
 ### [ ] BE-07B · P0 · Scope live notifications to authorized readers
 
@@ -228,6 +232,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Implemented slice BE-09.1.** Deliverable review now requires the status shown to the reviewer. SQL Server serializes competing reviews on that deliverable row, and a stale review receives `409` with the current status. HTTP and in-memory adapters and both review entry points send the expected status. The workspace and source edits were completed in BE-09.2 below.
 
 **Implemented slice BE-09.2.** The scan list returns opaque workspace and per-source revisions. Reorder and workspace replacement require the workspace revision; reorder also requires a complete permutation. Both serialize against each other, and stale requests return `409` with the current revision while replacement retains its exact current and staged membership checks. Rotate, enhance, and revert require the page's source revision and serialize competing writes to that scan; stale operations return `409` with the current revision. The HTTP and local adapters and Studio controls carry the same preconditions.
+
+**BE-09.3 implementation.** Single-page, select-set, and review-all decisions now require the loaded workspace revision. Each operation serializes on the file workspace, rejects stale revisions and requires the exact selected pages to remain pending before writing any decision. A conflict response returns the current revision, page IDs/statuses and pending IDs, so the client can refresh the authoritative selection. Rejection notes and audit records remain in the winning transaction. API/frontend builds and two-desk SQL checks are pending.
 
 ### [ ] BE-10 · P1 · Retry uploads against the same record and item
 
@@ -337,6 +343,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** a supported production-profile staging deployment passes migration, worker, storage, engine and health checks, unsafe defaults or a failing dependency block readiness as defined, and restored sample originals plus derivatives match expected hashes. No deployment to a live environment is needed for this task. Depends on BE-02/07/12/16A.
 
+**BE-16 restore procedure slice.** Added [`docs/PRODUCTION-BACKUP-RESTORE-RUNBOOK.md`](PRODUCTION-BACKUP-RESTORE-RUNBOOK.md), which defines a quiesced, same-point SQL/document-volume backup pair, checksum manifest, isolated staging restore, hash checks for original/scan/processed/derivative bytes, and persisted job recovery checks. The production dependency checklist links to the procedure. This is documentation only: no SQL backup, volume snapshot, restore, or staging verification was executed. BE-16 remains partial until an authorized staging rehearsal is recorded and the other deployment readiness gates are demonstrated.
+
 ### [ ] BE-16A · P0 · Isolate demo sign-in and enforce account/session state
 
 **Observed.** `AuthController` exposes OTP, PIN and recovery. `AuthService` uses demo credential/transport behavior in those flows, including recovery code responses and code logging. `DatabaseSeeder` installs bootstrap users with a shared initial password even with demo registry data off. `Program.cs` validates JWT issuer/audience/lifetime, but no per-token state recheck is registered. `AuthService` logout updates history without invalidating the token. Verification paths and config should be exercised in the production profile.
@@ -346,6 +354,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 **Pass when** production cannot use demo auth/bootstrap, inactive accounts and revoked sessions lose access, genuine sign-in and recovery operate under the chosen policy, and access/expiry/rotation tests cover account and role changes. Keep explicitly configured local demos available. Coordinates BE-07/07B/15/16.
 
 **Implemented in BE-16A.1.** Development requires explicit `App__DemoMode=true` before sample seeding or demo sign-in flows are enabled. Production rejects the legacy shared password and supports one-time, explicitly configured first-admin bootstrap on an empty registry. Startup and sign-in regression tests cover both profiles. Ongoing session revocation for HTTP and connected realtime clients remains open.
+
+**BE-16A session continuation.** JWT validation now checks the `jti` against an open successful login-history row and confirms the user is still active with the same ID, username and role. The check fails closed on database/session lookup failure and runs for protected HTTP requests and every SignalR invocation. Logout broadcasts a payload-free `session.revoked` event to the exact same-session group so sibling tabs can clear state and disconnect; backend production build and client event integration are pending. Manual acceptance must cover same-token HTTP denial, logout across tabs, account deactivation, role change, hub group delivery and unavailable database behavior.
 
 ### [ ] BE-17 · P2 · Measure OCR operations and decide on a recovery console (N7)
 

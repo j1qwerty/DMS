@@ -109,12 +109,63 @@ function authHeader(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-/** An expired or revoked token must not leave the shell rendering as signed in. */
-function handleUnauthorized(): void {
+/** Clears all account-scoped browser state after a revoked or expired session. */
+export function invalidateAuthSession(): void {
+  const user = session.get();
   setToken(null);
-  clearRecentData(recentScope(session.get()));
+  clearRecentData(recentScope(user));
   permissionsStore.clearCaller();
   session.set(null);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('rr-auth-invalidated'));
+}
+
+realtime.onSessionRevoked(invalidateAuthSession);
+
+/** An expired or revoked token must not leave the shell rendering as signed in. */
+function handleUnauthorized(): void {
+  invalidateAuthSession();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === TOKEN_KEY) {
+      if (event.newValue === token) return;
+      const previous = session.get();
+      token = event.newValue;
+      realtime.setAccessToken(token);
+      clearRecentData(recentScope(previous));
+      permissionsStore.clearCaller();
+      if (token) {
+        // Verify the new bearer against /api/auth/me before exposing any actions.
+        window.dispatchEvent(new Event('rr-auth-token-change'));
+      } else {
+        session.set(null);
+      }
+      return;
+    }
+  });
+  window.addEventListener('rr-session-storage', (event) => {
+    const detail = (event as CustomEvent<{
+      previous: ReturnType<typeof session.get>;
+      current: ReturnType<typeof session.get>;
+    }>).detail;
+    if (!detail) return;
+    const previousScope = recentScope(detail.previous);
+    const currentScope = recentScope(detail.current);
+    const accountChanged =
+      previousScope?.account !== currentScope?.account ||
+      previousScope?.profile !== currentScope?.profile;
+    const sessionChanged =
+      detail.previous?.id !== detail.current?.id ||
+      detail.previous?.userName !== detail.current?.userName ||
+      detail.previous?.role !== detail.current?.role ||
+      detail.previous?.active !== detail.current?.active;
+    if (accountChanged) clearRecentData(previousScope);
+    if (sessionChanged) {
+      permissionsStore.clearCaller();
+      if (token && detail.current) window.dispatchEvent(new Event('rr-auth-token-change'));
+    }
+  });
 }
 
 async function parse(response: Response): Promise<Envelope<unknown>> {

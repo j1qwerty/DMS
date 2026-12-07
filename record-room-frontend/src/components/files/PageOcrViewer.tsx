@@ -1007,6 +1007,18 @@ export function PageOcrViewer({
                 )}
               </div>
             )}
+            {attachment && !ocrRun.supported && (
+              <div
+                role="status"
+                className="mx-3 mt-3 rounded-lg border border-base bg-[var(--rr-bg)] p-3 text-xs"
+              >
+                <p className="font-semibold">OCR recognition requires the API.</p>
+                <p className="muted mt-1 leading-5">
+                  Local demo mode can show saved OCR and PDF text, but it cannot run attachment OCR
+                  or track its job.
+                </p>
+              </div>
+            )}
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
               {editMode &&
                 editingText === null &&
