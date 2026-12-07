@@ -12,7 +12,7 @@ Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation 
 | BE-10 page-scan upload idempotency | Apply `20261207140000_AddScanUploadOperations` in the disposable SQL database. Create one scan and upload an image with a stable operation ID. Drop the response and replay the same payload; confirm one stored document and stable target, with OCR redispatched if the saved scan remains Processing. Reuse the operation ID with changed content/filename or a different scan and confirm conflict. Race two requests in SQL Server, inspect private blobs and verify intentional new operations can still replace/create a document per policy. Also test two distinct operation IDs racing the same blank target; that race remains an open issue. |
 | BE-19 retired sample endpoint | Start the built API and confirm the unused `/WeatherForecast` sample route is no longer mapped and the DMS API health/config and documented OCR routes remain available. Search the published OpenAPI document for stale forecast schemas/operations. |
 
-The build-pass code and manual test guidance are committed and will be listed in the status checkpoint. No test or runtime validation was performed.
+Commit `889adc4` (`fix(gaps): make scan uploads replay-safe`) is pushed to `origin/v2c`. No test or runtime validation was performed.
 
 ## Batch 30 — build-only implementation; 2026-12-07
 
