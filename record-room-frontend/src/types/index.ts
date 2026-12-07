@@ -537,6 +537,25 @@ export interface DocumentOcrJob {
   failureCode: string | null;
 }
 
+export type StudioPdfImportJobStatus = 'Requested' | 'Queued' | 'Running' | 'Completed' | 'Failed';
+
+/** Durable import state for one exact PDF attachment version selected for Studio. */
+export interface StudioPdfImportJob {
+  id: string;
+  fileId: string;
+  documentId: string;
+  sourceVersion: number;
+  sourceSha256: string;
+  status: StudioPdfImportJobStatus;
+  stage: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  totalPages: number | null;
+  pagesImported: number;
+  failureCode: string | null;
+}
+
 // ------------------------------------------------------------------- barcodes
 
 export type BarcodeSubject = 'File' | 'Shelf' | 'Almirah' | 'Section' | 'Room' | 'Area';

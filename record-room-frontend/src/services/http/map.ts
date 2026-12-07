@@ -40,6 +40,7 @@ import type {
   ScanOcrJobStatus,
   ScanOcrSourceVariant,
   Section,
+  StudioPdfImportJob,
   Shelf,
   StorageUnit,
   TimelineEvent,
@@ -510,6 +511,32 @@ export function toDocumentOcrJob(dto: Record<string, unknown>): DocumentOcrJob {
     totalPages: dto.totalPages == null ? null : num(dto.totalPages),
     pagesCompleted: num(dto.pagesCompleted),
     resultRevision: dto.resultRevision == null ? null : num(dto.resultRevision),
+    failureCode: dto.failureCode == null ? null : str(dto.failureCode),
+  };
+}
+
+export function toStudioPdfImportJob(dto: Record<string, unknown>): StudioPdfImportJob {
+  const status = str(dto.status);
+  return {
+    id: str(dto.id),
+    fileId: toId(dto.fileId as number),
+    documentId: toId(dto.documentId as number),
+    sourceVersion: num(dto.sourceVersion),
+    sourceSha256: str(dto.sourceSha256),
+    status:
+      status === 'Requested' ||
+      status === 'Queued' ||
+      status === 'Running' ||
+      status === 'Completed' ||
+      status === 'Failed'
+        ? status
+        : 'Failed',
+    stage: str(dto.stage),
+    requestedAt: str(dto.requestedAt),
+    startedAt: dto.startedAt == null ? null : str(dto.startedAt),
+    finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
+    totalPages: dto.totalPages == null ? null : num(dto.totalPages),
+    pagesImported: num(dto.pagesImported),
     failureCode: dto.failureCode == null ? null : str(dto.failureCode),
   };
 }

@@ -79,6 +79,7 @@ import {
   toReportDefinition,
   toRecordFileDocument,
   toDocumentOcrJob,
+  toStudioPdfImportJob,
   toScanOcrJob,
   toRoom,
   toScanResult,
@@ -625,6 +626,13 @@ export const httpFilesService: FilesApi = {
       `/api/files/${fileId}/documents/${documentId}/ocr/jobs/latest`,
     );
     return result === null ? null : toDocumentOcrJob(result);
+  },
+
+  async latestStudioPdfImportJob(fileId, documentId) {
+    const result = await get<Dto | null>(
+      `/api/files/${fileId}/documents/${documentId}/studio-import/jobs/latest`,
+    );
+    return result === null ? null : toStudioPdfImportJob(result);
   },
 
   async documentOcrJob(fileId, documentId, jobId) {

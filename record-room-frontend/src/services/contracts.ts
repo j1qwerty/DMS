@@ -49,6 +49,7 @@ import type {
   ScanResult,
   ScanOcrJob,
   ScanOcrSourceVariant,
+  StudioPdfImportJob,
   Section,
   Shelf,
   StorageStatus,
@@ -266,6 +267,8 @@ export interface FilesApi {
   rerunDocumentOcr(fileId: string, documentId: string): Promise<Result<true>>;
   requestDocumentOcrJob(fileId: string, documentId: string): Promise<Result<DocumentOcrJob>>;
   latestDocumentOcrJob(fileId: string, documentId: string): Promise<DocumentOcrJob | null>;
+  /** Latest durable Studio page-import request for a PDF attachment; local mode returns null. */
+  latestStudioPdfImportJob(fileId: string, documentId: string): Promise<StudioPdfImportJob | null>;
   documentOcrJob(fileId: string, documentId: string, jobId: string): Promise<DocumentOcrJob | null>;
   saveDocumentOcr(
     fileId: string,

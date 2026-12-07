@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, MagnifyingGlass, Plus, Scan } from '@phosphor-icons/react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, LinkButton } from '../components/ui/Button';
@@ -11,7 +11,7 @@ import { RowSkeleton } from '../components/ui/Skeletons';
 import { StatusBadge } from '../components/ui/Flash';
 import { Pagination } from '../components/ui/Pagination';
 import { useQuery, useService, useSession } from '../hooks/useService';
-import type { DocumentOcrJob, RecordFile } from '../types';
+import type { DocumentOcrJob, RecordFile, StudioPdfImportJob } from '../types';
 import type { FileDigitizationProgress, Page } from '../services/contracts';
 import { CustodyRegister } from './CustodyPage';
 
@@ -23,6 +23,7 @@ const EMPTY_PROGRESS: Page<FileDigitizationProgress> = {
 };
 const EMPTY_FILES: RecordFile[] = [];
 const EMPTY_ATTACHMENT_JOBS: AttachmentOcrCountsByFile = {};
+const EMPTY_STUDIO_IMPORT_JOBS: StudioImportCountsByFile = {};
 
 interface AttachmentOcrCounts {
   queued: number;
@@ -31,6 +32,15 @@ interface AttachmentOcrCounts {
 }
 
 type AttachmentOcrCountsByFile = Record<string, AttachmentOcrCounts>;
+
+interface StudioImportCounts {
+  queued: number;
+  running: number;
+  failed: number;
+  completed: number;
+}
+
+type StudioImportCountsByFile = Record<string, StudioImportCounts>;
 
 /**
  * The Digitization section (round 5): the operator's home. The worklist tab
@@ -277,8 +287,13 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   );
   const rows = result.items;
   const canReadAttachmentJobs = allowed('files.view');
+  // The latest-import API is protected by files.view, matching the documents
+  // list and attachment OCR status read. A user does not need Studio write/use
+  // capability merely to see an already-requested import's state.
+  const canReadStudioImportJobs = canReadAttachmentJobs;
   const worklistFileIds = rows.map((row) => row.fileId);
   const worklistFileKey = worklistFileIds.join(',');
+  const worklistPageKey = `${search}|${page}|${pageSize}|${worklistFileKey}`;
   const {
     data: attachmentJobs,
     loading: attachmentJobsLoading,
@@ -293,6 +308,20 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
     EMPTY_ATTACHMENT_JOBS,
     ['digitization'],
   );
+  const {
+    data: studioImportJobs,
+    loading: studioImportJobsLoading,
+    error: studioImportJobsError,
+    reload: reloadStudioImportJobs,
+  } = useQuery<StudioImportCountsByFile>(
+    () =>
+      canReadStudioImportJobs
+        ? loadStudioImportCounts(service, rows)
+        : Promise.resolve(EMPTY_STUDIO_IMPORT_JOBS),
+    [worklistFileKey, canReadStudioImportJobs],
+    EMPTY_STUDIO_IMPORT_JOBS,
+    ['digitization'],
+  );
   const processing = (row: FileDigitizationProgress) => row.pagesProcessing;
   const reviewing = (row: FileDigitizationProgress) => row.pagesPending + row.deliverablesPending;
   const attachmentTotals = Object.values(attachmentJobs).reduce<AttachmentOcrCounts>(
@@ -303,6 +332,51 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
     }),
     { queued: 0, running: 0, failed: 0 },
   );
+  const studioImportTotals = Object.values(studioImportJobs).reduce<StudioImportCounts>(
+    (total, counts) => ({
+      queued: total.queued + counts.queued,
+      running: total.running + counts.running,
+      failed: total.failed + counts.failed,
+      completed: total.completed + counts.completed,
+    }),
+    { queued: 0, running: 0, failed: 0, completed: 0 },
+  );
+  const activeJobsPolling = useRef({ pageKey: '', attempts: 0 });
+  const hasActiveJobs =
+    attachmentTotals.queued > 0 ||
+    attachmentTotals.running > 0 ||
+    studioImportTotals.queued > 0 ||
+    studioImportTotals.running > 0;
+
+  useEffect(() => {
+    if (activeJobsPolling.current.pageKey !== worklistPageKey) {
+      activeJobsPolling.current = { pageKey: worklistPageKey, attempts: 0 };
+    }
+    if (!hasActiveJobs) {
+      activeJobsPolling.current.attempts = 0;
+      return;
+    }
+    // Wait for an in-flight status query before starting another poll. The
+    // query scopes itself to this URL-paged set of files, and this timer is
+    // cleaned up when that set changes or the worklist unmounts.
+    if (attachmentJobsLoading || studioImportJobsLoading) return;
+
+    const delay = Math.min(3000 * 2 ** activeJobsPolling.current.attempts, 30000);
+    const timer = window.setTimeout(() => {
+      activeJobsPolling.current.attempts += 1;
+      reloadAttachmentJobs();
+      reloadStudioImportJobs();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [
+    worklistPageKey,
+    hasActiveJobs,
+    attachmentJobsLoading,
+    studioImportJobsLoading,
+    reloadAttachmentJobs,
+    reloadStudioImportJobs,
+  ]);
+
   const visible = rows.filter((row) =>
     filter === 'processing'
       ? processing(row) > 0
@@ -324,13 +398,21 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
         />
         <StatFigure
           value={rows.reduce((sum, row) => sum + row.importsPending, 0)}
-          label="PDF imports pending on this page"
+          label="PDF attachments marked for Studio on this page"
         />
         {canReadAttachmentJobs && !attachmentJobsError && (
           <>
-            <StatFigure value={attachmentTotals.queued} label="Attachment OCR queued" />
-            <StatFigure value={attachmentTotals.running} label="Attachment OCR running" />
-            <StatFigure value={attachmentTotals.failed} label="Attachment OCR failed" />
+            <StatFigure value={attachmentTotals.queued} label="Attachment OCR queued on this page" />
+            <StatFigure value={attachmentTotals.running} label="Attachment OCR running on this page" />
+            <StatFigure value={attachmentTotals.failed} label="Attachment OCR failed on this page" />
+          </>
+        )}
+        {canReadStudioImportJobs && !studioImportJobsError && (
+          <>
+            <StatFigure value={studioImportTotals.queued} label="Studio imports queued on this page" />
+            <StatFigure value={studioImportTotals.running} label="Studio imports running on this page" />
+            <StatFigure value={studioImportTotals.failed} label="Studio imports failed on this page" />
+            <StatFigure value={studioImportTotals.completed} label="Studio imports completed on this page" />
           </>
         )}
         <StatFigure
@@ -388,6 +470,21 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
         {canReadAttachmentJobs && attachmentJobsLoading && (
           <p className="muted px-4 pb-3 text-xs" role="status">
             Loading persisted attachment OCR job states…
+          </p>
+        )}
+        {canReadStudioImportJobs && studioImportJobsError && (
+          <div className="px-4 pb-3">
+            <Notice text="Could not load Studio PDF import job states." onRetry={reloadStudioImportJobs} />
+          </div>
+        )}
+        {canReadStudioImportJobs && studioImportJobsLoading && (
+          <p className="muted px-4 pb-3 text-xs" role="status">
+            Loading persisted Studio PDF import job states…
+          </p>
+        )}
+        {canReadStudioImportJobs && import.meta.env.VITE_API_MODE !== 'http' && (
+          <p className="muted px-4 pb-3 text-xs">
+            Studio PDF import job tracking is unsupported in local demo mode.
           </p>
         )}
         {(loading || searchPending) && rows.length === 0 ? (
@@ -464,6 +561,34 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
                           {attachmentJobs[row.fileId]?.queued} attachment OCR queued
                         </Badge>
                       )}
+                    {canReadStudioImportJobs &&
+                      !studioImportJobsError &&
+                      (studioImportJobs[row.fileId]?.queued ?? 0) > 0 && (
+                        <Badge tone="info">
+                          {studioImportJobs[row.fileId]?.queued} Studio import queued
+                        </Badge>
+                      )}
+                    {canReadStudioImportJobs &&
+                      !studioImportJobsError &&
+                      (studioImportJobs[row.fileId]?.running ?? 0) > 0 && (
+                        <Badge tone="info">
+                          {studioImportJobs[row.fileId]?.running} Studio import running
+                        </Badge>
+                      )}
+                    {canReadStudioImportJobs &&
+                      !studioImportJobsError &&
+                      (studioImportJobs[row.fileId]?.failed ?? 0) > 0 && (
+                        <Badge tone="danger">
+                          {studioImportJobs[row.fileId]?.failed} Studio import failed
+                        </Badge>
+                      )}
+                    {canReadStudioImportJobs &&
+                      !studioImportJobsError &&
+                      (studioImportJobs[row.fileId]?.completed ?? 0) > 0 && (
+                        <Badge tone="neutral">
+                          {studioImportJobs[row.fileId]?.completed} Studio import completed
+                        </Badge>
+                      )}
                     {canReadAttachmentJobs &&
                       !attachmentJobsError &&
                       (attachmentJobs[row.fileId]?.running ?? 0) > 0 && (
@@ -479,7 +604,7 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
                         </Badge>
                       )}
                     {row.importsPending > 0 && (
-                      <Badge tone="warning">{row.importsPending} PDF imports pending</Badge>
+                      <Badge tone="warning">{row.importsPending} PDFs marked for Studio</Badge>
                     )}
                     {row.pagesProcessing > 0 && (
                       <Badge tone="info">{row.pagesProcessing} processing</Badge>
@@ -564,6 +689,36 @@ async function loadAttachmentOcrCounts(
         return counts;
       },
       { queued: 0, running: 0, failed: 0 },
+    );
+  });
+  return countsByFile;
+}
+
+async function loadStudioImportCounts(
+  service: ReturnType<typeof useService>,
+  rows: FileDigitizationProgress[],
+): Promise<StudioImportCountsByFile> {
+  const countsByFile: StudioImportCountsByFile = {};
+  await mapWithLimit(rows, 4, async (row) => {
+    const documents = (await service.files.listDocuments(row.fileId)).filter(
+      (document) =>
+        document.contentType.toLowerCase() === 'application/pdf' ||
+        document.filename.toLowerCase().endsWith('.pdf'),
+    );
+    const jobs = await mapWithLimit(
+      documents,
+      4,
+      (document) => service.files.latestStudioPdfImportJob(row.fileId, document.id),
+    );
+    countsByFile[row.fileId] = jobs.reduce(
+      (counts, job: StudioPdfImportJob | null) => {
+        if (job?.status === 'Requested' || job?.status === 'Queued') counts.queued += 1;
+        if (job?.status === 'Running') counts.running += 1;
+        if (job?.status === 'Failed') counts.failed += 1;
+        if (job?.status === 'Completed') counts.completed += 1;
+        return counts;
+      },
+      { queued: 0, running: 0, failed: 0, completed: 0 },
     );
   });
   return countsByFile;

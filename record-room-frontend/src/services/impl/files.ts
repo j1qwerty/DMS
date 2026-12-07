@@ -513,6 +513,12 @@ export const filesService: FilesApi = {
     throw new Error('OCR job tracking requires the API.');
   },
 
+  async latestStudioPdfImportJob() {
+    // The local adapter does not persist Studio import requests. Null means
+    // unsupported here; the worklist labels the demo state explicitly.
+    return null;
+  },
+
   async documentOcrJob() {
     throw new Error('OCR job tracking requires the API.');
   },
