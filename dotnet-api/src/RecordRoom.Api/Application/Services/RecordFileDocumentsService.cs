@@ -291,6 +291,7 @@ public sealed class RecordFileDocumentsService(
             .Where(job => job.RecordFileId == fileId && job.DocumentId == documentId
                 && (job.Status == "Queued" || job.Status == "Running"))
             .OrderByDescending(job => job.RequestedAt)
+            .ThenByDescending(job => job.Id)
             .FirstOrDefaultAsync(ct);
         if (active is not null) return Result<DocumentOcrJobDto>.Ok(ToJobDto(active));
 
@@ -323,6 +324,7 @@ public sealed class RecordFileDocumentsService(
                 .Where(candidate => candidate.RecordFileId == fileId && candidate.DocumentId == documentId
                     && (candidate.Status == "Queued" || candidate.Status == "Running"))
                 .OrderByDescending(candidate => candidate.RequestedAt)
+                .ThenByDescending(candidate => candidate.Id)
                 .FirstOrDefaultAsync(ct);
             if (active is not null) return Result<DocumentOcrJobDto>.Ok(ToJobDto(active));
             return Result<DocumentOcrJobDto>.Fail("OCR could not be queued. Try again.", "ocr");
@@ -356,6 +358,7 @@ public sealed class RecordFileDocumentsService(
         var job = await db.DocumentOcrJobs.AsNoTracking()
             .Where(candidate => candidate.RecordFileId == fileId && candidate.DocumentId == documentId)
             .OrderByDescending(candidate => candidate.RequestedAt)
+            .ThenByDescending(candidate => candidate.Id)
             .FirstOrDefaultAsync(ct);
         return job is null ? null : ToJobDto(job);
     }

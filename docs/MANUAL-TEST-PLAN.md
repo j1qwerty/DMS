@@ -2,6 +2,16 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 46 — OCR queued-stage guidance and deterministic job ordering; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-03 queued-stage guidance | Queue attachment OCR while delaying worker dispatch; confirm `Dispatch pending` explains that the worker has not accepted the job. Force a retryable worker failure and confirm `Retry scheduled` stays distinct from active processing and gives no false progress. Reconcile an interrupted run and confirm `Recovery queued` is presented as recovery. Verify page counts, saved OCR text, and result revision still update only from persisted job state. Navigate away/back, reconnect, switch the selected attachment version, and confirm status and refreshed text remain bound to the exact source. Confirm local mode continues to explain that attachment OCR is API-only. |
+| BE-01 deterministic job ordering | Create two attachment OCR jobs with the same `RequestedAt` for a source, including a concurrent queue/deduplication case. Confirm active-job selection, race fallback and latest-job reads consistently select the highest job ID among timestamp ties, while different file/document sources remain isolated. Verify a normal later timestamp still takes precedence and terminal job ordering remains stable. |
+| BE-07 route inventory review | Execute the approved role/capability matrix over direct list, read, download, search, review, delete and OCR/job routes. Revoke grants while sessions are active and verify the next read fails; verify wrong parent/file/document/job combinations return no content. Confirm preserved auth-only custody, issue, movement-list, dashboard, inquiry and media-link routes match owner policy; do not infer new grants from this source review. |
+
+Batch 46 implementation source changes are pending production builds. No tests, SQL Server, API/HTTP runtime, browser, screenshots, lint or format checks should run during implementation.
+
 ## Batch 45 — Studio context strip and cross-node session cleanup; 2026-12-07
 
 | Finding | Manual acceptance checklist |

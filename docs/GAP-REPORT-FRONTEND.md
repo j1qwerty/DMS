@@ -121,6 +121,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-03 partial-result continuation (Batch 38).** The API already returns succeeded, blank and failed page counts plus affected page outcomes; the frontend now retains those fields and distinguishes a completed-with-failures run from a fully successful run, naming affected pages. Its authorized “Retry OCR” action clearly starts another attachment-wide run, including failed pages; it does not claim per-page retry. Page-level persisted-text refresh remains source/revision scoped. Multi-page API/browser acceptance and reconnect/reload checks remain pending; the local adapter still does not simulate attachment OCR.
 
+**FE-03 queued-stage detail continuation (Batch 46).** The persisted attachment OCR card now explains Dispatch pending, Retry scheduled and Recovery queued in operator language, distinguishing worker acceptance, retry delay and recovery. Existing page counts and result-revision-triggered text refresh are unchanged. Manual checks for dispatch timing, retries, recovery, refresh, reconnection and source switching remain pending; local attachment recognition remains unsupported.
+
 ### [ ] FE-04 · P1 · Share the rerun workflow between Studio and workspace OCR
 
 **Observed.** `OcrPanel.WorkspacePage.rerun` waits for `digitization.runOcr`, locks page stepping via `onEditing`, and reads the response into a temporary text override. `ScanStudioPage.lightboxOcr` separately waits, patches the selected scan and uses a toast. Page review states share the same view and can look like run status. Built PDFs have no attachment identity in `PageOcrViewer` and expose embedded text.

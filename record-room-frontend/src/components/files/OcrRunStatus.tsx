@@ -73,12 +73,20 @@ export function DocumentOcrRunStatus({
     job.status === 'Completed' || job.status === 'Failed'
       ? `${job.pagesSucceeded} successful · ${job.pagesBlank} blank · ${job.pagesFailed} failed`
       : null;
+  const queuedStageDetail =
+    job.status === 'Queued' && job.stage === 'Dispatch pending'
+      ? 'Waiting for the OCR worker to accept this job.'
+      : job.status === 'Queued' && job.stage === 'Retry scheduled'
+        ? 'A previous attempt stopped. The saved page checkpoints will resume when the retry is ready.'
+        : job.status === 'Queued' && job.stage === 'Recovery queued'
+          ? 'The OCR worker is resuming this saved job.'
+          : null;
   const detail =
     completedWithFailures || (job.status === 'Failed' && job.pagesFailed > 0)
       ? `${pageSummary}. Failed pages: ${
           failedPageNumbers.length > 0 ? failedPageNumbers.join(', ') : 'page numbers unavailable'
         }. Start another document OCR run to retry these failures.`
-      : pageSummary;
+      : pageSummary ?? queuedStageDetail;
   return (
     <OcrRunStatus
       label={label}
