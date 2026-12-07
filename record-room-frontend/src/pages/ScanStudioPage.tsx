@@ -40,6 +40,7 @@ import { StatusBadge } from '../components/ui/Flash';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PageImageViewer } from '../components/files/PageImageViewer';
 import { OcrRunStatus } from '../components/files/OcrRunStatus';
+import { describeScanOcrJob } from '../components/files/scanOcrJobStatus';
 import { service } from '../services';
 import { useFlash, useSession } from '../hooks/useService';
 import { isTyping, usePageKeys } from '../hooks/usePageKeys';
@@ -412,6 +413,7 @@ export function ScanStudioPage() {
     error?: boolean;
     done?: number;
     total?: number | null;
+    detail?: string;
   } | null>(null);
   const [compareUrl, setCompareUrl] = useState<string | null>(null);
   const [compareScanId, setCompareScanId] = useState<string | null>(null);
@@ -1019,24 +1021,12 @@ export function ScanStudioPage() {
         setOcrJobId(job.id);
         setOcrJobScanId(lightboxScan.id);
         setOcrBusy(true);
-        setOcrNotice({
-          scanId: lightboxScan.id,
-          label: `OCR ${job.stage.toLowerCase()}…`,
-          active: true,
-          done: job.pagesCompleted,
-          total: job.totalPages,
-        });
+        setOcrNotice({ scanId: lightboxScan.id, ...describeScanOcrJob(job) });
       } else {
         setOcrJobId(null);
         setOcrJobScanId(null);
         setOcrBusy(false);
-        setOcrNotice({
-          scanId: lightboxScan.id,
-          label: job.status === 'Completed' ? 'OCR job complete.' : `OCR failed (${job.failureCode ?? 'unknown'}).`,
-          error: job.status === 'Failed',
-          done: job.pagesCompleted,
-          total: job.totalPages,
-        });
+        setOcrNotice({ scanId: lightboxScan.id, ...describeScanOcrJob(job) });
       }
     }).catch(() => {
       if (!cancelled) setOcrNotice({ scanId: lightboxScan.id, label: 'OCR job status is unavailable.', error: true });
@@ -1052,28 +1042,10 @@ export function ScanStudioPage() {
         const job = await service.digitization.ocrJob(lightboxScan.id, ocrJobId);
         if (cancelled || !job) return;
         if (job.status === 'Queued' || job.status === 'Running') {
-          setOcrNotice({
-            scanId: lightboxScan.id,
-            label: `OCR ${job.stage.toLowerCase()}…`,
-            active: true,
-            done: job.pagesCompleted,
-            total: job.totalPages,
-          });
+          setOcrNotice({ scanId: lightboxScan.id, ...describeScanOcrJob(job) });
           return;
         }
-        setOcrNotice({
-          scanId: lightboxScan.id,
-          label: job.status === 'Failed'
-            ? `OCR failed (${job.failureCode ?? 'unknown'}).`
-            : job.skippedCorrections > 0
-              ? 'OCR finished; newer saved text was kept.'
-              : job.blankPages > 0
-                ? 'OCR found no new text. Previous text remains available.'
-                : 'OCR complete.',
-          error: job.status === 'Failed',
-          done: job.pagesCompleted,
-          total: job.totalPages,
-        });
+        setOcrNotice({ scanId: lightboxScan.id, ...describeScanOcrJob(job) });
         setOcrBusy(false);
         setOcrJobId(null);
         setOcrJobScanId(null);
@@ -1159,9 +1131,9 @@ export function ScanStudioPage() {
     const scanId = lightboxScan.id;
     setOcrBusy(true);
     showOcrInspector();
-    setOcrNotice({ scanId, label: 'Queueing OCR…', active: true });
+    const sourceVariant = lightboxScan.hasProcessed ? 'processed' : 'original';
+    setOcrNotice({ scanId, label: `Queueing OCR for the ${sourceVariant} scan…`, active: true });
     try {
-      const sourceVariant = lightboxScan.hasProcessed ? 'processed' : 'original';
       const result = await service.digitization.queueOcrJob(
         scanId,
         lightboxScan.sourceRevision ?? '',

@@ -4,6 +4,7 @@ import { Document, Page } from 'react-pdf';
 import { usePageKeys } from '../../hooks/usePageKeys';
 import { useScanOcrRun } from '../../hooks/useScanOcrRun';
 import { OcrRunStatus } from './OcrRunStatus';
+import { describeScanOcrJob } from './scanOcrJobStatus';
 import { useFlash, useService, useSession } from '../../hooks/useService';
 import { useReaderWidth } from '../../hooks/useReaderWidth';
 import { PageStepper } from './PageStepper';
@@ -507,26 +508,7 @@ function WorkspacePage({
   };
 
   const job = ocrRun.job;
-  const runStatus = job
-    ? job.status === 'Queued' || job.status === 'Running'
-      ? {
-          label: `OCR ${job.stage.toLowerCase()} · ${ocrRun.sourceVariant} scan`,
-          active: true,
-        }
-      : {
-          label:
-            job.status === 'Failed'
-              ? `OCR failed (${job.failureCode ?? 'unknown'}). Previous saved text remains available.`
-              : job.skippedCorrections > 0
-                ? 'OCR finished; saved corrections were kept.'
-                : job.blankPages > 0
-                  ? 'OCR found no new text. Previous saved text remains available.'
-                  : job.failedPages > 0
-                    ? `OCR finished with ${job.failedPages} failed page.`
-                    : 'OCR complete.',
-          error: job.status === 'Failed' || job.failedPages > 0,
-        }
-    : null;
+  const runStatus = job ? describeScanOcrJob(job) : null;
 
   const copy = async (text: string) => {
     try {
@@ -611,9 +593,8 @@ function WorkspacePage({
           ) : null}
           {job && (ocrRun.active || job.status === 'Failed') && (
             <p className="muted text-xs">
-              Run context · page {page.pageNo}, v{page.version} · source revision{' '}
-              {job.sourceRevision} · {job.sourceVariant} scan. This saved OCR job state is separate
-              from review state.
+              Page {page.pageNo}, v{page.version} · source revision {job.sourceRevision}. OCR job
+              status is separate from page review status.
             </p>
           )}
           {ocrRun.error && (

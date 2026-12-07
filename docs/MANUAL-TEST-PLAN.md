@@ -2,6 +2,14 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 42 — consistent scan OCR status in Reader and Studio; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-04 shared scan OCR activity | Start a scan OCR job in the workspace Reader and open the same scan in Studio while it runs. Confirm both views report the same source revision, original/processed variant, stage and committed page count. Verify page navigation remains usable. Complete with a recognized page, blank page, preserved correction, partial failure and terminal failure; both views must show matching outcomes and keep the prior saved text available where no new result was saved. Reopen after completion and confirm the persisted status is recovered. |
+
+Batch 42 frontend production build passed with 5,277 modules (existing SignalR annotation and empty `pretext` chunk warnings). No tests, browser, lint, format, API or SQL checks were run. Cross-view manual acceptance remains pending.
+
 ## Batch 39 — Reader, Studio retries, OCR metadata and live API gate; 2026-12-07
 
 | Finding | Manual acceptance checklist |
