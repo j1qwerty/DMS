@@ -14,6 +14,8 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | `37d9a32` `fix(gaps): guard Studio and upload concurrency` | FE-10, BE-07B, BE-10 | Added a desktop Studio composition rail; SQL Server barcode/page transaction locks and post-lock receipt recheck for scan uploads; same-node realtime grant revocation with serialized subscribe/revoke and rejoin on restored grants. Frontend build passed (5,275 modules); API solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 33 in the manual plan. |
 
+| `8401071` `feat(gaps): track OCR activity and import lineage` | FE-04, BE-03B, FE-12 source review | Workspace OCR activity persists across page navigation with an eight-page activity window, paging and 10-second background status polling; Studio PDF imports record job/source-page lineage with a migration. FE-12 source review found page 241+ selection/preview and refresh preservation already implemented; its manual acceptance remains open. Frontend build passed (5,275 modules); API solution build passed (0 errors; incremental pass reported 0 warnings). No tests/API/SQL/browser checks. | See Batch 34 in the manual plan. |
+
 ## Recently pushed batches
 
 | Commit | Finding | State/evidence | Manual checks |
@@ -90,7 +92,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | ID | Status | Latest implementation reference |
 |---|---|---|
 | FE-02 | PARTIAL | `b197762` (plus `cf2e5b4` and `63be29c`) |
-| FE-04 | PARTIAL | `dd2450b` (plus `a5942d2`) |
+| FE-04 | PARTIAL | `8401071` (plus `dd2450b` and `a5942d2`) |
 | FE-06 | PARTIAL | `c51f2e9` |
 | FE-07 | PARTIAL | `b3fad3f` |
 | FE-10 | PARTIAL | `37d9a32` (plus `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
@@ -101,7 +103,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-21 | PARTIAL | `b197762` (plus `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `b443773` |
 | FE-30 | PARTIAL | `1531792` |
-| BE-03B | PARTIAL | `e3743d6` (plus `ba6ed3b`) |
+| BE-03B | PARTIAL | `8401071` (plus `e3743d6` and `ba6ed3b`) |
 | BE-05 | PARTIAL | `b4016ac` |
 | BE-06 | PARTIAL | `b197762` (plus `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `37d9a32` (plus `889adc4`, `81e53e6` and `03cac89`) |
