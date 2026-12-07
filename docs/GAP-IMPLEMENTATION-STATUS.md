@@ -13,6 +13,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `e3743d6` `feat(gaps): dispatch Studio imports and preserve reader links` | BE-03B, FE-31 | Studio import requests now dispatch, recover and commit imported pages/job state atomically; signed-out reader source/page links survive login through shared safe path capture. Frontend build passed (5,275 modules); API solution build passed (0 errors, 2 existing nullable warnings). No tests/SQL/browser checks. | See Batch 28 in the manual plan. |
 | `bbedff8` `fix(frontend): gate barcode print actions` | FE-21 | Barcode label preview remains available without `barcodes.print`; print, queue and history actions are hidden and permission guidance is shown. Frontend production build passed (5,275 modules). No tests/browser checks. | See Batch 27 in the manual plan. |
 | `cf2e5b4` `fix(gaps): improve reader and recovery flows` | BE-06, BE-12, FE-02, FE-11 | Exact identity search ranking/stable pages; stale pending-write cleanup; narrow reader context and explicit upload retry targets/states. Frontend build passed (5,275 modules); full API solution build passed (0 errors, 2 existing nullable warnings). No tests/SQL/API/browser checks. | See Batch 26 in the manual plan. |
 | `81e53e6` `fix(gaps): harden retries and align registry access` | BE-06, BE-10, BE-15, FE-16 | Stable registry sort tie-breaks, pre-version idempotent upload replay, session-specific document-access audit attribution, and Rooms & Shelves feature-aware registry UI. Frontend production build passed (5,275 modules); full API solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 25 in the manual plan. |
@@ -72,7 +73,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-28 | PARTIAL | `1884677` |
 | FE-13 | PARTIAL | `e5dfc18` |
 | BE-11 | PARTIAL | `8c57bd7` (plus `0bb0c69`) |
-| FE-31 | PARTIAL | `e5dfc18` |
+| FE-31 | PARTIAL | `e3743d6` (plus `e5dfc18`) |
 | FE-20 | PARTIAL | `a355a7e` |
 | BE-16 | PARTIAL | `e5dfc18` |
 | BE-18 | PARTIAL | `1f15fa0` |
@@ -93,7 +94,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-21 | PARTIAL | `bbedff8` (plus `1884677`) |
 | FE-23 | PARTIAL | `b443773` |
 | FE-30 | PARTIAL | `1531792` |
-| BE-03B | PARTIAL | `ba6ed3b` |
+| BE-03B | PARTIAL | `e3743d6` (plus `ba6ed3b`) |
 | BE-05 | PARTIAL | `b4016ac` |
 | BE-06 | PARTIAL | `cf2e5b4` (plus `bb885b3`) |
 | BE-10 | PARTIAL | `81e53e6` (plus `03cac89`) |

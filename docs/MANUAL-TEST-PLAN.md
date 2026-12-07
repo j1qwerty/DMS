@@ -11,7 +11,7 @@ Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation 
 | BE-03B durable Studio PDF import | On SQL Server, request import for one exact PDF and verify deduplicated active requests return one job. Observe Requested→Running→Completed and page totals; confirm imported rows and completed job commit together once. Change the document version/hash before dispatch and expect a safe source-change failure with no imported rows. Simulate OCR unavailable but readable PDF and confirm pages import with OCR failure distinguished. Stop the worker while rasterizing; after stale recovery verify no duplicate rows and inspect orphan page blobs. Check two concurrent workers, failed enqueue recovery, 100-job reconciliation cap, source ownership, page order, existing corrections and job read authorization. |
 | FE-31 return path | Open a signed-out `/files/{id}/ocr?v=document%3A5&p=2` link with a fragment, sign in and confirm exact source/page/fragment is restored. Repeat through a permission guard. Try external/protocol-relative/control-character/overlong paths and confirm the safe default is used. Check normal browser Back after return. |
 
-The API solution compiled with the test project, but no tests were executed. Commit and push details will be recorded after the build-passing batch is committed.
+The API solution compiled with the test project, but no tests were executed. Commit `e3743d6` (`feat(gaps): dispatch Studio imports and preserve reader links`) is pushed to `origin/v2c`. Use these checks during the final manual pass; the SQL scenarios were not run in this batch.
 
 ## Batch 27 — build-only implementation; 2026-12-07
 
