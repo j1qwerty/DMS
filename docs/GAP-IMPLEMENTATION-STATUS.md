@@ -25,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `99cdb10` `fix(frontend): explain invalid reader pages` | FE-02 | Shared Document/Full page/stored OCR page control now shows an accessible allowed range for invalid page entries and keeps the value editable; valid navigation remains URL-backed. Frontend production build passed (5,277 modules; existing Rollup warnings). No tests, browser, screenshots, API, SQL, lint or format checks. | See Batch 54 in the manual plan. |
 | `b439e57` `fix(api): bound Studio and compression reads` | BE-12 | ScanStudio processing/duplicate/build and PDF attachment/derivative compression now cap each stored source read at the configured document-store upload limit (maximum 48 MiB). Oversized sources fail or block the build before source replacement or derivative creation; duplicate storage errors are surfaced. API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, migration, API runtime, browser, lint or format checks. Per-source buffers are bounded; aggregate build memory/concurrency and storage reconciliation/operations remain open. | See Batch 53 in the manual plan. |
 | `32f744e` `fix(gaps): refresh partial OCR results safely` | FE-04, BE-12 | Reader and Studio now reload persisted scan text after both Completed and Failed OCR jobs, exposing page results saved before a later failure. Studio immediately shows accepted job source revision and page counts. The shared attachment/import worker read now applies the 48 MiB bound and returns `resource_limit` before changing OCR or adding import pages, preserving committed checkpoints. Frontend build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL/migrations, API/HTTP runtime, browser, lint or format checks. Compression and Studio service reads remain unbounded. | See Batch 52 in the manual plan. |
 | `5aab0a6` `fix(gaps): bound OCR reads and align admin access` | BE-12, FE-17 | Synchronous and queued scan/attachment OCR now use a bounded 48 MiB stream read; oversized OCR is reported as `resource_limit` without false blank/success outcomes. The Administration sidebar no longer shows its route to users with only `audit.fileViews` when the route requires `audit.view`. Frontend production build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, HTTP/API runtime, browser, lint or format checks. Shared attachment-import, Studio and compression reads remain open under BE-12. | See Batch 51 in the manual plan. |
@@ -112,7 +113,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 
 | ID | Status | Latest implementation reference |
 |---|---|---|
-| FE-02 | PARTIAL | `b197762` (plus `cf2e5b4` and `63be29c`) |
+| FE-02 | PARTIAL | `99cdb10` (plus `b197762`, `cf2e5b4` and `63be29c`) |
 | FE-04 | PARTIAL | `32f744e` (plus `2706f64`, `69dc127`, `8401071`, `dd2450b` and `a5942d2`) |
 | FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
