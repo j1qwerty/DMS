@@ -5,6 +5,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 ## Progress
 
 - **53 approved existing-fix/UI tasks:** 3 done, 4 build-pass, 46 partial, 0 untouched.
+- These labels are not a count of findings with no code: most PARTIAL findings already have one or more commits and build evidence. PARTIAL means the report card still has implementation follow-up or final acceptance open; consult each card and the manual plan for the actual remaining work.
 - **11 optional feature additions (N1–N11):** deferred by owner. Do not implement without renewed approval.
 - **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
 - `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
@@ -24,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `41464ec` `fix(gaps): harden reader, review and build workflows` | FE-01, FE-02, FE-06, FE-10, FE-13, FE-19, BE-01, BE-11, BE-16A, BE-18 | Find progress/cancel and stale-cache guards; review-list retry and version-bound selection; scoped subscriptions; attachment OCR snapshot mapping; idempotent Studio PDF build with persisted retry payload/fingerprint; node-local SignalR logout cleanup; required live API-contract command. Frontend build passed (5,276 modules; existing Rollup warnings); API solution build passed (0 warnings/errors; test project compiled). No tests, SQL, migration application, API/HTTP, browser, lint or format checks. | See Batch 39 in the manual plan. |
 | `56ef388` `fix(gaps): tighten OCR and Studio workflows` | FE-03, FE-12, FE-20, FE-31, BE-02, BE-09, BE-16 | Attachment OCR reports partial outcomes and failed page numbers; Studio reorder accepts status-only refresh but rejects order/membership change; return receipts page at 50; approved scan edits are blocked and serialized with review; interrupted OCR attempts terminalize safely; deploy disables Swagger and documents first-admin bootstrap. Frontend/API production builds passed (API: 0 errors, 2 existing nullable warnings); no tests/API/SQL/browser/lint/format checks. | See Batch 38 in the manual plan. |
 | `b81ef48` `feat(frontend): show persisted Studio import states` | FE-14 | Worklist reads latest durable import status per visible PDF, separates it from the legacy import flag, OCR, scan and review states, gates reads by files.view, and polls active jobs with bounded backoff. Frontend build passed (5,275 modules). No API/SQL/test/browser checks. | See Batch 30 in the manual plan. |
 | `31c1bff` `fix(frontend): clarify Studio and OCR search states` | FE-10, FE-16 | Studio workflow step hierarchy is clearer; search coverage reflects saved attachment OCR and OCR-only matches. Frontend build passed (5,275 modules; one compile issue fixed before the successful build). No tests/browser checks. | See Batch 29 in the manual plan. |
