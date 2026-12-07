@@ -642,6 +642,7 @@ function ReturnSection({
   const service = useService();
   const { success } = useFlash();
   const [receiptSearch, setReceiptSearch] = useState('');
+  const [receiptPage, setReceiptPage] = useState(1);
   const [receiptId, setReceiptId] = useState(presetReceiptId);
   const [selected, setSelected] = useState<string[]>([]);
   const [condition, setCondition] = useState('Good');
@@ -663,8 +664,14 @@ function ReturnSection({
   }, [presetReceiptId, onPresetConsumed]);
 
   const { data: openReceipts, loading: loadingReceipts } = useQuery(
-    () => service.issues.list({ open: true, borrower: receiptSearch.trim(), pageSize: 100 }),
-    [receiptSearch.trim()],
+    () =>
+      service.issues.list({
+        open: true,
+        borrower: receiptSearch.trim(),
+        page: receiptPage,
+        pageSize: 50,
+      }),
+    [receiptSearch.trim(), receiptPage],
     EMPTY_RECEIPTS,
     ['issues'],
   );
@@ -744,7 +751,10 @@ function ReturnSection({
               />
               <TextInput
                 value={receiptSearch}
-                onChange={(event) => setReceiptSearch(event.target.value)}
+                onChange={(event) => {
+                  setReceiptSearch(event.target.value);
+                  setReceiptPage(1);
+                }}
                 placeholder="Search by borrower…"
                 aria-label="Search open receipts"
                 className="!pl-9"
@@ -786,14 +796,26 @@ function ReturnSection({
                 ))}
               </ul>
             )}
-            <p className="muted text-xs">
-              {openReceipts.items.filter((r) => !r.returnedAt).length} open receipt(s) ·{' '}
-              {openReceipts.items.reduce(
-                (sum, r) => sum + r.lines.filter((l) => !l.returnedAt).length,
-                0,
-              )}{' '}
-              file(s) still out
-            </p>
+            {!loadingReceipts && (
+              <>
+                <p className="muted text-xs">
+                  {openReceipts.items.filter((r) => !r.returnedAt).length} open receipt(s) on this
+                  page ·{' '}
+                  {openReceipts.items.reduce(
+                    (sum, r) => sum + r.lines.filter((l) => !l.returnedAt).length,
+                    0,
+                  )}{' '}
+                  file(s) still out on this page
+                </p>
+                <Pagination
+                  page={openReceipts.page}
+                  pageSize={openReceipts.pageSize}
+                  total={openReceipts.total}
+                  onPage={setReceiptPage}
+                  label="open receipts"
+                />
+              </>
+            )}
           </div>
         </div>
 

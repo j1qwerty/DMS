@@ -92,15 +92,15 @@ public class FileScansController(IFileScansService scans, IScanStudioService stu
     [HttpPut("order")]
     public async Task<IResult> Order(int fileId, ScanOrderInput input, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
+        if (string.IsNullOrWhiteSpace(input.ExpectedOrderRevision))
             return ApiResults.FromResult(Result<FileScanPageDto[]>.Fail(
-                "Reload the workspace before saving its order.", "expectedWorkspaceRevision"));
+                "Reload the workspace before saving its order.", "expectedOrderRevision"));
         var result = await studio.ReorderAsync(fileId, input, ct);
-        if (!result.IsSuccess && result.Errors.Any(error => error.Field == "expectedWorkspaceRevision"))
+        if (!result.IsSuccess && result.Errors.Any(error => error.Field == "expectedOrderRevision"))
         {
             var latest = await scans.ListByFileAsync(fileId, ct);
-            var revision = latest.FirstOrDefault()?.WorkspaceRevision;
-            return Results.Conflict(new ApiResponse<ScanRevisionConflict>(false, new(revision), result.Errors));
+            var revision = latest.FirstOrDefault()?.OrderRevision;
+            return Results.Conflict(new ApiResponse<ScanOrderConflict>(false, new(revision), result.Errors));
         }
         return ApiResults.FromResult(result);
     }
@@ -175,7 +175,8 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
             var latest = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(page => page.Id == scanId, ct);
             if (latest is null) return Results.NotFound();
             return Results.Conflict(new ApiResponse<ScanOcrRevisionConflict>(false,
-                new(latest.OcrRevision, latest.OcrText, latest.OcrTextSource, ScanRevision.Source(latest)), result.Errors));
+                new(latest.OcrRevision, latest.OcrText, latest.OcrTextSource, ScanRevision.Source(latest),
+                    Display.Page(latest.Status), await CurrentWorkspaceRevisionAsync(latest.Barcode, ct)), result.Errors));
         }
         return ApiResults.FromResult(result);
     }
@@ -284,7 +285,8 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
             var page = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(scan => scan.Id == scanId, ct);
             if (page is null) return Results.NotFound();
             return Results.Conflict(new ApiResponse<ScanRevisionConflict>(false,
-                new(ScanRevision.Source(page)), result.Errors));
+                new(ScanRevision.Source(page), Display.Page(page.Status),
+                    await CurrentWorkspaceRevisionAsync(page.Barcode, ct)), result.Errors));
         }
         return ApiResults.FromResult(result);
     }
@@ -298,7 +300,8 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
             var page = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(scan => scan.Id == scanId, ct);
             if (page is null) return Results.NotFound();
             return Results.Conflict(new ApiResponse<ScanOcrRevisionConflict>(false,
-                new(page.OcrRevision, page.OcrText, page.OcrTextSource, ScanRevision.Source(page)), result.Errors));
+                new(page.OcrRevision, page.OcrText, page.OcrTextSource, ScanRevision.Source(page),
+                    Display.Page(page.Status), await CurrentWorkspaceRevisionAsync(page.Barcode, ct)), result.Errors));
         }
         return ApiResults.FromResult(result);
     }
@@ -332,11 +335,19 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
             var page = await db.ScanPages.AsNoTracking().SingleOrDefaultAsync(row => row.Id == scanId, ct);
             if (page is null) return Results.NotFound();
             return Results.Conflict(new ApiResponse<ScanOcrRevisionConflict>(false,
-                new(page.OcrRevision, page.OcrText, page.OcrTextSource, ScanRevision.Source(page)), result.Errors));
+                new(page.OcrRevision, page.OcrText, page.OcrTextSource, ScanRevision.Source(page),
+                    Display.Page(page.Status), await CurrentWorkspaceRevisionAsync(page.Barcode, ct)), result.Errors));
         }
         if (!result.IsSuccess) return ApiResults.FromResult(result);
         return Results.Accepted($"/api/scans/{scanId}/ocr/jobs/{result.Value.Id}",
             ApiResponse<ScanOcrJobDto>.Ok(result.Value));
+    }
+
+    private async Task<string> CurrentWorkspaceRevisionAsync(string barcode, CancellationToken ct)
+    {
+        var pages = await db.ScanPages.AsNoTracking().Where(page => page.Barcode == barcode)
+            .OrderBy(page => page.OrderIndex).ThenBy(page => page.Id).ToListAsync(ct);
+        return ScanRevision.Workspace(pages);
     }
 
     [Authorize(Policy = "perm:digitization.view")]
@@ -358,10 +369,13 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
     }
 }
 
-public sealed record ScanRevisionConflict(string? CurrentRevision);
+public sealed record ScanRevisionConflict(
+    string? CurrentRevision, string? CurrentStatus = null, string? CurrentWorkspaceRevision = null);
+public sealed record ScanOrderConflict(string? CurrentOrderRevision);
 public sealed record ScanWorkspaceResetConflict(string? CurrentRevision, long[] CurrentScanIds);
 public sealed record ScanOcrRevisionConflict(
-    int CurrentRevision, string? CurrentText, string CurrentTextSource, string CurrentSourceRevision);
+    int CurrentRevision, string? CurrentText, string CurrentTextSource, string CurrentSourceRevision,
+    string? CurrentStatus = null, string? CurrentWorkspaceRevision = null);
 
 public sealed record ScanOcrTextInput(string? Text, int? ExpectedRevision, string? ExpectedSourceRevision);
 

@@ -35,7 +35,7 @@ const GROUPS: Group[] = [
         to: '/issue',
         permission: ['issue.issue', 'issue.return'],
       },
-      { label: 'Movement log', to: '/movement', permission: 'issue.return' },
+      { label: 'Movement log', to: '/movement', permission: ['issue.issue', 'issue.return'] },
       { label: 'Scan a barcode', to: '/scan', permission: 'digitization.upload', barcode: true },
     ],
   },

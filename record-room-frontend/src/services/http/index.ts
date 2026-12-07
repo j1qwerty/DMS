@@ -1085,13 +1085,13 @@ export const httpDigitizationService: ScanApi = {
     };
   },
   // -------------------------------------------------- scan studio (§3.4)
-  async reorder(fileId, scanIds, expectedWorkspaceRevision) {
+  async reorder(fileId, scanIds, expectedOrderRevision) {
     const result = await attempt<Dto[]>(
       'PUT',
       `/api/files/${toApiId(fileId, 'file')}/scans/order`,
       {
         scanIds: scanIds.map((id) => toApiId(id, 'scan')),
-        expectedWorkspaceRevision,
+        expectedOrderRevision,
       },
     );
     return result.ok ? ok(result.value.map((dto) => toFileScan({ ...dto, fileId }))) : result;

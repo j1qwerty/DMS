@@ -15,7 +15,7 @@ namespace RecordRoom.Api.Tests;
 public sealed class ScanConcurrencyTests
 {
     [Fact]
-    public async Task Reorder_requires_the_current_full_workspace_revision()
+    public async Task Reorder_ignores_status_only_changes_and_requires_the_current_order_revision()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -29,19 +29,35 @@ public sealed class ScanConcurrencyTests
         await db.SaveChangesAsync();
 
         var studio = CreateStudio(db);
-        var currentRevision = WorkspaceRevision([first, second]);
+        var currentRevision = OrderRevision([first, second]);
         var stale = await studio.ReorderAsync(file.Id,
             new ScanOrderInput([second.Id, first.Id], "stale"), CancellationToken.None);
         Assert.False(stale.IsSuccess);
-        Assert.Equal("expectedWorkspaceRevision", stale.Errors[0].Field);
+        Assert.Equal("expectedOrderRevision", stale.Errors[0].Field);
         Assert.Equal(new[] { first.Id, second.Id }, await db.ScanPages.OrderBy(page => page.OrderIndex)
             .Select(page => page.Id).ToArrayAsync());
 
+        first.Status = PageStatus.Processing;
+        await db.SaveChangesAsync();
         var saved = await studio.ReorderAsync(file.Id,
             new ScanOrderInput([second.Id, first.Id], currentRevision), CancellationToken.None);
         Assert.True(saved.IsSuccess, string.Join("; ", saved.Errors.Select(error => error.Message)));
         Assert.Equal(new[] { second.Id, first.Id }, saved.Value.Select(page => page.Id));
-        Assert.NotEqual(currentRevision, saved.Value[0].WorkspaceRevision);
+        Assert.NotEqual(currentRevision, saved.Value[0].OrderRevision);
+        Assert.Equal(saved.Value[0].OrderRevision, saved.Value[1].OrderRevision);
+
+        var staleOrder = await studio.ReorderAsync(file.Id,
+            new ScanOrderInput([first.Id, second.Id], currentRevision), CancellationToken.None);
+        Assert.False(staleOrder.IsSuccess);
+        Assert.Equal("expectedOrderRevision", staleOrder.Errors[0].Field);
+
+        var third = new FileScanPage { Barcode = file.Barcode, FileName = "three.png", PageNo = 3, OrderIndex = 3 };
+        db.Add(third);
+        await db.SaveChangesAsync();
+        var staleMembership = await studio.ReorderAsync(file.Id,
+            new ScanOrderInput([second.Id, first.Id, third.Id], saved.Value[0].OrderRevision), CancellationToken.None);
+        Assert.False(staleMembership.IsSuccess);
+        Assert.Equal("expectedOrderRevision", staleMembership.Errors[0].Field);
     }
 
     [Fact]
@@ -72,11 +88,44 @@ public sealed class ScanConcurrencyTests
         Assert.Null((await db.ScanPages.SingleAsync()).ProcessedStorageKey);
     }
 
+    [Fact]
+    public async Task Source_edit_cannot_change_an_approved_scan()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+
+        var file = new RecordFile { Barcode = "RR-REVISION-3", FileNumber = "3", Subject = "Approved source" };
+        var page = new FileScanPage
+        {
+            Barcode = file.Barcode,
+            FileName = "approved.png",
+            PageNo = 1,
+            Status = PageStatus.Approved,
+            StorageKey = "original-key",
+            Sha256 = "original-hash",
+        };
+        db.AddRange(file, page);
+        await db.SaveChangesAsync();
+
+        var expectedSourceRevision = Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{page.Sha256}|{page.StorageKey}|{page.ProcessedStorageKey}")));
+        var result = await CreateStudio(db).EnhanceAsync(page.Id,
+            new ScanEnhanceInput("deskew", expectedSourceRevision), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("expectedSourceRevision", result.Errors[0].Field);
+        Assert.Contains("Approved scans cannot be edited", result.Errors[0].Message);
+        Assert.Equal(PageStatus.Approved, (await db.ScanPages.SingleAsync()).Status);
+        Assert.Null((await db.ScanPages.SingleAsync()).ProcessedStorageKey);
+    }
+
     private static ScanStudioService CreateStudio(AppDbContext db) => new(
         db, new NoopAudit(), new TestUser(), null!, null!, new PassthroughFileRefs(),
         NullLogger<ScanStudioService>.Instance);
 
-    private static string WorkspaceRevision(IEnumerable<FileScanPage> pages)
+    private static string OrderRevision(IEnumerable<FileScanPage> pages)
     {
         var snapshot = string.Join(";", pages.OrderBy(page => page.OrderIndex).ThenBy(page => page.Id)
             .Select(page => $"{page.Id}:{page.OrderIndex}"));

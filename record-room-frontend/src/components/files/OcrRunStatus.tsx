@@ -7,12 +7,14 @@ export function OcrRunStatus({
   error = false,
   done,
   total,
+  detail,
 }: {
   label: string;
   active?: boolean;
   error?: boolean;
   done?: number;
   total?: number | null;
+  detail?: string;
 }) {
   const knownTotal = total != null && total > 0;
   return (
@@ -31,6 +33,7 @@ export function OcrRunStatus({
           </span>
         )}
       </div>
+      {detail && <p className="muted text-xs leading-5">{detail}</p>}
       {active && (
         <progress
           aria-label="OCR progress"
@@ -53,23 +56,37 @@ export function DocumentOcrRunStatus({
   if (submitting) return <OcrRunStatus label="Submitting OCR request…" active />;
   if (!job) return null;
   const incomplete = job.status === 'Failed' && job.pagesCompleted > 0;
-  const label =
-    job.status === 'Queued'
-      ? 'Queued for OCR'
-      : job.status === 'Running'
-        ? 'Recognizing document…'
-        : job.status === 'Completed'
-          ? 'OCR complete'
-          : incomplete
-            ? 'OCR ended early. Saved pages are available.'
-            : 'OCR failed. You can retry.';
+  const failedPageNumbers = job.pageOutcomes
+    .filter((outcome) => outcome.outcome === 'failure')
+    .map((outcome) => outcome.page)
+    .sort((a, b) => a - b);
+  const completedWithFailures = job.status === 'Completed' && job.pagesFailed > 0;
+  let label: string;
+  if (job.status === 'Queued') label = 'Queued for OCR';
+  else if (job.status === 'Running') label = 'Recognizing document…';
+  else if (completedWithFailures)
+    label = `OCR completed with ${job.pagesFailed} failed page${job.pagesFailed === 1 ? '' : 's'}.`;
+  else if (job.status === 'Completed') label = 'OCR complete';
+  else if (incomplete) label = 'OCR ended early. Saved pages are available.';
+  else label = 'OCR failed. You can retry.';
+  const pageSummary =
+    job.status === 'Completed' || job.status === 'Failed'
+      ? `${job.pagesSucceeded} successful · ${job.pagesBlank} blank · ${job.pagesFailed} failed`
+      : null;
+  const detail =
+    completedWithFailures || (job.status === 'Failed' && job.pagesFailed > 0)
+      ? `${pageSummary}. Failed pages: ${
+          failedPageNumbers.length > 0 ? failedPageNumbers.join(', ') : 'page numbers unavailable'
+        }. Start another document OCR run to retry these failures.`
+      : pageSummary;
   return (
     <OcrRunStatus
       label={label}
       active={job.status === 'Queued' || job.status === 'Running'}
-      error={job.status === 'Failed'}
+      error={job.status === 'Failed' || completedWithFailures}
       done={job.pagesCompleted}
       total={job.totalPages}
+      detail={detail ?? undefined}
     />
   );
 }

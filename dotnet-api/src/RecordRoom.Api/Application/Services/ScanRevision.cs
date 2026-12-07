@@ -16,6 +16,10 @@ internal static class ScanRevision
         pages.OrderBy(page => page.OrderIndex).ThenBy(page => page.Id)
             .Select(page => $"{page.Id}:{page.OrderIndex}:{page.Status}:{Source(page)}")));
 
+    public static string Order(IEnumerable<FileScanPage> pages) => Hash(string.Join(";",
+        pages.OrderBy(page => page.OrderIndex).ThenBy(page => page.Id)
+            .Select(page => $"{page.Id}:{page.OrderIndex}")));
+
     private static string Hash(string value) => Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -53,5 +57,17 @@ internal static class ScanRevision
         resource.Value = $"RecordRoom:ScanSource:{scanId}";
         command.Parameters.Add(resource);
         return Convert.ToInt32(await command.ExecuteScalarAsync(ct)) >= 0;
+    }
+
+    /// <summary>
+    /// Acquires the shared review/workspace lock before the per-scan lock.
+    /// All mutations that can change approved page identity use this order so
+    /// a review and a source/text edit cannot pass one another unnoticed.
+    /// </summary>
+    public static async Task<bool> LockWorkspaceAndSourceAsync(
+        AppDbContext db, int fileId, long scanId, CancellationToken ct)
+    {
+        if (!await LockWorkspaceAsync(db, fileId, ct)) return false;
+        return await LockSourceAsync(db, scanId, ct);
     }
 }

@@ -1177,8 +1177,11 @@ $empPage = Invoke-Api -Method POST -Path "/api/files/$newFileId/scans" -Token $e
     fileName = 'employee-studio-page.png'; pageNo = 81; documentSize = 'A4'
 }
 Assert-Equal 200 $empPage.Status 'an employee can add a studio page'
+$empWorkspace = Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin
+$empOrderRevision = $empWorkspace.Data.data[0].orderRevision
 $empReorder = Invoke-Api -Method PUT -Path "/api/files/$newFileId/scans/order" -Token $employeeToken -Body @{
     scanIds = @($empPage.Data.data.id)
+    expectedOrderRevision = $empOrderRevision
 }
 Assert-Equal 200 $empReorder.Status 'an employee can save the studio order'
 
@@ -1228,12 +1231,16 @@ Assert-Equal 200 $studioWorklist.Status 'the operator can load and search the wo
 $studioProgress = $studioWorklist.Data.data | Where-Object { $_.fileId -eq $newFileId } | Select-Object -First 1
 Assert-True ($null -ne $studioProgress -and $studioProgress.pagesTotal -gt 0) 'the worklist includes registered Studio pages'
 
+$studioWorkspace = Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin
+$studioOrderRevision = $studioWorkspace.Data.data[0].orderRevision
 $order = Invoke-Api -Method PUT -Path "/api/files/$newFileId/scans/order" -Token $admin -Body @{
     scanIds = @($studioScanId)
+    expectedOrderRevision = $studioOrderRevision
 }
 Assert-Equal 200 $order.Status 'the composition order is saved'
 $foreignOrder = Invoke-Api -Method PUT -Path "/api/files/$newFileId/scans/order" -Token $admin -Body @{
     scanIds = @(999999)
+    expectedOrderRevision = $studioOrderRevision
 }
 Assert-Equal 400 $foreignOrder.Status 'a scan id from another file is refused in the order'
 

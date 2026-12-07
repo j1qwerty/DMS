@@ -17,9 +17,11 @@
     creates the RecordRoom database and recordroom_app login idempotently, and
     writes an nginx server block on the chosen web port that serves the SPA and
     proxies /api/ + /hubs/ to the API on localhost. The API applies EF
-    migrations and seeds the demo dataset on first boot.
+    migrations and initializes production permission, feature and reference
+    data. Demo auth and demo registry seeding stay disabled; the script does
+    not provision the first administrator.
 
-    Live URL (after deploy): http://147.93.155.185:8083/  (admin / Demo@12345)
+    Live URL (after deploy): http://147.93.155.185:8083/
 
 .PARAMETER Target
     What to deploy: 'api' (dotnet only), 'web' (React only), or 'both'.
@@ -314,7 +316,7 @@ if [ ! -f "$envfile" ]; then
     echo "Features__BarcodeEnabled=${BARCODE_ENABLED:-true}"
     echo "Hangfire__Storage=InMemory"
     echo "Hangfire__EnableScheduling=true"
-    echo "Swagger__Enabled=true"
+    echo "Swagger__Enabled=false"
     echo "Cors__AllowedOrigins__0=http://$SERVER_IP:$WEBPORT"
   } > "$envfile"
   chmod 640 "$envfile"
@@ -373,6 +375,8 @@ upsert_env FileStorage__MaxUploadBytes "50331648"
 # whether a Redis that is down at boot is retried in the background (good) or
 # demotes the process to the in-memory cache until the next restart (bad).
 upsert_env Redis__ConnectionString "127.0.0.1:6379,abortConnect=false"
+# Keep interactive API documentation disabled on the public production host.
+upsert_env Swagger__Enabled "false"
 # Barcode switch: add it (default true) on servers deployed before it existed, but never
 # overwrite a value an operator already chose.
 if ! grep -q "^Features__BarcodeEnabled=" "$envfile"; then
@@ -709,7 +713,8 @@ echo "DOCROOT_OK `$root"
     Write-Host '  Deploy succeeded.' -ForegroundColor Green
     Write-Host "   Web live   $PublicUrl" -ForegroundColor Gray
     Write-Host "   API health $ApiHealthUrl" -ForegroundColor Gray
-    Write-Host '   Demo login admin / Demo@12345' -ForegroundColor Gray
+    Write-Host '   Production creates no demo login or bootstrap admin.' -ForegroundColor Yellow
+    Write-Host '   Clean install: configure one-time BootstrapAdmin__UserName, BootstrapAdmin__DisplayName, and BootstrapAdmin__Password in /etc/recordroom/recordroom.env, then restart recordroom-api. Remove the values after provisioning.' -ForegroundColor Yellow
     Write-Host '   Web root   /var/www/recordroom/html' -ForegroundColor Gray
     Write-Host '   API root   /var/www/recordroom/app (service recordroom-api)' -ForegroundColor Gray
 } finally {

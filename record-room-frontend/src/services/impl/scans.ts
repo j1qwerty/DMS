@@ -53,6 +53,17 @@ function workspaceRevisionOf(rows: FileScan[]): string {
     .join('|');
 }
 
+function orderRevisionOf(rows: FileScan[]): string {
+  return rows
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.orderIndex ?? a.pageNo) - (b.orderIndex ?? b.pageNo) || a.id.localeCompare(b.id),
+    )
+    .map((row) => `${row.id}:${row.orderIndex ?? row.pageNo}`)
+    .join('|');
+}
+
 export const scansService: ScanApi = {
   async list(fileId) {
     const file = await filesService.get(fileId);
@@ -68,10 +79,12 @@ export const scansService: ScanApi = {
       )
       .map((row) => decorate(row, file.id, file.fileNumber));
     const workspaceRevision = workspaceRevisionOf(rows);
+    const orderRevision = orderRevisionOf(rows);
     return rows.map((row) => ({
       ...row,
       sourceRevision: sourceRevisionOf(row),
       workspaceRevision,
+      orderRevision,
     }));
   },
 
@@ -735,14 +748,14 @@ export const scansService: ScanApi = {
   // the HTTP adapter is the one that stores real processed copies, because
   // the API runs the OpenCV pipeline. Originals are never touched either way.
 
-  async reorder(fileId, scanIds, expectedWorkspaceRevision) {
+  async reorder(fileId, scanIds, expectedOrderRevision) {
     const file = await filesService.get(fileId);
     if (!file) return err('File not found.', 'fileId');
     if (scanIds.length === 0) return err('Give the page order as a list of scan ids.', 'scanIds');
     const known = store.getState().scanPages.filter((row) => row.fileBarcode === file.fileBarcode);
-    const currentWorkspaceRevision = workspaceRevisionOf(known);
-    if (currentWorkspaceRevision !== expectedWorkspaceRevision) {
-      return err('The workspace changed. Reload the latest pages before saving the order.', 'expectedWorkspaceRevision');
+    const currentOrderRevision = orderRevisionOf(known);
+    if (currentOrderRevision !== expectedOrderRevision) {
+      return err('The page order or membership changed. Reload before saving the order.', 'expectedOrderRevision');
     }
     const knownIds = new Set(known.map((row) => row.id));
     if (

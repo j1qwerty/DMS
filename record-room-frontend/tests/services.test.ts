@@ -661,7 +661,7 @@ describe('scan studio: order, corrections, deliverable PDF', () => {
     const file = firstFile();
     const pages = await scansService.list(file.id);
     if (pages.length === 0) return; // seed always has scan pages; guard keeps the test honest
-    const revision = pages[0].workspaceRevision ?? '';
+    const revision = pages[0].orderRevision ?? '';
     const result = await scansService.reorder(file.id, pages.map((page) => page.id).reverse(), revision);
     expect(result.ok).toBe(true);
     const bad = await scansService.reorder(file.id, ['scan-does-not-exist'], revision);

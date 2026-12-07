@@ -378,6 +378,7 @@ export function toFileScan(dto: Record<string, unknown>): FileScan {
     pageCount: dto.pageCount == null ? undefined : num(dto.pageCount),
     pageIndex: dto.pageIndex == null ? undefined : num(dto.pageIndex),
     orderIndex: num(dto.orderIndex),
+    orderRevision: dto.orderRevision ? str(dto.orderRevision) : undefined,
     workspaceRevision: dto.workspaceRevision ? str(dto.workspaceRevision) : undefined,
     sourceRevision: dto.sourceRevision ? str(dto.sourceRevision) : undefined,
     dpi: dto.dpi == null ? undefined : num(dto.dpi),
@@ -510,6 +511,26 @@ export function toDocumentOcrJob(dto: Record<string, unknown>): DocumentOcrJob {
     finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
     totalPages: dto.totalPages == null ? null : num(dto.totalPages),
     pagesCompleted: num(dto.pagesCompleted),
+    pagesSucceeded: num(dto.pagesSucceeded),
+    pagesBlank: num(dto.pagesBlank),
+    pagesFailed: num(dto.pagesFailed),
+    pageOutcomes: Array.isArray(dto.pageOutcomes)
+      ? dto.pageOutcomes.flatMap((item) => {
+          if (typeof item !== 'object' || item === null || Array.isArray(item)) return [];
+          const outcome = item as Record<string, unknown>;
+          const page = num(outcome.page);
+          const kind = str(outcome.outcome);
+          if (!Number.isInteger(page) || page <= 0) return [];
+          if (kind !== 'success' && kind !== 'blank' && kind !== 'failure') return [];
+          return [
+            {
+              page,
+              outcome: kind,
+              failureCode: outcome.failureCode == null ? null : str(outcome.failureCode),
+            },
+          ];
+        })
+      : [],
     resultRevision: dto.resultRevision == null ? null : num(dto.resultRevision),
     failureCode: dto.failureCode == null ? null : str(dto.failureCode),
   };

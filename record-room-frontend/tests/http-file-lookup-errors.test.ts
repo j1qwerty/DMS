@@ -108,4 +108,54 @@ describe('HTTP file lookups', () => {
     const [, request] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(JSON.parse(String(request.body))).toEqual({ text: 'draft', expectedRevision: 4 });
   });
+
+  it('preserves per-page outcomes and partial-result counters for attachment OCR jobs', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            id: 'job-1',
+            fileId: 7,
+            documentId: 9,
+            sourceVersion: 2,
+            status: 'Completed',
+            stage: 'completed',
+            requestedAt: '2026-12-07T00:00:00Z',
+            startedAt: '2026-12-07T00:00:01Z',
+            finishedAt: '2026-12-07T00:00:04Z',
+            totalPages: 3,
+            pagesCompleted: 3,
+            pagesSucceeded: 1,
+            pagesBlank: 1,
+            pagesFailed: 1,
+            pageOutcomes: [
+              { page: 1, outcome: 'success', failureCode: null },
+              { page: 2, outcome: 'blank', failureCode: null },
+              { page: 3, outcome: 'failure', failureCode: 'page_unreadable' },
+              { page: 0, outcome: 'failure', failureCode: 'invalid_page' },
+            ],
+            resultRevision: 5,
+            failureCode: null,
+          },
+          errors: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await expect(httpFilesService.latestDocumentOcrJob('7', '9')).resolves.toMatchObject({
+      status: 'Completed',
+      pagesCompleted: 3,
+      pagesSucceeded: 1,
+      pagesBlank: 1,
+      pagesFailed: 1,
+      pageOutcomes: [
+        { page: 1, outcome: 'success', failureCode: null },
+        { page: 2, outcome: 'blank', failureCode: null },
+        { page: 3, outcome: 'failure', failureCode: 'page_unreadable' },
+      ],
+      resultRevision: 5,
+    });
+  });
 });

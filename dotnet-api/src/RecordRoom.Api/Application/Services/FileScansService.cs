@@ -109,6 +109,7 @@ public sealed class FileScansService(
         return await fileRefs.EnrichAsync(rows.Select(p => ToPage(p, fileId) with
         {
             WorkspaceRevision = revision,
+            OrderRevision = ScanRevision.Order(rows),
         }).ToArray(), ct);
     }
 
@@ -693,16 +694,27 @@ public sealed class FileScansService(
         long scanId, string text, int expectedRevision, string expectedSourceRevision,
         CancellationToken ct = default)
     {
+        var identity = await db.ScanPages.AsNoTracking().Where(scan => scan.Id == scanId)
+            .Select(scan => new { scan.Barcode }).FirstOrDefaultAsync(ct);
+        if (identity is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+        var owningFileId = await db.Files.AsNoTracking().Where(file => file.Barcode == identity.Barcode)
+            .Select(file => (int?)file.Id).FirstOrDefaultAsync(ct);
+        if (owningFileId is null) return Result<FileScanPageDto>.Fail("File not found.", "fileId");
+
         await using var transaction = await ScanRevision.BeginSourceWriteAsync(db, ct);
-        if (!await ScanRevision.LockSourceAsync(db, scanId, ct))
+        if (!await ScanRevision.LockWorkspaceAndSourceAsync(db, owningFileId.Value, scanId, ct))
         {
             await transaction.RollbackAsync(ct);
             return Result<FileScanPageDto>.Fail(
-                "This scan is being updated. Reload it and try again.", "expectedSourceRevision");
+                "The workspace or scan is being updated. Reload it and try again.", "expectedSourceRevision");
         }
 
         var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
         if (page is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+        if (page.Status is PageStatus.Approved or PageStatus.Active)
+            return Result<FileScanPageDto>.Fail(
+                "Approved scan text cannot be edited. Ask an Admin to remove the approved page and add a corrected version.",
+                "expectedSourceRevision");
         if (string.IsNullOrWhiteSpace(expectedSourceRevision)
             || !string.Equals(ScanRevision.Source(page), expectedSourceRevision, StringComparison.Ordinal))
             return Result<FileScanPageDto>.Fail(

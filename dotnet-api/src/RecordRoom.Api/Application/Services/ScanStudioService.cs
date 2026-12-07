@@ -131,29 +131,30 @@ public sealed class ScanStudioService(
         if (file is null) return Result<FileScanPageDto[]>.Fail("File not found.", "fileId");
         if (input.ScanIds is null || input.ScanIds.Length == 0)
             return Result<FileScanPageDto[]>.Fail("Give the page order as a list of scan ids.", "scanIds");
-        if (string.IsNullOrWhiteSpace(input.ExpectedWorkspaceRevision))
-            return Result<FileScanPageDto[]>.Fail("Reload the workspace before saving its order.", "expectedWorkspaceRevision");
+        if (string.IsNullOrWhiteSpace(input.ExpectedOrderRevision))
+            return Result<FileScanPageDto[]>.Fail("Reload the workspace before saving its order.", "expectedOrderRevision");
 
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (!await ScanRevision.LockWorkspaceAsync(db, fileId, ct))
-            return Result<FileScanPageDto[]>.Fail("A workspace update is in progress. Reload and retry.", "expectedWorkspaceRevision");
+            return Result<FileScanPageDto[]>.Fail("A workspace update is in progress. Reload and retry.", "expectedOrderRevision");
         var pages = await db.ScanPages
             .Where(p => p.Barcode == file.Barcode)
             .OrderBy(p => p.OrderIndex).ThenBy(p => p.Id)
             .ToListAsync(ct);
-        var currentRevision = ScanRevision.Workspace(pages);
-        if (!string.Equals(currentRevision, input.ExpectedWorkspaceRevision, StringComparison.Ordinal))
+        var currentRevision = ScanRevision.Order(pages);
+        if (!string.Equals(currentRevision, input.ExpectedOrderRevision, StringComparison.Ordinal))
             return Result<FileScanPageDto[]>.Fail(
-                $"The workspace changed (current revision {currentRevision}). Reload before saving order.",
-                "expectedWorkspaceRevision");
+                $"The page order or membership changed (current revision {currentRevision}). Reload before saving order.",
+                "expectedOrderRevision");
 
         if (input.ScanIds.Distinct().Count() != input.ScanIds.Length
             || !pages.Select(page => page.Id).ToHashSet().SetEquals(input.ScanIds))
             return Result<FileScanPageDto[]>.Fail(
                 "The order must include every current page exactly once. Reload the workspace and retry.", "scanIds");
 
-        // The input is a full ordered permutation so its revision precondition
-        // protects every member and every order index in the workspace.
+        // The order revision intentionally excludes OCR status and source edits.
+        // The lock, revision, and full ordered permutation protect membership and
+        // composition while allowing unrelated page updates to proceed.
         var order = 0;
         foreach (var id in input.ScanIds)
         {
@@ -174,10 +175,12 @@ public sealed class ScanStudioService(
             .OrderBy(p => p.OrderIndex).ThenBy(p => p.PageNo).ThenBy(p => p.Version)
             .ToListAsync(ct);
         var revision = ScanRevision.Workspace(rows);
+        var orderRevision = ScanRevision.Order(rows);
         return Result<FileScanPageDto[]>.Ok(
             await fileRefs.EnrichAsync(rows.Select(p => ToDto(p, file) with
             {
                 WorkspaceRevision = revision,
+                OrderRevision = orderRevision,
             }).ToArray(), ct));
     }
 
@@ -270,10 +273,12 @@ public sealed class ScanStudioService(
             .OrderBy(page => page.OrderIndex).ThenBy(page => page.PageNo).ThenBy(page => page.Version)
             .ToListAsync(ct);
         var workspaceRevision = ScanRevision.Workspace(currentPages);
+        var orderRevision = ScanRevision.Order(currentPages);
         return Result<FileScanPageDto[]>.Ok(
             await fileRefs.EnrichAsync(currentPages.Select(page => ToDto(page, file) with
             {
                 WorkspaceRevision = workspaceRevision,
+                OrderRevision = orderRevision,
             }).ToArray(), ct));
     }
 
@@ -341,10 +346,12 @@ public sealed class ScanStudioService(
             .OrderBy(page => page.OrderIndex).ThenBy(page => page.PageNo).ThenBy(page => page.Version)
             .ToListAsync(ct);
         var workspaceRevision = ScanRevision.Workspace(remaining);
+        var orderRevision = ScanRevision.Order(remaining);
         return Result<FileScanPageDto[]>.Ok(
             await fileRefs.EnrichAsync(remaining.Select(page => ToDto(page, file) with
             {
                 WorkspaceRevision = workspaceRevision,
+                OrderRevision = orderRevision,
             }).ToArray(), ct));
     }
 
@@ -360,12 +367,23 @@ public sealed class ScanStudioService(
         if (string.IsNullOrWhiteSpace(expectedSourceRevision))
             return Result<FileScanPageDto>.Fail("Reload the page before changing its processed image.", "expectedSourceRevision");
 
+        var identity = await db.ScanPages.AsNoTracking().Where(page => page.Id == scanId)
+            .Select(page => new { page.Barcode }).FirstOrDefaultAsync(ct);
+        if (identity is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+        var fileId = await db.Files.AsNoTracking().Where(file => file.Barcode == identity.Barcode)
+            .Select(file => (int?)file.Id).FirstOrDefaultAsync(ct);
+        if (fileId is null) return Result<FileScanPageDto>.Fail("File not found.", "fileId");
+
         await using var tx = await ScanRevision.BeginSourceWriteAsync(db, ct);
-        if (!await ScanRevision.LockSourceAsync(db, scanId, ct))
-            return Result<FileScanPageDto>.Fail("Another source update is in progress. Reload and retry.", "expectedSourceRevision");
+        if (!await ScanRevision.LockWorkspaceAndSourceAsync(db, fileId.Value, scanId, ct))
+            return Result<FileScanPageDto>.Fail("The workspace or page is being updated. Reload and retry.", "expectedSourceRevision");
 
         var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
         if (page is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+        if (page.Status is PageStatus.Approved or PageStatus.Active)
+            return Result<FileScanPageDto>.Fail(
+                "Approved scans cannot be edited. Ask an Admin to remove the approved page and add a corrected version.",
+                "expectedSourceRevision");
         if (!string.Equals(ScanRevision.Source(page), expectedSourceRevision, StringComparison.Ordinal))
             return Result<FileScanPageDto>.Fail(
                 $"The source changed (current revision {ScanRevision.Source(page)}). Reload before editing.",
@@ -418,12 +436,23 @@ public sealed class ScanStudioService(
         if (string.IsNullOrWhiteSpace(expectedSourceRevision))
             return Result<FileScanPageDto>.Fail("Reload the page before reverting its processed image.", "expectedSourceRevision");
 
+        var identity = await db.ScanPages.AsNoTracking().Where(page => page.Id == scanId)
+            .Select(page => new { page.Barcode }).FirstOrDefaultAsync(ct);
+        if (identity is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+        var fileId = await db.Files.AsNoTracking().Where(file => file.Barcode == identity.Barcode)
+            .Select(file => (int?)file.Id).FirstOrDefaultAsync(ct);
+        if (fileId is null) return Result<FileScanPageDto>.Fail("File not found.", "fileId");
+
         await using var tx = await ScanRevision.BeginSourceWriteAsync(db, ct);
-        if (!await ScanRevision.LockSourceAsync(db, scanId, ct))
-            return Result<FileScanPageDto>.Fail("Another source update is in progress. Reload and retry.", "expectedSourceRevision");
+        if (!await ScanRevision.LockWorkspaceAndSourceAsync(db, fileId.Value, scanId, ct))
+            return Result<FileScanPageDto>.Fail("The workspace or page is being updated. Reload and retry.", "expectedSourceRevision");
 
         var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
         if (page is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+        if (page.Status is PageStatus.Approved or PageStatus.Active)
+            return Result<FileScanPageDto>.Fail(
+                "Approved scans cannot be edited. Ask an Admin to remove the approved page and add a corrected version.",
+                "expectedSourceRevision");
         if (!string.Equals(ScanRevision.Source(page), expectedSourceRevision, StringComparison.Ordinal))
             return Result<FileScanPageDto>.Fail(
                 $"The source changed (current revision {ScanRevision.Source(page)}). Reload before editing.",

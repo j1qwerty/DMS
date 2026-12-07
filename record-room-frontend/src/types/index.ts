@@ -323,7 +323,9 @@ export interface FileScan {
   pageIndex?: number;
   /** Composition order inside the file; the studio reorders freely. */
   orderIndex?: number;
-  /** Opaque precondition for saving a changed composition order. */
+  /** Opaque precondition for saving a changed composition order; ignores status and source edits. */
+  orderRevision?: string;
+  /** Opaque precondition for other operations that depend on the full workspace state. */
   workspaceRevision?: string;
   /** Opaque precondition for editing this page's processed source. */
   sourceRevision?: string;
@@ -524,6 +526,12 @@ export interface RecordFileDocument {
 
 export type DocumentOcrJobStatus = 'Queued' | 'Running' | 'Completed' | 'Failed';
 
+export interface DocumentOcrPageOutcome {
+  page: number;
+  outcome: 'success' | 'blank' | 'failure';
+  failureCode: string | null;
+}
+
 /** Persisted OCR rerun state for one exact, immutable attachment version. */
 export interface DocumentOcrJob {
   id: string;
@@ -537,6 +545,10 @@ export interface DocumentOcrJob {
   finishedAt: string | null;
   totalPages: number | null;
   pagesCompleted: number;
+  pagesSucceeded: number;
+  pagesBlank: number;
+  pagesFailed: number;
+  pageOutcomes: DocumentOcrPageOutcome[];
   resultRevision: number | null;
   failureCode: string | null;
 }

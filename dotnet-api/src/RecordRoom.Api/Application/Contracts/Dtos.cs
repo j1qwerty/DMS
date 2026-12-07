@@ -317,6 +317,7 @@ public sealed record FileScanPageDto(
     string? OcrText = null,
     string? SourceRevision = null,
     string? WorkspaceRevision = null,
+    string? OrderRevision = null,
     int OcrRevision = 0,
     string OcrTextSource = "legacy_unknown");
 
@@ -338,7 +339,7 @@ public sealed record ScanReviewConflict(
 public sealed record ScanReviewPageState(long Id, string Status);
 
 /// <summary>Body of PUT /api/files/{fileId}/scans/order: the studio's persisted page order.</summary>
-public sealed record ScanOrderInput(long[] ScanIds, string? ExpectedWorkspaceRevision = null);
+public sealed record ScanOrderInput(long[] ScanIds, string? ExpectedOrderRevision = null);
 
 /// <summary>Current workspace page ids and successfully staged replacement page ids.</summary>
 public sealed record ScanWorkspaceReplaceInput(

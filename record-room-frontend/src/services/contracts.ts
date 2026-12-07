@@ -442,7 +442,7 @@ export interface ScanApi {
   // -------------------------------------------------- scan studio (§3.4)
 
   /** Persists the composition order: OrderIndex follows the scan-id sequence. */
-  reorder(fileId: string, scanIds: string[], expectedWorkspaceRevision: string): Promise<Result<FileScan[]>>;
+  reorder(fileId: string, scanIds: string[], expectedOrderRevision: string): Promise<Result<FileScan[]>>;
   /** Atomically replaces the current workspace with staged pages. */
   replaceWorkspace(
     fileId: string,

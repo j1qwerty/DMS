@@ -817,7 +817,10 @@ export function PageOcrViewer({
                 }
                 onClick={() => void ocrRun.start()}
               >
-                Re-run document OCR
+                {ocrRun.job?.pagesFailed && ocrRun.job.pagesFailed > 0 &&
+                (ocrRun.job.status === 'Completed' || ocrRun.job.status === 'Failed')
+                  ? 'Retry OCR'
+                  : 'Re-run document OCR'}
               </Button>
             )}
           </div>

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { reconcileStudioPages } from '../src/lib/studioOrder';
 
 describe('Studio order reconciliation', () => {
-  it('keeps local order while refreshing page data for the same membership', () => {
+  it('keeps local order without conflict when OCR status changes during refresh', () => {
     const result = reconcileStudioPages(
       [
         { id: 'a', status: 'Approved' },

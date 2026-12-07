@@ -29,6 +29,9 @@ public class ScanProcessingJobs(
     IServiceProvider services,
     ILogger<ScanProcessingJobs> logger)
 {
+    private const int MaxOcrJobAttempts = 3;
+    private const int OcrRecoveryBatchSize = 100;
+    private const string InterruptedAttemptsExhausted = "interrupted_attempts_exhausted";
     private sealed record DocumentOcrPassOutcome(
         int? TotalPages, int PagesCompleted, int ResultRevision, string? FailureCode, int PagesFailed = 0);
 
@@ -165,6 +168,7 @@ public class ScanProcessingJobs(
         var staleBefore = now.AddMinutes(-staleMinutes);
         var claimed = await db.DocumentOcrJobs
             .Where(candidate => candidate.Id == jobId && candidate.DocumentId == documentId
+                && candidate.AttemptCount < MaxOcrJobAttempts
                 && ((candidate.Status == "Queued"
                         && (candidate.NextAttemptAt == null || candidate.NextAttemptAt <= now))
                     || (candidate.Status == "Running"
@@ -175,6 +179,7 @@ public class ScanProcessingJobs(
                 .SetProperty(candidate => candidate.StartedAt, candidate => candidate.StartedAt ?? now)
                 .SetProperty(candidate => candidate.AttemptCount, candidate => candidate.AttemptCount + 1)
                 .SetProperty(candidate => candidate.HeartbeatAt, now)
+                .SetProperty(candidate => candidate.LastEnqueuedAt, (DateTime?)null)
                 .SetProperty(candidate => candidate.NextAttemptAt, (DateTime?)null)
                 .SetProperty(candidate => candidate.FailureCode, (string?)null), ct);
         if (claimed != 1) return;
@@ -196,7 +201,7 @@ public class ScanProcessingJobs(
             var category = ClassifyOcrFailure(ex);
             logger.LogWarning("OCR job {JobId} attempt failed with category {FailureCategory}.", jobId, category);
             await db.Entry(job).ReloadAsync(CancellationToken.None);
-            if (job.AttemptCount < 3)
+            if (job.AttemptCount < MaxOcrJobAttempts)
             {
                 var delay = TimeSpan.FromSeconds(15 * Math.Pow(2, job.AttemptCount - 1));
                 job.Status = "Queued";
@@ -260,25 +265,47 @@ public class ScanProcessingJobs(
         var dispatchMinutes = Math.Clamp(configuration.GetValue("Ocr:JobDispatchRetryMinutes", 2), 1, 60);
         var staleBefore = now.AddMinutes(-staleMinutes);
         var dispatchBefore = now.AddMinutes(-dispatchMinutes);
+        await db.DocumentOcrJobs
+            .Where(job => job.AttemptCount >= MaxOcrJobAttempts
+                && ((job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore))
+                    || (job.Status == "Queued" && (job.NextAttemptAt == null || job.NextAttemptAt <= now))))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(job => job.Status, "Failed")
+                .SetProperty(job => job.Stage, "Failed")
+                .SetProperty(job => job.FailureCode, InterruptedAttemptsExhausted)
+                .SetProperty(job => job.FinishedAt, now)
+                .SetProperty(job => job.HeartbeatAt, now)
+                .SetProperty(job => job.NextAttemptAt, (DateTime?)null)
+                .SetProperty(job => job.LastEnqueuedAt, (DateTime?)null), ct);
         var pending = db.DocumentOcrJobs.AsNoTracking()
             .Where(job =>
                 (job.Status == "Queued" && (job.NextAttemptAt == null || job.NextAttemptAt <= now)
+                    && job.AttemptCount < MaxOcrJobAttempts
                     && (startupRecovery || job.LastEnqueuedAt == null || job.LastEnqueuedAt <= dispatchBefore))
-                || (job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore)))
+                || (job.Status == "Running" && job.AttemptCount < MaxOcrJobAttempts
+                    && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore)
+                    && (startupRecovery || job.LastEnqueuedAt == null || job.LastEnqueuedAt <= dispatchBefore)))
             .OrderBy(job => job.RequestedAt)
+            .Take(OcrRecoveryBatchSize)
             .Select(job => new { job.Id, job.DocumentId });
         await foreach (var job in pending.AsAsyncEnumerable().WithCancellation(ct))
         {
             try
             {
+                var reserved = await db.DocumentOcrJobs.Where(row => row.Id == job.Id
+                        && row.AttemptCount < MaxOcrJobAttempts
+                        && ((row.Status == "Queued" && (row.NextAttemptAt == null || row.NextAttemptAt <= now))
+                            || (row.Status == "Running" && (row.HeartbeatAt == null || row.HeartbeatAt <= staleBefore)))
+                        && (row.LastEnqueuedAt == null || row.LastEnqueuedAt <= dispatchBefore))
+                    .ExecuteUpdateAsync(update => update.SetProperty(row => row.LastEnqueuedAt, now), ct);
+                if (reserved == 0) continue;
                 queue.Enqueue<ScanProcessingJobs>(worker =>
                     worker.ReextractDocumentOcrJobAsync(job.DocumentId, job.Id, CancellationToken.None));
-                var tracked = await db.DocumentOcrJobs.SingleAsync(row => row.Id == job.Id, ct);
-                tracked.LastEnqueuedAt = now;
-                await db.SaveChangesAsync(ct);
             }
             catch (Exception)
             {
+                await db.DocumentOcrJobs.Where(row => row.Id == job.Id && row.LastEnqueuedAt == now)
+                    .ExecuteUpdateAsync(update => update.SetProperty(row => row.LastEnqueuedAt, (DateTime?)null), ct);
                 logger.LogWarning("Could not dispatch OCR job {JobId}; category {FailureCategory}.",
                     job.Id, "dispatch_failed");
                 db.ChangeTracker.Clear();
@@ -301,7 +328,7 @@ public class ScanProcessingJobs(
         var staleMinutes = Math.Clamp(configuration.GetValue("Ocr:JobStaleMinutes", 15), 2, 1440);
         var staleBefore = now.AddMinutes(-staleMinutes);
         var claimed = await db.ScanOcrJobs.Where(candidate => candidate.Id == jobId
-                && candidate.ScanId == scanId && candidate.AttemptCount < 3
+                && candidate.ScanId == scanId && candidate.AttemptCount < MaxOcrJobAttempts
                 && ((candidate.Status == "Queued"
                         && (candidate.NextAttemptAt == null || candidate.NextAttemptAt <= now))
                     || (candidate.Status == "Running"
@@ -418,8 +445,16 @@ public class ScanProcessingJobs(
             return;
         }
 
+        var fileId = page is null ? null : await db.Files.AsNoTracking()
+            .Where(file => file.Barcode == page.Barcode).Select(file => (int?)file.Id).FirstOrDefaultAsync(ct);
+        if (fileId is null)
+        {
+            await FinishScanOcrFailureAsync(db, job, "source_missing");
+            return;
+        }
+
         await using var tx = await ScanRevision.BeginSourceWriteAsync(db, ct);
-        if (!await ScanRevision.LockSourceAsync(db, scanId, ct))
+        if (!await ScanRevision.LockWorkspaceAndSourceAsync(db, fileId.Value, scanId, ct))
         {
             await tx.RollbackAsync(ct);
             await FinishScanOcrFailureAsync(db, job, "source_busy");
@@ -436,6 +471,21 @@ public class ScanProcessingJobs(
             db.ChangeTracker.Clear();
             job = await db.ScanOcrJobs.SingleAsync(row => row.Id == jobId, ct);
             await FinishScanOcrFailureAsync(db, job, "source_changed");
+            return;
+        }
+
+        if (currentPage.Status is PageStatus.Approved or PageStatus.Active)
+        {
+            job.Status = "Failed";
+            job.Stage = "Failed";
+            job.FailureCode = "page_approved";
+            job.PagesCompleted = 1;
+            job.FailedPages = 1;
+            job.ResultRevision = currentPage.OcrRevision;
+            job.FinishedAt = DateTime.UtcNow;
+            job.HeartbeatAt = job.FinishedAt;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
             return;
         }
 
@@ -615,26 +665,47 @@ public class ScanProcessingJobs(
         var staleBefore = now.AddMinutes(-staleMinutes);
         var dispatchBefore = now.AddMinutes(-dispatchMinutes);
         await RecoverLegacyProcessingScansAsync(db, scope.ServiceProvider, now, ct);
+        await db.ScanOcrJobs
+            .Where(job => job.AttemptCount >= MaxOcrJobAttempts
+                && ((job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore))
+                    || (job.Status == "Queued" && (job.NextAttemptAt == null || job.NextAttemptAt <= now))))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(job => job.Status, "Failed")
+                .SetProperty(job => job.Stage, "Failed")
+                .SetProperty(job => job.FailureCode, InterruptedAttemptsExhausted)
+                .SetProperty(job => job.FinishedAt, now)
+                .SetProperty(job => job.HeartbeatAt, now)
+                .SetProperty(job => job.NextAttemptAt, (DateTime?)null)
+                .SetProperty(job => job.LastEnqueuedAt, (DateTime?)null), ct);
         var pending = db.ScanOcrJobs.AsNoTracking()
             .Where(job =>
                 (job.Status == "Queued" && (job.NextAttemptAt == null || job.NextAttemptAt <= now)
+                    && job.AttemptCount < MaxOcrJobAttempts
                     && (startupRecovery || job.LastEnqueuedAt == null || job.LastEnqueuedAt <= dispatchBefore))
-                || (job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore)))
+                || (job.Status == "Running" && job.AttemptCount < MaxOcrJobAttempts
+                    && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore)
+                    && (startupRecovery || job.LastEnqueuedAt == null || job.LastEnqueuedAt <= dispatchBefore)))
             .OrderBy(job => job.RequestedAt)
-            .Take(100)
+            .Take(OcrRecoveryBatchSize)
             .Select(job => new { job.Id, job.ScanId });
         await foreach (var job in pending.AsAsyncEnumerable().WithCancellation(ct))
         {
             try
             {
+                var reserved = await db.ScanOcrJobs.Where(row => row.Id == job.Id
+                        && row.AttemptCount < MaxOcrJobAttempts
+                        && ((row.Status == "Queued" && (row.NextAttemptAt == null || row.NextAttemptAt <= now))
+                            || (row.Status == "Running" && (row.HeartbeatAt == null || row.HeartbeatAt <= staleBefore)))
+                        && (row.LastEnqueuedAt == null || row.LastEnqueuedAt <= dispatchBefore))
+                    .ExecuteUpdateAsync(update => update.SetProperty(row => row.LastEnqueuedAt, now), ct);
+                if (reserved == 0) continue;
                 queue.Enqueue<ScanProcessingJobs>(worker =>
                     worker.ProcessScanOcrJobAsync(job.ScanId, job.Id, CancellationToken.None));
-                await db.ScanOcrJobs.Where(row => row.Id == job.Id
-                        && (row.Status == "Queued" || row.Status == "Running"))
-                    .ExecuteUpdateAsync(update => update.SetProperty(row => row.LastEnqueuedAt, now), ct);
             }
             catch (Exception ex)
             {
+                await db.ScanOcrJobs.Where(row => row.Id == job.Id && row.LastEnqueuedAt == now)
+                    .ExecuteUpdateAsync(update => update.SetProperty(row => row.LastEnqueuedAt, (DateTime?)null), ct);
                 logger.LogWarning(ex, "Could not dispatch scan OCR job {JobId}.", job.Id);
             }
         }
@@ -708,7 +779,7 @@ public class ScanProcessingJobs(
     {
         var retryable = failureCode is "engine_timeout" or "engine_failed" or "recognition_failed"
             or "source_unreadable" or "source_busy";
-        if (retryable && job.AttemptCount < 3)
+        if (retryable && job.AttemptCount < MaxOcrJobAttempts)
         {
             var delay = TimeSpan.FromSeconds(15 * Math.Pow(2, job.AttemptCount - 1));
             job.Status = "Queued";

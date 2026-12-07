@@ -69,6 +69,10 @@ const STATUS_DOT: Record<string, string> = {
   Active: 'bg-emerald-500',
 };
 
+function isImmutableScan(scan: FileScan | null | undefined): boolean {
+  return scan?.status === 'Approved' || scan?.status === 'Active';
+}
+
 type StudioPreview = { signature: string; url: string };
 type StudioResetSnapshot = {
   workspaceRevision: string | null;
@@ -138,8 +142,8 @@ export function ScanStudioPage() {
   const pendingReviewCount = [...latestPages.values()].filter(
     (scan) => scan.status === 'Pending review',
   ).length;
-  const resetEligiblePages = scans.filter((scan) => isAdmin || scan.status !== 'Approved');
-  const resetApprovedKeptPages = scans.filter((scan) => !isAdmin && scan.status === 'Approved');
+  const resetEligiblePages = scans.filter((scan) => isAdmin || !isImmutableScan(scan));
+  const resetApprovedKeptPages = scans.filter((scan) => !isAdmin && isImmutableScan(scan));
   const [derivatives, setDerivatives] = useState<DocumentDerivative[]>([]);
   const [documents, setDocuments] = useState<RecordFileDocument[]>([]);
   const [previews, setPreviews] = useState<Record<string, StudioPreview>>({});
@@ -171,7 +175,7 @@ export function ScanStudioPage() {
   const [orderConflictMessage, setOrderConflictMessage] = useState('');
   const scansRef = useRef<FileScan[]>([]);
   const committedOrderRef = useRef<string[] | null>(null);
-  const committedWorkspaceRevisionRef = useRef<string | null>(null);
+  const committedOrderRevisionRef = useRef<string | null>(null);
   const workspaceFileIdRef = useRef<string | null>(null);
   const orderDirtyRef = useRef(false);
   const orderConflictRef = useRef(false);
@@ -443,8 +447,8 @@ export function ScanStudioPage() {
       }
       setFileNumber(file?.fileNumber ?? fileId);
       const sameWorkspace = workspaceFileIdRef.current === fileId;
-      const serverWorkspaceRevision = pages[0]?.workspaceRevision ?? null;
-      const previousWorkspaceRevision = committedWorkspaceRevisionRef.current;
+      const serverOrderRevision = pages[0]?.orderRevision ?? null;
+      const previousOrderRevision = committedOrderRevisionRef.current;
       const previousServerIds = committedOrderRef.current;
       const serverIds = pages.map((page) => page.id);
       const membershipChanged =
@@ -457,15 +461,15 @@ export function ScanStudioPage() {
         previousServerIds !== null &&
         !membershipChanged &&
         previousServerIds.some((id, index) => serverIds[index] !== id);
-      const revisionChanged =
+      const orderRevisionChanged =
         sameWorkspace &&
-        previousWorkspaceRevision !== null &&
-        serverWorkspaceRevision !== previousWorkspaceRevision;
+        previousOrderRevision !== null &&
+        serverOrderRevision !== previousOrderRevision;
       const compositionChanged =
         sameWorkspace &&
         !discardOrderDraft &&
         orderDirtyRef.current &&
-        revisionChanged;
+        orderRevisionChanged;
       const reconciled = reconcileStudioPages(
         pages,
         sameWorkspace && !discardOrderDraft ? committedOrderRef.current : null,
@@ -475,7 +479,7 @@ export function ScanStudioPage() {
       );
       workspaceFileIdRef.current = fileId;
       committedOrderRef.current = serverIds;
-      committedWorkspaceRevisionRef.current = serverWorkspaceRevision;
+      committedOrderRevisionRef.current = serverOrderRevision;
       scansRef.current = reconciled.pages;
       setScans(reconciled.pages);
       setDerivatives(pdfs);
@@ -484,9 +488,9 @@ export function ScanStudioPage() {
       setResetNeedsRefresh(false);
       if (!sameWorkspace || discardOrderDraft) updateOrderDirty(false);
       const changedDetails: string[] = [];
-      if (revisionChanged)
+      if (orderRevisionChanged)
         changedDetails.push(
-          `Workspace revision changed (${previousWorkspaceRevision} → ${serverWorkspaceRevision ?? 'unavailable'}).`,
+          `Page order or membership revision changed (${previousOrderRevision} → ${serverOrderRevision ?? 'unavailable'}).`,
         );
       if (membershipChanged) {
         const oldIds = new Set(previousServerIds ?? []);
@@ -663,23 +667,22 @@ export function ScanStudioPage() {
   const requestedVersion = unifiedVersions.find(
     (version) => documentVersionKey(version) === requestedSource,
   );
+  const canReplaceWorkspace = isAdmin || !scans.some(isImmutableScan);
   useEffect(() => {
-    if (
-      !canUploadPages ||
-      !requestedSource ||
-      !requestedVersion ||
-      promptedSource.current === requestedSource
-    )
+    if (!canUploadPages || !requestedSource || !requestedVersion) return;
+    if (promptedSource.current === requestedSource) {
+      if (!canReplaceWorkspace) setUnpackMode('append');
       return;
+    }
     const timer = window.setTimeout(() => {
       if (promptedSource.current !== requestedSource) {
         promptedSource.current = requestedSource;
-        setUnpackMode(canReview ? 'replace' : 'append');
+        setUnpackMode(canReview && canReplaceWorkspace ? 'replace' : 'append');
         setConfirmUnpack(requestedVersion);
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [canReview, canUploadPages, requestedSource, requestedVersion]);
+  }, [canReplaceWorkspace, canReview, canUploadPages, requestedSource, requestedVersion]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -762,6 +765,10 @@ export function ScanStudioPage() {
 
   /** Loads an existing PDF version into the studio grid by extracting its pages. */
   const requestVersionImport = (version: UnifiedDocumentVersion, mode: 'append' | 'replace') => {
+    if (mode === 'replace' && !canReplaceWorkspace) {
+      danger('Approved and active scan pages are immutable. An Admin must replace them.');
+      return;
+    }
     setUnpackMode(mode);
     setConfirmUnpack(version);
   };
@@ -771,6 +778,10 @@ export function ScanStudioPage() {
     mode: 'append' | 'replace',
   ) => {
     if (!fileId) return;
+    if (mode === 'replace' && !canReplaceWorkspace) {
+      danger('Approved and active scan pages are immutable. An Admin must replace them.');
+      return;
+    }
     setConfirmUnpack(null);
 
     if (draft?.sourceVersionId === documentVersionKey(version) && scans.length > 0) {
@@ -931,6 +942,7 @@ export function ScanStudioPage() {
   // ---------------------------------------------------------------- lightbox
   const lightboxIndex = lightboxId ? scans.findIndex((scan) => scan.id === lightboxId) : -1;
   const lightboxScan = lightboxIndex >= 0 ? scans[lightboxIndex] : null;
+  const lightboxScanImmutable = isImmutableScan(lightboxScan);
   const lightboxPreview = lightboxScan ? previews[lightboxScan.id] : undefined;
   const lightboxPreviewUrl =
     lightboxScan && lightboxPreview?.signature === getPreviewSignature(lightboxScan)
@@ -1070,7 +1082,7 @@ export function ScanStudioPage() {
   }, [lightboxScan, setLightboxId]);
 
   const lightboxRotate = async (degrees: 90 | 270) => {
-    if (!lightboxScan) return;
+    if (!lightboxScan || isImmutableScan(lightboxScan)) return;
     const result = await service.digitization.rotate(
       lightboxScan.id,
       degrees,
@@ -1084,7 +1096,7 @@ export function ScanStudioPage() {
   };
 
   const lightboxEnhance = async (operation: string) => {
-    if (!lightboxScan) return;
+    if (!lightboxScan || isImmutableScan(lightboxScan)) return;
     const result = await service.digitization.enhance(
       lightboxScan.id,
       operation,
@@ -1098,7 +1110,7 @@ export function ScanStudioPage() {
   };
 
   const lightboxOcr = async () => {
-    if (!lightboxScan || ocrBusy) return;
+    if (!lightboxScan || isImmutableScan(lightboxScan) || ocrBusy) return;
     const scanId = lightboxScan.id;
     setOcrBusy(true);
     showOcrInspector();
@@ -1158,7 +1170,7 @@ export function ScanStudioPage() {
   };
 
   const lightboxDuplicate = async () => {
-    if (!lightboxScan) return;
+    if (!lightboxScan || isImmutableScan(lightboxScan)) return;
     const result = await service.digitization.duplicate(lightboxScan.id);
     if (result.ok) {
       success('Page duplicated.');
@@ -1167,7 +1179,7 @@ export function ScanStudioPage() {
   };
 
   const lightboxRevert = async () => {
-    if (!lightboxScan) return;
+    if (!lightboxScan || isImmutableScan(lightboxScan)) return;
     const result = await service.digitization.revert(
       lightboxScan.id,
       lightboxScan.sourceRevision ?? '',
@@ -1181,7 +1193,13 @@ export function ScanStudioPage() {
 
   const deletePage = async () => {
     if (!deleteTarget) return;
-    const result = await service.digitization.remove(deleteTarget.id);
+    const currentTarget = scans.find((scan) => scan.id === deleteTarget.id) ?? deleteTarget;
+    if (isImmutableScan(currentTarget)) {
+      setDeleteTarget(null);
+      danger('Approved and active scan pages are immutable. An Admin must replace them.');
+      return;
+    }
+    const result = await service.digitization.remove(currentTarget.id);
     setDeleteTarget(null);
     if (result.ok) {
       if (lightboxId === deleteTarget.id) setLightboxId(null);
@@ -1194,7 +1212,7 @@ export function ScanStudioPage() {
     if (!fileId || !canReview || busy || resetNeedsRefresh) return;
     if (resetEligiblePages.length === 0 && scans.length > 0) {
       setResetNotice(
-        'Only approved pages remain. They are protected from this account; an Admin must remove them.',
+        'Only approved or active pages remain. They are protected from this account; an Admin must replace or remove them.',
       );
       return;
     }
@@ -1213,12 +1231,12 @@ export function ScanStudioPage() {
 
   const applyResetPageSnapshot = (pages: FileScan[]) => {
     const sameWorkspace = workspaceFileIdRef.current === fileId;
-    const serverWorkspaceRevision = pages[0]?.workspaceRevision ?? null;
+    const serverOrderRevision = pages[0]?.orderRevision ?? null;
     const compositionChanged =
       sameWorkspace &&
       orderDirtyRef.current &&
-      committedWorkspaceRevisionRef.current !== null &&
-      serverWorkspaceRevision !== committedWorkspaceRevisionRef.current;
+      committedOrderRevisionRef.current !== null &&
+      serverOrderRevision !== committedOrderRevisionRef.current;
     const reconciled = reconcileStudioPages(
       pages,
       sameWorkspace ? committedOrderRef.current : null,
@@ -1228,7 +1246,7 @@ export function ScanStudioPage() {
     );
     workspaceFileIdRef.current = fileId ?? null;
     committedOrderRef.current = pages.map((page) => page.id);
-    committedWorkspaceRevisionRef.current = serverWorkspaceRevision;
+    committedOrderRevisionRef.current = serverOrderRevision;
     scansRef.current = reconciled.pages;
     setScans(reconciled.pages);
     updateOrderConflict(reconciled.conflict);
@@ -1351,12 +1369,13 @@ export function ScanStudioPage() {
         const result = await service.digitization.reorder(
           fileId,
           scans.map((row) => row.id),
-          scans[0]?.workspaceRevision ?? '',
+          scans[0]?.orderRevision ?? '',
         );
         if (result.ok) {
           scansRef.current = result.value;
           setScans(result.value);
           committedOrderRef.current = result.value.map((scan) => scan.id);
+          committedOrderRevisionRef.current = result.value[0]?.orderRevision ?? null;
           updateOrderDirty(false);
           updateOrderConflict(false);
           touchDraft(result.value.length);
@@ -1665,6 +1684,11 @@ export function ScanStudioPage() {
             <p className="muted mt-0.5 text-xs">
               Load its pages into this workspace, then choose whether to append or replace.
             </p>
+            {!canReplaceWorkspace && (
+              <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                Approved and active scan pages are immutable. An Admin must replace them.
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
             {canUploadPages && (
@@ -1678,7 +1702,7 @@ export function ScanStudioPage() {
                 Append pages
               </Button>
             )}
-            {canUploadPages && canReview && (
+            {canUploadPages && canReview && canReplaceWorkspace && (
               <Button
                 size="sm"
                 icon={<PencilSimple size={14} />}
@@ -2161,7 +2185,7 @@ export function ScanStudioPage() {
                               Append pages
                             </Button>
                           )}
-                          {canUploadPages && canReview && (
+                          {canUploadPages && canReview && canReplaceWorkspace && (
                             <Button
                               size="sm"
                               variant="ghost"
@@ -2324,7 +2348,17 @@ export function ScanStudioPage() {
             aria-label="Page tools"
             className="flex flex-wrap items-start gap-2 border-b border-white/10 bg-slate-900 px-3 py-2 sm:gap-3 sm:px-4"
           >
-            <div role="group" aria-label="Adjust page" className="min-w-0">
+            {lightboxScanImmutable && (
+              <p
+                role="status"
+                className="basis-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs leading-5 text-white/80"
+              >
+                Approved and active scan pages are immutable. An Admin must replace the page to
+                change it.
+              </p>
+            )}
+            {!lightboxScanImmutable && (
+              <div role="group" aria-label="Adjust page" className="min-w-0">
               <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
                 Adjust
               </p>
@@ -2370,7 +2404,8 @@ export function ScanStudioPage() {
                   ))}
                 </select>
               </div>
-            </div>
+              </div>
+            )}
 
             <div role="group" aria-label="Inspect page" className="min-w-0">
               <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
@@ -2408,7 +2443,8 @@ export function ScanStudioPage() {
               </div>
             </div>
 
-            <div role="group" aria-label="Manage page" className="min-w-0">
+            {!lightboxScanImmutable && (
+              <div role="group" aria-label="Manage page" className="min-w-0">
               <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
                 Manage
               </p>
@@ -2444,7 +2480,8 @@ export function ScanStudioPage() {
                   <Trash size={15} /> Delete page
                 </button>
               </div>
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Body: page canvas + optional OCR panel */}
@@ -2555,14 +2592,16 @@ export function ScanStudioPage() {
                     </p>
                   </div>
                   <div className="flex items-center gap-1">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={ocrBusy || !lightboxScan.hasDocument}
-                      onClick={() => void lightboxOcr()}
-                    >
-                      Re-run page OCR
-                    </Button>
+                    {!lightboxScanImmutable && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={ocrBusy || !lightboxScan.hasDocument}
+                        onClick={() => void lightboxOcr()}
+                      >
+                        Re-run page OCR
+                      </Button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowOcr(false)}
@@ -2702,8 +2741,8 @@ export function ScanStudioPage() {
             ? resetSnapshot.eligibleIds.length === 0
               ? 'No scan pages remain. This clears only the Studio draft metadata. Original document attachments and stored PDF versions stay as they are.'
               : resetSnapshot.isAdmin
-                ? `Remove all ${resetSnapshot.eligibleIds.length} page(s) from the current workspace, including approved pages. Original document attachments and stored PDF versions stay as they are.`
-                : `Remove ${resetSnapshot.eligibleIds.length} working page(s). ${resetSnapshot.approvedKeptLabels.length} approved page(s) will be kept. Original document attachments and stored PDF versions stay as they are.`
+                ? `Remove all ${resetSnapshot.eligibleIds.length} page(s) from the current workspace, including approved and active pages. Original document attachments and stored PDF versions stay as they are.`
+              : `Remove ${resetSnapshot.eligibleIds.length} working page(s). ${resetSnapshot.approvedKeptLabels.length} approved or active page(s) will be kept. Original document attachments and stored PDF versions stay as they are.`
             : 'Choose which current workspace pages to reset.'
         }
         confirmLabel="Reset workspace"

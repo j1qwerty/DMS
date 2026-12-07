@@ -865,6 +865,15 @@ public sealed class Round4FlowTests
         var approved = await h.Scans.ReviewAsync(added.Value.Id, new PageReviewInput("Approved"));
         Assert.True(approved.IsSuccess);
         Assert.Equal("Approved", approved.Value.Status);
+
+        var editAfterReview = await h.Studio.EnhanceAsync(added.Value.Id,
+            new ScanEnhanceInput("deskew", withDoc.Value.SourceRevision));
+        Assert.False(editAfterReview.IsSuccess);
+        Assert.Equal("expectedSourceRevision", editAfterReview.Errors[0].Field);
+        Assert.Contains("Approved scans cannot be edited", editAfterReview.Errors[0].Message);
+        var approvedRow = await h.Db.ScanPages.SingleAsync(page => page.Id == added.Value.Id);
+        Assert.Equal(PageStatus.Approved, approvedRow.Status);
+        Assert.Null(approvedRow.ProcessedStorageKey);
     }
 
     [Fact]

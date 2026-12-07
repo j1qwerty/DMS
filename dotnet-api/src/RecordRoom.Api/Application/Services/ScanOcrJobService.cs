@@ -51,6 +51,8 @@ public sealed class ScanOcrJobService(
 
         var page = await db.ScanPages.AsNoTracking().FirstOrDefaultAsync(row => row.Id == scanId, ct);
         if (page is null) return Result<ScanOcrJobDto>.Fail("Scan page not found.", "scanId");
+        if (page.Status is PageStatus.Approved or PageStatus.Active)
+            return Result<ScanOcrJobDto>.Fail("OCR cannot change the text for an approved scan.", "expectedSourceRevision");
         var sourceKey = variant == "processed" ? page.ProcessedStorageKey : page.StorageKey;
         if (string.IsNullOrWhiteSpace(sourceKey))
             return Result<ScanOcrJobDto>.Fail("The selected source has no stored scan.", "sourceVariant");

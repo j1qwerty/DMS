@@ -43,6 +43,11 @@ public sealed class OcrService(
     {
         var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
         if (page is null) return Result<ScanOcrDto>.Fail("Scan page not found.", "scanId");
+        var fileId = await db.Files.AsNoTracking().Where(file => file.Barcode == page.Barcode)
+            .Select(file => (int?)file.Id).FirstOrDefaultAsync(ct);
+        if (fileId is null) return Result<ScanOcrDto>.Fail("File not found.", "fileId");
+        if (page.Status is PageStatus.Approved or PageStatus.Active)
+            return Result<ScanOcrDto>.Fail("Approved scan text cannot be changed.", "expectedSourceRevision");
         if (HasProtectedText(page))
             return Result<ScanOcrDto>.Fail(
                 "Existing manual or legacy OCR text is protected. Review and explicitly save a correction before replacing it.",
@@ -81,15 +86,17 @@ public sealed class OcrService(
         }
 
         await using var transaction = await ScanRevision.BeginSourceWriteAsync(db, ct);
-        if (!await ScanRevision.LockSourceAsync(db, scanId, ct))
+        if (!await ScanRevision.LockWorkspaceAndSourceAsync(db, fileId.Value, scanId, ct))
         {
             await transaction.RollbackAsync(ct);
             return Result<ScanOcrDto>.Fail(
-                "The scan is being updated. Reload before requesting OCR.", "expectedSourceRevision");
+                "The workspace or scan is being updated. Reload before requesting OCR.", "expectedSourceRevision");
         }
         await db.Entry(page).ReloadAsync(ct);
         if (db.Entry(page).State == EntityState.Detached)
             return Result<ScanOcrDto>.Fail("Scan page not found.", "scanId");
+        if (page.Status is PageStatus.Approved or PageStatus.Active)
+            return Result<ScanOcrDto>.Fail("Approved scan text cannot be changed.", "expectedSourceRevision");
         if (page.StorageKey != originalStorageKey || page.ProcessedStorageKey != originalProcessedStorageKey
             || page.Version != originalVersion)
             return Result<ScanOcrDto>.Fail(
