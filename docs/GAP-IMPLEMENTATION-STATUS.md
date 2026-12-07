@@ -25,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `9be9ec2` `fix(gaps): add bounded OCR backfill and worklist filters` | FE-14, BE-06 | Worklist adds current-page filters for failed attachment OCR, queued/failed Studio imports and PDFs marked for Studio, with capability gates and no fail-open rows while job state is unavailable. Admin-only sidecar backfill uses a 1–100 row keyset batch, a continuation cursor and conditional null-only updates; it never runs at startup. Frontend build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API, browser, lint or format checks. | See Batch 44 in the manual plan. |
 | `2706f64` `fix(frontend): clarify PDF snapshots and queue errors` | FE-04, FE-13 | Built-PDF OCR text is labeled as a build-time snapshot and links to the exact provenance scan only when source identity and Studio permission are available; failed review-queue refresh hides stale rows/counts/paging and provides Retry. Frontend production build passed (5,277 modules; existing Rollup warnings) after fixing a JSX fallback compile error. No tests, browser, API, SQL, lint or format checks. | See Batch 43 in the manual plan. |
 | `69dc127` `refactor(frontend): share scan OCR run status` | FE-04 | Reader workspace and Studio share the same persisted scan-job description, source variant/revision, progress counts and terminal outcomes; queue/poll/reload behavior is unchanged. Frontend build passed (5,277 modules; existing Rollup warnings). No tests, browser, API, SQL, lint or format checks. | See Batch 42 in the manual plan. |
 | `37099b2` `feat(frontend): clarify Studio search and version defaults` | FE-07, FE-10 | Studio page search filters by position, PDF page number, filename, review status and saved-text presence; original positions remain visible, and reorder is gated until search clears. Version rail marks the newest Approved source as Default independently of explicit selection. Frontend build passed (5,276 modules; existing Rollup warnings). No tests, browser, API, lint or format checks. | See Batch 41 in the manual plan. |
@@ -108,7 +109,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `37099b2` (plus `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
 | FE-11 | PARTIAL | `4ffa6d1` (plus `e4a24c9`, `cf2e5b4` and `03cac89`) |
-| FE-14 | PARTIAL | `b81ef48` (plus `1884677`) |
+| FE-14 | PARTIAL | `9be9ec2` (plus `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `31c1bff` (plus `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
 | FE-21 | PARTIAL | `b197762` (plus `bbedff8` and `1884677`) |
@@ -116,7 +117,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `e4a24c9` (plus `8401071`, `e3743d6` and `ba6ed3b`) |
 | BE-05 | PARTIAL | `4ffa6d1` (plus `b4016ac`) |
-| BE-06 | PARTIAL | `b197762` (plus `cf2e5b4` and `bb885b3`) |
+| BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `37d9a32` (plus `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
 | BE-12 | PARTIAL | `b197762` (plus `cf2e5b4` and `ba6ed3b`) |
