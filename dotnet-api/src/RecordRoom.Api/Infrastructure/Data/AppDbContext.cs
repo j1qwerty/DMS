@@ -23,6 +23,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     public DbSet<FileScanPage> ScanPages => Set<FileScanPage>();
+    public DbSet<FileScanUploadOperation> ScanUploadOperations => Set<FileScanUploadOperation>();
     public DbSet<ScanOcrJob> ScanOcrJobs => Set<ScanOcrJob>();
     public DbSet<MapUpload> Maps => Set<MapUpload>();
     public DbSet<DocumentDerivative> Derivatives => Set<DocumentDerivative>();
@@ -208,6 +209,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.Barcode, x.OrderIndex });
             e.HasOne(x => x.RecordFile).WithMany(x => x.ScanPages).HasForeignKey(x => x.Barcode)
                 .HasPrincipalKey(x => x.Barcode).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<FileScanUploadOperation>(e =>
+        {
+            e.ToTable("FileScanUploadOperations");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Sha256).HasMaxLength(64).IsRequired();
+            e.Property(x => x.FileName).HasMaxLength(260).IsRequired();
+            e.Property(x => x.ContentType).HasMaxLength(100).IsRequired();
+            e.HasIndex(x => new { x.TargetScanId, x.OperationId }).IsUnique();
         });
 
         b.Entity<ScanOcrJob>(e =>

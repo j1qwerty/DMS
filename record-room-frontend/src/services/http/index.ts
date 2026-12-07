@@ -864,9 +864,10 @@ export const httpDigitizationService: ScanApi = {
     return result.ok ? ok(toFileScan(result.value)) : result;
   },
 
-  async addDocument(scanId, file) {
+  async addDocument(scanId, file, uploadOperationId) {
     const body = new FormData();
     body.append('document', file, file.name);
+    if (uploadOperationId) body.append('uploadOperationId', uploadOperationId);
     const result = await attemptForm<Dto>(`/api/scans/${toApiId(scanId, 'scan')}/document`, body);
     return result.ok ? ok(toFileScan(result.value)) : result;
   },

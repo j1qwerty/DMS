@@ -2,6 +2,18 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 31 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). The first API build caught four nullable-value return errors in ambiguous upload-commit recovery; the guard now unwraps only when a recovered result exists. `dotnet build` then passed for the full solution (0 errors, 2 existing nullable warnings in `Program.cs` and `RateLimitMiddleware.cs`). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| FE-21 barcode target lookup | Search for a file beyond the first 50/200 targets, navigate result pages and queue that exact target. Check zero matches, no available targets, loading and read failures; the selector should disable until a target is available and Retry should recover errors. Verify barcode.print users see queue controls while preview-only users do not, and compare role/feature combinations. |
+| BE-10 page-scan upload idempotency | Apply `20261207140000_AddScanUploadOperations` in the disposable SQL database. Create one scan and upload an image with a stable operation ID. Drop the response and replay the same payload; confirm one stored document and stable target, with OCR redispatched if the saved scan remains Processing. Reuse the operation ID with changed content/filename or a different scan and confirm conflict. Race two requests in SQL Server, inspect private blobs and verify intentional new operations can still replace/create a document per policy. Also test two distinct operation IDs racing the same blank target; that race remains an open issue. |
+| BE-19 retired sample endpoint | Start the built API and confirm the unused `/WeatherForecast` sample route is no longer mapped and the DMS API health/config and documented OCR routes remain available. Search the published OpenAPI document for stale forecast schemas/operations. |
+
+The build-pass code and manual test guidance are committed and will be listed in the status checkpoint. No test or runtime validation was performed.
+
 ## Batch 30 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
@@ -651,4 +663,4 @@ Message: `fix(api): report OCR blank and failure outcomes`. API and frontend pro
 
 ### Docs commit `3593169b688708a0d658d92f2245610d4feafaf6`
 
-Message: `docs(api): refresh setup and request examples`. Documentation-only; no build or tests were run. Review the four changed files, follow all links and port values, compare documented async OCR routes to controllers, check `/api/health` and `/api/config` examples, and confirm the historical scope document is visibly marked. The sample WeatherForecast runtime endpoint remains; no removal was made.
+Message: `docs(api): refresh setup and request examples`. Documentation-only; no build or tests were run. Review the four changed files, follow all links and port values, compare documented async OCR routes to controllers, check `/api/health` and `/api/config` examples, and confirm the historical scope document is visibly marked. The unused sample WeatherForecast controller and DTO were subsequently removed after a repository-wide reference check; runtime behavior was not tested.

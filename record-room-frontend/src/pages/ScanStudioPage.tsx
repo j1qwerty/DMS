@@ -725,7 +725,11 @@ export function ScanStudioPage() {
             failures.push(`${upload.name}: ${meta.error}`);
             continue;
           }
-          const withDoc = await service.digitization.addDocument(meta.value.id, upload);
+          const withDoc = await service.digitization.addDocument(
+            meta.value.id,
+            upload,
+            crypto.randomUUID(),
+          );
           if (withDoc.ok) added += 1;
           else failures.push(`${upload.name}: ${withDoc.error}`);
         }
@@ -800,7 +804,11 @@ export function ScanStudioPage() {
         });
         if (!meta.ok) throw new Error(`Page ${index + 1}: ${meta.error}`);
         stagedIds.push(meta.value.id);
-        const attached = await service.digitization.addDocument(meta.value.id, pageFile);
+        const attached = await service.digitization.addDocument(
+          meta.value.id,
+          pageFile,
+          crypto.randomUUID(),
+        );
         if (!attached.ok) throw new Error(`Page ${index + 1}: ${attached.error}`);
       }
 

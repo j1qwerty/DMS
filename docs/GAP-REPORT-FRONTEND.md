@@ -207,6 +207,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-11 retry clarity continuation.** A transport exception now marks the upload outcome as uncertain and tells the operator to check the known target before retry. Each row names its existing record plus stable PDF operation ID, scan ID/page, or reserved page fallback and explains that retry reuses or checks that target. Confirmed service failures remain retryable and distinguishable. Reload recovery, durable staging, separate import/OCR state and build preflight remain open.
 
+**FE-11 scan retry identity continuation.** New File now passes the per-attachment operation ID for image/page-scan upload and reuses it on retry against the existing scan ID or recovered page number. The Studio rescan action also sends a fresh ID for each intentional upload. Cross-tab/reload persistence, manual retry outcome, and intentional concurrent distinct-operation behavior remain open.
+
 ### [ ] FE-12 · P0 · Keep pending Studio order through background refresh
 
 **Observed.** `ScanStudioPage.reload` directly reads four endpoints with `Promise.all`, then waits for previews before applying data. It overwrites `scans` and calls `setOrderDirty(false)` on every successful reload. Any received `document.ocr.processed` event triggers reload and processing scans or pending import poll every three seconds. That can erase an unsaved reorder before Save is clicked. Preview loading starts up to 240 concurrent tasks and subsequent pages are excluded. The cache signature uses version, processed flag, enhancement and filename. Grid styling applies an additional 90° rotation for both `rotated 90` and `rotated 270` to the already processed preview; the lightbox does not apply that extra transform. `studioDraft.ts` stores naming metadata rather than an editable snapshot.
@@ -353,6 +355,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **FE-21 implementation, commit `1884677`.** New File reads the existing nested location hierarchy once instead of issuing per-branch fan-out; room detail and barcode targets use shelf-scoped/searchable file reads; location counts no longer issue one capped file request per shelf; queue and direct location routes observe permissions/feature gates. Remaining: no lazy hierarchy endpoint, generated file-number flow is not fully reconciled with identifier-off mode, and full large-registry occupancy/feature-flag acceptance is pending.
 
 **FE-21 barcode permission continuation.** Users without `barcodes.print` retain label preview, receive a clear explanation that printing is restricted, and no longer see print-sheet, queue, queue-history, or Mark printed actions. The direct route's shared feature gate still redirects to `/files` when barcode functionality is globally off; feature-off guidance, searchable targets beyond the existing endpoint scope, generated identifier-off workflow and large-registry occupancy remain open.
+
+**FE-21 barcode search empty-state continuation.** The barcode file target picker already uses server search and pagination, so records beyond the initial page remain reachable. It now explains zero matches, no available file targets, loading and failed lookup states; the selector is disabled while loading, failed or empty. Production build and feature/role acceptance are pending in the next batch.
 
 ## Admin, reporting and shared UI
 

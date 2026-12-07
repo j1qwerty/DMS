@@ -127,11 +127,28 @@ export const scansService: ScanApi = {
     return ok(page);
   },
 
-  async addDocument(scanId, file) {
+  async addDocument(scanId, file, uploadOperationId) {
     const issue = validateDocumentFile(file);
     if (issue) return err(issue, 'document');
     const row = store.getState().scanPages.find((item) => item.id === scanId);
     if (!row) return err('Scan page not found.', 'scanId');
+
+    if (uploadOperationId) {
+      const replay = store.getState().scanPages.find(
+        (item) => item.uploadTargetScanId === scanId && item.uploadOperationId === uploadOperationId,
+      );
+      if (replay) {
+        const saved = await localDocumentBlob('page', replay.id).arrayBuffer();
+        const retry = await file.arrayBuffer();
+        const savedBytes = new Uint8Array(saved);
+        const retryBytes = new Uint8Array(retry);
+        const sameBytes = saved.byteLength === retry.byteLength
+          && savedBytes.every((byte, index) => byte === retryBytes[index]);
+        return sameBytes && replay.filename === file.name
+          ? ok(replay)
+          : err('This upload operation was already used for different file content. Start a new upload.', 'uploadOperationId');
+      }
+    }
 
     // A metadata-only registration is filled in place — registering the page
     // and attaching its scan is one page, not two versions. Attaching to a row
@@ -149,6 +166,9 @@ export const scansService: ScanApi = {
         contentType: info.contentType,
         sizeBytes: info.sizeBytes,
         pageCount: info.pageCount,
+        sha256: info.sha256,
+        uploadOperationId,
+        uploadTargetScanId: uploadOperationId ? scanId : undefined,
       };
       store.update((draft) => {
         const index = draft.scanPages.findIndex((item) => item.id === scanId);
@@ -185,12 +205,15 @@ export const scansService: ScanApi = {
       uploadedAt: timestamp(),
       uploadedBy: session.userName(),
       hasDocument: true,
+      uploadOperationId,
+      uploadTargetScanId: uploadOperationId ? scanId : undefined,
     };
 
     const info = await saveLocalRowDocument('page', created.id, file);
     created.contentType = info.contentType;
     created.sizeBytes = info.sizeBytes;
     created.pageCount = info.pageCount;
+    created.sha256 = info.sha256;
 
     store.update((draft) => {
       draft.scanPages.push(created);

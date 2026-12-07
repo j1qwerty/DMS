@@ -185,8 +185,14 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(50331648)]
     [RequestFormLimits(MultipartBodyLengthLimit = 50331648)]
-    public async Task<IResult> UploadDocument(long scanId, [FromForm] IFormFile? document, CancellationToken ct) =>
-        ApiResults.FromResult(await scans.AddDocumentAsync(scanId, document, ct));
+    public async Task<IResult> UploadDocument(long scanId, [FromForm] IFormFile? document,
+        [FromForm] Guid? uploadOperationId, CancellationToken ct)
+    {
+        var result = await scans.AddDocumentAsync(scanId, document, ct, uploadOperationId);
+        if (!result.IsSuccess && result.Errors.Any(error => error.Field == "uploadOperationId"))
+            return Results.Conflict(ApiResponse<FileScanPageDto>.Fail(result.Errors));
+        return ApiResults.FromResult(result);
+    }
 
     [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("{scanId:long}/content")]

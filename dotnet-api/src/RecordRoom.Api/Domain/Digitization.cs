@@ -63,6 +63,19 @@ public class FileScanPage
     public RecordFile? RecordFile { get; set; }
 }
 
+/// <summary>Durable idempotency receipt for one page-scan upload operation.</summary>
+public class FileScanUploadOperation
+{
+    public long Id { get; set; }
+    public long TargetScanId { get; set; }
+    public Guid OperationId { get; set; }
+    public long ResultScanId { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public string ContentType { get; set; } = string.Empty;
+}
+
 /// <summary>Durable OCR lifecycle for one immutable scan source and selected variant.</summary>
 public class ScanOcrJob
 {

@@ -9,6 +9,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 - **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
 - `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
 
+| Pending Batch 31 code commit | FE-21, BE-10, BE-19 | Searchable barcode target empty/loading/error states; scan upload operation receipts and replay handling; retired unused sample forecast controller/model. Frontend build passed (5,275 modules). First API build exposed nullable wrapper returns in recovery; fixed, then full solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 31 in the manual plan. |
 ## Recently pushed batches
 
 | Commit | Finding | State/evidence | Manual checks |

@@ -215,6 +215,13 @@ export function BarcodesPage() {
                       : `${files.items.length} shown · ${files.total} matching file(s)`}
                   </p>
                 )}
+                {!filesError && !loadingFiles && files.total === 0 && (
+                  <p className="rounded-xl border border-base p-3 text-xs" role="status">
+                    {fileSearch.trim()
+                      ? 'No files match that search. Try a file number, barcode or subject.'
+                      : 'No file targets are available.'}
+                  </p>
+                )}
                 {!filesError && files.total > BARCODE_FILE_PAGE_SIZE && (
                   <Pagination
                     page={files.page}
@@ -237,8 +244,20 @@ export function BarcodesPage() {
                 id="barcode-target"
                 value={targetId}
                 onChange={(event) => setTargetId(event.target.value)}
+                disabled={
+                  activeSubject === 'File' &&
+                  (loadingFiles || Boolean(filesError) || files.items.length === 0)
+                }
               >
-                <option value="">Select a target</option>
+                <option value="">
+                  {activeSubject === 'File' && loadingFiles
+                    ? 'Loading file targets…'
+                    : activeSubject === 'File' && filesError
+                      ? 'Retry file search to select a target'
+                      : activeSubject === 'File' && files.items.length === 0
+                        ? 'No matching files'
+                        : 'Select a target'}
+                </option>
                 {targets.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}

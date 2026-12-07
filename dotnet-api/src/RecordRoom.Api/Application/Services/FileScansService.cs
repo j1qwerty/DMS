@@ -1,5 +1,6 @@
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using System.Data;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
@@ -24,7 +25,8 @@ public interface IFileScansService
     Task<Result<FileScanPageDto>> AddAsync(int fileId, ScanAddInput input, CancellationToken ct = default);
 
     /// <summary>Attaches the scanned image/PDF as the next version of a page row.</summary>
-    Task<Result<FileScanPageDto>> AddDocumentAsync(long scanId, Microsoft.AspNetCore.Http.IFormFile? document, CancellationToken ct = default);
+    Task<Result<FileScanPageDto>> AddDocumentAsync(long scanId, Microsoft.AspNetCore.Http.IFormFile? document,
+        CancellationToken ct = default, Guid? uploadOperationId = null);
 
     /// <summary>Saves a human correction to a scan page's OCR text, including an intentional clear.</summary>
     Task<Result<FileScanPageDto>> SaveOcrTextAsync(
@@ -357,7 +359,8 @@ public sealed class FileScansService(
         backgroundJobs.Enqueue<ScanProcessingJobs>(job => job.ExtractOcrAsync(page.Id));
 
     public async Task<Result<FileScanPageDto>> AddDocumentAsync(
-        long scanId, Microsoft.AspNetCore.Http.IFormFile? document, CancellationToken ct = default)
+        long scanId, Microsoft.AspNetCore.Http.IFormFile? document, CancellationToken ct = default,
+        Guid? uploadOperationId = null)
     {
         var page = await db.ScanPages.FirstOrDefaultAsync(p => p.Id == scanId, ct);
         if (page is null) return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
@@ -378,12 +381,35 @@ public sealed class FileScansService(
                 "document");
         }
 
+        if (uploadOperationId is { } operationId)
+        {
+            FileScanUploadOperation? committed;
+            try
+            {
+                committed = await db.ScanUploadOperations.AsNoTracking()
+                    .FirstOrDefaultAsync(candidate => candidate.TargetScanId == scanId
+                        && candidate.OperationId == operationId, ct);
+            }
+            catch
+            {
+                await TryDeleteAsync(stored.StorageKey);
+                throw;
+            }
+
+            if (committed is not null)
+            {
+                await TryDeleteAsync(stored.StorageKey);
+                return await ResolveUploadReplayAsync(committed, stored, ct);
+            }
+        }
+
         // A metadata-only registration is filled in place: registering the page
         // and attaching its scan is one page, not two versions. Attaching a
         // document to a row that already has one is a rescan and becomes the
         // next version.
         if (page.StorageKey is null)
         {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
             var beforeFile = page.FileName;
             page.FileName = stored.OriginalFileName;
             page.StorageKey = stored.StorageKey;
@@ -395,18 +421,36 @@ public sealed class FileScansService(
             // "Processing" while the background OCR pass runs; it lands back on
             // the page's real status when the pass finishes.
             page.Status = PageStatus.Processing;
+            if (uploadOperationId is { } attachOperationId)
+                db.ScanUploadOperations.Add(ToUploadOperation(scanId, attachOperationId, page.Id, stored));
             await audit.LogAsync(db, AuditAction.Update, "FileScanPage", page.Id.ToString(),
                 beforeFile,
                 $"{stored.OriginalFileName}; bytes={stored.SizeBytes}; sha256={stored.Sha256}",
                 $"Attached scan for page {page.PageNo} of {page.Barcode}", ct);
-            try { await db.SaveChangesAsync(ct); }
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+            }
             catch (DbUpdateException ex)
             {
                 logger.LogWarning(ex, "Could not attach document to scan {ScanId}.", scanId);
-                await TryDeleteAsync(stored.StorageKey);
+                var rollbackConfirmed = await TryRollbackAsync(transaction);
+                db.ChangeTracker.Clear();
+                var recovered = await TryResolveCommittedUploadAsync(scanId, page.Id, uploadOperationId, stored);
+                if (recovered.HasValue) return recovered.Value;
+                if (rollbackConfirmed) await TryDeleteAsync(stored.StorageKey);
                 return Result<FileScanPageDto>.Fail("This page was updated by another upload. Please retry.", "document");
             }
-            catch { await TryDeleteAsync(stored.StorageKey); throw; }
+            catch
+            {
+                var rollbackConfirmed = await TryRollbackAsync(transaction);
+                db.ChangeTracker.Clear();
+                var recovered = await TryResolveCommittedUploadAsync(scanId, page.Id, uploadOperationId, stored);
+                if (recovered.HasValue) return recovered.Value;
+                if (rollbackConfirmed) await TryDeleteAsync(stored.StorageKey);
+                throw;
+            }
             await audit.AnnounceAsync(RealtimeChannels.Digitization, "page.added", page.Id.ToString(),
                 $"{stored.OriginalFileName} attached to {page.Barcode} page {page.PageNo}");
             QueueOcr(page);
@@ -430,24 +474,133 @@ public sealed class FileScansService(
             PageCount = stored.PageCount, Dpi = stored.Dpi
         };
         db.ScanPages.Add(rescan);
+        if (uploadOperationId is { } rescanOperationId)
+            db.ScanUploadOperations.Add(ToUploadOperation(scanId, rescanOperationId, rescan.Id, stored));
         await audit.LogAsync(db, AuditAction.Create, "FileScanPage", "pending",
             $"page={page.PageNo}; version={version - 1}",
             $"{stored.OriginalFileName}; version={version}; bytes={stored.SizeBytes}; sha256={stored.Sha256}",
             $"Uploaded {stored.OriginalFileName} as version {version} for {page.Barcode}", ct);
-        try { await db.SaveChangesAsync(ct); }
+        await using var rescanTransaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await rescanTransaction.CommitAsync(ct);
+        }
         catch (DbUpdateException ex)
         {
             logger.LogWarning(ex, "Could not register document version {Version} for scan {ScanId}.", version, scanId);
-            await TryDeleteAsync(stored.StorageKey);
+            var rollbackConfirmed = await TryRollbackAsync(rescanTransaction);
+            db.ChangeTracker.Clear();
+            var recovered = await TryResolveCommittedUploadAsync(scanId, rescan.Id, uploadOperationId, stored);
+            if (recovered.HasValue) return recovered.Value;
+            if (rollbackConfirmed) await TryDeleteAsync(stored.StorageKey);
             return Result<FileScanPageDto>.Fail("This page was updated by another upload. Please retry.", "document");
         }
-        catch { await TryDeleteAsync(stored.StorageKey); throw; }
+        catch
+        {
+            var rollbackConfirmed = await TryRollbackAsync(rescanTransaction);
+            db.ChangeTracker.Clear();
+            var recovered = await TryResolveCommittedUploadAsync(scanId, rescan.Id, uploadOperationId, stored);
+            if (recovered.HasValue) return recovered.Value;
+            if (rollbackConfirmed) await TryDeleteAsync(stored.StorageKey);
+            throw;
+        }
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "page.added", rescan.Id.ToString(),
             $"{stored.OriginalFileName} added as version {version}");
         QueueOcr(rescan);
         var fileId = await db.Files.AsNoTracking().Where(f => f.Barcode == page.Barcode)
             .Select(f => (int?)f.Id).FirstOrDefaultAsync(ct) ?? 0;
         return Result<FileScanPageDto>.Ok((await fileRefs.EnrichAsync(new[] { ToPage(rescan, fileId) }, ct))[0]);
+    }
+
+    private static FileScanUploadOperation ToUploadOperation(
+        long targetScanId, Guid operationId, long resultScanId, StoredDocument stored) => new()
+    {
+        TargetScanId = targetScanId,
+        OperationId = operationId,
+        ResultScanId = resultScanId,
+        Sha256 = stored.Sha256,
+        SizeBytes = stored.SizeBytes,
+        FileName = stored.OriginalFileName,
+        ContentType = stored.ContentType,
+    };
+
+    private async Task<bool> TryRollbackAsync(IDbContextTransaction transaction)
+    {
+        try
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not confirm rollback of a scan upload transaction.");
+            return false;
+        }
+    }
+
+    private async Task<Result<FileScanPageDto>?> TryResolveCommittedUploadAsync(
+        long targetScanId, long attemptedResultScanId, Guid? operationId, StoredDocument stored)
+    {
+        if (operationId is not { } id) return null;
+        try
+        {
+            var operation = await db.ScanUploadOperations.AsNoTracking()
+                .FirstOrDefaultAsync(candidate => candidate.TargetScanId == targetScanId
+                    && candidate.OperationId == id, CancellationToken.None);
+            if (operation is null) return null;
+
+            // A retry that raced another request may resolve to a different
+            // result row. Delete this request's blob only when the committed
+            // row does not reference it. If the DB outcome cannot be inspected,
+            // leave the blob in place so a lost commit response cannot corrupt it.
+            var blobIsReferenced = await db.ScanPages.AsNoTracking().AnyAsync(candidate =>
+                candidate.Id == attemptedResultScanId && candidate.StorageKey == stored.StorageKey,
+                CancellationToken.None);
+            if (!blobIsReferenced) await TryDeleteAsync(stored.StorageKey);
+
+            return await ResolveUploadReplayAsync(operation, stored, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not confirm scan upload operation {OperationId} after a write error.", id);
+            return null;
+        }
+    }
+
+    private async Task<Result<FileScanPageDto>> ResolveUploadReplayAsync(
+        FileScanUploadOperation operation, StoredDocument stored, CancellationToken ct)
+    {
+        var page = await db.ScanPages.AsNoTracking()
+            .SingleOrDefaultAsync(candidate => candidate.Id == operation.ResultScanId, ct);
+        if (page is null)
+            return Result<FileScanPageDto>.Fail("The committed scan for this upload operation is no longer available.", "uploadOperationId");
+        if (!string.Equals(operation.Sha256, stored.Sha256, StringComparison.OrdinalIgnoreCase)
+            || operation.SizeBytes != stored.SizeBytes
+            || !string.Equals(operation.FileName, stored.OriginalFileName, StringComparison.Ordinal)
+            || !string.Equals(operation.ContentType, stored.ContentType, StringComparison.OrdinalIgnoreCase))
+            return Result<FileScanPageDto>.Fail(
+                "This upload operation was already used for different file content. Start a new upload.",
+                "uploadOperationId");
+        if (page.Status == PageStatus.Processing && page.StorageKey is not null)
+        {
+            try
+            {
+                // A lost response can hide a Hangfire enqueue failure after the
+                // upload transaction committed. Redispatch only while the exact
+                // result page is still processing; the worker rechecks that state.
+                QueueOcr(page);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Could not redispatch OCR after replay of scan upload operation {OperationId}.",
+                    operation.OperationId);
+            }
+        }
+        var fileId = await db.Files.AsNoTracking().Where(file => file.Barcode == page.Barcode)
+            .Select(file => (int?)file.Id).FirstOrDefaultAsync(ct) ?? 0;
+        return Result<FileScanPageDto>.Ok((await fileRefs.EnrichAsync([ToPage(page, fileId)], ct))[0]);
     }
 
     public async Task<PrivateDocumentContent?> OpenDocumentAsync(long scanId, CancellationToken ct = default)

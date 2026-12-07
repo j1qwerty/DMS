@@ -382,7 +382,7 @@ export interface ScanApi {
     fileId: string,
     input: { pageNo: number; filename: string; documentSize: string; note?: string },
   ): Promise<Result<FileScan>>;
-  addDocument(scanId: string, file: File): Promise<Result<FileScan>>;
+  addDocument(scanId: string, file: File, uploadOperationId?: string): Promise<Result<FileScan>>;
   remove(scanId: string): Promise<Result<true>>;
   review(
     scanId: string,

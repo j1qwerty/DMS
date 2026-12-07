@@ -990,6 +990,49 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("FileScanPages", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.FileScanUploadOperation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("nvarchar(260)");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("ResultScanId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TargetScanId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TargetScanId", "OperationId")
+                        .IsUnique();
+
+                    b.ToTable("FileScanUploadOperations", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.Inquiry", b =>
                 {
                     b.Property<long>("Id")

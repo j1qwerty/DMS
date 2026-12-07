@@ -259,6 +259,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-10 upload retry continuation.** After safely storing the retried payload, the service now checks for an already-committed operation before allocating the next version. A matching retry returns that exact row and removes the duplicate blob; mismatched payload/mode continues to return a conflict. The unique-index conflict recovery remains for concurrent first attempts. API production build passed; concurrent SQL retry and orphan-cleanup acceptance remain pending.
 
+**BE-10 scan upload continuation.** Scan-page image uploads now accept a stable operation GUID and persist an upload receipt in the same transaction as the scan row, under a unique target-scan/operation key. A matching replay returns the committed result page, removes only its duplicate blob, and can redispatch OCR if the saved page is still Processing; reuse with different bytes, filename, MIME or target returns a typed 409. New File retries preserve the same operation ID. Migration `20261207140000_AddScanUploadOperations` adds durable receipts. Concurrent distinct operation IDs racing the same metadata-only target/version allocation remain unresolved; receipts also have no pruning policy. API build and SQL concurrency/replay tests remain pending.
+
 ### [ ] BE-10B · P2 · Amend registry metadata with authorization and history (N11)
 
 **Observed.** `FilesController` and `FilesApi` support creating a record, relocating it, and setting its e-office reference. They expose no metadata amendment for errors in a record subject or description. `BulkService.CommitAsync` initializes department as `Unverified` and records a verification note.
@@ -401,13 +403,13 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 ### [ ] BE-19 · P2 · Align contract, examples and delivery documentation
 
-**Observed.** `Display.cs` maps statuses to the strings filters use. New API contracts share DTOs across HTTP and local adapters. README and scope documents refer to missing `TODO.md` and `LEGACY-GAP-REPORT.md` in this tree, and sections of `FINAL-SCOPE.md` list already delivered features. `Controllers/WeatherForecastController.cs` and its request example remain in the tree.
+**Observed.** `Display.cs` maps statuses to the strings filters use. New API contracts share DTOs across HTTP and local adapters. README and scope documents refer to missing `TODO.md` and `LEGACY-GAP-REPORT.md` in this tree, and sections of `FINAL-SCOPE.md` list already delivered features. The unused `WeatherForecastController` and DTO were still present; the request example file already probes the current health and config routes.
 
 **Change.** Update scope/setup and sample routes to verified behavior. Preserve open acceptance choices and tender criteria. Keep `Display` round-tripping and add coverage when introducing OCR/job statuses or expanding typed errors. Retire the sample route after checking references. Treat the legacy tree as reference only if it becomes available.
 
 **Pass when** documented routes/options resolve, examples are accurate under named feature profiles, and typings/DTOs for all changed contracts agree with both adapters. Coordinates FE-27.
 
-**BE-19 documentation slice, commit `3593169`.** README setup/seed/Hangfire/config wording and current async OCR routes are updated; the `.http` file now probes `/api/health` and `/api/config`; overview/scope replace dead tracker links and label the old scope as historical. Manual link/route review remains. The sample `WeatherForecastController` route remains in the application; removing it would require a scoped code decision.
+**BE-19 documentation slice, commit `3593169`, continued.** README setup/seed/Hangfire/config wording and current async OCR routes are updated; the `.http` file probes `/api/health` and `/api/config`; overview/scope replace dead tracker links and label the old scope as historical. A repository-wide reference check found no consumer of the sample forecast controller or DTO, so both unused sample files were removed. The controller was not listed in request examples or used by product code. The manual test-plan note now records that cleanup. No runtime/API checks were run for this documentation and dead-sample cleanup slice.
 
 ## 7. Cross-stack implementation and release gates
 

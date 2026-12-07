@@ -329,6 +329,10 @@ export interface FileScan {
   sourceRevision?: string;
   /** Horizontal resolution read at upload; the DPI gate's evidence. */
   dpi?: number;
+  /** Local adapter retry identity for the upload operation that created this scan version. */
+  uploadOperationId?: string;
+  /** Original scan row targeted by the upload; stable across rescan versions. */
+  uploadTargetScanId?: string;
   /** Label of the applied enhancement, e.g. "deskewed" or "rotated 90°". */
   enhancement?: string;
   /** A processed (enhanced/rotated) copy exists; the original is kept. */

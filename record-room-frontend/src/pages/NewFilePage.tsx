@@ -344,7 +344,11 @@ export function NewFilePage() {
               continue;
             }
             outcome.scanId = added.value.id;
-            const withDocument = await service.digitization.addDocument(added.value.id, document);
+            const withDocument = await service.digitization.addDocument(
+              added.value.id,
+              document,
+              outcome.uploadOperationId,
+            );
             if (!withDocument.ok) outcome.message = withDocument.error;
             else {
               outcome.status = 'stored';
@@ -411,16 +415,6 @@ export function NewFilePage() {
         const existing = outcome.scanId
           ? pages.find((row) => row.id === outcome.scanId)
           : pages.find((row) => row.pageNo === outcome.pageNo);
-        if (existing?.hasDocument) {
-          setAttachmentOutcomes((current) =>
-            current.map((item) =>
-              item.key === outcome.key
-                ? { ...item, scanId: existing.id, status: 'stored', message: `Stored as page ${existing.pageNo}.` }
-                : item,
-            ),
-          );
-          return;
-        }
         let targetId = existing?.id;
         if (!targetId) {
           const added = await service.digitization.add(createdId, {
@@ -432,7 +426,11 @@ export function NewFilePage() {
           if (!added.ok) throw new Error(added.error);
           targetId = added.value.id;
         }
-        const stored = await service.digitization.addDocument(targetId, outcome.file);
+        const stored = await service.digitization.addDocument(
+          targetId,
+          outcome.file,
+          outcome.uploadOperationId,
+        );
         if (!stored.ok) throw new Error(stored.error);
         setAttachmentOutcomes((current) =>
           current.map((item) =>
