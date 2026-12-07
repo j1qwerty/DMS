@@ -2646,14 +2646,16 @@ function WorkflowStep({
       className={cn(
         'min-w-0 rounded-xl border p-3 transition-colors',
         current
-          ? 'border-[var(--rr-accent)] bg-accent-soft/25 shadow-sm'
-          : 'border-base bg-[var(--rr-bg)]',
+          ? 'border-[var(--rr-accent)] bg-accent-soft/35 shadow-sm ring-1 ring-[color-mix(in_srgb,var(--rr-accent)_25%,transparent)]'
+          : complete
+            ? 'border-[color-mix(in_srgb,var(--rr-success)_30%,var(--rr-border))] bg-[color-mix(in_srgb,var(--rr-success)_5%,var(--rr-bg))]'
+            : 'border-base bg-[var(--rr-bg)]',
       )}
     >
       <div className="flex items-start gap-2.5">
         <span
           className={cn(
-            'grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold',
+            'grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold',
             complete
               ? 'bg-[color-mix(in_srgb,var(--rr-success)_14%,transparent)] text-[var(--rr-success)]'
               : current
@@ -2662,14 +2664,26 @@ function WorkflowStep({
           )}
           aria-hidden="true"
         >
-          {number}
+          {complete ? <CheckCircle size={17} weight="fill" /> : number}
         </span>
         <div className="min-w-0">
-          <p className="text-xs font-semibold">{title}</p>
-          <p className={cn('mt-1 text-[11px] font-semibold', complete ? 'text-[var(--rr-success)]' : current ? 'text-accent' : 'muted')}>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <p className={cn('text-xs font-semibold', current && 'text-accent')}>{title}</p>
+            {current && (
+              <span className="rounded-full bg-[var(--rr-accent-fill)] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+                Current step
+              </span>
+            )}
+          </div>
+          <p
+            className={cn(
+              'mt-1 text-xs font-semibold',
+              complete ? 'text-[var(--rr-success)]' : current ? 'text-accent' : 'muted',
+            )}
+          >
             {state}
           </p>
-          <p className="muted mt-1 text-[10px] leading-4">{detail}</p>
+          <p className="muted mt-1 text-[11px] leading-4">{detail}</p>
         </div>
       </div>
     </li>

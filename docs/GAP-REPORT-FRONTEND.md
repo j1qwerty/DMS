@@ -191,6 +191,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-10.6 implementation.** The main Studio workspace now starts with a responsive four-step overview (Import → Arrange → OCR/review → Build), file identity, page/review/buildable counts and a next-action summary derived from current workspace state. Pending imports, processing, pending review, unsaved order, conflicts and refresh failures are distinguished; the primary action changes with those states, and PDF build is disabled until unsaved/conflicted order is resolved. Existing feature gates and handlers remain. Frontend build passed; responsive, keyboard/screen-reader, dark-mode and screenshot acceptance remain pending.
 
+**FE-10.7 workflow clarity continuation.** The current step now has a stronger accent outline and an explicit Current step label; completed steps use a check icon and subtle success styling. Existing stage detection/actions remain unchanged. Remaining component extraction, large-workspace usability and 1280×720/768/390 light/dark screenshot acceptance are open.
+
 ### [ ] FE-11 · P1 · Make upload, import and build stages recoverable
 
 **Observed.** `NewFilePage.submit` creates the record and then uploads attachments. For images both it and Studio create metadata before attaching bytes. Studio `addPages` reports transfer progress by file, slices its failure summaries and uses an import-pending flag for PDFs. `unpackVersionIntoStudio` currently rasterizes a stored PDF in the browser and creates real scan rows one by one before replacement. A failed replacement explicitly asks staff to check whether it succeeded; the staging namespace is shared with regular scans. `executeBuildPdf` awaits the existing synchronous build. The UI already records append vs replace and the API checks approved-page removal and the prior scan set.
@@ -283,6 +285,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 **FE-16 implementation, commit `1884677`.** Search query/filter/page state is URL-backed, result ranges use returned totals, empty results differ from request errors, retry is available, the inert AI toggle is removed, and the UI says standalone attachment OCR is not indexed. BE-06 indexing and manual coverage remain open.
 
 **FE-16 feature-gate continuation.** When the Rooms & Shelves feature is disabled, registry room/section/shelf filters, physical-location columns, location export fields and the rooms lookup request are now hidden/skipped. Stale location query parameters no longer silently constrain those searches, and page help text describes only currently available location data. Frontend production build passed; attachment OCR search indexing (BE-06) and role/flag profile checks remain open.
+
+**FE-16 OCR-result clarity continuation.** Files and Search now explain that saved scan-page OCR and, in API mode, saved OCR from the newest uploaded attachment version are searchable. They disclose that legacy sidecar-only OCR can be missing and PDF bytes are not read directly. Results show an “OCR-only match” badge when the saved OCR matched and no registry detail did. The API/local behavior split and badge semantics need manual verification.
 
 ### [ ] FE-17 · P1 · Restore registry filters and make navigation consistent
 

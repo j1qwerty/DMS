@@ -480,6 +480,13 @@ export function FilesPage() {
             </Button>
           </div>
 
+          <p className="muted text-xs leading-5">
+            Search checks registry details and saved OCR on digitized scan pages. With the API, it
+            also checks saved OCR for the newest uploaded attachment version. OCR held only in legacy
+            sidecar files may not be searchable until imported; the search does not read PDF bytes
+            directly.
+          </p>
+
           <div
             role="group"
             aria-label="Filter by status"
@@ -823,6 +830,14 @@ export function FilesPage() {
                               <p className="mono muted mt-1 text-xs">{file.fileBarcode}</p>
                             )}
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              {file.matchedVia === 'ocr' && (
+                                <Badge
+                                  tone="info"
+                                  title="No registry details matched this query."
+                                >
+                                  OCR-only match
+                                </Badge>
+                              )}
                               {file.eOfficeReference?.trim() ? (
                                 <span className="inline-flex items-center gap-1 rounded bg-[var(--rr-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--rr-text)]">
                                   <span className="muted font-sans text-[10px]">e-office:</span>{' '}
@@ -920,6 +935,13 @@ export function FilesPage() {
                           </Link>
                           {barcode && (
                             <p className="mono muted mt-0.5 text-xs">{file.fileBarcode}</p>
+                          )}
+                          {file.matchedVia === 'ocr' && (
+                            <div className="mt-1.5">
+                              <Badge tone="info" title="No registry details matched this query.">
+                                OCR-only match
+                              </Badge>
+                            </div>
                           )}
                         </div>
                       </div>

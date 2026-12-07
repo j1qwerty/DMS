@@ -155,8 +155,10 @@ export function SearchPage() {
         </div>
         <p className="muted relative mt-3 flex items-center gap-1.5 text-[11px]">
           <Funnel size={13} />
-          Filters run against the registry query. Search currently covers registry metadata and OCR
-          from digitized scan pages; OCR text in separately uploaded PDF attachments is not indexed.
+          Search checks registry details and saved OCR on digitized scan pages. With the API, it also
+          checks saved OCR for the newest uploaded attachment version. OCR held only in legacy
+          sidecar files may not be searchable until imported; the search does not read PDF bytes
+          directly.
         </p>
       </section>
 
@@ -225,6 +227,11 @@ export function SearchPage() {
                     <Badge tone={file.eOfficeReference?.trim() ? 'success' : 'neutral'}>
                       {file.eOfficeReference?.trim() ? 'E-office linked' : 'Not linked'}
                     </Badge>
+                    {file.matchedVia === 'ocr' && (
+                      <Badge tone="info" title="No registry details matched this query.">
+                        OCR-only match
+                      </Badge>
+                    )}
                   </div>
                   <h2 className="mt-3 text-lg font-semibold tracking-tight">{file.subject}</h2>
                   <p className="muted mt-1 text-sm">

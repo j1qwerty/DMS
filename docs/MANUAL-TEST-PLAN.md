@@ -2,6 +2,17 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 29 — build-only implementation; 2026-12-07
+
+Build evidence: the first `pnpm build` found unsupported `title` props on `Badge`; the shared Badge now accepts an optional title and the second `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| FE-10 Studio current-step hierarchy | Capture overview at 1280×720, 768px and 390px in light and dark. Verify exactly the current step has the accent outline and label, completed steps show checkmarks/success styling, and pending/failure steps stay neutral. Try all four workflow states and check contrast, wrapping and screen reader text. |
+| FE-16 truthful OCR search | Run exact metadata, scan-page OCR-only, newest attachment OCR-only and combined metadata/OCR queries in API mode; confirm badges only appear for OCR-only results. Run local mode and confirm wording does not imply attachment OCR support there. Confirm legacy sidecar-only text and PDF binary text limitations are accurately disclosed. Check keyboard/mobile result layouts. |
+
+Commit and push details will be recorded after the build-passing batch is committed.
+
 ## Batch 28 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution with 0 errors and two existing nullable warnings (`Program.cs` Redis registration, `RateLimitMiddleware.cs`). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
