@@ -25,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `dcab3c9` `fix(frontend): clarify review and upload recovery` | FE-11, FE-13; BE-08 source review | New File persists the reserved scan page/checkpoint before scan-row creation so lost responses can reconcile the exact page after reload. Per-file review preview adds a permission-gated `Selected vN` badge to explicitly selected pending scans. BE-08 source review found request replay and receipt-serialized return behavior already present; remaining work is SQL Server concurrency acceptance. Frontend production build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API/HTTP runtime, browser, lint or format checks. | See Batch 47 in the manual plan. |
 | `429c8b6` `fix(gaps): clarify OCR activity and ordering` | FE-03, BE-01, BE-07 source review | Attachment OCR status now explains dispatch pending, retry scheduled and recovery queued. Active attachment-job selection, race fallback and latest reads have deterministic descending-ID tie-breaks for equal request timestamps. BE-07 controller/resource-scope inventory found no additional safe guard without policy input. Frontend production build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API/HTTP runtime, browser, lint or format checks. | See Batch 46 in the manual plan. |
 | `8c0e439` `feat(gaps): clarify Studio context and relay revocations` | FE-10, BE-16A | Studio focused-page context distinguishes record page, composition position and source PDF page, with a state/permission-aware next safe action. Optional Redis pub/sub relays exact-session revocation to each API node while local cleanup remains in place. Frontend production build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API/HTTP runtime, browser, lint or format checks. Initial push with `mk17T` returned HTTP 403; the commit was subsequently pushed successfully to `origin/v2c` using the already-authenticated `j1qwerty` GitHub CLI account. | See Batch 45 in the manual plan. |
 | `9be9ec2` `fix(gaps): add bounded OCR backfill and worklist filters` | FE-14, BE-06 | Worklist adds current-page filters for failed attachment OCR, queued/failed Studio imports and PDFs marked for Studio, with capability gates and no fail-open rows while job state is unavailable. Admin-only sidecar backfill uses a 1–100 row keyset batch, a continuation cursor and conditional null-only updates; it never runs at startup. Frontend build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API, browser, lint or format checks. | See Batch 44 in the manual plan. |
@@ -94,7 +95,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-09 | PARTIAL | `56ef388` (plus `e5dfc18`) |
 | FE-12 | PARTIAL | `56ef388` (plus `1884677`) |
 | FE-28 | PARTIAL | `1884677` |
-| FE-13 | PARTIAL | `2706f64` (plus `e5dfc18`) |
+| FE-13 | PARTIAL | `dcab3c9` (plus `2706f64` and `e5dfc18`) |
 | BE-11 | PARTIAL | `8c57bd7` (plus `0bb0c69`) |
 | FE-31 | PARTIAL | `56ef388` (plus `e3743d6` and `e5dfc18`) |
 | FE-20 | PARTIAL | `56ef388` (plus `a355a7e`) |
@@ -110,7 +111,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `8c0e439` (plus `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
-| FE-11 | PARTIAL | `4ffa6d1` (plus `e4a24c9`, `cf2e5b4` and `03cac89`) |
+| FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `9be9ec2` (plus `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `31c1bff` (plus `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
