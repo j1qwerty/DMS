@@ -183,6 +183,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-07.3 source-default safety, commit `b3fad3f`.** Automatic selection now falls back only to an Approved version. Rejected/pending-only histories show an explicit needs-review state and source selector; source-qualified bookmarks and intentional selection of a non-approved source remain available. Frontend production build passed; manual reader/version acceptance remains pending.
 
+**FE-07 version-default clarity (Batch 41).** The version rail now labels the newest approved source as **Default**, including in its accessible name. The marker describes the automatic fallback even when an operator explicitly selects a different source; source identity and URL behavior are unchanged. Build passed; duplicate numeric IDs across uploads/builds and explicit selection remain manual-pending.
+
 ### [ ] FE-08 · P2 · Optional N1 OCR activity across records
 
 After FE-03/04, show a compact authorized jobs list with record, qualified source, actual stage and progress, and a deep link to the reader. Keep confidential text out of notifications. Verify refresh, multi-tab, permission loss and paging.
@@ -204,6 +206,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-10.2.** The page grid now scrolls independently from the Studio workspace, and the version inspector has its own scroll area with a sticky desktop position. Broken page previews show a visible fallback in the rail and focused view. The build action explains the number of latest pages awaiting review and offers a permission-gated link to the file review route. Frontend production build passed; manual layout and screenshot checks remain pending. Component extraction, large-scale performance and a full visual redesign remain open.
 
 **FE-10.3 Studio hierarchy, commit `4ffaadf`.** Page cards now show composition position, source filename, page number and review state, with reorder actions moved below their details. The focused page labels its position and source; narrow layouts keep the preview reachable beside OCR and stack compare panes. Existing imports and URL-backed selection are preserved. Frontend production build passed; screenshot and layout acceptance remain manual-pending.
+
+**FE-10 page search continuation (Batch 41).** The page grid now has keyboard-accessible search across composition position, page number, filename, review status and saved-text presence. Filtered results retain their original composition position and show a match count; a no-match state offers a clear action. Reordering stays disabled until the search is cleared so filtered results cannot hide pages being moved. Frontend build passed; large-workspace performance and keyboard/manual acceptance remain open.
 
 **FE-10.4 implementation.** The selected-page inspector now names its context explicitly and groups page actions into Adjust, Inspect and Manage. Rotation, OCR, copy comparison, duplicate, restore-original and delete actions have readable accessible names and consequence labels; controls have a larger touch target and wrap on narrow layouts. Existing handlers, permissions, revisions, import and review rules are unchanged. Manual screenshots at 1280×720, 768 and 390 in light/dark remain pending; check dark canvas contrast on mobile.
 

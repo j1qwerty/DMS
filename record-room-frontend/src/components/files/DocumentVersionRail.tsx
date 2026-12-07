@@ -68,6 +68,7 @@ export function DocumentVersionActions({
 export function DocumentVersionRail({
   versions,
   selectedKey,
+  defaultKey,
   onSelect,
   actionsFor,
   draftHref,
@@ -75,6 +76,7 @@ export function DocumentVersionRail({
 }: {
   versions: UnifiedDocumentVersion[];
   selectedKey: string;
+  defaultKey?: string;
   onSelect: (key: string) => void;
   actionsFor: (version: UnifiedDocumentVersion) => VersionActions;
   draftHref?: string;
@@ -106,7 +108,9 @@ export function DocumentVersionRail({
         {versions.map((version) => {
           const key = documentVersionKey(version);
           const selected = key === selectedKey;
+          const isDefault = key === defaultKey;
           const source = documentVersionSourceLabel(version);
+          const accessibleSourceLabel = `${selected ? 'Selected source' : 'Select source'}: ${source}, ${version.filename}, ${version.versionLabel}${isDefault ? ', default approved source' : ''}`;
           const pageCount = version.pageCount ? describePageCount(version.pageCount) : '';
           const meta = [source, version.versionLabel, pageCount].filter(Boolean).join(' · ');
           const derivative = version.rawDeriv;
@@ -122,7 +126,7 @@ export function DocumentVersionRail({
                 <button
                   type="button"
                   aria-current={selected ? 'true' : undefined}
-                  aria-label={`${selected ? 'Selected source' : 'Select source'}: ${source}, ${version.filename}, ${version.versionLabel}`}
+                  aria-label={accessibleSourceLabel}
                   onClick={() => onSelect(key)}
                   className="focus-ring flex w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-[var(--rr-surface-2)]"
                 >
@@ -142,6 +146,14 @@ export function DocumentVersionRail({
                       {selected && (
                         <span className="shrink-0 rounded-full bg-[var(--rr-accent-fill)] px-2 py-0.5 text-[10px] font-semibold leading-4 text-white">
                           Selected
+                        </span>
+                      )}
+                      {isDefault && (
+                        <span
+                          title="Newest approved source selected automatically when no source is specified"
+                          className="shrink-0 rounded-full border border-base px-2 py-0.5 text-[10px] font-semibold leading-4"
+                        >
+                          Default
                         </span>
                       )}
                     </span>

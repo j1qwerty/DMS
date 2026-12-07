@@ -31,6 +31,15 @@ Production builds passed for Batch 39: frontend `pnpm build` completed with 5,27
 | BE-02 interrupted OCR recovery | In isolated SQL Server/Hangfire, create stale attachment and scan jobs at attempt 2 and 3. Attempt 2 must be dispatchable and claimable as attempt 3; an interrupted attempt 3 must become terminal Failed with `interrupted_attempts_exhausted` and stop recurring dispatch. Run overlapping and repeated reconcilers before a worker claim; confirm `LastEnqueuedAt` reservation/cooldown prevents queue floods, failed enqueue can retry after cooldown, and attachment recovery handles at most 100 rows per sweep. Verify ordinary transient retry counts/delays and duplicate claims remain safe. |
 | BE-16 production deployment config | On a disposable production-profile staging host, deploy and confirm Swagger remains off even when an older env file enabled it, no demo password is printed or works, and a clean database can receive a one-time configured bootstrap admin before business data exists. Remove bootstrap secrets and confirm later startup does not recreate/reset the account. Verify `/api/health`, worker/storage/OCR gates and documented dependencies. Record the current `db_owner` grant as an unresolved least-privilege risk; do not claim least privilege until a separate migration/Hangfire identity plan passes staging. Rehearse paired SQL/document restore separately using the runbook. |
 
+## Batch 41 — Studio page search and version defaults; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-10 Studio page search | In a large workspace, use only the keyboard to search by composition position, PDF page number, filename, review status and OCR saved/no-text state. Confirm the match count updates, each filtered card retains its original composition position, opening a result selects the correct scan, no-match copy is clear, and Clear search restores the complete grid. Start a search and confirm Reorder is disabled; clear it and confirm reordering is enabled. Verify narrow-screen layout and that search never changes page order. |
+| FE-07 default version marker | With multiple Approved sources and a newer Pending/Rejected derivative, confirm Default marks only the newest Approved source used by automatic fallback. Explicitly select a different source and confirm Selected and Default communicate distinct states. Include an upload and build with the same numeric ID to confirm their labels and source-qualified URLs remain distinct. Check narrow wrapping and screen-reader label. |
+
+Batch 41 frontend production build passed with 5,276 modules (existing SignalR annotation and empty `pretext` chunk warnings). No tests, browser, lint, format, or API checks were run. Manual acceptance remains pending.
+
 ## Batch 40 — reader extraction, attachment recovery and OCR baseline; 2026-12-07
 
 | Finding | Manual acceptance checklist |

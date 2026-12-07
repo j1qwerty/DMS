@@ -142,6 +142,21 @@ export function ScanStudioPage() {
   const pendingReviewCount = [...latestPages.values()].filter(
     (scan) => scan.status === 'Pending review',
   ).length;
+  const [pageSearch, setPageSearch] = useState('');
+  const normalizedPageSearch = pageSearch.trim().toLowerCase();
+  const visibleScans = scans
+    .map((scan, index) => ({ scan, index }))
+    .filter(({ scan, index }) => {
+      if (!normalizedPageSearch) return true;
+      const searchable = [
+        String(index + 1),
+        String(scan.pageNo),
+        scan.filename,
+        scan.status,
+        scan.ocrText?.trim() ? 'text saved' : 'no text saved',
+      ].join(' ').toLowerCase();
+      return searchable.includes(normalizedPageSearch);
+    });
   const resetEligiblePages = scans.filter((scan) => isAdmin || !isImmutableScan(scan));
   const resetApprovedKeptPages = scans.filter((scan) => !isAdmin && isImmutableScan(scan));
   const [derivatives, setDerivatives] = useState<DocumentDerivative[]>([]);
@@ -1856,6 +1871,7 @@ export function ScanStudioPage() {
                     size="sm"
                     variant={reorderMode ? 'primary' : 'secondary'}
                     icon={<ArrowsDownUp size={15} />}
+                    disabled={!reorderMode && normalizedPageSearch.length > 0}
                     onClick={() => {
                       setReorderMode((on) => !on);
                       if (reorderMode && orderDirty) updateOrderDirty(false);
@@ -1867,7 +1883,11 @@ export function ScanStudioPage() {
                       }
                     }}
                     className={cn(reorderMode && 'shadow-sm')}
-                    title="Toggle drag-and-drop reordering"
+                    title={
+                      normalizedPageSearch
+                        ? 'Clear the page search before reordering'
+                        : 'Toggle drag-and-drop reordering'
+                    }
                   >
                     {reorderMode ? 'Done reordering' : 'Reorder'}
                   </Button>
@@ -1939,11 +1959,64 @@ export function ScanStudioPage() {
                   )}
                 </div>
               ) : (
-                <div
-                  ref={previewGridRef}
-                  className="grid max-h-[min(58dvh,680px)] gap-3 overflow-y-auto overscroll-contain p-1 min-[360px]:grid-cols-2 lg:max-h-[min(68dvh,820px)] xl:grid-cols-3"
-                >
-                  {scans.map((scan, index) => {
+                <>
+                  <div className="mb-3 flex flex-col gap-2 border-b border-base pb-3 sm:flex-row sm:items-end sm:justify-between">
+                    <Field
+                      label="Find a page"
+                      htmlFor="studio-page-search"
+                      hint="Search page number, position, filename, review status or OCR state."
+                    >
+                      <TextInput
+                        id="studio-page-search"
+                        type="search"
+                        value={pageSearch}
+                        onChange={(event) => setPageSearch(event.target.value)}
+                        placeholder="e.g. 12, invoice, pending review"
+                        disabled={reorderMode}
+                      />
+                    </Field>
+                    <div className="flex items-center justify-between gap-3 sm:justify-end">
+                      <p className="muted text-xs" aria-live="polite">
+                        {normalizedPageSearch
+                          ? `${visibleScans.length} of ${scans.length} pages`
+                          : `${scans.length} pages`}
+                      </p>
+                      {normalizedPageSearch && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setPageSearch('')}
+                          disabled={reorderMode}
+                        >
+                          Clear search
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {reorderMode && normalizedPageSearch && (
+                    <p className="mb-3 rounded-lg border border-base bg-[var(--rr-bg)] p-2 text-xs">
+                      Clear the page search before reordering so every page stays visible.
+                    </p>
+                  )}
+                  {visibleScans.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-base p-8 text-center">
+                      <p className="text-sm font-semibold">No pages match this search</p>
+                      <p className="muted mt-1 text-xs">Try a page number, filename or status.</p>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="mt-3"
+                        onClick={() => setPageSearch('')}
+                      >
+                        Clear search
+                      </Button>
+                    </div>
+                  ) : (
+                    <div
+                      ref={previewGridRef}
+                      className="grid max-h-[min(58dvh,680px)] gap-3 overflow-y-auto overscroll-contain p-1 min-[360px]:grid-cols-2 lg:max-h-[min(68dvh,820px)] xl:grid-cols-3"
+                    >
+                  {visibleScans.map(({ scan, index }) => {
                     const preview = previews[scan.id];
                     const previewIsCurrent = preview?.signature === getPreviewSignature(scan);
                     return (
@@ -2090,7 +2163,9 @@ export function ScanStudioPage() {
                     </div>
                     );
                   })}
-                </div>
+                    </div>
+                  )}
+                </>
               )}
             </Card>
           </div>

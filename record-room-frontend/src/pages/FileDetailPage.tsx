@@ -505,6 +505,8 @@ function FileRecord({ fileId }: { fileId: string }) {
 
   const base = `/files/${file.id}`;
   const selectedKey = selectedVersion ? documentVersionKey(selectedVersion) : '';
+  const defaultVersion = allVersions.find((version) => version.status === 'Approved');
+  const defaultVersionKey = defaultVersion ? documentVersionKey(defaultVersion) : undefined;
   const pageParam = Number(params.get('p'));
   const pageNumber = Number.isSafeInteger(pageParam) && pageParam > 1 ? pageParam : 1;
   const setPageNumber = (page: number) =>
@@ -895,6 +897,7 @@ function FileRecord({ fileId }: { fileId: string }) {
                 <DocumentVersionRail
                   versions={allVersions}
                   selectedKey={selectedKey}
+                  defaultKey={defaultVersionKey}
                   onSelect={pick}
                   actionsFor={actionsFor}
                   draftHref={draft ? `${base}/studio` : undefined}
@@ -908,6 +911,7 @@ function FileRecord({ fileId }: { fileId: string }) {
             <DocumentVersionRail
               versions={allVersions}
               selectedKey={selectedKey}
+              defaultKey={defaultVersionKey}
               onSelect={pick}
               actionsFor={actionsFor}
               draftHref={draft ? `${base}/studio` : undefined}
