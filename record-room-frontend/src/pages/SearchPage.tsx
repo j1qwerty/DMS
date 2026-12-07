@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useFeatures } from '../lib/features';
 import { ArrowRight, Funnel, MagnifyingGlass, MapPin } from '@phosphor-icons/react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -24,7 +25,14 @@ const STATUSES: Array<FileStatus | 'All'> = [
 ];
 
 const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE = 1_000_000;
 const EMPTY: Page<RecordFile> = { items: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE };
+
+function positivePage(value: string | null): number {
+  if (!value || !/^\d+$/.test(value)) return 1;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= MAX_PAGE ? parsed : 1;
+}
 
 /**
  * Global search across the registry.
@@ -45,8 +53,7 @@ export function SearchPage() {
   const eOfficeValue = params.get('eOffice');
   const eOfficeStatus: 'All' | 'Linked' | 'Not linked' =
     eOfficeValue === 'Linked' || eOfficeValue === 'Not linked' ? eOfficeValue : 'All';
-  const parsedPage = Number.parseInt(params.get('page') ?? '1', 10);
-  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+  const page = positivePage(params.get('page'));
   const parsedPageSize = Number.parseInt(params.get('pageSize') ?? '', 10);
   const pageSize = [10, 25, 50].includes(parsedPageSize) ? parsedPageSize : DEFAULT_PAGE_SIZE;
 
@@ -67,6 +74,21 @@ export function SearchPage() {
     EMPTY,
   );
   const { data: departments } = useQuery(() => service.files.departments(), [], [] as string[]);
+
+  useEffect(() => {
+    if (loading || error) return;
+    const lastPage = Math.max(1, Math.ceil(result.total / pageSize));
+    if (page <= lastPage) return;
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (lastPage > 1) next.set('page', String(lastPage));
+        else next.delete('page');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [error, loading, page, pageSize, result.total, setParams]);
 
   const clearSearch = () =>
     updateQuery(

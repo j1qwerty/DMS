@@ -383,7 +383,13 @@ export function NewFilePage() {
   const warningFor = (field: string) =>
     issues.find((i) => i.field === field && i.severity === 'warning')?.message;
 
-  const payload = buildPayload('File', form.fileBarcode || 'RF-0000000000');
+  // Do not manufacture a barcode while the operator has not supplied one.
+  // With barcode support disabled, creation leaves the identifier blank so
+  // the API/local adapter can allocate it using their existing resolver.
+  const payload =
+    barcode && form.fileBarcode.trim()
+      ? buildPayload('File', form.fileBarcode.trim())
+      : null;
 
   // getpincode: resolve the pincode as soon as a known area is picked.
   const onAreaChange = (name: string) => {
@@ -1519,7 +1525,7 @@ export function NewFilePage() {
                     <p className="mt-2 font-mono text-lg font-semibold text-accent">
                       {form.fileBarcode || '—'}
                     </p>
-                    {form.fileBarcode ? (
+                    {payload ? (
                       <div className="mt-4 text-[var(--rr-text)]">
                         <BarcodeSymbol value={payload.value} height={56} />
                       </div>

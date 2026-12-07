@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 50 — bounded Search URLs and identifier-off file creation; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-16 Search page routing | With more than 50 filtered matches, use Search pagination to open result 51 and verify every query/filter remains shareable in the URL. Open a bookmarked page beyond the final filtered result; confirm the read returns authoritative filtered totals and the URL replaces only `page` with the last valid page. Try blank, negative, fractional, unsafe-integer and >1,000,000 page values; confirm they safely resolve to page 1 or the last valid page with no stale rows. Verify changing a search filter resets to page 1. |
+| FE-21 identifier-off creation | Disable barcode/identifier support and create a new file without a barcode. Confirm no synthetic all-zero barcode/label is previewed or submitted and the API/local adapter allocates the supported identifier. Confirm validation, location selection, digitization attachment recovery and record navigation still work. With barcode support enabled, verify supplied identifiers still preview/validate exactly and required-field behavior matches the configured server. |
+
+Batch 50 frontend source changes are pending production builds. No tests, browser, SQL/API runtime, lint or format checks should run during implementation.
+
 ## Batch 49 — Studio progress announcements, Maps route, report export and upload concurrency; 2026-12-07
 
 | Finding | Manual acceptance checklist |

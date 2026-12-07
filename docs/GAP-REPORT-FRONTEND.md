@@ -348,6 +348,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 
 **FE-16 OCR-result clarity continuation.** Files and Search now explain that saved scan-page OCR and, in API mode, saved OCR from the newest uploaded attachment version are searchable. They disclose that legacy sidecar-only OCR can be missing and PDF bytes are not read directly. Results show an “OCR-only match” badge when the saved OCR matched and no registry detail did. The API/local behavior split and badge semantics need manual verification.
 
+**FE-16 bounded Search page continuation (Batch 50).** Source review confirmed Search already uses the asynchronous paged `files.list` contract and a `Pagination` control, so results after the initial page are reachable. The `page` query is now restricted to positive safe integers up to 1,000,000; after a successful filtered read, an out-of-range page is replaced in the URL with the last valid page while retaining the other search filters. Page size remains bounded to the existing 10/25/50 options. A 51st-result search and stale/out-of-range bookmark checks remain manual-pending.
+
 ### [ ] FE-17 · P1 · Restore registry filters and make navigation consistent
 
 **Observed.** `App.KeyedFilesPage` remounts on URL `q|status`; `FilesPage` initializes those values from the URL and keeps sort, other filters and pagination in component state. Browser Back can therefore lose the operator's filtered place. `FilesPage.patch` already clears page-local selection. `useBackTarget` counts path navigation types and lacks a review parent; same-path history and browser-forward need reproduction. `AppShell` scrolls to the top on each pathname. The palette declares command permissions but currently uses only the barcode feature in its command filter. Its stored search results are addressed in FE-31.
@@ -421,6 +423,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **FE-21 barcode search empty-state continuation.** The barcode file target picker already uses server search and pagination, so records beyond the initial page remain reachable. It now explains zero matches, no available file targets, loading and failed lookup states; the selector is disabled while loading, failed or empty. Production build and feature/role acceptance are pending in the next batch.
 
 **FE-21 Maps-disabled direct-route continuation (Batch 49).** A direct `/files/:fileId/map` visit now retains the file header/context and shows an explicit Maps-unavailable state with an Open document action when Maps is disabled. `files.view` remains required and navigation links stay hidden while the feature is off. Maps-on/off direct-route and permission checks remain manual-pending.
+
+**FE-21 identifier-off New File continuation (Batch 50).** New File no longer manufactures `RF-0000000000` as a barcode preview fallback. It only builds a barcode preview payload when barcode support is enabled and the entered identifier is nonblank; identifier-off creation sends the empty field and uses the existing API/local identifier allocation behavior. Barcode-enabled and identifier-off creation acceptance remains pending.
 
 ## Admin, reporting and shared UI
 
