@@ -13,7 +13,7 @@ Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation 
 | BE-15 session-specific document access | Open/download the same protected source from two concurrent logins for one actor within two minutes. Confirm each session gets one event and repeated reads only dedupe within its own session. Verify audit contains numeric loginHistoryId but no raw jti/token; close a session, check no active session attribution and ensure a later valid session records separately. Cover attachment, scan, map and derivative routes. |
 | FE-16 Rooms & Shelves feature gate | Turn Rooms & Shelves on/off with role profiles. Confirm filters/columns/mobile card/location export fields and lookup calls follow the flag; stale location query parameters do not filter while off and are preserved/restored appropriately when on. Confirm search results and API totals remain accurate. |
 
-The API solution compiled with the test project, but no tests were executed. Commit and push details will be recorded after the build-passing batch is committed.
+The API solution compiled with the test project, but no tests were executed. Commit `81e53e6` (`fix(gaps): harden retries and align registry access`) is pushed to `origin/v2c`. Use these checks during the final manual pass; no SQL work was performed in this batch.
 
 ## Batch 24 — build-only implementation; 2026-12-07
 

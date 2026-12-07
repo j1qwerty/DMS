@@ -13,6 +13,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `81e53e6` `fix(gaps): harden retries and align registry access` | BE-06, BE-10, BE-15, FE-16 | Stable registry sort tie-breaks, pre-version idempotent upload replay, session-specific document-access audit attribution, and Rooms & Shelves feature-aware registry UI. Frontend production build passed (5,275 modules); full API solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 25 in the manual plan. |
 | `43e38b3` `fix(gaps): scope worklist states and permissions` | BE-07, FE-14 | Additional controller reads/mutations now use the existing matrix grants; worklist shows persisted attachment OCR queued/running/failed states separately from scan/import states, with request concurrency bounded. Frontend and API production builds passed; no tests/HTTP/SQL checks. | See Batch 24 in the manual plan. |
 | `8c57bd7` `fix(gaps): clarify Studio and protect deliverable review` | FE-10, BE-11 | State-aware Studio workflow overview, unbounded ordered deliverable lineage and non-pending review 409 guard committed/pushed. Frontend build passed (5,275 modules); solution build passed (0 errors, 2 existing nullable warnings). No tests, migrations or SQL checks. | See Batch 23 in the manual plan. |
 | `d94dbb5` `fix(gaps): snapshot attachment OCR engines` | FE-10, BE-01 | Studio lightbox direct page selection and attachment OCR engine/language/model snapshots are implemented; the OCR worker honors captured settings. Frontend build passed (5,275 modules); solution build passed (0 errors, 2 existing nullable warnings). No tests or migration execution. BE-01 status corrected from DONE to PARTIAL because the attachment snapshot migration and manual acceptance remain outstanding. | See Batch 22 in the manual plan. |
@@ -85,21 +86,21 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-10 | PARTIAL | `8c57bd7` (plus `d94dbb5`) |
 | FE-11 | PARTIAL | `dec0270` (plus `03cac89`) |
 | FE-14 | PARTIAL | `1884677` |
-| FE-16 | PARTIAL | `1884677` |
+| FE-16 | PARTIAL | `81e53e6` (plus `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
 | FE-21 | PARTIAL | `1884677` |
 | FE-23 | PARTIAL | `b443773` |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `ba6ed3b` |
 | BE-05 | PARTIAL | `b4016ac` |
-| BE-06 | PARTIAL | `bb885b3` |
-| BE-10 | PARTIAL | `03cac89` |
+| BE-06 | PARTIAL | `81e53e6` (plus `bb885b3`) |
+| BE-10 | PARTIAL | `81e53e6` (plus `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
 | BE-12 | PARTIAL | `ba6ed3b` |
 | BE-13 | PARTIAL | `a83d60d` |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
-| BE-15 | PARTIAL | `03cac89` |
+| BE-15 | PARTIAL | `81e53e6` (plus `03cac89`) |
 | BE-15B | PARTIAL | `b443773` |
 
 ## P2/P3 — approved existing improvements
