@@ -2,6 +2,19 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 26 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution with 0 errors and two existing nullable warnings (`Program.cs` Redis registration, `RateLimitMiddleware.cs`). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| BE-06 exact identity ranking and stable pages | In SQL Server, query an exact barcode/file-number/e-office match alongside prefix, OCR and metadata matches under multiple selected sort orders. Confirm the exact identity match leads, all matches remain included, totals stay unchanged, and equal sort values are stably ordered by ID across pages. Cover full-text and fallback lanes. |
+| BE-12 abandoned pending writes | Place valid and malformed `.recordroom-write-*.tmp` names in the configured private root at under/over 24h ages. Confirm only old exact-GUID names are deleted; young, malformed, open/exclusively locked and normal storage-key files remain. Repeat startup on Windows and Linux; ensure cleanup failure does not block health/startup. |
+| FE-02 reader narrow context | At 390px and 768px, check source/version selection and selected source/page context do not collide with reader controls; at desktop ensure they remain aligned. Repeat in light/dark, with long filenames, zoom and text tab. Capture screenshots for the required FE-02 viewer review; no screenshot was taken during implementation. |
+| FE-11 retry outcomes | Simulate confirmed upload failure and disconnect after server commit. Confirm the row says failed versus uncertain, shows the exact record/operation ID or scan/page target and keeps retry available. Retry each case and confirm one stored outcome. Verify keyboard/screen-reader label contains the state and target. |
+
+The API solution compiled with the test project, but no tests were executed. Commit and push details will be recorded after the build-passing batch is committed.
+
 ## Batch 25 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution with 0 errors and two existing nullable warnings (`Program.cs` Redis registration, `RateLimitMiddleware.cs`). No tests, API calls, SQL scenarios, browser checks or screenshots were run.

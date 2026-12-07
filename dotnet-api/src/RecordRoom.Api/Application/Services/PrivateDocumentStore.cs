@@ -42,6 +42,7 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
     /// from here rather than an opaque 413 from nginx.
     /// </summary>
     public const long DefaultMaxUploadBytes = 48L * 1024 * 1024;
+    private static readonly TimeSpan AbandonedWriteAge = TimeSpan.FromHours(24);
     private readonly string _rootPath;
     public long MaxUploadBytes { get; }
 
@@ -84,6 +85,7 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
                 : Path.GetFullPath(Path.Combine(environment.ContentRootPath, configuredRoot));
         var configuredMax = configuration.GetValue<long?>("FileStorage:MaxUploadBytes") ?? DefaultMaxUploadBytes;
         MaxUploadBytes = Math.Clamp(configuredMax, 1L, DefaultMaxUploadBytes);
+        RemoveAbandonedPendingWrites();
     }
 
     public async Task<Result<StoredDocument>> SaveAsync(IFormFile? upload, CancellationToken ct = default)
@@ -277,6 +279,52 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
         if (ext is not (".pdf" or ".jpg" or ".jpeg" or ".png" or ".gif") || !Guid.TryParseExact(id, "N", out _))
             throw new ArgumentException("Invalid private document storage key.", nameof(key));
         return Path.Combine(_rootPath, key);
+    }
+
+    private void RemoveAbandonedPendingWrites()
+    {
+        if (!Directory.Exists(_rootPath)) return;
+
+        var cutoffUtc = DateTime.UtcNow - AbandonedWriteAge;
+        IEnumerable<string> pendingFiles;
+        try
+        {
+            pendingFiles = Directory.EnumerateFiles(_rootPath, ".recordroom-write-*.tmp", SearchOption.TopDirectoryOnly).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        foreach (var path in pendingFiles)
+        {
+            var name = Path.GetFileName(path);
+            const string prefix = ".recordroom-write-";
+            const string suffix = ".tmp";
+            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal)) continue;
+
+            var id = name[prefix.Length..^suffix.Length];
+            if (!Guid.TryParseExact(id, "N", out _)) continue;
+
+            try
+            {
+                if (File.GetLastWriteTimeUtc(path) > cutoffUtc) continue;
+
+                // Writers hold this file exclusively. Do not remove a pending
+                // write that still belongs to a live upload in another process.
+                using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    if (File.GetLastWriteTimeUtc(path) > cutoffUtc) continue;
+                }
+
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A concurrent writer, delete, or restricted volume is retried
+                // on the next process start; cleanup must not block API startup.
+            }
+        }
     }
 
     private static string SafeFileName(string? supplied, string extension)

@@ -79,7 +79,7 @@ interface AttachmentOutcome {
   key: number;
   file: File;
   kind: 'PDF document' | 'page scan';
-  status: 'stored' | 'failed';
+  status: 'stored' | 'failed' | 'uncertain';
   message: string;
   /** Stable retry identity for page scans. */
   pageNo?: number;
@@ -352,6 +352,11 @@ export function NewFilePage() {
             }
           }
         } catch (uploadError) {
+          // A rejected request may have reached the server before the
+          // connection failed. Keep its retry identity and call that out so
+          // staff know to reconcile the existing target instead of recreating
+          // the registration.
+          outcome.status = 'uncertain';
           outcome.message = uploadError instanceof Error ? uploadError.message : 'Upload failed.';
         }
       }
@@ -364,8 +369,8 @@ export function NewFilePage() {
         .catch(() => 0);
       setCreatedPageCount(pagesAfter);
 
-      if (outcomes.some((outcome) => outcome.status === 'failed')) {
-        const failedCount = outcomes.filter((outcome) => outcome.status === 'failed').length;
+      if (outcomes.some((outcome) => outcome.status !== 'stored')) {
+        const failedCount = outcomes.filter((outcome) => outcome.status !== 'stored').length;
         setAttachmentMessage({
           tone: 'danger',
           text: `The record was created. ${failedCount} attachment(s) need attention; retry them below against this same record.`,
@@ -456,7 +461,9 @@ export function NewFilePage() {
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Retry failed.';
       setAttachmentOutcomes((current) =>
-        current.map((item) => (item.key === outcome.key ? { ...item, message } : item)),
+        current.map((item) =>
+          item.key === outcome.key ? { ...item, status: 'uncertain', message } : item,
+        ),
       );
       setAttachmentMessage({ tone: 'danger', text: `${outcome.file.name}: ${message}` });
     } finally {
@@ -520,13 +527,33 @@ export function NewFilePage() {
                 )}
                 {attachmentOutcomes.length > 0 && (
                   <ul className="mt-3 space-y-2" aria-label="Attachment outcomes">
-                    {attachmentOutcomes.map((outcome) => (
+                    {attachmentOutcomes.map((outcome) => {
+                      const retryTarget =
+                        outcome.kind === 'PDF document'
+                          ? `Record ${createdReference}; upload operation ${outcome.uploadOperationId}`
+                          : outcome.scanId
+                            ? `Scan ${outcome.scanId} · page ${outcome.pageNo}`
+                            : outcome.pageNo
+                              ? `Page ${outcome.pageNo}; retry checks for an existing scan before creating one`
+                              : 'Next available page; retry checks the scan list first';
+                      const retryAction =
+                        outcome.kind === 'PDF document'
+                          ? 'Retry reuses this operation ID against the registered record.'
+                          : 'Retry reuses the identified scan when present, or checks the reserved page number.';
+                      const stateLabel =
+                        outcome.status === 'stored'
+                          ? 'Stored'
+                          : outcome.status === 'uncertain'
+                            ? 'Outcome unknown · check before retry'
+                            : 'Upload failed · retry available';
+                      return (
                       <li key={outcome.key} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-base p-3 text-sm">
                         <span className="min-w-0 break-all">
-                          <strong>{outcome.file.name}</strong> · {outcome.kind} · {outcome.status === 'stored' ? 'Stored' : 'Needs retry'}
+                          <strong>{outcome.file.name}</strong> · {outcome.kind} · {stateLabel}
                           <span className="muted block text-xs">{outcome.message}</span>
+                          <span className="muted block text-xs">Target: {retryTarget}. {retryAction}</span>
                         </span>
-                        {outcome.status === 'failed' && (
+                        {outcome.status !== 'stored' && (
                           <Button
                             variant="ghost"
                             disabled={retryingAttachment !== null}
@@ -536,7 +563,8 @@ export function NewFilePage() {
                           </Button>
                         )}
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 )}
               </div>

@@ -560,13 +560,13 @@ function FileRecord({ fileId }: { fileId: string }) {
   const studioTabHref = `${base}/studio?${studioTabParams.toString()}`;
   const versionSelect = (
     <div className="min-w-0">
-      <label className="flex min-w-0 items-center gap-2 text-xs font-semibold">
+      <label className="flex min-w-0 flex-col items-stretch gap-1.5 text-xs font-semibold sm:flex-row sm:items-center sm:gap-2">
         <span className="muted shrink-0">Source and version</span>
         <select
           aria-label="Document source and version"
           value={workspaceSelected ? 'workspace' : selectedKey}
           onChange={(event) => pick(event.target.value)}
-          className="focus-ring h-9 min-w-0 max-w-full rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs outline-none sm:max-w-64"
+          className="focus-ring h-9 w-full min-w-0 rounded-lg border border-base bg-[var(--rr-bg)] px-2.5 text-xs outline-none sm:w-auto sm:max-w-64"
         >
           {!selectedKey && !workspaceSelected && (
             <option value="" disabled>
@@ -600,10 +600,13 @@ function FileRecord({ fileId }: { fileId: string }) {
   }
   const returnToStudioHref = `${base}/studio?${studioReaderParams.toString()}`;
   const readerContext = (
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-base bg-[var(--rr-surface)] px-3 py-2.5 sm:px-4">
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+    <div className="grid min-w-0 gap-2 rounded-xl border border-base bg-[var(--rr-surface)] px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3 sm:px-4">
+      <div className="grid min-w-0 gap-2 sm:flex sm:items-center sm:gap-4">
         <div className="min-w-0">{versionSelect}</div>
-        <p className="muted min-w-0 text-xs" aria-live="polite">
+        <p
+          className="muted min-w-0 border-t border-base pt-2 text-xs leading-5 sm:border-t-0 sm:pt-0"
+          aria-live="polite"
+        >
           {workspaceSelected
             ? selectedWorkspaceScan
               ? `Studio scan · page ${selectedWorkspaceScan.pageNo}`

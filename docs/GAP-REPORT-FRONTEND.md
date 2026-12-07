@@ -97,6 +97,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-02.4 implementation.** The routed reader now carries a consistent source/version/page context strip across document, full-page and stored-OCR views, with a permission-gated return to Studio. PDF controls are grouped and labeled for page navigation, zoom/fit, find and download. Responsive layout, keyboard, bookmark and navigation acceptance remains manual-pending.
 
+**FE-02 narrow layout continuation.** At small widths, the source/version picker receives its own row and the selected source/page context is displayed below it. At wider widths they remain aligned side by side. Shared reader layout consolidation and responsive, keyboard, bookmark, back/forward, cross-browser and 200% zoom acceptance remain open.
+
 ### [ ] FE-03 · P0 · Show attachment rerun progress and updated saved text
 
 **Observed.** `PageOcrViewer.rerunOcr` waits only for `files.rerunDocumentOcr`, which returns `Result<true>` in `contracts.ts` and `http/index.ts`. It shows a queue toast and ends the busy state as soon as the HTTP request returns. The reader queries a text-only map while the text panel or Find is open. It has no job ID, progress, failure or resumed-run state. The current implementation observes a refresh when the digitization channel invalidates the saved map, and the local adapter explicitly reports that attachment rerun requires the API. Chrome API-backed verification returned HTTP 200 with `data: true`, displayed a toast and re-enabled the button without showing progress. At 390×844 the rerun control was y=1000px, below the preview and initial viewport.
@@ -200,6 +202,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-11.1 implementation, commit `655633c`, extended by `03cac89`.** Registration keeps a per-selected-attachment result and retry action after the record is created. PDF retries now send a stable record-scoped operation GUID; a matching replay returns the original version instead of creating a duplicate. Scan retries reuse the existing scan ID/page when available. Ambiguous server responses remain visible for review. The outcome list is still in-memory and reload recovery, server-side staging and build preflight remain open.
 
 **FE-11.2 implementation.** When registration is entered from Digitization with `intent=digitize`, the page now keeps the attachment outcome and retry list visible if any upload fails. After successful transfers it retains the existing automatic Studio handoff; the result view still offers an explicit Studio action. Frontend production build passed. Manual retry and handoff checks remain pending; outcome persistence across reload and the other listed server-staging/build-preflight work remain open.
+
+**FE-11 retry clarity continuation.** A transport exception now marks the upload outcome as uncertain and tells the operator to check the known target before retry. Each row names its existing record plus stable PDF operation ID, scan ID/page, or reserved page fallback and explains that retry reuses or checks that target. Confirmed service failures remain retryable and distinguishable. Reload recovery, durable staging, separate import/OCR state and build preflight remain open.
 
 ### [ ] FE-12 · P0 · Keep pending Studio order through background refresh
 
