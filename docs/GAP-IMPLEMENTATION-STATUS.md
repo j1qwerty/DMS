@@ -25,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `69dc127` `refactor(frontend): share scan OCR run status` | FE-04 | Reader workspace and Studio share the same persisted scan-job description, source variant/revision, progress counts and terminal outcomes; queue/poll/reload behavior is unchanged. Frontend build passed (5,277 modules; existing Rollup warnings). No tests, browser, API, SQL, lint or format checks. | See Batch 42 in the manual plan. |
 | `37099b2` `feat(frontend): clarify Studio search and version defaults` | FE-07, FE-10 | Studio page search filters by position, PDF page number, filename, review status and saved-text presence; original positions remain visible, and reorder is gated until search clears. Version rail marks the newest Approved source as Default independently of explicit selection. Frontend build passed (5,276 modules; existing Rollup warnings). No tests, browser, API, lint or format checks. | See Batch 41 in the manual plan. |
 | `4ffa6d1` `fix(gaps): report partial reads and recover uploads` | FE-06, FE-11, BE-05; BE-13C report correction | PDF Find/Copy all retain available text and report failed extraction counts; New File restores bounded account-scoped attachment recovery and reconciles PDF uploads by operation ID plus scans by target/content; the API document DTO exposes the upload operation ID; opt-in native OCR smoke baseline emits structured provider/marker results. BE-13C's stale short-suffix description was corrected after source audit. Frontend production build passed (5,276 modules; existing Rollup warnings); API solution build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, migrations, HTTP/API runtime, browser, lint or format checks. | See Batch 40 in the manual plan. |
 | `41464ec` `fix(gaps): harden reader, review and build workflows` | FE-01, FE-02, FE-06, FE-10, FE-13, FE-19, BE-01, BE-11, BE-16A, BE-18 | Find progress/cancel and stale-cache guards; review-list retry and version-bound selection; scoped subscriptions; attachment OCR snapshot mapping; idempotent Studio PDF build with persisted retry payload/fingerprint; node-local SignalR logout cleanup; required live API-contract command. Frontend build passed (5,276 modules; existing Rollup warnings); API solution build passed (0 warnings/errors; test project compiled). No tests, SQL, migration application, API/HTTP, browser, lint or format checks. | See Batch 39 in the manual plan. |
@@ -101,7 +102,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | ID | Status | Latest implementation reference |
 |---|---|---|
 | FE-02 | PARTIAL | `b197762` (plus `cf2e5b4` and `63be29c`) |
-| FE-04 | PARTIAL | `8401071` (plus `dd2450b` and `a5942d2`) |
+| FE-04 | PARTIAL | `69dc127` (plus `8401071`, `dd2450b` and `a5942d2`) |
 | FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `37099b2` (plus `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
