@@ -13,7 +13,7 @@ Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation 
 | FE-02 reader narrow context | At 390px and 768px, check source/version selection and selected source/page context do not collide with reader controls; at desktop ensure they remain aligned. Repeat in light/dark, with long filenames, zoom and text tab. Capture screenshots for the required FE-02 viewer review; no screenshot was taken during implementation. |
 | FE-11 retry outcomes | Simulate confirmed upload failure and disconnect after server commit. Confirm the row says failed versus uncertain, shows the exact record/operation ID or scan/page target and keeps retry available. Retry each case and confirm one stored outcome. Verify keyboard/screen-reader label contains the state and target. |
 
-The API solution compiled with the test project, but no tests were executed. Commit and push details will be recorded after the build-passing batch is committed.
+The API solution compiled with the test project, but no tests were executed. Commit `cf2e5b4` (`fix(gaps): improve reader and recovery flows`) is pushed to `origin/v2c`. Use these checks during the final manual pass; no SQL work was performed in this batch.
 
 ## Batch 25 — build-only implementation; 2026-12-07
 

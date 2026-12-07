@@ -13,6 +13,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `cf2e5b4` `fix(gaps): improve reader and recovery flows` | BE-06, BE-12, FE-02, FE-11 | Exact identity search ranking/stable pages; stale pending-write cleanup; narrow reader context and explicit upload retry targets/states. Frontend build passed (5,275 modules); full API solution build passed (0 errors, 2 existing nullable warnings). No tests/SQL/API/browser checks. | See Batch 26 in the manual plan. |
 | `81e53e6` `fix(gaps): harden retries and align registry access` | BE-06, BE-10, BE-15, FE-16 | Stable registry sort tie-breaks, pre-version idempotent upload replay, session-specific document-access audit attribution, and Rooms & Shelves feature-aware registry UI. Frontend production build passed (5,275 modules); full API solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 25 in the manual plan. |
 | `43e38b3` `fix(gaps): scope worklist states and permissions` | BE-07, FE-14 | Additional controller reads/mutations now use the existing matrix grants; worklist shows persisted attachment OCR queued/running/failed states separately from scan/import states, with request concurrency bounded. Frontend and API production builds passed; no tests/HTTP/SQL checks. | See Batch 24 in the manual plan. |
 | `8c57bd7` `fix(gaps): clarify Studio and protect deliverable review` | FE-10, BE-11 | State-aware Studio workflow overview, unbounded ordered deliverable lineage and non-pending review 409 guard committed/pushed. Frontend build passed (5,275 modules); solution build passed (0 errors, 2 existing nullable warnings). No tests, migrations or SQL checks. | See Batch 23 in the manual plan. |
@@ -79,12 +80,12 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 
 | ID | Status | Latest implementation reference |
 |---|---|---|
-| FE-02 | PARTIAL | `e8469ae` / `63be29c` |
+| FE-02 | PARTIAL | `cf2e5b4` (plus `63be29c`) |
 | FE-04 | PARTIAL | `dd2450b` (plus `a5942d2`) |
 | FE-06 | PARTIAL | `c51f2e9` |
 | FE-07 | PARTIAL | `b3fad3f` |
 | FE-10 | PARTIAL | `8c57bd7` (plus `d94dbb5`) |
-| FE-11 | PARTIAL | `dec0270` (plus `03cac89`) |
+| FE-11 | PARTIAL | `cf2e5b4` (plus `03cac89`) |
 | FE-14 | PARTIAL | `1884677` |
 | FE-16 | PARTIAL | `81e53e6` (plus `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
@@ -93,10 +94,10 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `ba6ed3b` |
 | BE-05 | PARTIAL | `b4016ac` |
-| BE-06 | PARTIAL | `81e53e6` (plus `bb885b3`) |
+| BE-06 | PARTIAL | `cf2e5b4` (plus `bb885b3`) |
 | BE-10 | PARTIAL | `81e53e6` (plus `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `ba6ed3b` |
+| BE-12 | PARTIAL | `cf2e5b4` (plus `ba6ed3b`) |
 | BE-13 | PARTIAL | `a83d60d` |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
