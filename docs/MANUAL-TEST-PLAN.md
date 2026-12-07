@@ -10,7 +10,7 @@ Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation 
 |---|---|
 | FE-21 barcode permissions | Visit the barcode page as users with and without `barcodes.print`. Without print permission, confirm preview remains usable but print sheet, queue, queue history and Mark printed actions are absent, with clear guidance. With permission, queue, inspect and mark a label printed. Revoke capability while the page is open and confirm protected actions fail closed; separately verify global barcode feature-off route behavior. |
 
-Commit and push details will be recorded after the build-passing batch is committed.
+Commit `bbedff8` (`fix(frontend): gate barcode print actions`) is pushed to `origin/v2c`. Use these checks during the final manual pass; no SQL work was performed in this batch.
 
 ## Batch 26 — build-only implementation; 2026-12-07
 
