@@ -727,9 +727,19 @@ export interface ReportResult {
   isTruncated?: boolean;
 }
 
+export interface ReportExportResult {
+  /** Number of rows included in the downloaded CSV. */
+  rowCount?: number;
+  /** Number of rows matching the report scope, when available. */
+  totalRowCount?: number;
+  /** True when the CSV contains only a bounded leading portion of the scope. */
+  isTruncated?: boolean;
+}
+
 export interface ReportsApi {
   definitions(): Promise<ReportDefinition[]>;
   build(key: ReportKey): Promise<ReportResult>;
+  exportCsv(key: ReportKey): Promise<ReportExportResult>;
 }
 
 // -------------------------------------------------------------- barcode api

@@ -27,6 +27,7 @@ import type {
   MediaApi,
   MovementApi,
   ReportsApi,
+  ReportExportResult,
   ScanOcrSaveResult,
   FileDigitizationProgress,
   UploadsApi,
@@ -46,6 +47,7 @@ import {
   ApiError,
   get,
   getBlob,
+  getBlobResponse,
   getPlain,
   getToken,
   invalidateAuthSession,
@@ -1376,6 +1378,34 @@ export const httpReportsService: ReportsApi = {
       rowCount: num(dto.rowCount),
       totalRowCount: num(dto.totalRowCount),
       isTruncated: dto.isTruncated === true,
+    };
+  },
+
+  async exportCsv(key: ReportKey): Promise<ReportExportResult> {
+    const response = await getBlobResponse(`/api/reports/${key}/export`);
+    const rawRowCount = response.headers.get('X-Report-Row-Count');
+    const rawTotalRowCount = response.headers.get('X-Report-Total-Row-Count');
+    const rawTruncated = response.headers.get('X-Report-Truncated');
+    const rowCount = rawRowCount === null ? Number.NaN : Number(rawRowCount);
+    const totalRowCount = rawTotalRowCount === null ? Number.NaN : Number(rawTotalRowCount);
+    const isTruncated = rawTruncated === 'true';
+    const filename =
+      response.headers
+        .get('Content-Disposition')
+        ?.match(/filename="?([^";]+)"?/i)?.[1] ?? `${key}-${new Date().toISOString().slice(0, 10)}.csv`;
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return {
+      ...(Number.isFinite(rowCount) && rowCount >= 0 ? { rowCount } : {}),
+      ...(Number.isFinite(totalRowCount) && totalRowCount >= 0 ? { totalRowCount } : {}),
+      ...(rawTruncated === null ? {} : { isTruncated }),
     };
   },
 };

@@ -144,6 +144,8 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .WithOrigins(allowedOrigins)
     .AllowAnyHeader()
     .AllowAnyMethod()
+    .WithExposedHeaders(
+        "Content-Disposition", "X-Report-Row-Count", "X-Report-Total-Row-Count", "X-Report-Truncated")
     // Required for the SignalR websocket fallback.
     .AllowCredentials()));
 

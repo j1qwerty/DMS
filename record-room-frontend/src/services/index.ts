@@ -126,5 +126,4 @@ export type { Permission } from './permissions';
 export { store } from './store';
 export type { DbShape } from './store';
 export { session } from './impl/session';
-export { exportReport } from './impl/reports';
 export { AUDIT_ACTIONS, auditRowsToCsv } from './impl/audit';

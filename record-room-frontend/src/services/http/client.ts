@@ -418,8 +418,8 @@ export async function attemptForm<T>(path: string, body: FormData): Promise<Resu
   return err<T>(`Upload failed (${response.status}).`);
 }
 
-/** Fetches private document bytes with the current bearer token. */
-export async function getBlob(path: string): Promise<Blob> {
+/** Fetches a private file response with the current bearer token. */
+export async function getBlobResponse(path: string): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${BASE}${path}`, { headers: authHeader() });
@@ -455,7 +455,12 @@ export async function getBlob(path: string): Promise<Blob> {
     }
     throw new ApiError(response.status, message);
   }
-  return response.blob();
+  return response;
+}
+
+/** Fetches private document bytes with the current bearer token. */
+export async function getBlob(path: string): Promise<Blob> {
+  return (await getBlobResponse(path)).blob();
 }
 
 /** Reads a `validate` endpoint that answers 200 with a body describing failures. */

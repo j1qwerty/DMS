@@ -2,6 +2,7 @@ using Hangfire;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
@@ -142,63 +143,168 @@ public sealed class RecordFileDocumentsService(
             }
         }
 
-        var version = (await db.FileDocuments.AsNoTracking().Where(d => d.RecordFileId == fileId)
-            .Select(d => (int?)d.Version).MaxAsync(ct) ?? 0) + 1;
-        var row = new RecordFileDocument
+        IDbContextTransaction uploadTransaction;
+        try { uploadTransaction = await db.Database.BeginTransactionAsync(ct); }
+        catch { await TryDeleteAsync(stored.StorageKey); throw; }
+        await using (uploadTransaction)
         {
-            RecordFileId = fileId, Version = version, UploadOperationId = uploadOperationId,
-            OriginalFileName = stored.OriginalFileName,
-            StorageKey = stored.StorageKey, ContentType = stored.ContentType, SizeBytes = stored.SizeBytes,
-            Sha256 = stored.Sha256, UploadedAt = DateTime.UtcNow, UploadedBy = current.UserName,
-            PageCount = stored.PageCount,
-            ImportToStudio = requestedImportToStudio
-        };
-        db.FileDocuments.Add(row);
-        await audit.LogAsync(db, AuditAction.Create, "RecordFileDocument", "pending", "-",
-            $"{stored.OriginalFileName} v{version}; bytes={stored.SizeBytes}; sha256={stored.Sha256}",
-            $"Uploaded attachment {stored.OriginalFileName} v{version} for {file.Barcode}", ct);
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateException ex)
-        {
-            logger.LogWarning(ex, "Could not register file attachment v{Version} for record {FileId}.", version, fileId);
-            if (uploadOperationId is { } operationId)
+            var uploadCommitted = false;
+            try
             {
+                await AcquireDocumentUploadLockAsync(fileId, ct);
+
+                // The early lookup above handles ordinary retries. Recheck after the
+                // per-record lock so concurrent retries resolve to the same committed
+                // version, while distinct operation IDs allocate successive versions.
+                if (uploadOperationId is { } waitingOperationId)
+                {
+                    var raced = await db.FileDocuments.AsNoTracking()
+                        .FirstOrDefaultAsync(candidate => candidate.RecordFileId == fileId
+                            && candidate.UploadOperationId == waitingOperationId, ct);
+                    if (raced is not null)
+                    {
+                        await uploadTransaction.RollbackAsync(ct);
+                        db.ChangeTracker.Clear();
+                        await TryDeleteAsync(stored.StorageKey);
+                        return ResolveUploadReplay(raced, file.Barcode, stored, requestedImportToStudio);
+                    }
+                }
+
+                var version = (await db.FileDocuments.AsNoTracking().Where(d => d.RecordFileId == fileId)
+                    .Select(d => (int?)d.Version).MaxAsync(ct) ?? 0) + 1;
+                var row = new RecordFileDocument
+                {
+                    RecordFileId = fileId, Version = version, UploadOperationId = uploadOperationId,
+                    OriginalFileName = stored.OriginalFileName,
+                    StorageKey = stored.StorageKey, ContentType = stored.ContentType, SizeBytes = stored.SizeBytes,
+                    Sha256 = stored.Sha256, UploadedAt = DateTime.UtcNow, UploadedBy = current.UserName,
+                    PageCount = stored.PageCount,
+                    ImportToStudio = requestedImportToStudio
+                };
+                db.FileDocuments.Add(row);
+                await audit.LogAsync(db, AuditAction.Create, "RecordFileDocument", "pending", "-",
+                    $"{stored.OriginalFileName} v{version}; bytes={stored.SizeBytes}; sha256={stored.Sha256}",
+                    $"Uploaded attachment {stored.OriginalFileName} v{version} for {file.Barcode}", ct);
+                await db.SaveChangesAsync(ct);
+                await uploadTransaction.CommitAsync(ct);
+                uploadCommitted = true;
+
+                try
+                {
+                    backgroundJobs.Enqueue<ScanProcessingJobs>(job =>
+                        job.ExtractDocumentOcrAsync(row.Id, CancellationToken.None));
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Could not queue processing for document {DocumentId}.", row.Id);
+                }
+                await audit.AnnounceAsync(RealtimeChannels.Files, "file.document.uploaded", fileId.ToString(),
+                    $"{stored.OriginalFileName} uploaded as version {version}");
+                return Result<RecordFileDocumentDto>.Ok(ToDto(row, file.Barcode));
+            }
+            catch (DbUpdateException ex)
+            {
+                logger.LogWarning(ex, "Could not register file attachment for record {FileId}.", fileId);
+                var rollbackConfirmed = await TryRollbackAsync(uploadTransaction);
                 db.ChangeTracker.Clear();
-                var committed = await db.FileDocuments.AsNoTracking()
-                    .Include(candidate => candidate.RecordFile)
-                    .FirstOrDefaultAsync(candidate => candidate.RecordFileId == fileId
-                        && candidate.UploadOperationId == operationId, ct);
-                if (committed is not null)
+                var recovered = await TryResolveCommittedUploadAsync(
+                    fileId, uploadOperationId, stored, requestedImportToStudio, file.Barcode);
+                if (recovered.HasValue) return recovered.Value;
+                if (rollbackConfirmed)
                 {
                     await TryDeleteAsync(stored.StorageKey);
-                    if (committed.Sha256 == stored.Sha256
-                        && committed.SizeBytes == stored.SizeBytes
-                        && committed.OriginalFileName == stored.OriginalFileName
-                        && committed.ContentType == stored.ContentType
-                        && committed.ImportToStudio == requestedImportToStudio)
-                    {
-                        return Result<RecordFileDocumentDto>.Ok(ToDto(committed, file.Barcode));
-                    }
-                    return Result<RecordFileDocumentDto>.Fail(
-                        "This upload operation was already used for different file content. Start a new upload.",
-                        "uploadOperationId");
                 }
+                return Result<RecordFileDocumentDto>.Fail(
+                    "This record was updated by another upload. Please retry.", "document");
             }
-            await TryDeleteAsync(stored.StorageKey);
-            return Result<RecordFileDocumentDto>.Fail("This record was updated by another upload. Please retry.", "document");
+            catch
+            {
+                if (!uploadCommitted)
+                {
+                    var rollbackConfirmed = await TryRollbackAsync(uploadTransaction);
+                    db.ChangeTracker.Clear();
+                    var recovered = await TryResolveCommittedUploadAsync(
+                        fileId, uploadOperationId, stored, requestedImportToStudio, file.Barcode);
+                    if (recovered.HasValue) return recovered.Value;
+                    if (rollbackConfirmed) await TryDeleteAsync(stored.StorageKey);
+                }
+                throw;
+            }
         }
-        catch { await TryDeleteAsync(stored.StorageKey); throw; }
+    }
+
+    private async Task AcquireDocumentUploadLockAsync(int fileId, CancellationToken ct)
+    {
+        // SQL Server is the production boundary for attachment-version allocation.
+        // Other providers remain usable for local flows and SQLite-backed tests.
+        if (!db.Database.IsSqlServer()) return;
+
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, "
+            + "@LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; SELECT @result;";
+        var resource = command.CreateParameter();
+        resource.ParameterName = "@resource";
+        resource.Value = $"RecordRoom:FileDocumentUpload:{fileId}";
+        command.Parameters.Add(resource);
+        var lockResult = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+        if (lockResult < 0)
+            throw new InvalidOperationException(
+                $"Could not acquire the SQL Server attachment upload lock for record {fileId} (code {lockResult}).");
+    }
+
+    private static Result<RecordFileDocumentDto> ResolveUploadReplay(
+        RecordFileDocument committed, string barcode, StoredDocument stored, bool requestedImportToStudio)
+    {
+        if (committed.Sha256 == stored.Sha256
+            && committed.SizeBytes == stored.SizeBytes
+            && committed.OriginalFileName == stored.OriginalFileName
+            && committed.ContentType == stored.ContentType
+            && committed.ImportToStudio == requestedImportToStudio)
+        {
+            return Result<RecordFileDocumentDto>.Ok(ToDto(committed, barcode));
+        }
+        return Result<RecordFileDocumentDto>.Fail(
+            "This upload operation was already used for different file content. Start a new upload.",
+            "uploadOperationId");
+    }
+
+    private async Task<Result<RecordFileDocumentDto>?> TryResolveCommittedUploadAsync(
+        int fileId, Guid? operationId, StoredDocument stored, bool requestedImportToStudio, string barcode)
+    {
+        if (operationId is not { } id) return null;
         try
         {
-            backgroundJobs.Enqueue<ScanProcessingJobs>(job => job.ExtractDocumentOcrAsync(row.Id, CancellationToken.None));
+            var committed = await db.FileDocuments.AsNoTracking()
+                .FirstOrDefaultAsync(candidate => candidate.RecordFileId == fileId
+                    && candidate.UploadOperationId == id, CancellationToken.None);
+            if (committed is null) return null;
+
+            // A commit response can be lost after SQL Server has committed. Keep
+            // the blob if that exact committed row references it.
+            if (!string.Equals(committed.StorageKey, stored.StorageKey, StringComparison.Ordinal))
+                await TryDeleteAsync(stored.StorageKey);
+            return ResolveUploadReplay(committed, barcode, stored, requestedImportToStudio);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Could not queue processing for document {DocumentId}.", row.Id);
+            logger.LogWarning(ex, "Could not confirm document upload operation {OperationId} after a write error.", id);
+            return null;
         }
-        await audit.AnnounceAsync(RealtimeChannels.Files, "file.document.uploaded", fileId.ToString(),
-            $"{stored.OriginalFileName} uploaded as version {version}");
-        return Result<RecordFileDocumentDto>.Ok(ToDto(row, file.Barcode));
+    }
+
+    private async Task<bool> TryRollbackAsync(IDbContextTransaction transaction)
+    {
+        try
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not confirm rollback of a document upload transaction.");
+            return false;
+        }
     }
 
     public async Task<Dictionary<int, string>?> GetOcrAsync(int fileId, long documentId, CancellationToken ct = default)

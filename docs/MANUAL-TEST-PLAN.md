@@ -2,6 +2,17 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 49 — Studio progress announcements, Maps route, report export and upload concurrency; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-10 Studio upload progress announcement | With a screen reader, start a multi-file/page Studio upload. Confirm the current filename and actual upload progress are announced politely and atomically, without repeating a stale filename or announcing background OCR/extraction as upload progress. Confirm controls remain keyboard usable and queue dismissal/complete behavior is unchanged. |
+| FE-21 Maps-disabled direct route | As a user with `files.view`, open `/files/{id}/map` with Maps disabled and confirm the file identity remains visible, the page clearly says Maps is unavailable and Open document targets the same record. Turn Maps on and confirm the same direct URL opens map content. Without `files.view`, confirm existing route protection still denies access. |
+| FE-23 authorized CSV HTTP export | From each report in API mode, export and confirm the browser downloads the API-generated CSV rather than rebuilding a local preview. Verify `Content-Disposition` filename and exposed `X-Report-Row-Count`, `X-Report-Total-Row-Count`, and `X-Report-Truncated` values are readable from configured allowed origins; check capped reports describe truncation accurately. Deny `reports.export` and confirm no download. In local mode confirm guarded CSV output/audit remains. Import the CSV into Excel/LibreOffice and check formula-like strings remain inert, legitimate numbers and Hindi remain intact. |
+| BE-10 attachment version concurrency | On disposable SQL Server, upload distinct operation IDs concurrently to one record and verify unique successive versions and distinct blobs. Replay the same ID concurrently with identical payload: exactly one row/blob is referenced and every response resolves to that version. Reuse an ID with changed content/mode and expect conflict. Simulate ambiguous commit/connection failure; verify the service checks the receipt before cleanup and never leaves a committed row pointing to a deleted blob. Confirm a lock timeout fails safely. |
+
+Batch 49 implementation source changes are pending production builds. No tests, SQL Server, API/HTTP runtime, browser, screenshots, lint or format checks should run during implementation.
+
 ## Batch 48 — resume Studio imports without rerasterizing checkpoints; 2026-12-07
 
 | Finding | Manual acceptance checklist |

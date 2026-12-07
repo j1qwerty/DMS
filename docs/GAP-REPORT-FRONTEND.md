@@ -231,6 +231,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-10 inspect-mode review (Batch 39).** The OCR toolbar action and OCR rerun path use `showOcrInspector`, which closes Compare before showing OCR. The Compare action hides OCR before showing the comparison, so the toolbar does not expose a state with both inspector panels open. No additional code change was needed for the reported collision. The manual screenshot check remains pending to confirm the preview keeps usable width at desktop and stacked mobile breakpoints, including while Compare is loading or fails.
 
+**FE-10 upload status continuation.** The background page-upload queue is now a polite, atomic status region so assistive technology receives the existing file name and progress updates while uploads run. Upload sequencing and background extraction/OCR behavior are unchanged. Manual screen-reader acceptance remains pending.
+
 ### [ ] FE-11 · P1 · Make upload, import and build stages recoverable
 
 **Observed.** `NewFilePage.submit` creates the record and then uploads attachments. For images both it and Studio create metadata before attaching bytes. Studio `addPages` reports transfer progress by file, slices its failure summaries and uses an import-pending flag for PDFs. `unpackVersionIntoStudio` currently rasterizes a stored PDF in the browser and creates real scan rows one by one before replacement. A failed replacement explicitly asks staff to check whether it succeeded; the staging namespace is shared with regular scans. `executeBuildPdf` awaits the existing synchronous build. The UI already records append vs replace and the API checks approved-page removal and the prior scan set.
@@ -418,6 +420,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **FE-21 barcode search empty-state continuation.** The barcode file target picker already uses server search and pagination, so records beyond the initial page remain reachable. It now explains zero matches, no available file targets, loading and failed lookup states; the selector is disabled while loading, failed or empty. Production build and feature/role acceptance are pending in the next batch.
 
+**FE-21 Maps-disabled direct-route continuation (Batch 49).** A direct `/files/:fileId/map` visit now retains the file header/context and shows an explicit Maps-unavailable state with an Open document action when Maps is disabled. `files.view` remains required and navigation links stay hidden while the feature is off. Maps-on/off direct-route and permission checks remain manual-pending.
+
 ## Admin, reporting and shared UI
 
 ### [ ] FE-22 · P2 · Make existing settings, import and audit outcomes actionable
@@ -445,6 +449,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **FE-23 CSV source review.** The shared `src/lib/csv.ts` export boundary already prefixes spreadsheet formula-like string values (including leading whitespace/control characters or BOM followed by `=`, `+`, `-` or `@`) while preserving numeric values and normal CSV quoting. Source coverage exists; Excel/LibreOffice import behavior remains manual-pending. Report scope, server limits, and HTTP export parity remain open.
 
 **FE-23.2.** The shared CSV cell formatter now neutralizes formula-like string values, including leading control/whitespace before `=`, `+`, `-`, or `@`, while keeping numeric values numeric and preserving normal quoting/Hindi text. Reports distinguish returned result rows from the 12-row display page, identify the latest 5,000-row cap for API movement/login history, and display generation timestamps in UTC because no display timezone is configured. The HTTP report-export adapter remains missing, and the local export helper is still used in API mode; export source/authorization parity and server paging remain open. Production build passed; manual checks remain pending.
+
+**FE-23 HTTP export continuation (Batch 49).** Report CSV export now calls the shared `ReportsApi.exportCsv` contract. API mode uses the authorized bounded export endpoint; local mode keeps its guarded export and audit entry. The UI reports returned/truncated scope without claiming unavailable counts. The API CORS policy exposes `Content-Disposition` and the `X-Report-*` count/truncation headers so an allowed browser origin can read the filename and bounded-scope metadata. Manual authorization, CSV formula and cross-origin header acceptance remains pending.
 
 ### [ ] FE-24 · P2 · Close accessible keyboard and narrow-screen gaps in the shared shell
 

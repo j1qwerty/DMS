@@ -8,7 +8,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Pagination } from '../components/ui/Pagination';
 import { RowSkeleton } from '../components/ui/Skeletons';
 import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
-import { dataSource, exportReport } from '../services';
+import { dataSource } from '../services';
 import { cn } from '../lib/utils';
 import type { ReportDefinition, ReportKey } from '../types';
 import type { ReportResult } from '../services/contracts';
@@ -68,10 +68,15 @@ export function ReportsPage() {
     if (!allowed('reports.export') || !reportKey || !result || exporting) return;
     setExporting(true);
     try {
-      const built = await exportReport(reportKey);
-      success(
-        `${built.definition.title} exported with ${built.rows.length} row(s). The export is on the audit trail.`,
-      );
+      const exported = await service.reports.exportCsv(reportKey);
+      const title = activeDefinition?.title ?? 'Report';
+      const count = exported.rowCount;
+      const scope = exported.isTruncated
+        ? ` The CSV contains ${count?.toLocaleString('en-IN') ?? 'a bounded number of'} row(s) out of ${exported.totalRowCount?.toLocaleString('en-IN') ?? 'the matching scope'}.`
+        : count !== undefined
+          ? ` The CSV contains ${count.toLocaleString('en-IN')} row(s).`
+          : ' The API applied this report’s bounded export scope; see the preview for the returned-row and cap details.';
+      success(`${title} CSV downloaded.${scope}`);
     } catch (error) {
       danger(error instanceof Error ? error.message : 'The report could not be exported.');
     } finally {

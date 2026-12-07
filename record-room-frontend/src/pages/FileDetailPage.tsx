@@ -97,7 +97,7 @@ function FileRecord({ fileId }: { fileId: string }) {
     ? 'preview'
     : pathname.endsWith('/studio')
       ? 'studio'
-      : mapsEnabled && pathname.endsWith('/map')
+      : pathname.endsWith('/map')
         ? 'map'
         : pathname.endsWith('/details')
           ? 'details'
@@ -1235,7 +1235,23 @@ function FileRecord({ fileId }: { fileId: string }) {
 
       {/* TAB 5: Map (Large format / A0 optimized) */}
       {tab === 'map' && (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        !mapsEnabled ? (
+          <Card>
+            <EmptyState
+              title="Maps are unavailable"
+              description="The Maps feature is switched off for this deployment. This file is still available in Documents."
+              action={
+                <Link
+                  to={versionHref('scan')}
+                  className="focus-ring rounded-lg border border-base px-3 py-2 text-sm font-semibold"
+                >
+                  Open document
+                </Link>
+              }
+            />
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
           {/* Main Map Viewer */}
           <div className="min-w-0">
             {selectedMap?.hasDocument ? (
@@ -1350,7 +1366,8 @@ function FileRecord({ fileId }: { fileId: string }) {
               )}
             </Card>
           </div>
-        </div>
+          </div>
+        )
       )}
 
       {/* Dialog Modals */}

@@ -184,9 +184,7 @@ export function App() {
             />
             <Route
               path="/files/:fileId/map"
-              element={
-                <RequireFeature feature="maps">{guarded(FileDetailPage, 'files.view')}</RequireFeature>
-              }
+              element={guarded(FileDetailPage, 'files.view')}
             />
             <Route
               path="/maps"

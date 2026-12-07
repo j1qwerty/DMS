@@ -1880,7 +1880,12 @@ export function ScanStudioPage() {
             {/* Background queue chip: upload progress only — extraction and OCR
               continue in the background without blocking the grid. */}
             {queue && (
-              <div className="flex items-center gap-3 rounded-xl border border-base bg-[var(--rr-bg)] p-3">
+              <div
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                className="flex items-center gap-3 rounded-xl border border-base bg-[var(--rr-bg)] p-3"
+              >
                 <Spinner size={16} className="animate-spin text-accent" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-semibold">
