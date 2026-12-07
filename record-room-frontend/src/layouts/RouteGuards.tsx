@@ -6,6 +6,7 @@ import { useDb } from '../hooks/useService';
 import { useSession } from '../hooks/useService';
 import { can, type Permission } from '../services/permissions';
 import type { AppUser } from '../types';
+import { returnPathFromLocation } from './returnPath';
 
 /**
  * Re-renders when the session changes.
@@ -30,7 +31,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const user = useSessionUser();
 
   if (!user) {
-    const from = `${location.pathname}${location.search}${location.hash}`;
+    const from = returnPathFromLocation(location);
     return <Navigate to="/login" replace state={{ from }} />;
   }
   return <>{children}</>;
@@ -50,7 +51,7 @@ export function RequirePermission({
   const { user, capabilities, refreshCapabilities } = useSession();
   const location = useLocation();
   if (!user) {
-    const from = `${location.pathname}${location.search}${location.hash}`;
+    const from = returnPathFromLocation(location);
     return <Navigate to="/login" replace state={{ from }} />;
   }
 

@@ -453,6 +453,8 @@ app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJo
     job => job.RecoverAttachmentOcrJobsAsync(CancellationToken.None));
 app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
     job => job.RecoverScanOcrJobsAsync(CancellationToken.None));
+app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
+    job => job.ReconcileStudioPdfImportJobsAsync(CancellationToken.None));
 
 // ------------------------------------------------------------------ scheduling
 // Guarded by configuration: a test run or a read-only replica should not start
@@ -487,6 +489,12 @@ if (app.Configuration.GetValue("Hangfire:EnableScheduling", true))
     recurring.AddOrUpdate<ScanProcessingJobs>(
         "reconcile-scan-ocr-jobs",
         job => job.ReconcileScanOcrJobsAsync(CancellationToken.None),
+        Cron.Minutely(),
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
+    recurring.AddOrUpdate<ScanProcessingJobs>(
+        "reconcile-studio-pdf-import-jobs",
+        job => job.ReconcileStudioPdfImportJobsAsync(CancellationToken.None),
         Cron.Minutely(),
         new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 

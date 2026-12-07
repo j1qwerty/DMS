@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using RecordRoom.Api.Application.Contracts;
@@ -518,6 +519,90 @@ public class ScanProcessingJobs(
     public async Task ReconcileScanOcrJobsAsync(CancellationToken ct = default) =>
         await ReconcileScanOcrJobsAsync(startupRecovery: false, ct);
 
+    /// <summary>Dispatches durable Studio PDF imports left requested or interrupted by a restart.</summary>
+    public async Task ReconcileStudioPdfImportJobsAsync(CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var queue = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
+        var staleBefore = DateTime.UtcNow.AddMinutes(-15);
+        await db.StudioPdfImportJobs
+            .Where(job => job.Status == "Running" && (job.StartedAt == null || job.StartedAt <= staleBefore))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(job => job.Status, "Queued")
+                .SetProperty(job => job.Stage, "Recovery queued")
+                .SetProperty(job => job.StartedAt, (DateTime?)null), ct);
+        var pending = await db.StudioPdfImportJobs.AsNoTracking()
+            .Where(job => job.Status == "Requested" || job.Status == "Queued")
+            .OrderBy(job => job.RequestedAt)
+            .Take(100)
+            .Select(job => new { job.Id, job.DocumentId })
+            .ToArrayAsync(ct);
+        foreach (var job in pending)
+        {
+            try
+            {
+                queue.Enqueue<ScanProcessingJobs>(worker =>
+                    worker.ImportStudioPdfAsync(job.DocumentId, job.Id, CancellationToken.None));
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not redispatch Studio PDF import job {JobId}.", job.Id);
+            }
+        }
+    }
+
+    [DisableConcurrentExecution("recordroom-studio-pdf-import", 1800)]
+    [AutomaticRetry(Attempts = 0)]
+    public async Task ImportStudioPdfAsync(long documentId, Guid jobId, CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var job = await db.StudioPdfImportJobs.FirstOrDefaultAsync(row => row.Id == jobId
+            && row.DocumentId == documentId, ct);
+        if (job is null || job.Status is "Completed" or "Failed") return;
+
+        var now = DateTime.UtcNow;
+        var claimed = await db.StudioPdfImportJobs
+            .Where(row => row.Id == jobId && (row.Status == "Requested" || row.Status == "Queued"))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(row => row.Status, "Running")
+                .SetProperty(row => row.Stage, "Preparing")
+                .SetProperty(row => row.StartedAt, now)
+                .SetProperty(row => row.FinishedAt, (DateTime?)null)
+                .SetProperty(row => row.FailureCode, (string?)null), ct);
+        if (claimed == 0) return;
+        db.Entry(job).State = EntityState.Detached;
+
+        try
+        {
+            var outcome = await ProcessDocumentAsync(documentId, rerun: false, ct, jobId);
+            if (outcome.FailureCode is not null)
+                await FinishStudioImportFailureAsync(db, jobId, outcome.FailureCode);
+        }
+        catch (OperationCanceledException)
+        {
+            logger.LogWarning("Studio PDF import job {JobId} was interrupted; reconciliation will resume it.", jobId);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var category = ClassifyOcrFailure(ex);
+            logger.LogWarning("Studio PDF import job {JobId} failed with category {FailureCategory}.", jobId, category);
+            await FinishStudioImportFailureAsync(db, jobId, category);
+        }
+    }
+
+    private static async Task FinishStudioImportFailureAsync(AppDbContext db, Guid jobId, string failureCode)
+    {
+        await db.StudioPdfImportJobs.Where(row => row.Id == jobId && row.Status == "Running")
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(row => row.Status, "Failed")
+                .SetProperty(row => row.Stage, "Failed")
+                .SetProperty(row => row.FailureCode, failureCode)
+                .SetProperty(row => row.FinishedAt, DateTime.UtcNow), CancellationToken.None);
+    }
+
     private async Task ReconcileScanOcrJobsAsync(bool startupRecovery, CancellationToken ct)
     {
         using var scope = services.CreateScope();
@@ -804,7 +889,7 @@ public class ScanProcessingJobs(
     };
 
     private async Task<DocumentOcrPassOutcome> ProcessDocumentAsync(
-        long documentId, bool rerun, CancellationToken ct)
+        long documentId, bool rerun, CancellationToken ct, Guid? studioImportJobId = null)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -814,7 +899,18 @@ public class ScanProcessingJobs(
         var doc = await db.FileDocuments.Include(d => d.RecordFile).FirstOrDefaultAsync(d => d.Id == documentId, ct);
         if (doc?.RecordFile is not { } file)
             return new(null, 0, 0, "source_missing");
-        if (!rerun && doc.OcrProcessedAt is not null && !doc.ImportToStudio)
+        StudioPdfImportJob? studioJob = null;
+        if (studioImportJobId is not null)
+        {
+            studioJob = await db.StudioPdfImportJobs.FirstOrDefaultAsync(row => row.Id == studioImportJobId
+                && row.DocumentId == documentId, ct);
+            if (studioJob is null || studioJob.Status != "Running") return new(doc.PageCount, 0, doc.OcrRevision, null);
+            if (studioJob.RecordFileId != doc.RecordFileId || studioJob.SourceVersion != doc.Version
+                || !string.Equals(studioJob.SourceSha256, doc.Sha256, StringComparison.OrdinalIgnoreCase))
+                return new(doc.PageCount, 0, doc.OcrRevision, "source_changed");
+        }
+        var importToStudio = doc.ImportToStudio || studioJob is not null;
+        if (!rerun && doc.OcrProcessedAt is not null && !importToStudio)
             return new(doc.PageCount, 0, doc.OcrRevision, null);
 
         var saved = await RecordFileDocumentsService.ReadSavedOcrAsync(doc, store, logger, ct);
@@ -827,6 +923,12 @@ public class ScanProcessingJobs(
         using var buffer = new MemoryStream();
         await stream.CopyToAsync(buffer, ct);
         var bytes = buffer.ToArray();
+        if (studioJob is not null)
+        {
+            var contentHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            if (!string.Equals(contentHash, studioJob.SourceSha256, StringComparison.OrdinalIgnoreCase))
+                return new(doc.PageCount, 0, doc.OcrRevision, "source_hash_mismatch");
+        }
 
         Dictionary<int, string>? extracted = null;
         Exception? extractionError = null;
@@ -843,8 +945,11 @@ public class ScanProcessingJobs(
         var committed = false;
         try
         {
-            if (doc.ImportToStudio)
+            if (importToStudio)
             {
+                if (studioJob is not null)
+                    await db.StudioPdfImportJobs.Where(row => row.Id == studioJob.Id && row.Status == "Running")
+                        .ExecuteUpdateAsync(update => update.SetProperty(row => row.Stage, "Rasterizing"), ct);
                 foreach (var (page, image) in OcrTextExtractor.RasterizePdf(bytes))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -868,7 +973,7 @@ public class ScanProcessingJobs(
                             pages[page] = text;
                     }
 
-                if (doc.ImportToStudio && studioPages.Count > 0)
+                if (importToStudio && studioPages.Count > 0)
                 {
                     var siblings = db.ScanPages.Where(d => d.Barcode == file.Barcode);
                     var nextPage = await siblings.MaxAsync(row => (int?)row.PageNo, ct) ?? 0;
@@ -892,12 +997,21 @@ public class ScanProcessingJobs(
                     await audit.LogAsync(db, AuditAction.Create, "FileScanPage", doc.Id.ToString(),
                         "-", $"{studioPages.Count} pages from {doc.OriginalFileName}",
                         $"Imported PDF pages uploaded by {doc.UploadedBy} into Studio for {file.Barcode}", ct);
-                    doc.ImportToStudio = false;
+                    if (doc.ImportToStudio) doc.ImportToStudio = false;
                 }
 
                 doc.OcrPagesJson = JsonSerializer.Serialize(pages);
                 if (extracted is not null && extractionError is null) doc.OcrProcessedAt = DateTime.UtcNow;
                 doc.OcrRevision++;
+                if (studioJob is not null)
+                {
+                    studioJob.Status = "Completed";
+                    studioJob.Stage = extractionError is null ? "Completed" : "Imported; OCR failed";
+                    studioJob.PagesImported = studioPages.Count;
+                    studioJob.TotalPages = doc.PageCount ?? studioPages.Count;
+                    studioJob.FailureCode = null;
+                    studioJob.FinishedAt = DateTime.UtcNow;
+                }
                 try
                 {
                     await db.SaveChangesAsync(ct);
@@ -934,7 +1048,9 @@ public class ScanProcessingJobs(
             }
         }
 
-        var failure = extractionError is null ? null : "ocr_failed";
+        var failure = studioImportJobId is not null && committed
+            ? null
+            : extractionError is null ? null : "ocr_failed";
         if (!committed) failure ??= "source_missing";
         return new(doc.PageCount, extracted?.Count ?? 0, doc.OcrRevision, failure);
     }

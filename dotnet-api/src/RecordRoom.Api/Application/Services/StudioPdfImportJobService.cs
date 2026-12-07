@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
+using Hangfire;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Jobs;
 
 namespace RecordRoom.Api.Application.Services;
 
@@ -15,9 +17,13 @@ public interface IStudioPdfImportJobService
 
 /// <summary>
 /// Stores an import request independently of OCR jobs and scan review state.
-/// The request remains at AwaitingProcessor until a Studio import worker claims it.
+/// Requests are persisted before dispatch so startup and recurring recovery can
+/// retry a failed Hangfire enqueue.
 /// </summary>
-public sealed class StudioPdfImportJobService(AppDbContext db) : IStudioPdfImportJobService
+public sealed class StudioPdfImportJobService(
+    AppDbContext db,
+    IBackgroundJobClient backgroundJobs,
+    ILogger<StudioPdfImportJobService> logger) : IStudioPdfImportJobService
 {
     private static StudioPdfImportJobDto ToDto(StudioPdfImportJob job) => new(
         job.Id, job.RecordFileId, job.DocumentId, job.SourceVersion, job.SourceSha256,
@@ -39,7 +45,11 @@ public sealed class StudioPdfImportJobService(AppDbContext db) : IStudioPdfImpor
                 && (job.Status == "Requested" || job.Status == "Queued" || job.Status == "Running"))
             .OrderByDescending(job => job.RequestedAt)
             .FirstOrDefaultAsync(ct);
-        if (active is not null) return Result<StudioPdfImportJobDto>.Ok(ToDto(active));
+        if (active is not null)
+        {
+            if (active.Status is "Requested" or "Queued") TryEnqueue(active.Id, documentId);
+            return Result<StudioPdfImportJobDto>.Ok(ToDto(active));
+        }
 
         var job = new StudioPdfImportJob
         {
@@ -57,6 +67,7 @@ public sealed class StudioPdfImportJobService(AppDbContext db) : IStudioPdfImpor
         try
         {
             await db.SaveChangesAsync(ct);
+            TryEnqueue(job.Id, documentId);
             return Result<StudioPdfImportJobDto>.Ok(ToDto(job));
         }
         catch (DbUpdateException)
@@ -67,8 +78,28 @@ public sealed class StudioPdfImportJobService(AppDbContext db) : IStudioPdfImpor
                     && (candidate.Status == "Requested" || candidate.Status == "Queued" || candidate.Status == "Running"))
                 .OrderByDescending(candidate => candidate.RequestedAt)
                 .FirstOrDefaultAsync(ct);
-            if (active is not null) return Result<StudioPdfImportJobDto>.Ok(ToDto(active));
+            if (active is not null)
+            {
+                if (active.Status is "Requested" or "Queued") TryEnqueue(active.Id, documentId);
+                return Result<StudioPdfImportJobDto>.Ok(ToDto(active));
+            }
             return Result<StudioPdfImportJobDto>.Fail("Studio import request could not be saved. Retry the request.", "studioImport");
+        }
+    }
+
+    private void TryEnqueue(Guid jobId, long documentId)
+    {
+        try
+        {
+            backgroundJobs.Enqueue<ScanProcessingJobs>(worker =>
+                worker.ImportStudioPdfAsync(documentId, jobId, CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            // The request row remains the durable source of truth. Startup and
+            // recurring reconciliation will dispatch it again.
+            logger.LogWarning(ex, "Could not dispatch Studio PDF import job {JobId} for document {DocumentId}.",
+                jobId, documentId);
         }
     }
 

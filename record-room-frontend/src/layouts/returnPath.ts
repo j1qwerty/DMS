@@ -1,6 +1,8 @@
 const DEFAULT_RETURN_PATH = '/files';
 const INTERNAL_BASE = new URL('https://recordroom.invalid');
 
+type RouterLocation = Pick<Location, 'pathname' | 'search' | 'hash'>;
+
 function containsControlCharacter(value: string): boolean {
   return Array.from(value).some((character) => {
     const code = character.charCodeAt(0);
@@ -27,4 +29,9 @@ export function safeReturnPath(value: unknown): string {
   } catch {
     return DEFAULT_RETURN_PATH;
   }
+}
+
+/** Captures the complete in-app location before a signed-out route redirects to login. */
+export function returnPathFromLocation(location: RouterLocation): string {
+  return safeReturnPath(`${location.pathname}${location.search}${location.hash}`);
 }
