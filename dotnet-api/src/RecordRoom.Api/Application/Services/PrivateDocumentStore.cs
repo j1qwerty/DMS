@@ -24,6 +24,8 @@ public interface IPrivateDocumentStore
     string RootPath { get; }
     /// <summary>Checks that the configured private volume currently accepts a tiny write.</summary>
     bool ProbeWritable();
+    /// <summary>Removes old, exclusively-available temporary upload writes. Published blobs are never candidates.</summary>
+    int CleanupAbandonedPendingWrites();
     Task<Result<StoredDocument>> SaveAsync(IFormFile? upload, CancellationToken ct = default);
     /// <summary>Stores bytes the API itself produced (generated deliverables), under the same rules as uploads.</summary>
     Task<Result<StoredDocument>> SaveBytesAsync(byte[] bytes, string fileName, string contentType, CancellationToken ct = default);
@@ -44,6 +46,7 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
     public const long DefaultMaxUploadBytes = 48L * 1024 * 1024;
     private static readonly TimeSpan AbandonedWriteAge = TimeSpan.FromHours(24);
     private readonly string _rootPath;
+    private readonly ILogger<PrivateDocumentStore> _logger;
     public long MaxUploadBytes { get; }
 
     /// <summary>
@@ -75,8 +78,12 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
         }
     }
 
-    public PrivateDocumentStore(IConfiguration configuration, IHostEnvironment environment)
+    public PrivateDocumentStore(
+        IConfiguration configuration,
+        IHostEnvironment environment,
+        ILogger<PrivateDocumentStore> logger)
     {
+        _logger = logger;
         var configuredRoot = configuration["FileStorage:RootPath"];
         _rootPath = string.IsNullOrWhiteSpace(configuredRoot)
             ? Path.Combine(environment.ContentRootPath, "App_Data", "documents")
@@ -85,7 +92,7 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
                 : Path.GetFullPath(Path.Combine(environment.ContentRootPath, configuredRoot));
         var configuredMax = configuration.GetValue<long?>("FileStorage:MaxUploadBytes") ?? DefaultMaxUploadBytes;
         MaxUploadBytes = Math.Clamp(configuredMax, 1L, DefaultMaxUploadBytes);
-        RemoveAbandonedPendingWrites();
+        CleanupAbandonedPendingWrites();
     }
 
     public async Task<Result<StoredDocument>> SaveAsync(IFormFile? upload, CancellationToken ct = default)
@@ -281,9 +288,9 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
         return Path.Combine(_rootPath, key);
     }
 
-    private void RemoveAbandonedPendingWrites()
+    public int CleanupAbandonedPendingWrites()
     {
-        if (!Directory.Exists(_rootPath)) return;
+        if (!Directory.Exists(_rootPath)) return 0;
 
         var cutoffUtc = DateTime.UtcNow - AbandonedWriteAge;
         IEnumerable<string> pendingFiles;
@@ -293,9 +300,11 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return;
+            _logger.LogWarning(ex, "Could not enumerate abandoned document writes under {RootPath}.", _rootPath);
+            return 0;
         }
 
+        var removed = 0;
         foreach (var path in pendingFiles)
         {
             var name = Path.GetFileName(path);
@@ -318,13 +327,17 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
                 }
 
                 File.Delete(path);
+                removed++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // A concurrent writer, delete, or restricted volume is retried
-                // on the next process start; cleanup must not block API startup.
+                // A concurrent writer or restricted volume is retried on the
+                // next sweep; cleanup must not block API startup.
+                _logger.LogWarning(ex, "Could not remove abandoned document write {PendingPath}.", path);
             }
         }
+
+        return removed;
     }
 
     private static string SafeFileName(string? supplied, string extension)

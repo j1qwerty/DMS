@@ -789,6 +789,52 @@ export function PageOcrViewer({
         </div>
       )}
 
+      {showOcr && ocrRun.supported && (
+        <div className="border-b border-base bg-[var(--rr-bg)] px-3 py-2.5 sm:px-4">
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1">
+              <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--rr-muted)]">
+                OCR activity · this attachment
+              </p>
+              {ocrRun.loading && !ocrRun.job ? (
+                <OcrRunStatus label="Checking the latest OCR run…" active />
+              ) : ocrRun.job ? (
+                <DocumentOcrRunStatus job={ocrRun.job} submitting={ocrRun.submitting} />
+              ) : ocrRun.submitting ? (
+                <DocumentOcrRunStatus job={null} submitting />
+              ) : (
+                <p className="muted text-xs">No OCR run recorded for this attachment yet.</p>
+              )}
+            </div>
+            {editMode && canEdit && attachment && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="w-full shrink-0 sm:w-auto"
+                disabled={
+                  ocrRun.loading || ocrRun.error !== null || ocrRun.active || ocrRun.submitting
+                }
+                onClick={() => void ocrRun.start()}
+              >
+                Re-run document OCR
+              </Button>
+            )}
+          </div>
+          {ocrRun.submitError && <OcrRunStatus label={ocrRun.submitError} error />}
+          {ocrRun.error && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="muted text-xs" role="status">
+                Could not refresh OCR status.
+              </p>
+              <Button size="sm" variant="ghost" onClick={ocrRun.reload}>
+                Refresh status
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div
         className={cn(
           'grid min-w-0',
@@ -973,38 +1019,6 @@ export function PageOcrViewer({
                     Keep draft and close
                   </Button>
                 </div>
-              </div>
-            )}
-            {ocrRun.supported && (
-              <div className="shrink-0 space-y-2 px-3 pt-3">
-                {ocrRun.loading && !ocrRun.job && (
-                  <OcrRunStatus label="Checking the latest OCR run…" active />
-                )}
-                <DocumentOcrRunStatus job={ocrRun.job} submitting={ocrRun.submitting} />
-                {ocrRun.submitError && <OcrRunStatus label={ocrRun.submitError} error />}
-                {editMode && canEdit && attachment && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={
-                      ocrRun.loading || ocrRun.error !== null || ocrRun.active || ocrRun.submitting
-                    }
-                    onClick={() => void ocrRun.start()}
-                  >
-                    Re-run document OCR
-                  </Button>
-                )}
-                {ocrRun.error && (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="muted text-xs" role="status">
-                      Could not refresh OCR status.
-                    </p>
-                    <Button size="sm" variant="ghost" onClick={ocrRun.reload}>
-                      Refresh status
-                    </Button>
-                  </div>
-                )}
               </div>
             )}
             {attachment && !ocrRun.supported && (

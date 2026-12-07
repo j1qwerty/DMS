@@ -232,6 +232,7 @@ builder.Services.AddScoped<IFilesService, FilesService>();
 builder.Services.AddScoped<IRecordFileDocumentsService, RecordFileDocumentsService>();
 builder.Services.AddScoped<IStudioPdfImportJobService, StudioPdfImportJobService>();
 builder.Services.AddSingleton<IPrivateDocumentStore, PrivateDocumentStore>();
+builder.Services.AddHostedService<PendingDocumentWriteCleanupService>();
 builder.Services.AddScoped<IIssuesService, IssuesService>();
 builder.Services.AddScoped<IFileScansService, FileScansService>();
 builder.Services.AddScoped<IPdfCompressionService, PdfCompressionService>();

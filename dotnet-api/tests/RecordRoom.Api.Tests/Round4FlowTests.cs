@@ -213,7 +213,7 @@ public sealed class Round4FlowTests
 
             var audit = new AuditWriter(User, new NoopRealtime(), new MemoryCacheService(new MemoryCache(
                 new MemoryCacheOptions())));
-            var store = new PrivateDocumentStore(configuration, new TestEnvironment(StoreRoot));
+            var store = new PrivateDocumentStore(configuration, new TestEnvironment(StoreRoot), NullLogger<PrivateDocumentStore>.Instance);
             DocumentStore = store;
             var flags = new FeatureFlags(configuration);
             var fileRefs = new FileRefs(Db, flags);

@@ -95,7 +95,7 @@ public sealed class DocumentOcrJobTests
                 ["Ocr:Enabled"] = "true",
                 ["Search:UseFullText"] = "false",
             }).Build();
-            Store = new PrivateDocumentStore(configuration, new TestEnvironment(Root));
+            Store = new PrivateDocumentStore(configuration, new TestEnvironment(Root), NullLogger<PrivateDocumentStore>.Instance);
             var user = new TestUser();
             var audit = new AuditWriter(user, new NoopRealtime(),
                 new MemoryCacheService(new Microsoft.Extensions.Caching.Memory.MemoryCache(

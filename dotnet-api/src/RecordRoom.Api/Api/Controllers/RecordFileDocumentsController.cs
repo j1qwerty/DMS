@@ -51,6 +51,8 @@ public sealed class RecordFileDocumentsController(
     [HttpGet("{documentId:long}/studio-import/jobs/latest")]
     public async Task<IResult> LatestStudioImport(int fileId, long documentId, CancellationToken ct)
     {
+        if (!await DocumentBelongsToFileAsync(fileId, documentId, ct)) return Results.NotFound();
+
         var job = await studioImports.LatestAsync(fileId, documentId, ct);
         return job is null
             ? Results.Ok(ApiResponse<StudioPdfImportJobDto?>.Ok(null))
@@ -61,6 +63,8 @@ public sealed class RecordFileDocumentsController(
     [HttpGet("{documentId:long}/studio-import/jobs/{jobId:guid}")]
     public async Task<IResult> StudioImport(int fileId, long documentId, Guid jobId, CancellationToken ct)
     {
+        if (!await DocumentBelongsToFileAsync(fileId, documentId, ct)) return Results.NotFound();
+
         var job = await studioImports.GetAsync(fileId, documentId, jobId, ct);
         return job is null
             ? Results.Ok(ApiResponse<StudioPdfImportJobDto?>.Ok(null))
@@ -160,6 +164,12 @@ public sealed class RecordFileDocumentsController(
 
         return Results.Conflict(new ApiResponse<DocumentOcrConflict>(false, new(result.Value.Revision),
             [new("Saved OCR changed while you were editing. Review the latest text before saving again.", "expectedRevision")]));
+    }
+
+    private async Task<bool> DocumentBelongsToFileAsync(int fileId, long documentId, CancellationToken ct)
+    {
+        var rows = await documents.ListAsync(fileId, ct);
+        return rows?.Any(document => document.Id == documentId) is true;
     }
 }
 

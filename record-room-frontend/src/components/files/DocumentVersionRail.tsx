@@ -122,6 +122,7 @@ export function DocumentVersionRail({
                 <button
                   type="button"
                   aria-current={selected ? 'true' : undefined}
+                  aria-label={`${selected ? 'Selected source' : 'Select source'}: ${source}, ${version.filename}, ${version.versionLabel}`}
                   onClick={() => onSelect(key)}
                   className="focus-ring flex w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-[var(--rr-surface-2)]"
                 >
@@ -131,10 +132,20 @@ export function DocumentVersionRail({
                     className={cn('mt-0.5 shrink-0', selected ? 'text-accent' : 'muted')}
                   />
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold" title={version.filename}>
-                      {version.filename}
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span
+                        className="min-w-0 flex-1 break-words text-sm font-semibold"
+                        title={version.filename}
+                      >
+                        {version.filename}
+                      </span>
+                      {selected && (
+                        <span className="shrink-0 rounded-full bg-[var(--rr-accent-fill)] px-2 py-0.5 text-[10px] font-semibold leading-4 text-white">
+                          Selected
+                        </span>
+                      )}
                     </span>
-                    <span className="muted mt-0.5 block text-xs">{meta}</span>
+                    <span className="muted mt-0.5 block break-words text-xs leading-4">{meta}</span>
                     <span className="muted mt-0.5 block text-xs">
                       {new Date(version.updatedAt).toLocaleDateString()}
                       {version.sizeBytes ? ` · ${formatDocumentSize(version.sizeBytes)}` : ''}

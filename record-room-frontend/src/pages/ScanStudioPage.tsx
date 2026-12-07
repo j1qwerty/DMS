@@ -1370,6 +1370,20 @@ export function ScanStudioPage() {
   const latestProcessingCount = [...latestPages.values()].filter(
     (scan) => scan.status === 'Processing',
   ).length;
+  const latestOcrTextCount = [...latestPages.values()].filter(
+    (scan) => scan.status !== 'Processing' && Boolean(scan.ocrText?.trim()),
+  ).length;
+  const latestOcrTextMissingCount = Math.max(
+    0,
+    latestPages.size - latestProcessingCount - latestOcrTextCount,
+  );
+  const ocrCoverageSummary = [
+    `${latestOcrTextCount} latest page(s) have saved text`,
+    latestProcessingCount > 0 ? `${latestProcessingCount} processing` : null,
+    latestOcrTextMissingCount > 0 ? `${latestOcrTextMissingCount} without saved text` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const latestReviewComplete =
     latestPages.size > 0 && [...latestPages.values()].every((scan) => scan.status === 'Approved');
   const pendingImportCount = documents.filter((document) => document.studioImportPending).length;
@@ -1431,6 +1445,11 @@ export function ScanStudioPage() {
             >
               <Badge tone={scans.length > 0 ? 'info' : 'neutral'}>{scans.length} pages</Badge>
               {pendingReviewCount > 0 && <Badge tone="warning">{pendingReviewCount} to review</Badge>}
+              {latestPages.size > 0 && (
+                <Badge tone={latestOcrTextCount > 0 ? 'success' : 'neutral'}>
+                  {latestOcrTextCount}/{latestPages.size} latest pages with OCR text
+                </Badge>
+              )}
               {buildablePageCount > 0 && (
                 <Badge tone="success">{buildablePageCount} buildable</Badge>
               )}
@@ -1502,8 +1521,8 @@ export function ScanStudioPage() {
               }
               detail={
                 canReview
-                  ? 'Review status is shown on each page.'
-                  : 'Review permission is required for review actions.'
+                  ? `${ocrCoverageSummary}. Review status is shown on each page.`
+                  : `${ocrCoverageSummary}. Review permission is required for review actions.`
               }
               complete={latestReviewComplete}
             />
@@ -1926,6 +1945,14 @@ export function ScanStudioPage() {
                           {scan.filename}
                         </p>
                         <p className="mt-1 text-[10px] font-medium">Review: {scan.status}</p>
+                        <p className="muted mt-1 flex items-center gap-1 text-[10px]">
+                          <TextAa size={12} aria-hidden="true" />
+                          {scan.status === 'Processing'
+                            ? 'OCR: Processing'
+                            : scan.ocrText?.trim()
+                              ? 'OCR: Text saved'
+                              : 'OCR: No text saved'}
+                        </p>
                         {reorderMode && (
                           <div className="mt-2 flex flex-wrap justify-end gap-1 border-t border-base pt-2">
                             <Button

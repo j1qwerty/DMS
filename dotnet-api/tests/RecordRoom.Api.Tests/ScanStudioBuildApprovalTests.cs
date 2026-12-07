@@ -99,7 +99,7 @@ public sealed class ScanStudioBuildApprovalTests
             {
                 ["FileStorage:RootPath"] = root,
             }).Build();
-            Store = new PrivateDocumentStore(config, new TestEnvironment(root));
+            Store = new PrivateDocumentStore(config, new TestEnvironment(root), NullLogger<PrivateDocumentStore>.Instance);
             var user = new TestUser();
             var audit = new AuditWriter(user, new NoopRealtime(), new MemoryCacheService(new MemoryCache(new MemoryCacheOptions())));
             Studio = new ScanStudioService(Db, audit, user, Store, null!, null!, NullLogger<ScanStudioService>.Instance);

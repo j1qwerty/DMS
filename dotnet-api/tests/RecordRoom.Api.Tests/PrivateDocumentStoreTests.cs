@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using RecordRoom.Api.Application.Services;
 
 namespace RecordRoom.Api.Tests;
@@ -86,7 +87,7 @@ public sealed class PrivateDocumentStoreTests
                 ["FileStorage:MaxUploadBytes"] = "1048576",
             })
             .Build();
-        return new PrivateDocumentStore(configuration, new TestHostEnvironment());
+        return new PrivateDocumentStore(configuration, new TestHostEnvironment(), NullLogger<PrivateDocumentStore>.Instance);
     }
 
     private static FormFile CreateFormFile(Stream stream, string filename) => new(

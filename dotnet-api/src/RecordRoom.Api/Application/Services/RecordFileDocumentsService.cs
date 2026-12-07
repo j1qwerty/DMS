@@ -189,7 +189,21 @@ public sealed class RecordFileDocumentsService(
             .FirstOrDefaultAsync(d => d.Id == documentId && d.RecordFileId == fileId, ct);
         if (row is null) return null;
 
-        return new DocumentOcrSnapshotDto(await ReadSavedOcrAsync(row, documentStore, logger, ct),
+        var pages = await ReadSavedOcrAsync(row, documentStore, logger, ct);
+        if (row.OcrPagesJson is null && pages.Count > 0)
+        {
+            // Older attachment OCR lives in a private <GUID>.ocr.json sidecar.
+            // Materialize it into the indexed SQL column on first read so registry
+            // search can find it. A conditional update leaves concurrent corrections
+            // or another migration attempt untouched; this is storage migration, not
+            // a new OCR result, so the visible OCR revision does not change.
+            var json = JsonSerializer.Serialize(pages);
+            await db.FileDocuments
+                .Where(d => d.Id == documentId && d.RecordFileId == fileId && d.OcrPagesJson == null)
+                .ExecuteUpdateAsync(update => update.SetProperty(d => d.OcrPagesJson, json), ct);
+        }
+
+        return new DocumentOcrSnapshotDto(pages,
             ReadCorrectedOcrPages(row).Order().ToArray(), row.OcrRevision);
     }
 
