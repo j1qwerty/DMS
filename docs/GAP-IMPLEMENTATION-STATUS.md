@@ -9,7 +9,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 - **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
 - `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
 
-| `BATCH35` `fix(gaps): resume Studio imports and attachment uploads` | FE-10, FE-11, BE-03B | Studio rail now begins at 1280px and stacks below it; registration persists account-scoped attachment recovery metadata, verifies reselected content, reconciles reserved scan rows, blocks overwriting unresolved recovery, and guards account-switch continuations; same-job Studio import persists each page checkpoint and resumes from committed page rows. Frontend build passed (5,276 modules; existing Rollup warnings); API solution build passed (0 errors; final incremental build 0 warnings). No tests/API/SQL/browser checks. | See Batch 35 in the manual plan. Commit hash is recorded after commit. |
+| `e4a24c9` `fix(gaps): resume imports and attachment uploads` | FE-10, FE-11, BE-03B | Studio rail now begins at 1280px and stacks below it; registration persists account-scoped attachment recovery metadata, verifies reselected content, reconciles reserved scan rows, blocks overwriting unresolved recovery, and guards account-switch continuations; same-job Studio import persists each page checkpoint and resumes from committed page rows. Frontend build passed (5,276 modules; existing Rollup warnings); API solution build passed (0 errors; final incremental build 0 warnings). No tests/API/SQL/browser checks. | See Batch 35 in the manual plan. |
 | `889adc4` `fix(gaps): make scan uploads replay-safe` | FE-21, BE-10, BE-19 | Searchable barcode target empty/loading/error states; scan upload operation receipts and replay handling; retired unused sample forecast controller/model. Frontend build passed (5,275 modules). First API build exposed nullable wrapper returns in recovery; fixed, then full solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 31 in the manual plan. |
 | `b197762` `fix(gaps): improve OCR and document workflows` | FE-02, FE-03, FE-10, BE-06, BE-07, BE-12 | Reader source selection, visible attachment OCR activity, Studio latest-page OCR coverage, lazy legacy OCR-sidecar indexing, deleted-attachment import-status guard, and recurring abandoned-upload-temp cleanup. Frontend production build passed (5,275 modules). API solution build passed after updating four constructor call sites in test fixtures for the logger dependency (0 errors; final incremental build reported 0 warnings). No tests/API/SQL/browser checks. | See Batch 32 in the manual plan. |
 
@@ -96,15 +96,15 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-04 | PARTIAL | `8401071` (plus `dd2450b` and `a5942d2`) |
 | FE-06 | PARTIAL | `c51f2e9` |
 | FE-07 | PARTIAL | `b3fad3f` |
-| FE-10 | PARTIAL | Batch 35 (plus `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
-| FE-11 | PARTIAL | Batch 35 (plus `cf2e5b4` and `03cac89`) |
+| FE-10 | PARTIAL | `e4a24c9` (plus `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
+| FE-11 | PARTIAL | `e4a24c9` (plus `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `b81ef48` (plus `1884677`) |
 | FE-16 | PARTIAL | `31c1bff` (plus `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
 | FE-21 | PARTIAL | `b197762` (plus `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `b443773` |
 | FE-30 | PARTIAL | `1531792` |
-| BE-03B | PARTIAL | Batch 35 (plus `8401071`, `e3743d6` and `ba6ed3b`) |
+| BE-03B | PARTIAL | `e4a24c9` (plus `8401071`, `e3743d6` and `ba6ed3b`) |
 | BE-05 | PARTIAL | `b4016ac` |
 | BE-06 | PARTIAL | `b197762` (plus `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `37d9a32` (plus `889adc4`, `81e53e6` and `03cac89`) |

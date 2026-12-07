@@ -13,6 +13,8 @@ This file tracks what to verify manually while implementation continues. Automat
 
 Batch 35 production builds passed: frontend `pnpm build` transformed 5,276 modules (existing SignalR annotation and empty `pretext` chunk warnings); API `dotnet build` passed with 0 errors (one run reported the two existing nullable warnings; the final incremental build reported 0 warnings). No tests, lint, format, HTTP/API calls, SQL, migrations, browser checks or screenshots were run. Frontend recovery received independent read-only Luna review; the reported overwrite, account-switch clearing and scan-reconciliation gaps were addressed before the final build. Manual acceptance remains pending.
 
+Implementation commit `e4a24c9d200e5177d0d532efd10a6c7e05a0348b` (`fix(gaps): resume imports and attachment uploads`) was pushed to `origin/v2c`. No runtime checks were run.
+
 ## Batch 34 — workspace OCR history and import page lineage; 2026-12-07
 
 | Finding | Manual acceptance checklist |
