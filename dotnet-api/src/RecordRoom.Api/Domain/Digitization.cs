@@ -27,6 +27,8 @@ public class FileScanPage
     public int? PageCount { get; set; }
     /// <summary>1-based page within a multi-page PDF that this row represents.</summary>
     public int? PageIndex { get; set; }
+    /// <summary>Durable import attempt that produced this page; PageIndex is its source PDF page.</summary>
+    public Guid? StudioPdfImportJobId { get; set; }
 
     // ------------------------------------------------------------- scan studio
     /// <summary>

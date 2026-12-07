@@ -203,12 +203,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.ProcessedBy).HasMaxLength(64);
             e.Property(x => x.OcrRevision).IsConcurrencyToken();
             e.Property(x => x.OcrTextSource).HasMaxLength(24);
+            e.HasIndex(x => new { x.StudioPdfImportJobId, x.PageIndex }).IsUnique()
+                .HasFilter("[StudioPdfImportJobId] IS NOT NULL AND [PageIndex] IS NOT NULL");
             e.HasIndex(x => new { x.Barcode, x.PageNo, x.Version }).IsUnique();
             e.HasIndex(x => x.Status);
             // The studio lists pages in composition order.
             e.HasIndex(x => new { x.Barcode, x.OrderIndex });
             e.HasOne(x => x.RecordFile).WithMany(x => x.ScanPages).HasForeignKey(x => x.Barcode)
                 .HasPrincipalKey(x => x.Barcode).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<StudioPdfImportJob>().WithMany().HasForeignKey(x => x.StudioPdfImportJobId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         b.Entity<FileScanUploadOperation>(e =>

@@ -2,6 +2,16 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 34 — workspace OCR history and import page lineage; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-04 workspace OCR activity by page | Queue OCR on one page, navigate away, and confirm its persisted job remains discoverable with page/version, original/processed source revision, progress and failure/partial-save details. Use a workspace with more than 8 other scan rows; confirm only 8 are checked at a time, Previous/Load next expose every range, selection/page changes keep the correct range, and the panel describes the current batch. Run multiple jobs and confirm background status polls at the slower interval while the selected page remains responsive; reconnect/online refresh should update the active row. Retry a failed page as `studio.use`, then as a user without it; ensure last saved text remains and queue errors are clear. |
+| FE-12 Studio refresh source review | Manually verify a deep link to page 241+, including its selected preview when its grid thumbnail is outside the visible queue. Reorder locally while OCR/import updates arrive; confirm order survives and a real server-order/membership change produces the existing conflict. Confirm failed refresh keeps stale data and retry, Previous/Next and URL `page=` preserve selection, and rotate/revert updates the matching preview through grid, lightbox and built PDF. This batch made no FE-12 code change; the review found current code already covers those seams. |
+| BE-03B import page lineage | Apply `20261207110000_AddStudioPdfPageLineage` on the disposable SQL Server database. Import a multi-page PDF and verify each row stores the exact job ID, 1-based source `PageIndex` and source `PageCount`; confirm existing scan rows remain null. Re-import deliberately and confirm a new job can have the same source page numbers. Confirm one job cannot persist duplicate source page indices and an import retry retains source version/hash checks, OCR outcomes and manual corrections. Inspect rollback/failure for no orphan rows. Per-page checkpoints and public lineage DTOs remain unimplemented. |
+
+Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution (0 errors, 2 existing nullable warnings in `Program.cs` and `RateLimitMiddleware.cs`). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
+
 ## Batch 33 — Studio navigation, upload concurrency and live permission revocation; 2026-12-07
 
 | Finding | Manual acceptance checklist |

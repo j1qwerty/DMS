@@ -4,12 +4,15 @@ import { realtime } from '../services/realtime';
 import type { ScanOcrJob, ScanOcrSourceVariant } from '../types';
 import { useQuery, useService } from './useService';
 
-export function useScanOcrRun(scan: {
-  id: string;
-  sourceRevision?: string;
-  hasDocument?: boolean;
-  hasProcessed?: boolean;
-}) {
+export function useScanOcrRun(
+  scan: {
+    id: string;
+    sourceRevision?: string;
+    hasDocument?: boolean;
+    hasProcessed?: boolean;
+  },
+  pollIntervalMs = 1200,
+) {
   const service = useService();
   const scanId = scan.id;
   const sourceRevision = scan.sourceRevision ?? '1';
@@ -66,9 +69,10 @@ export function useScanOcrRun(scan: {
 
   useEffect(() => {
     if (!active || queryLoading) return;
-    const timer = window.setTimeout(reload, error ? 5000 : 1200);
+    const interval = error ? Math.max(pollIntervalMs, 5000) : pollIntervalMs;
+    const timer = window.setTimeout(reload, interval);
     return () => window.clearTimeout(timer);
-  }, [active, error, queryLoading, reload]);
+  }, [active, error, pollIntervalMs, queryLoading, reload]);
 
   const start = async () => {
     if (!supported || inFlight.current.has(sourceKey) || active) return;

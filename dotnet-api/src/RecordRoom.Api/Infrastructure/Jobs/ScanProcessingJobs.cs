@@ -984,6 +984,8 @@ public class ScanProcessingJobs(
                         {
                             Barcode = file.Barcode, FileName = stored.OriginalFileName,
                             PageNo = ++nextPage, OrderIndex = ++order, DocumentSize = file.DocumentSize,
+                            PageCount = studioJob?.TotalPages ?? studioPages.Count,
+                            PageIndex = page, StudioPdfImportJobId = studioJob?.Id,
                             Status = PageStatus.PendingReview, Note = $"Imported from {doc.OriginalFileName}",
                             UploadedAt = doc.UploadedAt, UploadedBy = doc.UploadedBy,
                             StorageKey = stored.StorageKey, ContentType = stored.ContentType,

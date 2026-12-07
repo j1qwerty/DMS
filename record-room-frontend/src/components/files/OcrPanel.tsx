@@ -99,6 +99,10 @@ export function OcrPanel({
           </LinkButton>
         )}
       </div>
+      <WorkspaceRunContexts
+        scans={scans}
+        selectedScanId={page.id}
+      />
       <WorkspacePage
         key={page.id}
         fileId={fileId}
@@ -109,6 +113,117 @@ export function OcrPanel({
         onEditing={(active) => setEditingId(active ? page.id : undefined)}
       />
     </section>
+  );
+}
+
+/** Shows persisted run snapshots for pages other than the one currently open. */
+function WorkspaceRunContexts({
+  scans,
+  selectedScanId,
+}: {
+  scans: FileScan[];
+  selectedScanId: string;
+}) {
+  const [batchStart, setBatchStart] = useState(0);
+  const batchSize = 8;
+  const otherScans = scans.filter((scan) => scan.id !== selectedScanId);
+  if (!otherScans.length) return null;
+  const lastBatchStart = Math.floor((otherScans.length - 1) / batchSize) * batchSize;
+  const effectiveBatchStart = Math.min(batchStart, lastBatchStart);
+  const batch = otherScans.slice(effectiveBatchStart, effectiveBatchStart + batchSize);
+  const first = batch[0];
+  const last = batch[batch.length - 1];
+  const batchNumber = Math.floor(effectiveBatchStart / batchSize) + 1;
+  const batchCount = Math.ceil(otherScans.length / batchSize);
+  return (
+    <div className="border-b border-base px-3 py-2" aria-label="Other page OCR runs">
+      <p className="muted mb-2 text-xs">
+        OCR runs on other pages · saved job state, separate from page review. Checking batch{' '}
+        {batchNumber} of {batchCount}: page records {first.pageNo}–{last.pageNo} ({batch.length} of{' '}
+        {otherScans.length} other scan pages). Only this batch is queried.
+      </p>
+      <div className="space-y-2">
+        {batch.map((scan) => (
+          <WorkspaceRunContext key={scan.id} scan={scan} />
+        ))}
+      </div>
+      {batchCount > 1 && (
+        <div className="mt-2 flex justify-between gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={effectiveBatchStart === 0}
+            onClick={() => setBatchStart(Math.max(0, effectiveBatchStart - batchSize))}
+          >
+            Previous page activity
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={effectiveBatchStart >= lastBatchStart}
+            onClick={() => setBatchStart(Math.min(effectiveBatchStart + batchSize, lastBatchStart))}
+          >
+            Load next page activity
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WorkspaceRunContext({ scan }: { scan: FileScan }) {
+  const { allowed } = useSession();
+  const ocrRun = useScanOcrRun(scan, 10_000);
+  const job = ocrRun.job;
+  const hasPageFailures = (job?.failedPages ?? 0) > 0;
+  if (
+    !job ||
+    (job.status !== 'Queued' && job.status !== 'Running' && job.status !== 'Failed' && !hasPageFailures)
+  )
+    return null;
+  const failed = job.status === 'Failed' || hasPageFailures;
+  const label =
+    job.status === 'Queued'
+      ? 'Queued'
+      : job.status === 'Running'
+        ? `OCR ${job.stage.toLowerCase()}`
+        : job.status === 'Failed'
+          ? `OCR failed${job.failureCode ? ` (${job.failureCode})` : ''}`
+          : `OCR completed with ${job.failedPages} failed page(s)`;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base bg-[var(--rr-bg)] px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <OcrRunStatus
+          label={`${label} · page ${scan.pageNo}, v${scan.version} · source revision ${job.sourceRevision} · ${job.sourceVariant} source`}
+          active={job.status === 'Queued' || job.status === 'Running'}
+          error={failed}
+          done={job.pagesCompleted}
+          total={job.totalPages}
+        />
+        {failed && (
+          <p className="muted mt-1 text-xs">
+            {job.savedPages > 0
+              ? `${job.savedPages} page(s) saved before the run stopped; saved OCR text remains available.`
+              : 'Saved OCR text remains available.'}
+          </p>
+        )}
+      </div>
+      {failed && allowed('studio.use') && scan.hasDocument && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={ocrRun.submitting || ocrRun.active}
+          onClick={() => void ocrRun.start()}
+        >
+          {ocrRun.submitting ? 'Queueing…' : 'Retry OCR'}
+        </Button>
+      )}
+      {ocrRun.submitError && (
+        <p className="w-full text-xs text-[var(--rr-danger)]" role="alert">
+          {ocrRun.submitError}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -463,6 +578,13 @@ function WorkspacePage({
           ) : isProcessing ? (
             <OcrRunStatus label="OCR is processing this page…" active />
           ) : null}
+          {job && (ocrRun.active || job.status === 'Failed') && (
+            <p className="muted text-xs">
+              Run context · page {page.pageNo}, v{page.version} · source revision{' '}
+              {job.sourceRevision} · {job.sourceVariant} scan. This saved OCR job state is separate
+              from review state.
+            </p>
+          )}
           {ocrRun.error && (
             <p className="text-xs text-[var(--rr-danger)]" role="alert">
               Saved OCR job status could not be refreshed. The last saved page text remains shown.

@@ -939,6 +939,9 @@ namespace RecordRoom.Api.Migrations
                     b.Property<int?>("PageIndex")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("StudioPdfImportJobId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int>("PageNo")
                         .HasColumnType("int");
 
@@ -981,6 +984,10 @@ namespace RecordRoom.Api.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("StudioPdfImportJobId", "PageIndex")
+                        .IsUnique()
+                        .HasFilter("[StudioPdfImportJobId] IS NOT NULL AND [PageIndex] IS NOT NULL");
 
                     b.HasIndex("Barcode", "OrderIndex");
 
@@ -1915,6 +1922,11 @@ namespace RecordRoom.Api.Migrations
 
             modelBuilder.Entity("RecordRoom.Api.Domain.FileScanPage", b =>
                 {
+                    b.HasOne("RecordRoom.Api.Domain.StudioPdfImportJob", null)
+                        .WithMany()
+                        .HasForeignKey("StudioPdfImportJobId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("RecordRoom.Api.Domain.RecordFile", "RecordFile")
                         .WithMany("ScanPages")
                         .HasForeignKey("Barcode")
