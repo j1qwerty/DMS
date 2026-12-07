@@ -25,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `6339163` `fix(frontend): bound search and identifier flows` | FE-16, FE-21 | Search page URLs now accept only positive safe integer pages and replace out-of-range pages with the last page after a successful filtered read, preserving filters. New File no longer previews/submits a fabricated zero barcode when barcode support is disabled and delegates identifier allocation to the existing adapter. Frontend production build passed (5,277 modules; existing Rollup warnings). No tests, browser, API, SQL, lint or format checks. | See Batch 50 in the manual plan. |
 | `a4f0c77` `fix(gaps): harden uploads and report workflows` | FE-10, FE-21, FE-23, BE-10 | Studio upload progress is a polite atomic live region. Maps-disabled direct links retain file context and explain the unavailable feature. Reports use the authorized HTTP CSV endpoint in API mode, local export in demo mode, and expose safe filename/count/truncation headers through CORS. SQL Server attachment uploads serialize per-record version allocation, recheck operation receipts after lock acquisition and check ambiguous commits before deleting staged blobs. Frontend build passed (5,277 modules; existing Rollup warnings) after removing an unused type import caught by the first build; API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API/HTTP runtime, browser, lint or format checks. | See Batch 49 in the manual plan. |
 | `d61bbc7` `fix(api): skip imported checkpoints on resume` | BE-03B; BE-13 source review | Studio PDF import recovery skips already committed source pages before rasterization, and fallback total-page tracking uses the highest known page so resumed work does not undercount. BE-13 source review confirmed Worklist/Review are already SQL-paged and the legacy pending-PDF array has no active UI consumer. API and frontend production builds passed (API: 0 errors, 2 existing nullable warnings; frontend: 5,277 modules, existing Rollup warnings). No tests, SQL/migrations, API/HTTP runtime, browser, lint or format checks. | See Batch 48 in the manual plan. |
 | `dcab3c9` `fix(frontend): clarify review and upload recovery` | FE-11, FE-13; BE-08 source review | New File persists the reserved scan page/checkpoint before scan-row creation so lost responses can reconcile the exact page after reload. Per-file review preview adds a permission-gated `Selected vN` badge to explicitly selected pending scans. BE-08 source review found request replay and receipt-serialized return behavior already present; remaining work is SQL Server concurrency acceptance. Frontend production build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API/HTTP runtime, browser, lint or format checks. | See Batch 47 in the manual plan. |
@@ -115,9 +116,9 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-10 | PARTIAL | `a4f0c77` (plus `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
 | FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `9be9ec2` (plus `b81ef48` and `1884677`) |
-| FE-16 | PARTIAL | `31c1bff` (plus `81e53e6` and `1884677`) |
+| FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
-| FE-21 | PARTIAL | `a4f0c77` (plus `b197762`, `bbedff8` and `1884677`) |
+| FE-21 | PARTIAL | `6339163` (plus `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `a4f0c77` (plus `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `d61bbc7` (plus `e4a24c9`, `8401071`, `e3743d6` and `ba6ed3b`) |
