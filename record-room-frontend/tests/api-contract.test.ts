@@ -20,11 +20,12 @@ import { apiBase, getToken } from '../src/services/http/client';
  * and the id handling actually line up. A mismatch here is exactly the bug that
  * would otherwise surface as an empty page in the browser.
  *
- * Skipped when the API is not running, so `pnpm test` stays useful offline:
+ * Skipped when the API is not running, so `pnpm test` stays useful offline.
+ * The required command turns an unavailable API into a failed run:
  *
  *   cd dotnet-api/src/RecordRoom.Api
  *   dotnet run --urls http://localhost:5199
- *   cd ../../record-room-frontend && pnpm test
+ *   cd ../../record-room-frontend && pnpm test:api-contract:required
  */
 
 const PASSWORD = 'Demo@12345';
@@ -42,6 +43,10 @@ async function probe(): Promise<boolean> {
   }
 }
 
+const required = import.meta.env.VITE_REQUIRE_LIVE_API === 'true';
+if (!reachable && required) {
+  throw new Error(`[contract] Required API at ${apiBase()} is not reachable; refusing to skip.`);
+}
 if (!reachable) console.warn(`[contract] API not reachable at ${apiBase()}; skipping.`);
 
 const describeIfLive = reachable ? describe : describe.skip;

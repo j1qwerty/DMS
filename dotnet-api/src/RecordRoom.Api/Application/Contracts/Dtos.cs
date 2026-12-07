@@ -377,7 +377,8 @@ public sealed record DocumentDerivativeDto(
     string? CompressionLevel = null,
     int? SavedPercent = null,
     PdfDerivativeProvenanceDto? Provenance = null,
-    string? TextLayerOutcome = null);
+    string? TextLayerOutcome = null,
+    Guid? BuildOperationId = null);
 
 public sealed record PdfDerivativeProvenanceDto(
     int SchemaVersion,
@@ -404,7 +405,10 @@ public sealed record PdfPageProvenanceDto(
     string TextOutcome);
 
 /// <summary>Body of POST /api/files/{fileId}/pdf — builds the deliverable from approved pages.</summary>
-public sealed record DeliverablePdfInput(string? FileName = null, string? Remarks = null);
+public sealed record DeliverablePdfInput(
+    string? FileName = null,
+    string? Remarks = null,
+    Guid? OperationId = null);
 
 /// <summary>
 /// Body of POST /api/files/{fileId}/pdf/{derivativeId}/review — the reviewer's

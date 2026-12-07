@@ -158,6 +158,12 @@ export function PageOcrViewer({
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<{ term: string; hits: SearchHit[] } | null>(null);
+  const [searchProgress, setSearchProgress] = useState<{
+    request: number;
+    docKey: string;
+    completed: number;
+    total: number;
+  } | null>(null);
   const searchRequest = useRef(0);
   const pageTabRef = useRef<HTMLButtonElement>(null);
   const textTabRef = useRef<HTMLButtonElement>(null);
@@ -275,24 +281,27 @@ export function PageOcrViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKey, filename, loadRevision]);
 
-  const pdfTextOf = useCallback(async (pageNo: number): Promise<string> => {
-    const cached = textCache.current.get(pageNo);
-    if (cached !== undefined) return cached;
-    const pdf = pdfRef.current;
-    if (!pdf || pageNo < 1 || pageNo > pdf.numPages) return '';
-    try {
-      const page = await pdf.getPage(pageNo);
-      const content = await page.getTextContent();
-      const text = content.items
-        .map((item) => ('str' in item ? `${item.str}${item.hasEOL ? '\n' : ' '}` : ''))
-        .join('')
-        .trim();
-      textCache.current.set(pageNo, text);
-      return text;
-    } catch {
-      return '';
-    }
-  }, []);
+  const pdfTextOf = useCallback(
+    async (pageNo: number, isCurrent?: () => boolean): Promise<string> => {
+      const cached = textCache.current.get(pageNo);
+      if (cached !== undefined) return cached;
+      const pdf = pdfRef.current;
+      if (!pdf || pageNo < 1 || pageNo > pdf.numPages) return '';
+      try {
+        const page = await pdf.getPage(pageNo);
+        const content = await page.getTextContent();
+        const text = content.items
+          .map((item) => ('str' in item ? `${item.str}${item.hasEOL ? '\n' : ' '}` : ''))
+          .join('')
+          .trim();
+        if (!isCurrent || isCurrent()) textCache.current.set(pageNo, text);
+        return text;
+      } catch {
+        return '';
+      }
+    },
+    [],
+  );
 
   const { data: embedded } = useQuery(
     async () => ({ page: currentPage, text: showOcr ? await pdfTextOf(currentPage) : '' }),
@@ -478,7 +487,7 @@ export function PageOcrViewer({
             ? (saved ?? '')
             : saved !== undefined
               ? saved
-              : pdfTextOf(page);
+              : pdfTextOf(page, () => copyRequest.current === request);
         },
         () => copyRequest.current === request,
         (page, text) => {
@@ -502,6 +511,7 @@ export function PageOcrViewer({
   const resetSearch = () => {
     searchRequest.current += 1;
     setResults(null);
+    setSearchProgress(null);
     setSearching(false);
   };
 
@@ -512,24 +522,43 @@ export function PageOcrViewer({
     const request = ++searchRequest.current;
     setResults(null);
     setSearching(true);
+    setSearchProgress({ request, docKey, completed: 0, total: numPages });
     const hits: SearchHit[] = [];
 
-    for (let page = 1; page <= numPages; page += 1) {
-      const ocrText = (docOcr.pages[page] ?? '').normalize('NFC');
-      const pdfText = (await pdfTextOf(page)).normalize('NFC');
+    try {
+      for (let page = 1; page <= numPages; page += 1) {
+        if (searchRequest.current !== request) return;
+        const ocrText = (docOcr.pages[page] ?? '').normalize('NFC');
+        const pdfText = (await pdfTextOf(page, () => searchRequest.current === request)).normalize(
+          'NFC',
+        );
+        if (searchRequest.current !== request) return;
+        const inOcr = ocrText.toLowerCase().includes(needle);
+        const inPdf = pdfText.toLowerCase().includes(needle);
+        if (inOcr || inPdf) {
+          hits.push({
+            page,
+            source: inOcr && inPdf ? 'PDF + OCR' : inOcr ? 'OCR text' : 'PDF text',
+            snippet: snippetAround(inOcr ? ocrText : pdfText, needle),
+          });
+        }
+        setSearchProgress({ request, docKey, completed: page, total: numPages });
+      }
       if (searchRequest.current !== request) return;
-      const inOcr = ocrText.toLowerCase().includes(needle);
-      const inPdf = pdfText.toLowerCase().includes(needle);
-      if (inOcr || inPdf) {
-        hits.push({
-          page,
-          source: inOcr && inPdf ? 'PDF + OCR' : inOcr ? 'OCR text' : 'PDF text',
-          snippet: snippetAround(inOcr ? ocrText : pdfText, needle),
-        });
+      setResults({ term, hits });
+    } finally {
+      if (searchRequest.current === request) {
+        setSearching(false);
+        setSearchProgress(null);
       }
     }
-    setResults({ term, hits });
+  };
+
+  const cancelSearch = () => {
+    searchRequest.current += 1;
     setSearching(false);
+    setSearchProgress(null);
+    setResults(null);
   };
 
   const copyText = async (text: string) => {
@@ -556,6 +585,7 @@ export function PageOcrViewer({
   const zoomClass =
     'focus-ring grid size-9 place-items-center hover:bg-[var(--rr-surface-2)] disabled:opacity-40';
   const activeCopyProgress = copyProgress?.docKey === docKey ? copyProgress : null;
+  const activeSearchProgress = searchProgress?.docKey === docKey ? searchProgress : null;
 
   return (
     <section
@@ -709,12 +739,20 @@ export function PageOcrViewer({
           {(searching || results) && (
             <p role="status" className="muted mt-2 text-xs">
               {searching
-                ? 'Searching pages…'
+                ? `Searching page ${Math.min(
+                    (activeSearchProgress?.completed ?? 0) + 1,
+                    numPages,
+                  )} of ${numPages}…`
                 : results &&
                   (results.hits.length === 0
                     ? `No matches for “${results.term}”.`
                     : `${results.hits.length} matching pages`)}
             </p>
+          )}
+          {searching && (
+            <Button type="button" size="sm" variant="ghost" onClick={cancelSearch}>
+              Cancel Find
+            </Button>
           )}
           {results && results.hits.length > 0 && (
             <ul className="mt-2 max-h-44 divide-y divide-[var(--rr-border)] overflow-y-auto rounded-lg border border-base">

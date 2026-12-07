@@ -410,6 +410,15 @@ export function ScanStudioPage() {
   const [resetNeedsRefresh, setResetNeedsRefresh] = useState(false);
   const [rejectingPdf, setRejectingPdf] = useState<DocumentDerivative | null>(null);
   const [buildingPdf, setBuildingPdf] = useState(false);
+  const [buildOperationId, setBuildOperationId] = useState<string | null>(null);
+  const [buildSubmittedPayload, setBuildSubmittedPayload] = useState<{
+    fileName: string;
+    remarks: string;
+  } | null>(null);
+  const buildOperationStorageKey =
+    fileId && user
+      ? `recordroom:studio:pdf-build:${user.id}:${fileId}`
+      : null;
 
   const [draft, setDraft] = useState<StudioDraftState | null>(() =>
     fileId ? getStudioDraft(fileId) : null,
@@ -897,23 +906,44 @@ export function ScanStudioPage() {
     }
   };
 
-  const executeBuildPdf = async (name: string, remarks: string) => {
+  const executeBuildPdf = async (name: string, remarks: string, operationId: string) => {
     if (!fileId) return;
+    const submittedPayload = { fileName: name.trim(), remarks: remarks.trim() };
+    setBuildSubmittedPayload(submittedPayload);
+    saveStoredBuildOperation(buildOperationStorageKey, { operationId, ...submittedPayload });
     setBusy(true);
     setError('');
     try {
-      const result = await service.digitization.buildPdf(fileId, name.trim(), remarks.trim());
+      const result = await service.digitization.buildPdf(
+        fileId,
+        name.trim(),
+        remarks.trim(),
+        operationId,
+      );
       if (result.ok) {
         setBuildingPdf(false);
+        setBuildOperationId(null);
+        setBuildSubmittedPayload(null);
+        clearStoredBuildOperation(buildOperationStorageKey);
         setStudioDraft(fileId, null);
         setDraft(null);
         updateOrderDirty(false);
         updateOrderConflict(false);
         success(`${result.value.filename} built (${result.value.status.toLowerCase()}).`);
-        await reload();
+        try {
+          await reload();
+        } catch {
+          setError('The PDF was built, but Studio could not refresh. Reload the page to see it.');
+        }
       } else {
         setError(result.error ?? 'The PDF could not be built.');
       }
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? `The build response could not be confirmed: ${cause.message}. Retry this same request to safely recover the result.`
+          : 'The build response could not be confirmed. Retry this same request to safely recover the result.',
+      );
     } finally {
       setBusy(false);
     }
@@ -1627,7 +1657,18 @@ export function ScanStudioPage() {
                     orderConflict ||
                     Boolean(refreshError)
                   }
-                  onClick={() => setBuildingPdf(true)}
+                  onClick={() => {
+                    const pending = readStoredBuildOperation(buildOperationStorageKey);
+                    const operationId = pending?.operationId ?? crypto.randomUUID();
+                    setBuildOperationId(operationId);
+                    setBuildSubmittedPayload(
+                      pending?.fileName !== undefined && pending.remarks !== undefined
+                        ? { fileName: pending.fileName, remarks: pending.remarks }
+                        : null,
+                    );
+                    if (!pending) saveStoredBuildOperation(buildOperationStorageKey, { operationId });
+                    setBuildingPdf(true);
+                  }}
                 >
                   Build PDF
                 </Button>
@@ -2678,17 +2719,32 @@ export function ScanStudioPage() {
 
       <Modal
         open={buildingPdf}
-        onClose={() => setBuildingPdf(false)}
+        onClose={() => {
+          if (!busy) {
+            setBuildingPdf(false);
+            setBuildOperationId(null);
+            setBuildSubmittedPayload(null);
+            clearStoredBuildOperation(buildOperationStorageKey);
+          }
+        }}
         title="Save as Deliverable PDF"
         description={`Compile a deliverable PDF from ${buildablePageCount} latest approved scan page(s). Pending pages remain pending until separately reviewed.`}
       >
         {buildingPdf && (
           <BuildDeliverablePdfForm
-            defaultName={defaultBuildName}
+            defaultName={buildSubmittedPayload?.fileName ?? defaultBuildName}
+            defaultRemarks={buildSubmittedPayload?.remarks ?? ''}
+            operationId={buildOperationId ?? ''}
+            requestLocked={buildSubmittedPayload !== null}
             busy={busy}
-            onCancel={() => setBuildingPdf(false)}
-            onSubmit={(name, remarks) => {
-              void executeBuildPdf(name, remarks);
+            onCancel={() => {
+              setBuildingPdf(false);
+              setBuildOperationId(null);
+              setBuildSubmittedPayload(null);
+              clearStoredBuildOperation(buildOperationStorageKey);
+            }}
+            onSubmit={(name, remarks, operationId) => {
+              void executeBuildPdf(name, remarks, operationId);
             }}
           />
         )}
@@ -2822,19 +2878,74 @@ function WorkflowStep({
   );
 }
 
+type StoredBuildOperation = { operationId: string; fileName?: string; remarks?: string };
+
+function readStoredBuildOperation(storageKey: string | null): StoredBuildOperation | null {
+  if (!storageKey) return null;
+  try {
+    const stored = sessionStorage.getItem(storageKey);
+    if (!stored) return null;
+    const parsed: unknown = JSON.parse(stored);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const row = parsed as Record<string, unknown>;
+    if (typeof row.operationId !== 'string') return null;
+    return {
+      operationId: row.operationId,
+      ...(typeof row.fileName === 'string' && typeof row.remarks === 'string'
+        ? { fileName: row.fileName, remarks: row.remarks }
+        : {}),
+    };
+  } catch {
+    // Storage may be unavailable; a legacy raw GUID remains recoverable when readable.
+    try {
+      const stored = sessionStorage.getItem(storageKey);
+      return stored ? { operationId: stored } : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function saveStoredBuildOperation(
+  storageKey: string | null,
+  operation: StoredBuildOperation,
+): void {
+  if (!storageKey) return;
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify(operation));
+  } catch {
+    // The build still works in the current view when browser storage is blocked.
+  }
+}
+
+function clearStoredBuildOperation(storageKey: string | null): void {
+  if (!storageKey) return;
+  try {
+    sessionStorage.removeItem(storageKey);
+  } catch {
+    // The API receipt remains authoritative when browser storage is unavailable.
+  }
+}
+
 function BuildDeliverablePdfForm({
   defaultName,
+  defaultRemarks,
+  operationId,
+  requestLocked,
   busy,
   onCancel,
   onSubmit,
 }: {
   defaultName: string;
+  defaultRemarks: string;
+  operationId: string;
+  requestLocked: boolean;
   busy: boolean;
   onCancel: () => void;
-  onSubmit: (name: string, remarks: string) => void;
+  onSubmit: (name: string, remarks: string, operationId: string) => void;
 }) {
   const [name, setName] = useState(defaultName);
-  const [remarks, setRemarks] = useState('');
+  const [remarks, setRemarks] = useState(defaultRemarks);
 
   return (
     <form
@@ -2842,7 +2953,7 @@ function BuildDeliverablePdfForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (!name.trim()) return;
-        onSubmit(name.trim(), remarks.trim());
+        onSubmit(name.trim(), remarks.trim(), operationId);
       }}
     >
       <Field
@@ -2856,6 +2967,7 @@ function BuildDeliverablePdfForm({
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="e.g. Proposal_for_Zila_Panchayat_Mahoba_v3.pdf"
+          disabled={busy || requestLocked}
           required
           autoFocus
         />
@@ -2871,6 +2983,7 @@ function BuildDeliverablePdfForm({
           onChange={(event) => setRemarks(event.target.value)}
           placeholder="Reordered pages, added supplementary sheet…"
           rows={3}
+          disabled={busy || requestLocked}
         />
       </Field>
       <div className="flex items-center justify-end gap-2 pt-2">

@@ -394,6 +394,10 @@ export interface DocumentDerivative {
   textLayerOutcome?: string;
   /** Exact source and per-output-page text provenance for newly generated PDFs. */
   provenance?: PdfDerivativeProvenance;
+  /** Caller operation identity for replay-safe Studio builds. */
+  buildOperationId?: string;
+  /** Opaque request receipt used to reject operation ID reuse with changed inputs. */
+  buildRequestFingerprint?: string;
   createdAt: string;
   createdBy: string;
   /**
@@ -538,6 +542,9 @@ export interface DocumentOcrJob {
   fileId: string;
   documentId: string;
   sourceVersion: number;
+  engine: string | null;
+  languages: string | null;
+  model: string | null;
   status: DocumentOcrJobStatus;
   stage: string;
   requestedAt: string;

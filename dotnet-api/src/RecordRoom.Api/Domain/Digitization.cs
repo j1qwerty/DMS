@@ -134,6 +134,10 @@ public class DocumentDerivative
     public string? SourceLineageJson { get; set; }
     /// <summary>Searchability result for this PDF build; historical rows may be unknown.</summary>
     public string? TextLayerOutcome { get; set; }
+    /// <summary>Caller operation identity used to return this build on request replay.</summary>
+    public Guid? BuildOperationId { get; set; }
+    /// <summary>Canonical hash of the requested filename and remarks for operation ID reuse checks.</summary>
+    public string? BuildRequestHash { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public string CreatedBy { get; set; } = string.Empty;
 

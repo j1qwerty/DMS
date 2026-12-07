@@ -424,6 +424,13 @@ namespace RecordRoom.Api.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("BuildOperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("BuildRequestHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -488,6 +495,10 @@ namespace RecordRoom.Api.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Barcode");
+
+                    b.HasIndex("Barcode", "BuildOperationId")
+                        .IsUnique()
+                        .HasFilter("[BuildOperationId] IS NOT NULL");
 
                     b.ToTable("DocumentDerivatives", (string)null);
                 });

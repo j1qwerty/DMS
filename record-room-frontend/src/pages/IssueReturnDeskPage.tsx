@@ -691,6 +691,7 @@ function ReturnSection({
     },
     [receiptId],
     null,
+    ['issues'],
   );
 
   const toggleLine = (fileId: string, alreadyBack: boolean) => {

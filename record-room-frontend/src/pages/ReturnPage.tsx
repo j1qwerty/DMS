@@ -57,6 +57,7 @@ export function ReturnPage() {
       }),
     [receiptSearch, receiptPage],
     EMPTY_OPEN,
+    ['issues'],
   );
   const open = openPage.items;
 
@@ -77,6 +78,7 @@ export function ReturnPage() {
     },
     [receiptId],
     null,
+    ['issues'],
   );
 
   const receipt = view?.record ?? null;

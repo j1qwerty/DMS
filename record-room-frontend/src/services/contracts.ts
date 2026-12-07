@@ -477,11 +477,12 @@ export interface ScanApi {
   scanBlob(scanId: string, variant?: 'original' | 'processed'): Promise<Blob>;
   /** Generated PDF deliverables of one file, newest first. */
   listPdfs(fileId: string): Promise<DocumentDerivative[]>;
-  /** Builds the PDF from the file's approved pages, in composition order. */
+  /** Builds from approved pages; reuse operationId when retrying the same build. */
   buildPdf(
     fileId: string,
     filename?: string,
     remarks?: string,
+    operationId?: string,
   ): Promise<Result<DocumentDerivative>>;
   /**
    * Round 4: a freshly built PDF is "Pending approval"; a reviewer signs off

@@ -193,6 +193,7 @@ function FileRecord({ fileId }: { fileId: string }) {
     [fileId, reading],
     [] as DocumentDerivative[],
     ['digitization'],
+    [fileId],
   );
 
   const { data: scanPages, reload: reloadScanPages } = useQuery(
@@ -200,6 +201,7 @@ function FileRecord({ fileId }: { fileId: string }) {
     [fileId, tab === 'ocr'],
     [] as Awaited<ReturnType<typeof service.digitization.list>>,
     ['digitization'],
+    [fileId],
   );
 
   const fileBarcode = file?.fileBarcode ?? '';

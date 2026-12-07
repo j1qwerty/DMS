@@ -1173,9 +1173,26 @@ export const scansService: ScanApi = {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
   },
 
-  async buildPdf(fileId, filename, remarks) {
+  async buildPdf(fileId, filename, remarks, operationId) {
     const file = await filesService.get(fileId);
     if (!file) return err('File not found.', 'fileId');
+    const requestFingerprint = JSON.stringify({
+      fileName: filename?.trim() || null,
+      remarks: remarks?.trim() || null,
+    });
+    if (operationId) {
+      const replay = store
+        .getState()
+        .derivatives.find((row) => row.fileId === fileId && row.buildOperationId === operationId);
+      if (replay) {
+        return replay.buildRequestFingerprint === requestFingerprint
+          ? ok(replay)
+          : err(
+              'This operation ID was already used with a different filename or remarks. Start a new build operation.',
+              'operationId',
+            );
+      }
+    }
     const approved = (await scansService.list(fileId)).filter((row) => row.status === 'Approved');
     const latestApproved = new Map<number, FileScan>();
     for (const row of approved) {
@@ -1264,6 +1281,8 @@ export const scansService: ScanApi = {
           textOutcome: row.ocrText?.trim() ? 'included' : 'no_text',
         })),
       },
+      buildOperationId: operationId,
+      buildRequestFingerprint: requestFingerprint,
       createdAt: timestamp(),
       createdBy: session.actorName(),
       // A fresh build waits for reviewer sign-off before it is the deliverable.

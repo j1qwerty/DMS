@@ -13,6 +13,7 @@
     "format": "node scripts/format.mjs",
     "format:check": "node scripts/format.mjs --check",
     "test": "vitest run",
+    "test:api-contract:required": "node scripts/run-required-api-contract.mjs",
     "test:reader-smoke": "node scripts/reader-smoke.mjs",
     "test:watch": "vitest",
     "clean": "node scripts/clean.mjs"

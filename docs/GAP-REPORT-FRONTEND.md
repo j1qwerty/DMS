@@ -161,6 +161,10 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **Implemented slice FE-06.1.** Copy all reads sequentially, displays page progress, and can be cancelled. A bounded 24-page text cache limits retained text, and stale work cannot continue into a clipboard write. Explicit blank corrections suppress embedded text in Copy all while Find retains its existing embedded-text search. Large-document browser performance and download entitlement still need manual verification.
 
+**Implemented slice FE-06.2.** Find now reports the current page while scanning and can be cancelled. Both Find and Copy all avoid caching PDF text when their request becomes stale during extraction. Existing source labels, snippets, case-insensitive matching and wraparound behavior remain in place. Search cancellation, source changes and large-document responsiveness need manual verification; PDF extraction errors are still represented as empty text.
+
+**FE-06.2 batch build evidence (Batch 39).** Frontend production build passed with 5,276 modules; existing SignalR annotation and empty `pretext` chunk warnings remain. No tests or browser checks were run; progress/cancel, stale-source and large-document behavior remain manual-pending.
+
 ### [ ] FE-07 · P1 · Make version lineage and defaults explicit
 
 **Observed.** `FileDetailPage` merges uploads and builds, generates source-qualified keys, labels uploads Approved and chooses the newest approved item when available. If none is approved it falls back to the first version, including rejected-only history. It also accepts historical raw IDs with `find`, which can be ambiguous when the two ID spaces overlap. `actionsFor` already targets original or built sources, while `CompressModal` measures samples and a compressed build records the source and savings. The draft default is currently a UI decision.
@@ -208,6 +212,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-10.8 OCR coverage visibility continuation (Batch 32).** The Studio overview now reports how many latest composition pages have saved OCR text. The OCR/review step breaks out saved text, pages still processing and pages with no saved text; page cards show the same OCR state beside review state. “No text saved” does not claim OCR failed, and processing stays a separate state. Existing OCR actions and review rules are unchanged. Manual acceptance remains open for mixed OCR states, stale/non-latest page versions, responsive wrapping and light/dark contrast. Remaining FE-10 scope includes page-rail/canvas/inspector/build-dialog extraction, large-workspace usability, and the previously listed screenshot and keyboard/screen-reader acceptance.
 
 **FE-10.9 focused-page rail continuation (Batch 33).** The Studio page lightbox now has a desktop-only, independently scrollable composition rail. Each keyboard-focusable entry exposes the selected page, composition position, page/version, source filename and current status; selection updates the existing URL-backed `page=` value and the rail scrolls the active entry into view. Mobile keeps the existing direct selector and Previous/Next controls. Manual screenshot and keyboard acceptance remains open, especially at 1024–1280px where the rail, canvas and inspector share width. Page rail/canvas/inspector/build-dialog extraction and large-workspace acceptance remain open.
+
+**FE-10 inspect-mode review (Batch 39).** The OCR toolbar action and OCR rerun path use `showOcrInspector`, which closes Compare before showing OCR. The Compare action hides OCR before showing the comparison, so the toolbar does not expose a state with both inspector panels open. No additional code change was needed for the reported collision. The manual screenshot check remains pending to confirm the preview keeps usable width at desktop and stacked mobile breakpoints, including while Compare is loading or fails.
 
 ### [ ] FE-11 · P1 · Make upload, import and build stages recoverable
 
@@ -275,6 +281,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-13.3 implementation, commit `1884677`.** Preview selection is bound to scan identity/version and only submits the current eligible explicit selection; newly eligible or changed pages are not automatically added. Review queue paging is delivered in this batch under FE-14; manual stale-selection acceptance remains open.
 
 **FE-13 accessibility continuation.** The review selection's All/Changed toggle exposes its pressed state, the page checkbox names the page and version, and the bulk-select label clarifies that it targets the current pending set. Existing selection reconciliation keeps pages newly eligible after an explicit selection out of the bulk action. Keyboard announcement and background-refresh acceptance remain manual-pending.
+
+**FE-13 page-list failure continuation (Batch 39).** A failed child scan-list query now shows its own error and Retry action rather than the empty-page message, and review controls remain hidden until the page set is authoritative. Failed or ambiguous review responses retain the submitted identity/version selection while parent summaries and the page list reload. New or revised pending pages therefore remain unselected after a background refresh. Production build passed; error/retry and stale-selection browser acceptance remains pending.
 
 ### [ ] FE-14 · P1 · Page the digitization worklist and distinguish jobs from page states
 
@@ -351,6 +359,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **FE-19.5 implementation.** Entity-scoped queries retain bounded `files:<id>` and `digitization:<id>` SignalR groups and release them on unmount or query change. Reconnect restores desired groups and refreshes active queries once; wake refreshes are debounced. The attachment OCR job hook subscribes to the exact document resource. A fresh connection during a wake now counts as the recovery notification so it does not trigger a duplicate refresh. The code from the prior build did not include this final deduplication change; it will be covered by the next frontend build. Entity isolation and reconnect/wake behavior remain manual-pending.
 
 **FE-19.6 implementation (Batch 36).** HTTP receipt lookup now maps only `404` to known absence and propagates authentication, permission, server and transport failures into the query error state. The physical return desk distinguishes a resolved missing receipt from loading. Focused regression test source was added but not executed; collection and route behavior remain manual-pending.
+
+**FE-19 query-scope continuation (Batch 39).** File detail and review file/scan/PDF subscriptions now release their previous entity group when the file ID changes. Return receipt lists and selected receipts in both return surfaces subscribe to issue invalidations so writes on another desk refresh the open data. Existing `useQuery` request-key handling owns stale-response cleanup. Frontend production build passed; account switching, rapid file navigation and cross-desk receipt updates remain manual-pending.
 
 
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope

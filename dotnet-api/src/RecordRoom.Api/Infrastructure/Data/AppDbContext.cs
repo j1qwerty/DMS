@@ -270,6 +270,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Sha256).HasMaxLength(64);
             e.Property(x => x.CreatedBy).HasMaxLength(64);
             e.Property(x => x.TextLayerOutcome).HasMaxLength(40);
+            e.Property(x => x.BuildRequestHash).HasMaxLength(64);
+            e.HasIndex(x => new { x.Barcode, x.BuildOperationId })
+                .IsUnique()
+                .HasFilter("[BuildOperationId] IS NOT NULL");
             // Round 4: reviewer sign-off on a built deliverable.
             e.Property(x => x.Status).HasMaxLength(32);
             e.Property(x => x.ReviewedBy).HasMaxLength(64);

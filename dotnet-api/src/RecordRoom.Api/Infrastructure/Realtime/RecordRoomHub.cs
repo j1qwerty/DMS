@@ -90,7 +90,9 @@ public class RecordRoomHub(
         // about logout without exposing the session identifier in the event.
         var sessionId = Context.User?.FindFirst("jti")?.Value;
         var sessionGroup = SessionGroupNames.For(sessionId);
-        if (sessionGroup is null)
+        var role = Context.User?.FindFirst(ClaimTypes.Role)?.Value;
+        if (sessionGroup is null || string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(role))
         {
             Context.Abort();
             return;
@@ -99,28 +101,31 @@ public class RecordRoomHub(
         await Groups.AddToGroupAsync(Context.ConnectionId, sessionGroup);
         try
         {
-            // Recheck after joining to close the race where logout commits and
-            // publishes between bearer validation and group membership.
-            if (!await sessions.IsCurrentAsync(Context.User, Context.ConnectionAborted))
+            await subscriptionRegistry.WithRoleLockAsync(role, async () =>
             {
-                await Groups.RemoveFromGroupAsync(Context.ConnectionId, sessionGroup);
-                Context.Abort();
-                return;
-            }
+                // Recheck after joining and serialize installation with logout
+                // cleanup. If logout has already committed, this connection is
+                // removed before it can join any notification channel.
+                if (!await sessions.IsCurrentAsync(Context.User, Context.ConnectionAborted))
+                {
+                    await Groups.RemoveFromGroupAsync(Context.ConnectionId, sessionGroup);
+                    Context.Abort();
+                    return;
+                }
+
+                subscriptionRegistry.TrackConnection(Context.ConnectionId, sessionId, role);
+                await Groups.AddToGroupAsync(
+                    Context.ConnectionId, GroupNames.Of([RealtimeChannels.Dashboard]));
+                GetSubscriptions().Add(RealtimeChannels.Dashboard);
+                subscriptionRegistry.Add(Context.ConnectionId, role, RealtimeChannels.Dashboard);
+            });
         }
         catch
         {
+            subscriptionRegistry.RemoveConnection(Context.ConnectionId);
             Context.Abort();
             throw;
         }
-
-        // Every authenticated connection starts on the broadly-readable
-        // dashboard channel so its stat cards and activity list stay live.
-        await Groups.AddToGroupAsync(Context.ConnectionId, GroupNames.Of([RealtimeChannels.Dashboard]));
-        GetSubscriptions().Add(RealtimeChannels.Dashboard);
-        var role = Context.User?.FindFirst(ClaimTypes.Role)?.Value;
-        if (!string.IsNullOrWhiteSpace(role))
-            subscriptionRegistry.Add(Context.ConnectionId, role, RealtimeChannels.Dashboard);
         await base.OnConnectedAsync();
     }
 
@@ -226,17 +231,23 @@ public interface IRealtimePublisher
 
 public sealed class RealtimePublisher(
     IHubContext<RecordRoomHub> hub,
+    RealtimeSubscriptionRegistry subscriptions,
     ILogger<RealtimePublisher> logger) : IRealtimePublisher
 {
     public async Task PublishAsync(string channel, string action, string? entityId, string summary, string actor)
     {
         if (!RealtimeChannels.All.Contains(channel, StringComparer.Ordinal)) return;
 
+        // Retry retained cleanup state first. Any membership that still cannot
+        // be removed stays excluded from all notification group sends below.
+        await subscriptions.RetryRevokedCleanupAsync();
+        var excludedConnections = subscriptions.RevokedConnectionIds();
         var at = DateTime.UtcNow;
         var broadPayload = RealtimePayloadSanitizer.ForBroadChannel(channel, action, at);
         try
         {
-            await hub.Clients.Group(GroupNames.Of([channel])).SendAsync("notification", broadPayload);
+            await hub.Clients.GroupExcept(GroupNames.Of([channel]), excludedConnections)
+                .SendAsync("notification", broadPayload);
 
             if (RealtimeChannels.ResourceScoped.Contains(channel, StringComparer.Ordinal)
                 && int.TryParse(entityId, System.Globalization.NumberStyles.None,
@@ -244,7 +255,8 @@ public sealed class RealtimePublisher(
                 && resourceId > 0)
             {
                 var resourcePayload = RealtimePayloadSanitizer.ForResource(channel, action, resourceId, at);
-                await hub.Clients.Group(GroupNames.Of([$"{channel}:{resourceId}"]))
+                await hub.Clients.GroupExcept(
+                        GroupNames.Of([$"{channel}:{resourceId}"]), excludedConnections)
                     .SendAsync("notification", resourcePayload);
             }
         }
@@ -267,6 +279,12 @@ public sealed class RealtimePublisher(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Realtime session-revocation notification failed.");
+        }
+        finally
+        {
+            // SignalR delivery is best-effort. Remove all groups for connections
+            // tracked on this node even if the prompt client event cannot send.
+            await subscriptions.RevokeSessionAsync(sessionId);
         }
     }
 }

@@ -211,6 +211,30 @@ describe('the deliverable-PDF review flow', () => {
     }
   });
 
+  it('replays a build operation only when its request payload matches', async () => {
+    hydrateSessionFromStorage();
+    const file = await fileForFlow();
+    await approvedPageWithDocument(file.id, file.fileBarcode, 913);
+    const operationId = crypto.randomUUID();
+
+    const first = await scansService.buildPdf(file.id, ' final.pdf ', ' initial ', operationId);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const replay = await scansService.buildPdf(file.id, 'final.pdf', 'initial', operationId);
+    expect(replay.ok).toBe(true);
+    if (replay.ok) {
+      expect(replay.value.id).toBe(first.value.id);
+      expect(replay.value.sha256).toBe(first.value.sha256);
+      expect(replay.value.buildRequestFingerprint).toBe(first.value.buildRequestFingerprint);
+    }
+
+    const mismatched = await scansService.buildPdf(file.id, 'different.pdf', 'initial', operationId);
+    expect(mismatched.ok).toBe(false);
+    if (!mismatched.ok) expect(mismatched.field).toBe('operationId');
+    expect(await scansService.listPdfs(file.id)).toHaveLength(1);
+  });
+
   it('refuses to build without an approved page', async () => {
     const file = await fileForFlow();
     const built = await scansService.buildPdf(file.id, 'nothing-here.pdf');

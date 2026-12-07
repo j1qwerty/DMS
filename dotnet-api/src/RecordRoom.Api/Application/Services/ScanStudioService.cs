@@ -602,7 +602,7 @@ public sealed class ScanStudioService(
         d.PageCount, d.SourceVersions, d.IncludesOcrText, d.CreatedAt, d.CreatedBy, file.FileNumber,
         d.Status, d.ReviewedBy, d.ReviewedAt, d.ReviewNote,
         d.CompressedFrom, d.CompressionLevel, d.SavedPercent,
-        ReadProvenance(d.SourceLineageJson), d.TextLayerOutcome);
+        ReadProvenance(d.SourceLineageJson), d.TextLayerOutcome, d.BuildOperationId);
 
     internal static PdfDerivativeProvenanceDto? ReadProvenance(string? json)
     {
@@ -613,8 +613,18 @@ public sealed class ScanStudioService(
 
     public async Task<Result<DocumentDerivativeDto>> BuildPdfAsync(int fileId, DeliverablePdfInput input, CancellationToken ct)
     {
+        if (input.OperationId == Guid.Empty)
+            return Result<DocumentDerivativeDto>.Fail("Operation ID must be a non-empty GUID.", "operationId");
+        var operationId = input.OperationId ?? Guid.NewGuid();
+        var requestHash = BuildRequestHash(input);
+
         var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId, ct);
         if (file is null) return Result<DocumentDerivativeDto>.Fail("File not found.", "fileId");
+
+        var replay = await db.Derivatives.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Barcode == file.Barcode && d.BuildOperationId == operationId, ct);
+        if (replay is not null)
+            return ReplayBuild(replay, file, requestHash);
 
         // PDF generation is not scan review. Use the latest approved revision of each
         // physical sheet; pending replacements remain pending and do not displace an
@@ -750,6 +760,15 @@ public sealed class ScanStudioService(
             // Hold a serializable check-and-persist section so the built bytes cannot
             // be registered against a source set that changed during composition.
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var concurrentReplay = await db.Derivatives.AsNoTracking()
+                .FirstOrDefaultAsync(d => d.Barcode == file.Barcode && d.BuildOperationId == operationId, ct);
+            if (concurrentReplay is not null)
+            {
+                await tx.RollbackAsync(ct);
+                await TryDeleteAsync(stored.Value.StorageKey);
+                return ReplayBuild(concurrentReplay, file, requestHash);
+            }
+
             var currentSources = await ApprovedBuildSourcesAsync(file.Barcode, ct);
             if (!SameBuildSources(sources, currentSources))
             {
@@ -777,6 +796,8 @@ public sealed class ScanStudioService(
                     1, "studio_build", "approved_scan_pages", null, null, null, null, null, null, provenancePages),
                     ProvenanceJsonOptions),
                 TextLayerOutcome = textOutcome,
+                BuildOperationId = operationId,
+                BuildRequestHash = requestHash,
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = current.User?.DisplayName ?? current.UserName,
                 Status = "Pending approval",
@@ -791,12 +812,39 @@ public sealed class ScanStudioService(
         }
         catch
         {
+            var concurrentWinner = await db.Derivatives.AsNoTracking()
+                .FirstOrDefaultAsync(d => d.Barcode == file.Barcode && d.BuildOperationId == operationId, CancellationToken.None);
+            if (concurrentWinner is not null)
+            {
+                // A commit error can be ambiguous. Keep the blob if this exact row
+                // committed, but remove this request's bytes when another request won.
+                if (!string.Equals(concurrentWinner.StorageKey, stored.Value.StorageKey, StringComparison.Ordinal))
+                    await TryDeleteAsync(stored.Value.StorageKey);
+                return ReplayBuild(concurrentWinner, file, requestHash);
+            }
             await TryDeleteAsync(stored.Value.StorageKey);
             throw;
         }
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "deliverable.built", derivative.Id.ToString(),
             $"{derivative.FileName} built for {file.Barcode}");
         return Result<DocumentDerivativeDto>.Ok(ToDto(derivative, file));
+    }
+
+    private static Result<DocumentDerivativeDto> ReplayBuild(
+        DocumentDerivative derivative, RecordFile file, string requestHash) =>
+        string.Equals(derivative.BuildRequestHash, requestHash, StringComparison.Ordinal)
+            ? Result<DocumentDerivativeDto>.Ok(ToDto(derivative, file))
+            : Result<DocumentDerivativeDto>.Fail(
+                "This operation ID was already used with a different filename or remarks. Start a new build operation.",
+                "operationId");
+
+    private static string BuildRequestHash(DeliverablePdfInput input)
+    {
+        var filename = string.IsNullOrWhiteSpace(input.FileName) ? null : input.FileName.Trim();
+        var remarks = string.IsNullOrWhiteSpace(input.Remarks) ? null : input.Remarks.Trim();
+        var canonical = JsonSerializer.Serialize(new { FileName = filename, Remarks = remarks });
+        return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canonical)))
+            .ToLowerInvariant();
     }
 
     private async Task<List<FileScanPage>> ApprovedBuildSourcesAsync(string barcode, CancellationToken ct)

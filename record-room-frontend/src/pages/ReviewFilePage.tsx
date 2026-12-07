@@ -28,7 +28,7 @@ export function ReviewFilePage() {
     loading,
     error: fileError,
     reload: reloadFile,
-  } = useQuery(() => service.files.get(fileId), [fileId], null, ['files']);
+  } = useQuery(() => service.files.get(fileId), [fileId], null, ['files'], [fileId]);
 
   const {
     data: scanRows,
@@ -40,6 +40,7 @@ export function ReviewFilePage() {
     [fileId],
     [],
     ['digitization'],
+    [fileId],
   );
   const {
     data: pdfRows,
@@ -51,6 +52,7 @@ export function ReviewFilePage() {
     [fileId],
     [],
     ['digitization'],
+    [fileId],
   );
 
   const reviewLoading = loadingScans || loadingPdfs;

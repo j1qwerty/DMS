@@ -84,6 +84,7 @@ export function FilePagesPreview({
   const {
     data: pages,
     loading,
+    error,
     reload,
   } = useQuery(() => service.digitization.list(fileId), [fileId], [] as FileScan[], [
     'digitization',
@@ -116,9 +117,9 @@ export function FilePagesPreview({
   const selected = new Set(
     eligibleReviewSelection(pendingIds, [...selection.ids], selection.explicit),
   );
-  const selectedPageIds = pendingPages
-    .filter((page) => selected.has(selectionKey(page)))
-    .map((page) => page.id);
+  const selectedPages = pendingPages.filter((page) => selected.has(selectionKey(page)));
+  const selectedPageKeys = selectedPages.map(selectionKey);
+  const selectedPageIds = selectedPages.map((page) => page.id);
   const excludedPendingCount = pendingPages.length - selectedPageIds.length;
 
   // Thumbnails load a few at a time (a burst of 80 parallel rasterizations
@@ -187,13 +188,14 @@ export function FilePagesPreview({
   };
 
   const decide = async (decision: 'Approved' | 'Rejected') => {
-    if (selectedPageIds.length === 0) return;
+    if (error || selectedPageIds.length === 0) return;
     if (decision === 'Rejected' && !remark.trim()) return;
     const expectedWorkspaceRevision = pages[0]?.workspaceRevision;
     if (!expectedWorkspaceRevision) {
       danger('Reload the page list before deciding on scans.');
       return;
     }
+    const submittedSelection = new Set(selectedPageKeys);
     setBusy(true);
     try {
       // One batch call — the fileId lets the adapter hit the review-set endpoint.
@@ -206,12 +208,23 @@ export function FilePagesPreview({
       );
       if (!result.ok) {
         danger(result.error);
+        setSelection({ explicit: true, ids: submittedSelection });
+        // A conflict or lost/ambiguous response may mean the server's workspace
+        // has changed. Re-read both summaries and pages; the explicit ID+version
+        // selection below will keep incoming or revised pages unselected.
+        reload();
+        onReviewed();
         return;
       }
       success(
         `${result.value} page(s) ${decision.toLowerCase()}${remark.trim() ? ' — remark saved' : ''}.`,
       );
       setRemark('');
+      reload();
+      onReviewed();
+    } catch (cause) {
+      danger(cause instanceof Error ? cause.message : 'The page decision could not be confirmed.');
+      setSelection({ explicit: true, ids: submittedSelection });
       reload();
       onReviewed();
     } finally {
@@ -355,7 +368,7 @@ export function FilePagesPreview({
               </button>
             ))}
           </div>
-          {canReview && pendingPages.length > 0 && (
+          {canReview && !error && pendingPages.length > 0 && (
             <button
               type="button"
               onClick={() => setSelection({ explicit: true, ids: new Set(pendingIds) })}
@@ -366,7 +379,20 @@ export function FilePagesPreview({
           )}
         </div>
 
-        {loading && pages.length === 0 ? (
+        {error ? (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-xl border border-base bg-[var(--rr-bg)] p-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div>
+              <p className="text-sm font-semibold">Could not load scanned pages.</p>
+              <p className="muted mt-1 text-xs">{error}</p>
+            </div>
+            <Button variant="secondary" onClick={reload} disabled={loading}>
+              {loading ? 'Retrying…' : 'Retry page list'}
+            </Button>
+          </div>
+        ) : loading && pages.length === 0 ? (
           <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-4">
             {[0, 1, 2, 3].map((n) => (
               <div
@@ -453,7 +479,7 @@ export function FilePagesPreview({
 
       {/* Decision bar with the shared remark — sticky at the viewport bottom
           now that the review surface owns a whole page. */}
-      {canReview && pendingPages.length > 0 && (
+      {canReview && !error && pendingPages.length > 0 && (
         <div className="sticky bottom-4 z-30 space-y-3 rounded-xl border border-base bg-[var(--rr-surface)] p-4 shadow-lg shadow-black/5">
           <textarea
             value={remark}

@@ -501,6 +501,9 @@ export function toDocumentOcrJob(dto: Record<string, unknown>): DocumentOcrJob {
     fileId: toId(dto.fileId as number),
     documentId: toId(dto.documentId as number),
     sourceVersion: num(dto.sourceVersion),
+    engine: dto.engine == null ? null : str(dto.engine),
+    languages: dto.languages == null ? null : str(dto.languages),
+    model: dto.model == null ? null : str(dto.model),
     status:
       status === 'Queued' || status === 'Running' || status === 'Completed' || status === 'Failed'
         ? status
@@ -698,6 +701,7 @@ export function toDerivative(dto: Record<string, unknown>): DocumentDerivative {
     includesOcrText: dto.includesOcrText === true,
     textLayerOutcome: str(dto.textLayerOutcome) || undefined,
     provenance: toDerivativeProvenance(dto.provenance),
+    buildOperationId: str(dto.buildOperationId) || undefined,
     createdAt: str(dto.createdAt),
     createdBy: str(dto.createdBy),
     status: (str(dto.status) || 'Pending approval') as DocumentDerivative['status'],

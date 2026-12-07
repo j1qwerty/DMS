@@ -82,6 +82,64 @@ public sealed class ScanStudioBuildApprovalTests
         Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(header));
     }
 
+    [Fact]
+    public async Task Build_operation_replay_returns_original_and_rejects_changed_request_payload()
+    {
+        using var h = new Harness();
+        var file = new RecordFile { Barcode = "RR-BUILD-REPLAY", FileNumber = "2", Subject = "Replay test" };
+        h.Db.Files.Add(file);
+        await h.Db.SaveChangesAsync();
+        var scan = new FileScanPage
+        {
+            Barcode = file.Barcode,
+            FileName = "approved.png",
+            PageNo = 1,
+            Version = 1,
+            OrderIndex = 1,
+            Status = PageStatus.Approved,
+            StorageKey = await h.StorePngAsync("approved-replay.png"),
+            DocumentSize = "A4",
+        };
+        h.Db.ScanPages.Add(scan);
+        await h.Db.SaveChangesAsync();
+
+        var operationId = Guid.NewGuid();
+        var first = await h.Studio.BuildPdfAsync(file.Id,
+            new DeliverablePdfInput(" final.pdf ", " first build ", operationId), CancellationToken.None);
+        Assert.True(first.IsSuccess, string.Join("; ", first.Errors.Select(error => error.Message)));
+
+        var changedSource = await h.Db.ScanPages.SingleAsync(page => page.Id == scan.Id);
+        changedSource.OrderIndex = 3;
+        changedSource.OcrText = "new source text";
+        changedSource.OcrRevision = 1;
+        await h.Db.SaveChangesAsync();
+
+        var replay = await h.Studio.BuildPdfAsync(file.Id,
+            new DeliverablePdfInput("final.pdf", "first build", operationId), CancellationToken.None);
+        Assert.True(replay.IsSuccess, string.Join("; ", replay.Errors.Select(error => error.Message)));
+        Assert.Equal(first.Value.Id, replay.Value.Id);
+        Assert.Equal(first.Value.Sha256, replay.Value.Sha256);
+        Assert.Equal(first.Value.Provenance?.Pages.Single().ScanId, replay.Value.Provenance?.Pages.Single().ScanId);
+        Assert.Equal(first.Value.Provenance?.Pages.Single().SourceSha256,
+            replay.Value.Provenance?.Pages.Single().SourceSha256);
+        Assert.Equal("Pending approval", replay.Value.Status);
+        Assert.Single(await h.Db.Derivatives.ToListAsync());
+
+        var approved = await h.Studio.ReviewPdfAsync(first.Value.Id,
+            new DeliverableReviewInput("Approved", null, "Pending approval"), CancellationToken.None);
+        Assert.True(approved.IsSuccess);
+        var reviewedReplay = await h.Studio.BuildPdfAsync(file.Id,
+            new DeliverablePdfInput("final.pdf", "first build", operationId), CancellationToken.None);
+        Assert.True(reviewedReplay.IsSuccess);
+        Assert.Equal("Approved", reviewedReplay.Value.Status);
+
+        var mismatched = await h.Studio.BuildPdfAsync(file.Id,
+            new DeliverablePdfInput("different.pdf", "first build", operationId), CancellationToken.None);
+        Assert.False(mismatched.IsSuccess);
+        Assert.Contains(mismatched.Errors, error => error.Field == "operationId");
+        Assert.Single(await h.Db.Derivatives.ToListAsync());
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly SqliteConnection connection = new("DataSource=:memory:");
