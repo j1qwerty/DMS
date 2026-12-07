@@ -10,7 +10,7 @@ Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation 
 |---|---|
 | FE-14 attachment OCR and Studio import worklist | Seed visible records with PDF attachments whose latest persisted jobs are Requested, Queued, Running, Failed and Completed; compare row badges and page counts to exact API job records. Confirm they remain distinct from `ImportToStudio` flags, scan page processing and review. Trigger active OCR/import and verify status refresh follows 3s→6s→12s→24s→30s backoff and stops on completion or page/filter/unmount. Check Retry after query failure, files.view authorization, URL search/page preservation, N+1 request cap, local-mode unsupported copy and zero-document records. Job records older than each document's latest remain outside this summary. |
 
-The API solution was not changed in this batch. Commit and push details will be recorded after the build-passing frontend batch is committed.
+The API solution was not changed in this batch. Commit `b81ef48` (`feat(frontend): show persisted Studio import states`) is pushed to `origin/v2c`. Use these checks during the final manual pass; no SQL work was performed in this batch.
 
 ## Batch 29 — build-only implementation; 2026-12-07
 
