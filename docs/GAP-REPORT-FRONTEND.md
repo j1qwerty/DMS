@@ -119,6 +119,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-03.4 continuation (Batch 32).** On the routed OCR reader, the selected attachment's persisted job status, page progress, retry action and refresh/error state now sit above the page/text panels. On narrow layouts the activity remains visible when the operator switches back to the document page, and the retry control fills the available row width. Source qualification, polling, reconnect handling, saved-text refresh and authorization still come from the existing hook and contracts. Manual layout, status and source-switch acceptance remains open; no API or local-adapter job behavior changed.
 
+**FE-03 partial-result continuation (Batch 38).** The API already returns succeeded, blank and failed page counts plus affected page outcomes; the frontend now retains those fields and distinguishes a completed-with-failures run from a fully successful run, naming affected pages. Its authorized “Retry OCR” action clearly starts another attachment-wide run, including failed pages; it does not claim per-page retry. Page-level persisted-text refresh remains source/revision scoped. Multi-page API/browser acceptance and reconnect/reload checks remain pending; the local adapter still does not simulate attachment OCR.
+
 ### [ ] FE-04 · P1 · Share the rerun workflow between Studio and workspace OCR
 
 **Observed.** `OcrPanel.WorkspacePage.rerun` waits for `digitization.runOcr`, locks page stepping via `onEditing`, and reads the response into a temporary text override. `ScanStudioPage.lightboxOcr` separately waits, patches the selected scan and uses a toast. Page review states share the same view and can look like run status. Built PDFs have no attachment identity in `PageOcrViewer` and expose embedded text.
@@ -241,6 +243,8 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-12 source review, Batch 34.** Current code inspection found no additional implementation defect: `?page=<scanId>` resolves against the loaded workspace, selected-page preview loads independently of the grid's visible thumbnail queue, URL updates preserve the active source, and dirty order survives reload. Manual validation of page 241+, refresh during reorder/import/OCR, conflict/retry and rotation through grid/lightbox/build remains open; this source review does not close FE-12.
 
+**FE-12 order-only revision continuation (Batch 38).** Studio now uses a separate opaque order revision based on scan IDs and order indexes for reorder drafts. OCR status and source changes no longer create false order conflicts; the server still takes the workspace lock and validates the exact full membership/permutation, while replacement, reset and review retain the broader workspace revision. HTTP/local adapters and API request examples carry the matching precondition. Builds passed; multi-desk acceptance remains pending.
+
 ### [ ] FE-28 · P0 · Make Studio reset honest and recoverable
 
 **Observed.** `ScanStudioPage.discardDraft` loops over visible scans with `digitization.remove`, ignores failed `Result` values, clears draft/order metadata and reports “Studio workspace reset.” A mixed workspace may keep approved or failed-to-remove pages after the success toast. It also has no stale-set protection at the UI action boundary.
@@ -362,6 +366,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **Pass when** a mistyped or ambiguous scan adds nothing, a valid scan adds once, simultaneous issues surface a conflict, a receipt past the first 100 can be found exactly, partial and final return preserve the remaining lines, and paging and export say precisely what is included. Dependencies FE-19 and BE-08/08B.
 **FE-20 implementation.** Issue scans now use exact barcode lookup only; a miss stays out of the cart and tells staff to use deliberate registry search selection. Scanner requests are serialized and cart insertion deduplicates by file ID inside the state update. The return desk pages the server's open-receipt results and shows the full matching receipt count. Custody uses server paging and labels CSV export as the displayed page. The movement log requests its existing mode-specific maximum (1,000 API events or 300 demo events), states that its counts and pages cover only that returned window, and no longer requests an unachievable 10,000 rows. Production build passed; manual verification remains pending under the current no-browser policy. No optional N10 changes were made.
 
+**FE-20 receipt picker continuation (Batch 38).** The return picker now requests 50 open receipts per server page, resets to page 1 when the borrower search changes, and uses the shared pagination control with boundary states. Receipt and outstanding-file counts explicitly apply to the visible page. Receipt coverage beyond the first 100 and return submission remain manual-pending.
+
 ### [ ] FE-21 · P1 · Scale location and barcode pickers and keep feature states coherent
 
 **Observed.** `NewFilePage` fetches up to 200 registry rows to suggest the next barcode and walks the rooms→sections→units→shelves tree up front; `FilesService` has a server-side next barcode resolver. `RoomDetailPage` uses the first 200 files to calculate the displayed shelf contents. `files.byShelf` also takes the first 200, and `admin/LocationsPage` makes a request per shelf to count occupants. `BarcodesPage` offers only the first 200 file targets and shows queue action even without its print permission. `FileDetailPage` has a flag-gated tab link for Maps but the raw `/map` route falls through to Document when disabled. Other disabled entry paths should be checked with FE-31.
@@ -457,6 +463,8 @@ Introduce a message catalog for interface labels and statuses, an approved langu
 **FE-31.3 route capture continuation.** Both authentication and permission guards now capture the full pathname, query and hash through the shared bounded local-path validator before sending the user to login. Reader links retain source/version/page context across sign-in. Feature/capability readiness, live revocation and cross-account history acceptance remain open.
 
 **FE-31.2.** Recent file history now uses an account and API/local profile scope, and palette commands follow their declared feature and permission gates. Offline account isolation and command filtering tests pass. Caller-capability loading and live revocation handling remain open.
+
+**FE-31 navigation and Studio continuation (Batch 38).** The Movement log subnav now follows the same issue-or-return permission as the route, sidebar and palette. Studio treats Approved/Active pages as immutable in its controls and handlers, preserves read-only preview/OCR/compare/download, and explains the admin replacement path; reset/replacement copy preserves protected pages for non-admins. Production build passed; role/feature revocation and visual acceptance remain open.
 
 ### [ ] FE-32 · P2 · Optional N11 correct core metadata with an audit trail
 

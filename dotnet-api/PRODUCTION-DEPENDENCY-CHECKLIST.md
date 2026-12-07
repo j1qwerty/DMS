@@ -17,14 +17,40 @@ double-underscore form is the environment-variable spelling):
 | `Jwt__SigningKey` | Unique secret of at least 32 characters; do not use the checked-in development placeholder |
 | `App__DemoMode` | `false` |
 | `Database__MigrateOnStartup` | Follow the approved migration process; if startup migrations are disabled, deploy the schema before starting the new API |
-| `Database__SeedOnStartup` | `false` unless the deployment explicitly intends the supported seed behavior |
+| `Database__SeedOnStartup` | `false` unless the deployment explicitly intends the supported seed behavior; `deploy-recordroom.ps1` sets `true` |
 | `FileStorage__RootPath` | Absolute private directory outside the application/content root, writable by the service account and excluded from static hosting |
 | `Hangfire__Storage` | `SqlServer` (Production startup rejects in-memory storage) |
 | `Ocr__Enabled` | `true` when OCR is a required service |
 | `Ocr__TesseractPath`, `Ocr__TessDataPath`, `Ocr__Languages` | Valid Tesseract executable and Hindi/English models, if Tesseract is selected |
 | `Ocr__Paddle__PythonPath`, worker script and model configuration | Valid provisioned Python environment and local models, if PaddleOCR is selected |
 | `Cors__AllowedOrigins` | Exact trusted web origins; do not leave localhost for a public deployment |
-| `Swagger__Enabled` | `false` for an internet-reachable production API unless exposure is explicitly controlled |
+| `Swagger__Enabled` | `false` for an internet-reachable production API unless exposure is explicitly controlled; the deploy script enforces `false` |
+
+### First administrator on a clean deploy
+
+`deploy-recordroom.ps1` does not set any `BootstrapAdmin__*` values and does not
+create a production demo login. A clean production database therefore has no
+administrator after deployment until an operator provisions one. Before the
+first API startup on a clean install, place these one-time values in
+`/etc/recordroom/recordroom.env` through the server's protected configuration
+process:
+
+- `BootstrapAdmin__UserName`
+- `BootstrapAdmin__DisplayName`
+- `BootstrapAdmin__Password` (unique, at least 12 characters, and not the demo password)
+
+The deploy script starts the API before an operator can add these values, so
+after its first clean deployment add the values while the database still has no
+users or business records, then run `sudo systemctl restart recordroom-api`.
+The supported bootstrap creates the administrator on that startup. Remove all
+three values from the environment file and restart the service after confirming
+the administrator can sign in. Do not put the password in deployment output,
+source control, or a ticket.
+
+The deploy script explicitly keeps `Database__SeedOnStartup=true`. With
+`App__DemoMode=false`, this initializes permission, feature, and reference data
+and supports the opt-in first-admin bootstrap; it does not create built-in demo
+accounts or demo registry records.
 
 Redis is optional for a single-node deployment. If multiple API instances are
 used, configure and verify the shared Redis backplane/cache and ensure every
@@ -101,3 +127,9 @@ permissions, performance at collection scale, or reverse-proxy security
 headers. Those require their own staging or infrastructure checks. SQLite flow
 tests and a source build do not substitute for the SQL Server/native checks
 above.
+
+The current `deploy-recordroom.ps1` grants its application login `db_owner`.
+This is a known outstanding privilege risk; startup migrations and Hangfire
+schema initialization currently use that login. Do not reduce its role until a
+compatible split migration/deployment identity and Hangfire permission plan
+has been verified in staging.

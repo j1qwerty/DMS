@@ -9,6 +9,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 - **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
 - `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
 
+| `56ef388` `fix(gaps): tighten OCR and Studio workflows` | FE-03, FE-12, FE-20, FE-31, BE-02, BE-09, BE-16 | Attachment OCR reports partial outcomes and affected pages; Studio reorder uses an order-only revision; return receipts paginate; movement navigation permissions match; approved scan writes are blocked and serialized with review; OCR recovery bounds attempts/dispatch; production deploy disables Swagger and removes obsolete demo-login guidance. Frontend build passed (5,276 modules; existing Rollup warnings); API solution/test-project build passed (0 errors, 2 existing nullable warnings). No tests, SQL, HTTP/API, browser, lint or format checks. | See Batch 38 in the manual plan. |
 | `21a72d9` `fix(gaps): preserve lookup errors and movement access` | FE-01, FE-19, BE-07 | FE-01 opt-in smoke now waits on the accepted OCR job ID and verifies unique page-two OCR text persists and survives reload; FE-19 receipt lookup maps only 404 to absence and keeps transport/auth/server failures retryable; BE-07 file movement reads require `files.view`. Frontend/API production builds passed; no tests/API/SQL/browser checks. | See Batch 36 in the manual plan. |
 | `672128d` `fix(gaps): guard OCR edits and replay issue creates` | FE-05, BE-04, BE-08 | Workspace scan OCR drafts now detect newer text/source revisions before stale save; unknown-count PDF corrections cap at page 100 while known counts remain exact; issue creation uses issuer-scoped request GUID/fingerprint and replays the receipt for identical retries. Frontend/API builds passed; API build includes test-source compilation; no tests, SQL or runtime checks. | See Batch 37 in the manual plan. |
 | `e4a24c9` `fix(gaps): resume imports and attachment uploads` | FE-10, FE-11, BE-03B | Studio rail now begins at 1280px and stacks below it; registration persists account-scoped attachment recovery metadata, verifies reselected content, reconciles reserved scan rows, blocks overwriting unresolved recovery, and guards account-switch continuations; same-job Studio import persists each page checkpoint and resumes from committed page rows. Frontend build passed (5,276 modules; existing Rollup warnings); API solution build passed (0 errors; final incremental build 0 warnings). No tests/API/SQL/browser checks. | See Batch 35 in the manual plan. |
@@ -23,6 +24,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `56ef388` `fix(gaps): tighten OCR and Studio workflows` | FE-03, FE-12, FE-20, FE-31, BE-02, BE-09, BE-16 | Attachment OCR reports partial outcomes and failed page numbers; Studio reorder accepts status-only refresh but rejects order/membership change; return receipts page at 50; approved scan edits are blocked and serialized with review; interrupted OCR attempts terminalize safely; deploy disables Swagger and documents first-admin bootstrap. Frontend/API production builds passed (API: 0 errors, 2 existing nullable warnings); no tests/API/SQL/browser/lint/format checks. | See Batch 38 in the manual plan. |
 | `b81ef48` `feat(frontend): show persisted Studio import states` | FE-14 | Worklist reads latest durable import status per visible PDF, separates it from the legacy import flag, OCR, scan and review states, gates reads by files.view, and polls active jobs with bounded backoff. Frontend build passed (5,275 modules). No API/SQL/test/browser checks. | See Batch 30 in the manual plan. |
 | `31c1bff` `fix(frontend): clarify Studio and OCR search states` | FE-10, FE-16 | Studio workflow step hierarchy is clearer; search coverage reflects saved attachment OCR and OCR-only matches. Frontend build passed (5,275 modules; one compile issue fixed before the successful build). No tests/browser checks. | See Batch 29 in the manual plan. |
 | `e3743d6` `feat(gaps): dispatch Studio imports and preserve reader links` | BE-03B, FE-31 | Studio import requests now dispatch, recover and commit imported pages/job state atomically; signed-out reader source/page links survive login through shared safe path capture. Frontend build passed (5,275 modules); API solution build passed (0 errors, 2 existing nullable warnings). No tests/SQL/browser checks. | See Batch 28 in the manual plan. |
@@ -70,9 +72,9 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | PARTIAL | `d94dbb5` (plus `2afe223`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18`) |
-| BE-02 | PARTIAL | `bb885b3` |
+| BE-02 | PARTIAL | `56ef388` (plus `bb885b3`) |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938`) |
-| FE-03 | PARTIAL | `b197762` (plus `e5dfc18`) |
+| FE-03 | PARTIAL | `56ef388` (plus `b197762` and `e5dfc18`) |
 | FE-05 | PARTIAL | `672128d` (plus `1884677`) |
 | FE-19 | PARTIAL | `21a72d9` (plus `e5dfc18`) |
 | BE-07 | PARTIAL | `21a72d9` (plus `b197762` and `dec0270`) |
@@ -80,14 +82,14 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-16A | PARTIAL | `e5dfc18` |
 | BE-08 | PARTIAL | `672128d` (plus `2158883`) |
 | BE-08B | PARTIAL | `bcb2f5c` |
-| BE-09 | PARTIAL | `e5dfc18` |
-| FE-12 | PARTIAL | `1884677` |
+| BE-09 | PARTIAL | `56ef388` (plus `e5dfc18`) |
+| FE-12 | PARTIAL | `56ef388` (plus `1884677`) |
 | FE-28 | PARTIAL | `1884677` |
 | FE-13 | PARTIAL | `e5dfc18` |
 | BE-11 | PARTIAL | `8c57bd7` (plus `0bb0c69`) |
-| FE-31 | PARTIAL | `e3743d6` (plus `e5dfc18`) |
-| FE-20 | PARTIAL | `a355a7e` |
-| BE-16 | PARTIAL | `e5dfc18` |
+| FE-31 | PARTIAL | `56ef388` (plus `e3743d6` and `e5dfc18`) |
+| FE-20 | PARTIAL | `56ef388` (plus `a355a7e`) |
+| BE-16 | PARTIAL | `56ef388` (plus `e5dfc18`) |
 | BE-18 | PARTIAL | `1f15fa0` |
 
 ## P1 — core operator workflows and scale
