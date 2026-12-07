@@ -2,6 +2,16 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 33 — Studio navigation, upload concurrency and live permission revocation; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-10 Studio composition rail | In Studio with 1, 10 and 150 pages, open a middle page and confirm the desktop rail shows composition position, page/version, filename and status, highlights the current item, scrolls it into view, and tracks `page=`. Navigate with mouse and keyboard, then use Previous/Next and the direct selector; confirm canvas, OCR, compare, URL and selected rail item stay synchronized. Check 1280×720, 1024px, 768px and 390px in light/dark with OCR/compare open; confirm the rail hides on narrow layouts, the direct selector remains usable, and the canvas/inspector do not become cramped. Verify permissions, reorder, review and build actions are unchanged. |
+| BE-10 page upload concurrency | Apply migrations to a disposable SQL Server database. Race two distinct operation IDs against one blank scan page and confirm one fills the row while the other creates the next version; repeat against a page with an existing document. Race identical same-ID uploads and confirm one result/receipt; race same ID with changed content and confirm the loser gets a conflict without removing the committed blob. Verify receipt result IDs, versions, audits and private blobs. Upload two separate pages simultaneously to confirm lock scope is per barcode/page. Writers outside `FileScansService` and non-SQL providers remain outside the SQL lock guarantee. |
+| BE-07B same-node live permission revocation | Keep two connections for the updated role and one for another role live. Revoke a subscribed capability and confirm the denied group stops receiving events immediately, while public/dashboard and still-authorized scopes remain. Re-grant it, call Subscribe again on the same connection and confirm the group rejoins; disconnect/reconnect and confirm normal grant checks. Race Subscribe with revoke repeatedly to confirm no stale group survives. Repeat for broad and resource file/digitization groups. Cross-node revocation remains open. |
+
+Build evidence: frontend and API production builds passed. Frontend transformed 5,275 modules with the existing SignalR annotation and empty `pretext` chunk warnings. The API solution build passed with 0 errors and 2 existing nullable warnings (`Program.cs` Redis registration and `RateLimitMiddleware.cs`). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
+
 ## Batch 32 — OCR, reader and storage recovery improvements; 2026-12-07
 
 | Finding | Manual acceptance checklist |

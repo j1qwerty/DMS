@@ -10,7 +10,8 @@ namespace RecordRoom.Api.Infrastructure.Realtime;
 public class RecordRoomHub(
     IPermissionService permissions,
     IFeatureFlags flags,
-    ISessionStateValidator sessions) : Hub
+    ISessionStateValidator sessions,
+    RealtimeSubscriptionRegistry subscriptionRegistry) : Hub
 {
     private const string SubscriptionStateKey = "recordroom:subscriptions";
 
@@ -20,72 +21,66 @@ public class RecordRoomHub(
         var role = Context.User?.FindFirst(ClaimTypes.Role)?.Value;
         if (string.IsNullOrWhiteSpace(role)) return;
 
-        var subscriptions = GetSubscriptions();
-        // A repeat subscription (including a reconnect) revalidates grants and
-        // removes any groups whose capability has since been revoked.
-        foreach (var existing in subscriptions.ToArray())
+        await subscriptionRegistry.WithRoleLockAsync(role, async () =>
         {
-            if (await CanReadAsync(role, existing)) continue;
-            subscriptions.Remove(existing);
-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupNames.Of([existing]));
-        }
-
-        foreach (var channel in RealtimeChannelCatalog.Valid(channels))
-        {
-            if (subscriptions.Contains(channel) || subscriptions.Count >= RealtimeChannelCatalog.MaxSubscriptionsPerConnection)
-                continue;
-
-            if (await CanReadAsync(role, channel))
+            var subscriptions = GetSubscriptions();
+            // A repeat subscription (including a reconnect) revalidates grants,
+            // repairs group membership after grant restoration, and removes any
+            // groups whose capability has since been revoked.
+            foreach (var existing in subscriptions.ToArray())
             {
-                await Groups.AddToGroupAsync(Context.ConnectionId, GroupNames.Of([channel]));
-                subscriptions.Add(channel);
+                if (await CanReadAsync(role, existing))
+                {
+                    // Permission reconciliation removes server membership but
+                    // cannot mutate this Hub instance's connection-local set.
+                    // SignalR group addition is idempotent, so repair it here.
+                    await Groups.AddToGroupAsync(Context.ConnectionId, GroupNames.Of([existing]));
+                    subscriptionRegistry.Add(Context.ConnectionId, role, existing);
+                    continue;
+                }
+
+                subscriptions.Remove(existing);
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupNames.Of([existing]));
+                subscriptionRegistry.Remove(Context.ConnectionId, existing);
             }
-        }
+
+            foreach (var channel in RealtimeChannelCatalog.Valid(channels))
+            {
+                if (subscriptions.Contains(channel) || subscriptions.Count >= RealtimeChannelCatalog.MaxSubscriptionsPerConnection)
+                    continue;
+
+                if (await CanReadAsync(role, channel))
+                {
+                    await Groups.AddToGroupAsync(Context.ConnectionId, GroupNames.Of([channel]));
+                    subscriptions.Add(channel);
+                    subscriptionRegistry.Add(Context.ConnectionId, role, channel);
+                }
+            }
+        });
     }
 
     /// <summary>Leaving a known channel is safe regardless of current grants.</summary>
     public async Task Unsubscribe(IEnumerable<string>? channels)
     {
         var subscriptions = GetSubscriptions();
-        foreach (var channel in RealtimeChannelCatalog.Valid(channels))
+        var role = Context.User?.FindFirst(ClaimTypes.Role)?.Value;
+        if (string.IsNullOrWhiteSpace(role)) return;
+
+        await subscriptionRegistry.WithRoleLockAsync(role, async () =>
         {
-            if (!subscriptions.Remove(channel)) continue;
-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupNames.Of([channel]));
-        }
+            foreach (var channel in RealtimeChannelCatalog.Valid(channels))
+            {
+                if (!subscriptions.Remove(channel)) continue;
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupNames.Of([channel]));
+                subscriptionRegistry.Remove(Context.ConnectionId, channel);
+            }
+        });
     }
 
     private async Task<bool> CanReadAsync(string role, string channel)
     {
-        var (scope, resourceId) = RealtimeChannelCatalog.Parse(channel);
-        if (scope is null) return false;
-
-        // Resource groups follow the exact same capability as their broad
-        // channel. Resource IDs never grant access by themselves.
-        _ = resourceId;
-        return scope switch
-        {
-            RealtimeChannels.Files => await permissions.HasAsync(role, "files.view"),
-            RealtimeChannels.Locations => flags.RecordRoomEnabled
-                && await permissions.HasAsync(role, "locations.view"),
-            RealtimeChannels.Digitization => await HasAnyAsync(role,
-                "digitization.view", "digitization.upload", "digitization.review", "studio.use"),
-            RealtimeChannels.Audit => await permissions.HasAsync(role, "audit.view"),
-            RealtimeChannels.Uploads => flags.MapsEnabled,
-            // These API views are available to any authenticated user. The mapped
-            // hub endpoint requires authentication before any method can be called.
-            RealtimeChannels.Config or RealtimeChannels.Issues or RealtimeChannels.Movements
-                or RealtimeChannels.Dashboard => true,
-            _ => false,
-        };
-    }
-
-    private async Task<bool> HasAnyAsync(string role, params string[] requiredPermissions)
-    {
-        foreach (var permission in requiredPermissions)
-        {
-            if (await permissions.HasAsync(role, permission)) return true;
-        }
-        return false;
+        var grants = (await permissions.ForRoleAsync(role)).ToHashSet(StringComparer.Ordinal);
+        return RealtimeChannelCatalog.CanRead(channel, grants, flags);
     }
 
     public override async Task OnConnectedAsync()
@@ -123,12 +118,16 @@ public class RecordRoomHub(
         // dashboard channel so its stat cards and activity list stay live.
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupNames.Of([RealtimeChannels.Dashboard]));
         GetSubscriptions().Add(RealtimeChannels.Dashboard);
+        var role = Context.User?.FindFirst(ClaimTypes.Role)?.Value;
+        if (!string.IsNullOrWhiteSpace(role))
+            subscriptionRegistry.Add(Context.ConnectionId, role, RealtimeChannels.Dashboard);
         await base.OnConnectedAsync();
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         Context.Items.Remove(SubscriptionStateKey);
+        subscriptionRegistry.RemoveConnection(Context.ConnectionId);
         await base.OnDisconnectedAsync(exception);
     }
 
@@ -174,6 +173,28 @@ public static class RealtimeChannelCatalog
             || id <= 0)
             return (null, null);
         return (scope, id);
+    }
+
+    /// <summary>Applies the same live grant policy to broad and resource groups.</summary>
+    public static bool CanRead(string channel, IReadOnlySet<string> grants, IFeatureFlags flags)
+    {
+        var (scope, _) = Parse(channel);
+        return scope switch
+        {
+            RealtimeChannels.Files => grants.Contains("files.view"),
+            RealtimeChannels.Locations => flags.RecordRoomEnabled && grants.Contains("locations.view"),
+            RealtimeChannels.Digitization => grants.Contains("digitization.view")
+                || grants.Contains("digitization.upload")
+                || grants.Contains("digitization.review")
+                || grants.Contains("studio.use"),
+            RealtimeChannels.Audit => grants.Contains("audit.view"),
+            RealtimeChannels.Uploads => flags.MapsEnabled,
+            // These API views are available to any authenticated user. The mapped
+            // hub endpoint requires authentication before any method can be called.
+            RealtimeChannels.Config or RealtimeChannels.Issues or RealtimeChannels.Movements
+                or RealtimeChannels.Dashboard => true,
+            _ => false,
+        };
     }
 }
 

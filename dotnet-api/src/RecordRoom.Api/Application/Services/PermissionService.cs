@@ -4,6 +4,7 @@ using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
 using RecordRoom.Api.Infrastructure.Cache;
 using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Realtime;
 
 namespace RecordRoom.Api.Application.Services;
 
@@ -39,7 +40,8 @@ public sealed class PermissionService(
     IAuditWriter audit,
     ICurrentUserAccessor current,
     ICacheService cache,
-    Infrastructure.Features.IFeatureFlags flags) : IPermissionService
+    Infrastructure.Features.IFeatureFlags flags,
+    RealtimeSubscriptionRegistry realtimeSubscriptions) : IPermissionService
 {
     /// <summary>
     /// The permission catalogue — same 21 keys as the frontend
@@ -190,6 +192,12 @@ public sealed class PermissionService(
         // other three keep serving. The store is authoritative again in ≤30s
         // on any node that missed the removal.
         await cache.RemoveAsync(CacheKey(normalizedRole));
+        // The grant is already committed, so request cancellation must not leave
+        // current SignalR memberships behind after the caller disconnects.
+        var currentGrants = (await ForRoleAsync(normalizedRole, CancellationToken.None))
+            .ToHashSet(StringComparer.Ordinal);
+        await realtimeSubscriptions.ReconcileRoleAsync(
+            normalizedRole, currentGrants, flags, CancellationToken.None);
         await audit.AnnounceAsync(
             RealtimeChannels.Audit, "permissions.updated", $"{normalizedRole}:{permission}",
             $"{permission} {(input.Granted ? "granted to" : "revoked from")} {normalizedRole}");

@@ -268,6 +268,7 @@ builder.Services.AddHangfireServer(options =>
     options.SchedulePollingInterval = TimeSpan.FromSeconds(15);
 });
 builder.Services.AddSingleton<IRealtimePublisher, RealtimePublisher>();
+builder.Services.AddSingleton<RealtimeSubscriptionRegistry>();
 builder.Services.AddHttpContextAccessor();
 
 // Permission policies (§3.7): [Authorize(Policy = "perm:...")] resolves against

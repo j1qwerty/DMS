@@ -403,13 +403,52 @@ public sealed class FileScansService(
             }
         }
 
+        // Serialize uploads to the logical page, not just a scan-row ID. A
+        // metadata-only row can be filled once; after that, each intentional
+        // upload is a new version. The lock is transaction-owned so the page
+        // refresh, version allocation, scan row and receipt commit atomically.
+        await using var uploadTransaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await AcquirePageUploadLockAsync(page.Barcode, page.PageNo, ct);
+            await db.Entry(page).ReloadAsync(ct);
+            if (db.Entry(page).State == EntityState.Detached)
+            {
+                await uploadTransaction.RollbackAsync(ct);
+                await TryDeleteAsync(stored.StorageKey);
+                return Result<FileScanPageDto>.Fail("Scan page not found.", "scanId");
+            }
+
+            // Another request using this same operation ID may have committed
+            // while this request was saving its blob and waiting for the lock.
+            if (uploadOperationId is { } waitingOperationId)
+            {
+                var racedReceipt = await db.ScanUploadOperations.AsNoTracking()
+                    .FirstOrDefaultAsync(candidate => candidate.TargetScanId == scanId
+                        && candidate.OperationId == waitingOperationId, ct);
+                if (racedReceipt is not null)
+                {
+                    await uploadTransaction.RollbackAsync(ct);
+                    db.ChangeTracker.Clear();
+                    await TryDeleteAsync(stored.StorageKey);
+                    return await ResolveUploadReplayAsync(racedReceipt, stored, ct);
+                }
+            }
+        }
+        catch
+        {
+            await TryRollbackAsync(uploadTransaction);
+            db.ChangeTracker.Clear();
+            await TryDeleteAsync(stored.StorageKey);
+            throw;
+        }
+
         // A metadata-only registration is filled in place: registering the page
         // and attaching its scan is one page, not two versions. Attaching a
         // document to a row that already has one is a rescan and becomes the
         // next version.
         if (page.StorageKey is null)
         {
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
             var beforeFile = page.FileName;
             page.FileName = stored.OriginalFileName;
             page.StorageKey = stored.StorageKey;
@@ -430,12 +469,12 @@ public sealed class FileScansService(
             try
             {
                 await db.SaveChangesAsync(ct);
-                await transaction.CommitAsync(ct);
+                await uploadTransaction.CommitAsync(ct);
             }
             catch (DbUpdateException ex)
             {
                 logger.LogWarning(ex, "Could not attach document to scan {ScanId}.", scanId);
-                var rollbackConfirmed = await TryRollbackAsync(transaction);
+                var rollbackConfirmed = await TryRollbackAsync(uploadTransaction);
                 db.ChangeTracker.Clear();
                 var recovered = await TryResolveCommittedUploadAsync(scanId, page.Id, uploadOperationId, stored);
                 if (recovered.HasValue) return recovered.Value;
@@ -444,7 +483,7 @@ public sealed class FileScansService(
             }
             catch
             {
-                var rollbackConfirmed = await TryRollbackAsync(transaction);
+                var rollbackConfirmed = await TryRollbackAsync(uploadTransaction);
                 db.ChangeTracker.Clear();
                 var recovered = await TryResolveCommittedUploadAsync(scanId, page.Id, uploadOperationId, stored);
                 if (recovered.HasValue) return recovered.Value;
@@ -474,22 +513,33 @@ public sealed class FileScansService(
             PageCount = stored.PageCount, Dpi = stored.Dpi
         };
         db.ScanPages.Add(rescan);
+        FileScanUploadOperation? rescanReceipt = null;
         if (uploadOperationId is { } rescanOperationId)
-            db.ScanUploadOperations.Add(ToUploadOperation(scanId, rescanOperationId, rescan.Id, stored));
+        {
+            rescanReceipt = ToUploadOperation(scanId, rescanOperationId, rescan.Id, stored);
+            db.ScanUploadOperations.Add(rescanReceipt);
+        }
         await audit.LogAsync(db, AuditAction.Create, "FileScanPage", "pending",
             $"page={page.PageNo}; version={version - 1}",
             $"{stored.OriginalFileName}; version={version}; bytes={stored.SizeBytes}; sha256={stored.Sha256}",
             $"Uploaded {stored.OriginalFileName} as version {version} for {page.Barcode}", ct);
-        await using var rescanTransaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
             await db.SaveChangesAsync(ct);
-            await rescanTransaction.CommitAsync(ct);
+            if (rescanReceipt is not null)
+            {
+                // The scan row uses a database-generated identity, so its real
+                // ID is available only after the first save. Keep the receipt
+                // correction inside the same transaction.
+                rescanReceipt.ResultScanId = rescan.Id;
+                await db.SaveChangesAsync(ct);
+            }
+            await uploadTransaction.CommitAsync(ct);
         }
         catch (DbUpdateException ex)
         {
             logger.LogWarning(ex, "Could not register document version {Version} for scan {ScanId}.", version, scanId);
-            var rollbackConfirmed = await TryRollbackAsync(rescanTransaction);
+            var rollbackConfirmed = await TryRollbackAsync(uploadTransaction);
             db.ChangeTracker.Clear();
             var recovered = await TryResolveCommittedUploadAsync(scanId, rescan.Id, uploadOperationId, stored);
             if (recovered.HasValue) return recovered.Value;
@@ -498,7 +548,7 @@ public sealed class FileScansService(
         }
         catch
         {
-            var rollbackConfirmed = await TryRollbackAsync(rescanTransaction);
+            var rollbackConfirmed = await TryRollbackAsync(uploadTransaction);
             db.ChangeTracker.Clear();
             var recovered = await TryResolveCommittedUploadAsync(scanId, rescan.Id, uploadOperationId, stored);
             if (recovered.HasValue) return recovered.Value;
@@ -524,6 +574,34 @@ public sealed class FileScansService(
         FileName = stored.OriginalFileName,
         ContentType = stored.ContentType,
     };
+
+    private async Task AcquirePageUploadLockAsync(string barcode, int pageNo, CancellationToken ct)
+    {
+        // SQLite-backed unit tests and non-SQL Server development providers do
+        // not have sp_getapplock. SQL Server is the production concurrency
+        // boundary; its unique (Barcode, PageNo, Version) index remains the
+        // final integrity guard.
+        if (!string.Equals(db.Database.ProviderName,
+                "Microsoft.EntityFrameworkCore.SqlServer", StringComparison.Ordinal))
+            return;
+
+        var resource = $"FileScanPageUpload:{barcode}:{pageNo}";
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.CommandText = "DECLARE @lockResult int; "
+            + "EXEC @lockResult = sys.sp_getapplock @Resource = @resource, "
+            + "@LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; "
+            + "SELECT @lockResult;";
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+        var resourceParameter = command.CreateParameter();
+        resourceParameter.ParameterName = "@resource";
+        resourceParameter.Value = resource;
+        command.Parameters.Add(resourceParameter);
+        var scalar = await command.ExecuteScalarAsync(ct);
+        var result = Convert.ToInt32(scalar);
+        if (result < 0)
+            throw new InvalidOperationException(
+                $"Could not acquire the SQL Server scan upload lock for {barcode} page {pageNo} (code {result}).");
+    }
 
     private async Task<bool> TryRollbackAsync(IDbContextTransaction transaction)
     {
