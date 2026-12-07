@@ -101,10 +101,10 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 |---|---|---|
 | FE-02 | PARTIAL | `b197762` (plus `cf2e5b4` and `63be29c`) |
 | FE-04 | PARTIAL | `8401071` (plus `dd2450b` and `a5942d2`) |
-| FE-06 | PARTIAL | `c51f2e9` |
+| FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
 | FE-07 | PARTIAL | `b3fad3f` |
 | FE-10 | PARTIAL | `e4a24c9` (plus `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
-| FE-11 | PARTIAL | `e4a24c9` (plus `cf2e5b4` and `03cac89`) |
+| FE-11 | PARTIAL | `4ffa6d1` (plus `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `b81ef48` (plus `1884677`) |
 | FE-16 | PARTIAL | `31c1bff` (plus `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
@@ -112,7 +112,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-23 | PARTIAL | `b443773` |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `e4a24c9` (plus `8401071`, `e3743d6` and `ba6ed3b`) |
-| BE-05 | PARTIAL | `b4016ac` |
+| BE-05 | PARTIAL | `4ffa6d1` (plus `b4016ac`) |
 | BE-06 | PARTIAL | `b197762` (plus `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `37d9a32` (plus `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
