@@ -25,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `429c8b6` `fix(gaps): clarify OCR activity and ordering` | FE-03, BE-01, BE-07 source review | Attachment OCR status now explains dispatch pending, retry scheduled and recovery queued. Active attachment-job selection, race fallback and latest reads have deterministic descending-ID tie-breaks for equal request timestamps. BE-07 controller/resource-scope inventory found no additional safe guard without policy input. Frontend production build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API/HTTP runtime, browser, lint or format checks. | See Batch 46 in the manual plan. |
 | `8c0e439` `feat(gaps): clarify Studio context and relay revocations` | FE-10, BE-16A | Studio focused-page context distinguishes record page, composition position and source PDF page, with a state/permission-aware next safe action. Optional Redis pub/sub relays exact-session revocation to each API node while local cleanup remains in place. Frontend production build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API/HTTP runtime, browser, lint or format checks. Initial push with `mk17T` returned HTTP 403; the commit was subsequently pushed successfully to `origin/v2c` using the already-authenticated `j1qwerty` GitHub CLI account. | See Batch 45 in the manual plan. |
 | `9be9ec2` `fix(gaps): add bounded OCR backfill and worklist filters` | FE-14, BE-06 | Worklist adds current-page filters for failed attachment OCR, queued/failed Studio imports and PDFs marked for Studio, with capability gates and no fail-open rows while job state is unavailable. Admin-only sidecar backfill uses a 1–100 row keyset batch, a continuation cursor and conditional null-only updates; it never runs at startup. Frontend build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API, browser, lint or format checks. | See Batch 44 in the manual plan. |
 | `2706f64` `fix(frontend): clarify PDF snapshots and queue errors` | FE-04, FE-13 | Built-PDF OCR text is labeled as a build-time snapshot and links to the exact provenance scan only when source identity and Studio permission are available; failed review-queue refresh hides stale rows/counts/paging and provides Retry. Frontend production build passed (5,277 modules; existing Rollup warnings) after fixing a JSX fallback compile error. No tests, browser, API, SQL, lint or format checks. | See Batch 43 in the manual plan. |
@@ -78,11 +79,11 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-00B | DONE | `885a97e` |
 | FE-01 | PARTIAL | `21a72d9` (plus `4887f00`) |
 | BE-00 | DONE | `eeae9dd` |
-| BE-01 | PARTIAL | `d94dbb5` (plus `2afe223`) |
+| BE-01 | PARTIAL | `429c8b6` (plus `d94dbb5` and `2afe223`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18`) |
 | BE-02 | PARTIAL | `56ef388` (plus `bb885b3`) |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938`) |
-| FE-03 | PARTIAL | `56ef388` (plus `b197762` and `e5dfc18`) |
+| FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762` and `e5dfc18`) |
 | FE-05 | PARTIAL | `672128d` (plus `1884677`) |
 | FE-19 | PARTIAL | `21a72d9` (plus `e5dfc18`) |
 | BE-07 | PARTIAL | `21a72d9` (plus `b197762` and `dec0270`) |
