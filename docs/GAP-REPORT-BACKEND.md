@@ -339,6 +339,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-12 abandoned-write cleanup continuation.** On store startup and every 15 minutes during a long-running API process, cleanup targets only top-level files named `.recordroom-write-{32-hex-guid}.tmp` that are older than 24 hours and can be opened exclusively. Age is rechecked before delete; inaccessible or concurrently used files are left alone. Periodic cleanup logs the number removed and logs access/IO failures without stopping the API. Normal blobs and OCR sidecars are excluded. Database/blob orphan reconciliation, low-storage recovery, ACL, cross-platform lease semantics and restore/volume coordination remain open. Build and platform acceptance are pending in Batch 32.
 
+**BE-12 bounded OCR stream continuation (Batch 51).** `OcrService` synchronous attachment/scan extraction and queued scan/attachment OCR now read stored streams through `OcrTextExtractor.ReadBoundedInputAsync`, which stops after the configured 48 MiB budget plus one detection byte rather than copying an arbitrarily large stream into memory. Oversized explicit scan OCR returns a failed outcome and background OCR records `resource_limit`; it does not create blank/success page outcomes. The shared `ProcessDocumentAsync` path used for attachment extraction/Studio import, compression and Studio service buffers are still not routed through the bounded reader. Blob reconciliation, low-storage, ACL, restore, concurrency, and platform acceptance also remain open.
+
 ## 6. Scale, audit and production operation
 
 ### [ ] BE-13 · P1 · Page the Worklist and Review before returning data

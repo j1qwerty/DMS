@@ -1,4 +1,5 @@
 using Docnet.Core;
+using System.Buffers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using OpenCvSharp;
@@ -26,7 +27,7 @@ public sealed class OcrTextExtractor(
     private const int RenderHeight = 2339;
     private const int DefaultMaxPdfPages = 10;
     private const int HardMaxPdfPages = 100;
-    private const long MaxInputBytes = 48L * 1024 * 1024;
+    internal const long MaxInputBytes = 48L * 1024 * 1024;
     private const long MaxImagePixels = 25_000_000;
     private const int HardMaxProcessingSeconds = 600;
 
@@ -41,6 +42,34 @@ public sealed class OcrTextExtractor(
     private int MaxProcessingSeconds => Math.Clamp(configuration.GetValue("Ocr:MaxProcessingSeconds", 120), 5, HardMaxProcessingSeconds);
 
     private bool Enabled => configuration.GetValue("Ocr:Enabled", true);
+
+    /// <summary>Reads at most the OCR byte budget plus one detection byte from a stored source.</summary>
+    internal static async Task<byte[]> ReadBoundedInputAsync(Stream stream, CancellationToken ct)
+    {
+        using var memory = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(81920);
+        try
+        {
+            long total = 0;
+            while (true)
+            {
+                var remaining = MaxInputBytes - total;
+                var read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining + 1)), ct);
+                if (read == 0) break;
+                if (read > remaining)
+                    throw new OcrResourceLimitException(
+                        $"OCR input exceeds the {MaxInputBytes / (1024 * 1024)} MiB processing limit.");
+                await memory.WriteAsync(buffer.AsMemory(0, read), ct);
+                total += read;
+            }
+
+            return memory.ToArray();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
 
     public async Task<OcrExtraction> ExtractAsync(
         byte[] blob, string contentType, CancellationToken ct = default, int? pageIndex = null,

@@ -34,9 +34,8 @@ public sealed class OcrService(
         await using var stream = await documentStore.OpenReadAsync(storageKey, ct);
         if (stream is null) return new OcrExtraction("", "none");
 
-        using var memory = new MemoryStream();
-        await stream.CopyToAsync(memory, ct);
-        return await extractor.ExtractAsync(memory.ToArray(), contentType, ct);
+        var bytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
+        return await extractor.ExtractAsync(bytes, contentType, ct);
     }
 
     public async Task<Result<ScanOcrDto>> RunAsync(long scanId, CancellationToken ct = default)
@@ -70,16 +69,20 @@ public sealed class OcrService(
             await using var stream = await documentStore.OpenReadAsync(sourceStorageKey, ct);
             if (stream is null)
                 return Result<ScanOcrDto>.Fail("The selected scan could not be opened.", "document");
-            using var memory = new MemoryStream();
-            await stream.CopyToAsync(memory, ct);
+            var bytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
             var sourceIsProcessed = sourceStorageKey == page.ProcessedStorageKey;
             extraction = await extractor.ExtractAsync(
-                memory.ToArray(),
+                bytes,
                 sourceIsProcessed ? "image/png" : page.ContentType ?? "application/octet-stream",
                 ct,
                 sourceIsProcessed ? null : page.PageIndex);
         }
         catch (OcrEngineException ex)
+        {
+            extraction = new OcrExtraction("", "none");
+            failure = ex.Message;
+        }
+        catch (OcrResourceLimitException ex)
         {
             extraction = new OcrExtraction("", "none");
             failure = ex.Message;

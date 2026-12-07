@@ -366,6 +366,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 
 **FE-17.4 implementation.** The command palette now fails closed until API caller capabilities are ready, filters commands by their declared permission and feature gates, and rechecks the selected command immediately before navigation. Local role-based behavior and search filtering are preserved. Frontend production build passed; role, capability-revocation and feature-profile checks remain manual-pending. Direct-route parity and Back/Forward plus scroll-restoration acceptance remain open.
 
+**FE-17 sidebar permission continuation (Batch 51).** The Administration sidebar entry no longer treats `audit.fileViews` alone as sufficient to reveal the administration route; that route and its Audit tab require `audit.view`. The narrower existing route guard is unchanged. Verify representative permission combinations and direct-route denial manually.
+
 ### [ ] FE-18 · P3 · Optional N6 saved search filters
 
 After FE-17, allow a named filter to reopen its exact bounded query. Scope state to the account and deployment, or keep it server-side if approved. Confirm shared-terminal storage policy and test incompatible saved-filter versions.

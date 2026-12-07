@@ -74,7 +74,7 @@ const groups: Array<{ title: string; items: NavItem[] }> = [
         label: 'Administration',
         to: '/admin',
         icon: ShieldCheck,
-        anyOf: ['users.view', 'employees.view', 'locations.view', 'audit.view', 'audit.fileViews'],
+        anyOf: ['users.view', 'employees.view', 'locations.view', 'audit.view'],
       },
     ],
   },

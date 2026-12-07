@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 51 — OCR stream bounds and Administration route visibility; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| BE-12 bounded OCR stream | Against disposable SQL Server with configured OCR, run synchronous attachment OCR and scan rerun with inputs below, exactly at and one byte above 48 MiB. Confirm under-limit OCR behaves unchanged, overflow stops reading at budget+1 and reports resource limit instead of blank/success. Repeat queued scan OCR and tracked attachment OCR; confirm terminal state is `resource_limit`, no page outcome or prior correction is overwritten, and retries do not repeatedly load the oversized source. Confirm the shared document import/Studio/compression pathways still need separate resource-bound review. |
+| FE-17 Administration visibility | Use accounts with only `audit.fileViews`, with `audit.view`, with another admin permission, and with no admin permission. Confirm the sidebar appears only when a valid Administration-route permission is present, the Audit tab remains restricted to `audit.view`, and direct `/admin/audit` visits retain the same denial behavior. Confirm no other admin navigation entry is hidden for this change. |
+
+Batch 51 implementation source changes are pending production builds. No tests, SQL Server, migrations, API/HTTP runtime, browser, screenshots, lint or format checks should run during implementation.
+
 ## Batch 50 — bounded Search URLs and identifier-off file creation; 2026-12-07
 
 | Finding | Manual acceptance checklist |

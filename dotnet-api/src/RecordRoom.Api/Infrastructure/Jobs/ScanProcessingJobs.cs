@@ -389,12 +389,11 @@ public class ScanProcessingJobs(
                     }
                     else
                     {
-                        using var buffer = new MemoryStream();
-                        await stream.CopyToAsync(buffer, ct);
                         try
                         {
+                            var bytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
                             var extractor = scope.ServiceProvider.GetRequiredService<OcrTextExtractor>();
-                            extraction = await extractor.ExtractAsync(buffer.ToArray(),
+                            extraction = await extractor.ExtractAsync(bytes,
                                 job.SourceVariant == "processed" ? "image/png" : page.ContentType ?? "application/octet-stream",
                                 ct, job.SourceVariant == "processed" ? null : page.PageIndex,
                                 job.Engine, job.Languages);
@@ -816,8 +815,17 @@ public class ScanProcessingJobs(
         if (stream is null)
             return new(job.TotalPages, job.PagesCompleted, doc.OcrRevision, "source_missing");
 
-        using var buffer = new MemoryStream();
-        await stream.CopyToAsync(buffer, ct);
+        byte[] sourceBytes;
+        try
+        {
+            sourceBytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
+        }
+        catch (OcrResourceLimitException ex)
+        {
+            logger.LogWarning("OCR pass ended early for job {JobId} with category {FailureCategory}.",
+                job.Id, ClassifyOcrFailure(ex));
+            return new(job.TotalPages, job.PagesCompleted, job.ResultRevision ?? doc.OcrRevision, "resource_limit");
+        }
         if (!scopedServices.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
                 .GetValue("Ocr:Enabled", true))
             return new(job.TotalPages, job.PagesCompleted, doc.OcrRevision, "engine_disabled");
@@ -849,7 +857,7 @@ public class ScanProcessingJobs(
                 .Where(outcome => outcome.Outcome is "success" or "blank")
                 .Select(outcome => outcome.Page).ToArray();
         var (_, error) = await extractor.ExtractPagesAsync(
-            buffer.ToArray(), doc.ContentType, ct,
+            sourceBytes, doc.ContentType, ct,
             resumeAfterPage: completedPages is null ? job.PagesCompleted : 0,
             completedPages: completedPages,
             recordPageOutcome: RecordPageAsync,
