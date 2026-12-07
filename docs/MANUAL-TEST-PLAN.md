@@ -2,6 +2,16 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 53 — Studio and compression source byte bounds; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| BE-12 Studio source limits | On disposable SQL Server/document storage, exercise Process/Rotate/Enhance and Duplicate with stored scan blobs below, at and above `MaxUploadBytes`. At/under limit, verify output and source revision behavior remain unchanged; above limit, confirm explicit error and no mutated source key, duplicate metadata row or orphaned successful derivative. Force a duplicate `SaveBytesAsync` failure and confirm no scan row with a null copied key is committed. |
+| BE-12 PDF build source limits | Build a PDF from approved scan sources at/under and above the configured document-store limit. Confirm an oversized page is reported as a source blocker and no derivative row/blob is created; a later retry after removing/replacing that source succeeds and preserves immutable lineage. Include mixed small/oversized sources and empty content. Measure aggregate memory for a large allowed page set separately; each per-source bound does not prove an aggregate/concurrency budget. |
+| BE-12 compression limits | Compress an attachment and a derivative below, at and above `MaxUploadBytes`. Confirm over-limit reads stop at limit plus one detection byte, report the correct source field/limit and create no derivative; the original attachment/derivative and their approval states remain untouched. Confirm normal compression output hash, lineage, OCR snapshot and approval flow remain unchanged. |
+
+Batch 53 backend source changes are pending production builds. No tests, SQL Server, API runtime, browser, lint or format checks should run during implementation.
+
 ## Batch 52 — OCR partial-failure readback and shared worker size bound; 2026-12-07
 
 | Finding | Manual acceptance checklist |

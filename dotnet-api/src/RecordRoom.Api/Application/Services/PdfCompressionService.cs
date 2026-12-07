@@ -45,7 +45,15 @@ public sealed class PdfCompressionService(
         await using var stream = await documentStore.OpenReadAsync(source.StorageKey, ct);
         if (stream is null)
             return Result<DocumentDerivativeDto>.Fail("The source document could not be opened.", "documentId");
-        var bytes = await ReadBytesAsync(stream, ct);
+        byte[] bytes;
+        try
+        {
+            bytes = await ReadBytesAsync(stream, documentStore.MaxUploadBytes, ct);
+        }
+        catch (SourceDocumentTooLargeException)
+        {
+            return SourceTooLargeResult("documentId");
+        }
         var sourceHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
         if (!string.IsNullOrWhiteSpace(source.Sha256)
             && !string.Equals(sourceHash, source.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -77,7 +85,15 @@ public sealed class PdfCompressionService(
         await using var stream = await documentStore.OpenReadAsync(source.StorageKey, ct);
         if (stream is null)
             return Result<DocumentDerivativeDto>.Fail("The source document could not be opened.", "derivativeId");
-        var bytes = await ReadBytesAsync(stream, ct);
+        byte[] bytes;
+        try
+        {
+            bytes = await ReadBytesAsync(stream, documentStore.MaxUploadBytes, ct);
+        }
+        catch (SourceDocumentTooLargeException)
+        {
+            return SourceTooLargeResult("derivativeId");
+        }
         var sourceHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
         if (!string.IsNullOrWhiteSpace(source.Sha256)
             && !string.Equals(sourceHash, source.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -205,12 +221,28 @@ public sealed class PdfCompressionService(
         return Result<DocumentDerivativeDto>.Ok(ScanStudioService.ToDto(derivative, file));
     }
 
-    private static async Task<byte[]> ReadBytesAsync(Stream stream, CancellationToken ct)
+    private async Task<byte[]> ReadBytesAsync(Stream stream, long maxBytes, CancellationToken ct)
     {
         using var memory = new MemoryStream();
-        await stream.CopyToAsync(memory, ct);
+        var buffer = new byte[81920];
+        while (true)
+        {
+            var remaining = maxBytes - memory.Length;
+            var readLength = (int)Math.Min(buffer.Length, remaining + 1);
+            var read = await stream.ReadAsync(buffer.AsMemory(0, readLength), ct);
+            if (read == 0) break;
+            if (read > remaining) throw new SourceDocumentTooLargeException();
+            await memory.WriteAsync(buffer.AsMemory(0, read), ct);
+        }
         return memory.ToArray();
     }
+
+    private Result<DocumentDerivativeDto> SourceTooLargeResult(string field) =>
+        Result<DocumentDerivativeDto>.Fail(
+            $"The source PDF exceeds the compression limit of {documentStore.MaxUploadBytes} bytes; no derivative was created.",
+            field);
+
+    private sealed class SourceDocumentTooLargeException : Exception { }
 
     private static string NextCompressionName(string sourceName, IReadOnlyCollection<string> existingNames)
     {

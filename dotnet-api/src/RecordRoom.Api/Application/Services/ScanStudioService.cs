@@ -88,7 +88,29 @@ public sealed class ScanStudioService(
     IFileRefs fileRefs,
     ILogger<ScanStudioService> logger) : IScanStudioService
 {
+    private sealed class StoredContentTooLargeException(long maxBytes)
+        : Exception($"Stored scan content exceeds the {maxBytes / (1024 * 1024)} MiB document limit.");
+
     private static readonly JsonSerializerOptions ProvenanceJsonOptions = new(JsonSerializerDefaults.Web);
+
+    private async Task<byte[]> ReadStoredContentAsync(Stream source, CancellationToken ct)
+    {
+        var maxBytes = documentStore.MaxUploadBytes;
+        if (source.CanSeek && source.Length > maxBytes)
+            throw new StoredContentTooLargeException(maxBytes);
+
+        using var memory = new MemoryStream();
+        var buffer = new byte[81920];
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer.AsMemory(), ct);
+            if (read == 0) break;
+            if (memory.Length + read > maxBytes)
+                throw new StoredContentTooLargeException(maxBytes);
+            await memory.WriteAsync(buffer.AsMemory(0, read), ct);
+        }
+        return memory.ToArray();
+    }
 
     static ScanStudioService()
     {
@@ -245,6 +267,9 @@ public sealed class ScanStudioService(
             if (content is null || content.Length == 0)
                 return Result<FileScanPageDto[]>.Fail(
                     "Every staged page must have saved scan content before the workspace can be replaced.", "stagedScanIds");
+            if (content.CanSeek && content.Length > documentStore.MaxUploadBytes)
+                return Result<FileScanPageDto[]>.Fail(
+                    $"Stored scan content exceeds the {documentStore.MaxUploadBytes / (1024 * 1024)} MiB document limit.", "stagedScanIds");
         }
 
         var oldKeys = oldPages.SelectMany(page => new[] { page.StorageKey, page.ProcessedStorageKey })
@@ -393,9 +418,17 @@ public sealed class ScanStudioService(
 
         await using var source = await documentStore.OpenReadAsync(page.StorageKey, ct);
         if (source is null) return Result<FileScanPageDto>.Fail("The stored scan could not be opened.", "scanId");
-        using var memory = new MemoryStream();
-        await source.CopyToAsync(memory, ct);
-        var bytes = memory.ToArray();
+        byte[] bytes;
+        try
+        {
+            bytes = await ReadStoredContentAsync(source, ct);
+        }
+        catch (StoredContentTooLargeException ex)
+        {
+            return Result<FileScanPageDto>.Fail(ex.Message, "scanId");
+        }
+        if (bytes.Length == 0)
+            return Result<FileScanPageDto>.Fail("The stored scan has no content to process.", "scanId");
 
         var label = degrees is { } d ? $"rotated {d}°" : null;
         var result = await enhancer.EnhanceAsync(
@@ -510,11 +543,21 @@ public sealed class ScanStudioService(
         {
             await using var source = await documentStore.OpenReadAsync(page.StorageKey, ct);
             if (source is null) return Result<FileScanPageDto>.Fail("The stored scan could not be opened.", "scanId");
-            using var memory = new MemoryStream();
-            await source.CopyToAsync(memory, ct);
-            copiedKey = (await documentStore.SaveBytesAsync(
-                memory.ToArray(), page.FileName, page.ContentType ?? "application/octet-stream", ct))
-                .Value?.StorageKey;
+            byte[] bytes;
+            try
+            {
+                bytes = await ReadStoredContentAsync(source, ct);
+            }
+            catch (StoredContentTooLargeException ex)
+            {
+                return Result<FileScanPageDto>.Fail(ex.Message, "scanId");
+            }
+            if (bytes.Length == 0)
+                return Result<FileScanPageDto>.Fail("The stored scan has no content to duplicate.", "scanId");
+            var stored = await documentStore.SaveBytesAsync(
+                bytes, page.FileName, page.ContentType ?? "application/octet-stream", ct);
+            if (!stored.IsSuccess) return Result<FileScanPageDto>.Fail(stored.Errors);
+            copiedKey = stored.Value.StorageKey;
         }
 
         // The duplicate takes the next composition slot so it lands "after",
@@ -654,14 +697,12 @@ public sealed class ScanStudioService(
                     blockers.Add(BuildSourceBlocker(page, "has missing scan bytes."));
                     continue;
                 }
-                using var memory = new MemoryStream();
-                await stream.CopyToAsync(memory, ct);
-                if (memory.Length == 0)
+                var bytes = await ReadStoredContentAsync(stream, ct);
+                if (bytes.Length == 0)
                 {
                     blockers.Add(BuildSourceBlocker(page, "has empty scan bytes."));
                     continue;
                 }
-                var bytes = memory.ToArray();
                 var sourceVariant = !string.IsNullOrWhiteSpace(page.ProcessedStorageKey)
                     && string.Equals(key, page.ProcessedStorageKey, StringComparison.Ordinal)
                         ? "processed"
@@ -674,6 +715,11 @@ public sealed class ScanStudioService(
                     $"size={page.DocumentSize};dpi={page.Dpi?.ToString() ?? "unknown"};enhancement={page.Enhancement ?? "none"}",
                     page.OcrRevision,
                     text is null ? "none" : "saved_scan_ocr", text is null ? "no_text" : "pending"));
+            }
+            catch (StoredContentTooLargeException)
+            {
+                blockers.Add(BuildSourceBlocker(page,
+                    $"exceeds the {documentStore.MaxUploadBytes / (1024 * 1024)} MiB document limit."));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
