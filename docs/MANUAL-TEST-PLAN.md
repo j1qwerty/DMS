@@ -2,6 +2,17 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 20 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,274 modules; SignalR annotation and empty `pretext` chunk warnings only). `dotnet build` passed for the solution, with 2 existing nullable warnings and 0 errors. No tests were run. No lint, formatting, API harness, SQL scenarios, migration application or browser checks were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| FE-11 attachment retry recovery | Enter registration from Digitization with `intent=digitize`, make one of multiple attachment transfers fail, and confirm the outcome screen remains with stored/failed states and per-item retry. Retry only the failed item, verify it targets the same record and row, then use Open in scan studio. Also check all-success and no-attachment auto-handoff. |
+| BE-07 map access | Directly request map list and map content with/without `files.view`; create map metadata with/without `digitization.upload`; upload a map document with/without `digitization.upload`; delete a map with/without `files.edit`. Confirm denied calls return 403, then revoke a grant and repeat. |
+
+Commit and push details will be added after this build-passing batch is committed.
+
 ## Batch 18 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,274 modules). API project build passed with `dotnet build src/RecordRoom.Api/RecordRoom.Api.csproj -r win-x64 --artifacts-path D:/temp/recordroom-ui-qa/batch18-api` (0 errors, 2 nullable warnings in `Program.cs` and `RateLimitMiddleware.cs`). No tests, lint, formatting, HTTP harness, migration execution, or browser checks were run.
@@ -24,6 +35,8 @@ Build-only acceptance does not mark these items fully done; role, persistence, v
 ## Batch 19 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,274 modules; known Vite pure-annotation and empty `pretext` chunk warnings only). `dotnet build` passed for the solution, including test-project compilation (0 warnings, 0 errors). No tests were executed. No lint, formatting, migration application, HTTP harness, SQL scenario, or browser checks were run. All cases below are deferred for the final manual test phase.
+
+Commit `e5dfc18` (`fix(gaps): protect review and stale sessions`) is pushed to `origin/v2c`.
 
 | Finding | Manual checks to run |
 |---|---|

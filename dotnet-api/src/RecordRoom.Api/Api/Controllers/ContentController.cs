@@ -397,11 +397,13 @@ internal static class DocumentHttpHeaders
 [Tags("Uploads")]
 public class UploadsController(IUploadsService uploads, IDocumentAccessAudit accessAudit) : ControllerBase
 {
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("maps")]
     public async Task<IResult> Maps(
         [FromQuery] string? fileBarcode, [FromQuery] string? search, CancellationToken ct) =>
         Results.Ok(ApiResponse<MapUploadDto[]>.Ok(await uploads.MapsAsync(fileBarcode, search, ct)));
 
+    [Authorize(Policy = "perm:digitization.upload")]
     [HttpPost("maps")]
     public async Task<IResult> AddMap(MapUploadInput input, CancellationToken ct) =>
         ApiResults.FromResult(await uploads.AddMapAsync(input, ct));
@@ -414,6 +416,7 @@ public class UploadsController(IUploadsService uploads, IDocumentAccessAudit acc
     public async Task<IResult> UploadMapDocument(long id, [FromForm] IFormFile? document, CancellationToken ct) =>
         ApiResults.FromResult(await uploads.UploadMapDocumentAsync(id, document, ct));
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("maps/{id:long}/content")]
     public async Task<IActionResult> MapContent(long id, [FromQuery] bool download = false, CancellationToken ct = default)
     {
@@ -426,6 +429,7 @@ public class UploadsController(IUploadsService uploads, IDocumentAccessAudit acc
         return File(item.Stream, item.ContentType, enableRangeProcessing: true);
     }
 
+    [Authorize(Policy = "perm:files.edit")]
     [HttpDelete("maps/{id:long}")]
     public async Task<IResult> RemoveMap(long id, CancellationToken ct) =>
         ApiResults.FromResult(await uploads.RemoveMapAsync(id, ct));

@@ -185,6 +185,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-07.2 implementation.** The bulk-import job history summary and detail reads now require the same `files.bulkImport` policy as the existing import mutation surface. This aligns direct API reads with the already-gated client route; permission-matrix verification remains manual-pending.
 
+**BE-07.3 implementation.** Upload map list and map-content reads now require `files.view`, map metadata creation requires `digitization.upload`, and map removal requires `files.edit`. The map document upload route already required `digitization.upload`. This closes the discovered class-authentication-only map endpoints; a complete controller inventory, role matrix and live direct-request verification remain open.
+
 ### [ ] BE-08 · P0 · Make issue and return state changes atomic
 
 **Observed.** The active receipt lookup by exact file already exists. `IssuesService.NextReceiptNumberAsync` reads the year's numbers and computes max plus one. `IssueAsync` reads availability and chooses a number before its transaction. `ReturnAsync` loads the receipt and lines before opening its transaction. EF's receipt uniqueness and receipt-line key constrain those rows but do not enforce one active loan per file across receipts.

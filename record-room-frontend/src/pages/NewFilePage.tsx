@@ -385,7 +385,10 @@ export function NewFilePage() {
       // operator just scanned a stack, and composing/building the PDF is the
       // next step of the same session. Replace keeps the create form out of
       // the history stack, so Back from the studio lands on the registry.
-      if (digitizeIntent) {
+      // Keep the per-attachment retry list visible when any transfer failed.
+      // The result card still offers an explicit Studio hand-off after the
+      // operator has reviewed or retried those items.
+      if (digitizeIntent && outcomes.every((outcome) => outcome.status === 'stored')) {
         navigate(`/files/${result.value.id}/studio`, { replace: true, state: { from: '/files' } });
         return;
       }
