@@ -269,6 +269,8 @@ builder.Services.AddHangfireServer(options =>
 });
 builder.Services.AddSingleton<IRealtimePublisher, RealtimePublisher>();
 builder.Services.AddSingleton<RealtimeSubscriptionRegistry>();
+builder.Services.AddSingleton<SessionRevocationRelay>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SessionRevocationRelay>());
 builder.Services.AddHttpContextAccessor();
 
 // Permission policies (§3.7): [Authorize(Policy = "perm:...")] resolves against

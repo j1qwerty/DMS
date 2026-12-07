@@ -2376,8 +2376,7 @@ export function ScanStudioPage() {
                   )}
                 </p>
                 <p className="muted text-[11px] text-white/70">
-                  Page {lightboxScan.pageNo} · version {lightboxScan.version} · composition position{' '}
-                  {lightboxIndex + 1} of {scans.length}
+                  Scan version {lightboxScan.version}
                   {lightboxScan.dpi ? ` · ${lightboxScan.dpi} DPI` : ''}
                 </p>
               </div>
@@ -2429,6 +2428,56 @@ export function ScanStudioPage() {
             >
               <X size={18} />
             </button>
+          </div>
+
+          <div className="flex flex-col gap-2 border-b border-white/10 bg-slate-900/80 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+              <span className="text-white/65">
+                Record page <strong className="text-white">{lightboxScan.pageNo}</strong>
+              </span>
+              <span className="text-white/65">
+                Composition <strong className="text-white">{lightboxIndex + 1} of {scans.length}</strong>
+              </span>
+              <span className="text-white/65">
+                Source{' '}
+                {lightboxScan.pageIndex ? (
+                  <strong className="text-white">
+                    PDF page {lightboxScan.pageIndex}
+                    {lightboxScan.pageCount ? ` of ${lightboxScan.pageCount}` : ''}
+                  </strong>
+                ) : (
+                  <strong className="text-white">scan image</strong>
+                )}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="font-semibold uppercase tracking-wide text-white/50">Next safe action</span>
+              {previewErrors[lightboxScan.id] && lightboxScan.hasDocument ? (
+                <button
+                  type="button"
+                  onClick={() => retryPreview(lightboxScan)}
+                  className="focus-ring rounded-md bg-white/10 px-2.5 py-1.5 font-semibold text-white hover:bg-white/20"
+                >
+                  Retry preview
+                </button>
+              ) : lightboxScanImmutable ? (
+                <span className="text-white/80">View only · page is immutable</span>
+              ) : lightboxScan.status === 'Processing' ? (
+                <span className="text-white/80">Wait for page processing to finish</span>
+              ) : lightboxScan.status === 'Pending review' && canReview ? (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/review/${fileId}`)}
+                  className="focus-ring rounded-md bg-white/10 px-2.5 py-1.5 font-semibold text-white hover:bg-white/20"
+                >
+                  Review pages
+                </button>
+              ) : lightboxScan.status === 'Pending review' ? (
+                <span className="text-white/80">Review access required · page unchanged</span>
+              ) : (
+                <span className="text-white/80">Inspect OCR or compare copies before editing</span>
+              )}
+            </div>
           </div>
 
           <div

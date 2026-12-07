@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 45 — Studio context strip and cross-node session cleanup; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-10 focused-page context and safe action | At 1280×800, 768×1024 and 390×844, in light and dark themes, open an imported PDF page and an image scan in Studio. Confirm record page number, composition position and source PDF page remain distinct while navigating. Check preview retry, Processing wait, Pending review with and without review permission, and immutable-page states. Tab to each available action and confirm phone layout wraps without horizontal overflow. Capture screenshots for all six viewport/theme combinations. |
+| BE-16A cross-node session revocation | With Redis/backplane enabled and two API nodes, connect the same login session to both, subscribe each to dashboard and a file resource, and log out through node A. Confirm both clients receive payload-free `session.revoked`, both local registries remove that session's tracked groups, and later notifications reach neither connection. Force Redis unavailable and repeat: node A still cleans locally; on node B, revoked HTTP/Hub calls must fail closed through session validation and the manual log should record that cleanup delivery was unavailable. Restore Redis, reconnect, then revoke to verify relay subscription recovery and no duplicate/cross-session cleanup. Confirm a different session remains connected. |
+
+Batch 45 builds passed: frontend `pnpm build` completed with 5,277 modules and the existing SignalR annotation/empty `pretext` warnings; API `dotnet build` passed with 0 errors and the 2 existing nullable warnings, compiling the test project without executing it. The first API build caught a Redis callback discard-name compile error; corrected before the successful build. No tests, SQL, HTTP/API runtime, browser, lint or format checks were run. Manual screenshot and multi-node acceptance remain pending.
+
 ## Batch 44 — truthful worklist status filters and OCR sidecar backfill; 2026-12-07
 
 | Finding | Manual acceptance checklist |

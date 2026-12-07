@@ -232,7 +232,8 @@ public interface IRealtimePublisher
 public sealed class RealtimePublisher(
     IHubContext<RecordRoomHub> hub,
     RealtimeSubscriptionRegistry subscriptions,
-    ILogger<RealtimePublisher> logger) : IRealtimePublisher
+    ILogger<RealtimePublisher> logger,
+    SessionRevocationRelay? revocationRelay = null) : IRealtimePublisher
 {
     public async Task PublishAsync(string channel, string action, string? entityId, string summary, string actor)
     {
@@ -282,9 +283,20 @@ public sealed class RealtimePublisher(
         }
         finally
         {
-            // SignalR delivery is best-effort. Remove all groups for connections
-            // tracked on this node even if the prompt client event cannot send.
-            await subscriptions.RevokeSessionAsync(sessionId);
+            try
+            {
+                // Redis pub/sub gives every other node the exact jti to clean
+                // from its own connection inventory. It is best-effort when
+                // Redis is unavailable; local cleanup must still complete.
+                if (revocationRelay is not null)
+                    await revocationRelay.PublishAsync(sessionId);
+            }
+            finally
+            {
+                // SignalR delivery is best-effort. Remove all groups for
+                // connections tracked on this node even if either send fails.
+                await subscriptions.RevokeSessionAsync(sessionId);
+            }
         }
     }
 }
