@@ -258,6 +258,10 @@ After run provenance and correction persistence, compare prior saved text with a
 
 **FE-14 implementation, commit `1884677`.** Worklist and global Review now use bounded paged APIs and preserve search/page state in the URL. Search is debounced; totals and returned page ranges are shown; retry and empty/error states are distinct; review summaries load per-file details only on open. Persisted OCR-job counts and failed import rows without a scan record are not yet represented, so the task remains partial.
 
+**FE-14 continuation, Batch 24.** The Digitization worklist now reads each visible file's persisted latest attachment OCR jobs and shows queued, running and failed counts separately from scan-page processing, review and PDF-import counts. Latest-job reads are bounded to four files and four documents per file; the query is skipped without `files.view`. Frontend production build passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). Aggregate server summaries and failed import jobs without scan rows remain unavailable; URL-backed paging/search and other task acceptance remain manual-pending.
+
+**FE-14 persisted OCR continuation.** The worklist now counts the latest persisted attachment OCR jobs on the current page as queued, running and failed, separate from scan-page Processing/review counts and pending PDF imports. Per-row badges and summary counts are permission-gated to `files.view`; status reads are bounded to four files and four documents per file at once. A read failure has its own retry state. No aggregate job-summary endpoint exists, so failed Studio PDF import jobs without scan rows remain unrepresented. Frontend build and manual page/search/permission checks remain pending.
+
 ### [ ] FE-15 · P2 · Optional N5 OCR quality queue
 
 Base the queue on measurable signals such as engine error, blank OCR on a confirmed nonblank image or a reviewer flag. Open the exact source and page, preserve valid blank pages and capture a resolution. Dependency BE-05 benchmark and FE-03/04 states.

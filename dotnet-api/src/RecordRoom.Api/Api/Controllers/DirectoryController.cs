@@ -16,6 +16,7 @@ namespace RecordRoom.Api.Api.Controllers;
 public class EmployeesController(IEmployeesService employees) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = "perm:employees.view")]
     public async Task<IResult> List(
         [FromQuery] string? search,
         [FromQuery] string? department,
@@ -27,10 +28,12 @@ public class EmployeesController(IEmployeesService employees) : ControllerBase
             await employees.ListAsync(search, department, status, page, pageSize, ct)));
 
     [HttpGet("departments")]
+    [Authorize(Policy = "perm:employees.view")]
     public async Task<IResult> Departments(CancellationToken ct) =>
         Results.Ok(ApiResponse<string[]>.Ok(await employees.DepartmentsAsync(ct)));
 
     [HttpGet("{id:int}")]
+    [Authorize(Policy = "perm:employees.view")]
     public async Task<IResult> Get(int id, CancellationToken ct)
     {
         var employee = await employees.GetAsync(id, ct);

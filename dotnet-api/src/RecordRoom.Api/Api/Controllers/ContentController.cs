@@ -469,7 +469,7 @@ public class BulkController(IBulkService bulk) : ControllerBase
 [ApiController]
 [Route("api/barcodes")]
 [RequireBarcodeFeature]
-[Authorize]
+[Authorize(Policy = "perm:barcodes.print")]
 [Produces("application/json")]
 [Tags("Barcodes")]
 public class BarcodesController(IBarcodeService barcodes) : ControllerBase
@@ -516,10 +516,12 @@ public class BarcodesController(IBarcodeService barcodes) : ControllerBase
 public class ReportsController(IReportsService reports) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = "perm:reports.view")]
     public IResult Definitions() =>
         Results.Ok(ApiResponse<ReportDefinitionDto[]>.Ok(reports.Definitions()));
 
     [HttpGet("{key}")]
+    [Authorize(Policy = "perm:reports.view")]
     public IResult Build(string key)
     {
         try

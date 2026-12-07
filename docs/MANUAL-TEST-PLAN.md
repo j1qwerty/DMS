@@ -2,6 +2,17 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 24 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the API solution (0 warnings/errors). The first frontend build caught TypeScript inference errors in the new job summary; they were fixed before the passing build. No tests, API calls, SQL scenarios, browser checks or screenshots were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| BE-07 expanded route matrix | Directly call employee list/departments/detail and managed departments as roles with/without `employees.view`; rooms/detail/areas/layout revisions with/without `locations.view`; barcode payload/validate/QR/jobs list/create/cancel with/without `barcodes.print`; report definitions/data with/without `reports.view`; export separately with/without `reports.export`. Confirm expected status per role and recheck after grant revocation. Preserve the public anonymous route matrix. Also verify mismatched file/document/scan/job/derivative parents remain 404/no data, and valid matching parent works. |
+| FE-14 attachment OCR worklist | On a page with multiple files and attachment versions, confirm queued/running/failed latest job counts and row badges match the exact persisted API job records while scan-page processing and review counts stay separate. Verify pending PDF imports retain their own label, a failed OCR status can be retried after read failure, page/search URL state remains, and users without `files.view` receive no attachment job states. Check a long page does not create an unbounded request burst. Failed PDF import jobs without scan rows remain unsupported pending an aggregate API summary. |
+
+Commit `fix(gaps): scope worklist states and permissions` is pushed to `origin/v2c` after build success. Use these checks during the final manual pass; no SQL work was performed in this batch.
+
 ## Batch 23 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution (0 errors, 2 existing nullable warnings in Redis registration and rate limiting). No tests, migrations, SQL requests, browser checks, or screenshots were run.

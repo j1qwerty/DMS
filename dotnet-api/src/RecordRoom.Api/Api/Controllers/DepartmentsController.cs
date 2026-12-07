@@ -20,6 +20,7 @@ public class DepartmentsController(IDepartmentsService departments) : Controller
 {
     /// <summary>All departments with their employee counts, alphabetical.</summary>
     [HttpGet]
+    [Authorize(Policy = "perm:employees.view")]
     public async Task<IResult> List(CancellationToken ct) =>
         Results.Ok(ApiResponse<DepartmentDto[]>.Ok(await departments.ListAsync(ct)));
 

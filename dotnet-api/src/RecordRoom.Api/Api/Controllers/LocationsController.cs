@@ -17,6 +17,7 @@ namespace RecordRoom.Api.Api.Controllers;
 public class LocationsController(ILocationsService locations) : ControllerBase
 {
     [HttpGet("rooms")]
+    [Authorize(Policy = "perm:locations.view")]
     public async Task<IResult> Rooms(CancellationToken ct)
     {
         var rooms = await locations.RoomsAsync(ct);
@@ -24,6 +25,7 @@ public class LocationsController(ILocationsService locations) : ControllerBase
     }
 
     [HttpGet("rooms/{id:int}")]
+    [Authorize(Policy = "perm:locations.view")]
     public async Task<IResult> Room(int id, CancellationToken ct)
     {
         var room = await locations.RoomAsync(id, ct);
@@ -46,10 +48,12 @@ public class LocationsController(ILocationsService locations) : ControllerBase
         ApiResults.FromResult(await locations.DeleteRoomAsync(id, ct));
 
     [HttpGet("areas")]
+    [Authorize(Policy = "perm:locations.view")]
     public async Task<IResult> Areas(CancellationToken ct) =>
         Results.Ok(ApiResponse<AreaDto[]>.Ok(await locations.AreasAsync(ct)));
 
     [HttpGet("rooms/{roomId:int}/layout/revisions")]
+    [Authorize(Policy = "perm:locations.view")]
     public async Task<IResult> Revisions(int roomId, CancellationToken ct) =>
         Results.Ok(ApiResponse<LayoutRevisionDto[]>.Ok(await locations.LayoutRevisionsAsync(roomId, ct)));
 
