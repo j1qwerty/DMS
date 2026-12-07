@@ -942,23 +942,40 @@ public class ScanProcessingJobs(
         }
 
         var studioPages = new List<(int Page, StoredDocument Document)>();
+        var committedStudioPageKeys = new HashSet<string>(StringComparer.Ordinal);
+        var rasterizedPageCount = 0;
         var committed = false;
         try
         {
             if (importToStudio)
             {
+                var importedPageIndexes = studioJob is null
+                    ? new HashSet<int>()
+                    : await db.ScanPages.AsNoTracking()
+                        .Where(page => page.StudioPdfImportJobId == studioJob.Id && page.PageIndex != null)
+                        .Select(page => page.PageIndex!.Value)
+                        .ToHashSetAsync(ct);
+                if (studioJob is not null)
+                    studioJob.PagesImported = importedPageIndexes.Count;
                 if (studioJob is not null)
                     await db.StudioPdfImportJobs.Where(row => row.Id == studioJob.Id && row.Status == "Running")
-                        .ExecuteUpdateAsync(update => update.SetProperty(row => row.Stage, "Rasterizing"), ct);
+                        .ExecuteUpdateAsync(update => update
+                            .SetProperty(row => row.Stage, "Importing pages")
+                            .SetProperty(row => row.PagesImported, importedPageIndexes.Count), ct);
                 foreach (var (page, image) in OcrTextExtractor.RasterizePdf(bytes))
                 {
                     ct.ThrowIfCancellationRequested();
+                    rasterizedPageCount++;
+                    // A durable row is the checkpoint. Keep its blob and avoid
+                    // rasterizing/storing that page again on a recovered job.
+                    if (studioJob is not null && importedPageIndexes.Contains(page)) continue;
                     var name = $"{Path.GetFileNameWithoutExtension(doc.OriginalFileName)}-page-{page}.png";
                     var result = await store.SaveBytesAsync(image, name, "image/png", ct);
                     if (!result.IsSuccess) throw new IOException($"Could not store page {page} of document {documentId}.");
                     studioPages.Add((page, result.Value));
                 }
-                if (studioPages.Count == 0) throw new IOException($"Document {documentId} has no readable pages.");
+                if (studioPages.Count == 0 && importedPageIndexes.Count == 0)
+                    throw new IOException($"Document {documentId} has no readable pages.");
             }
 
             while (db.Entry(doc).State != EntityState.Detached)
@@ -975,29 +992,45 @@ public class ScanProcessingJobs(
 
                 if (importToStudio && studioPages.Count > 0)
                 {
-                    var siblings = db.ScanPages.Where(d => d.Barcode == file.Barcode);
-                    var nextPage = await siblings.MaxAsync(row => (int?)row.PageNo, ct) ?? 0;
-                    var order = await siblings.MaxAsync(row => (int?)row.OrderIndex, ct) ?? 0;
-                    foreach (var (page, stored) in studioPages)
+                    var pendingStudioPages = studioPages
+                        .Where(item => !committedStudioPageKeys.Contains(item.Document.StorageKey))
+                        .ToList();
+                    if (pendingStudioPages.Count > 0)
                     {
-                        db.ScanPages.Add(new FileScanPage
+                        var siblings = db.ScanPages.Where(d => d.Barcode == file.Barcode);
+                        var nextPage = await siblings.MaxAsync(row => (int?)row.PageNo, ct) ?? 0;
+                        var order = await siblings.MaxAsync(row => (int?)row.OrderIndex, ct) ?? 0;
+                        foreach (var (page, stored) in pendingStudioPages)
                         {
-                            Barcode = file.Barcode, FileName = stored.OriginalFileName,
-                            PageNo = ++nextPage, OrderIndex = ++order, DocumentSize = file.DocumentSize,
-                            PageCount = studioJob?.TotalPages ?? studioPages.Count,
-                            PageIndex = page, StudioPdfImportJobId = studioJob?.Id,
-                            Status = PageStatus.PendingReview, Note = $"Imported from {doc.OriginalFileName}",
-                            UploadedAt = doc.UploadedAt, UploadedBy = doc.UploadedBy,
-                            StorageKey = stored.StorageKey, ContentType = stored.ContentType,
-                            SizeBytes = stored.SizeBytes, Sha256 = stored.Sha256,
-                            OcrText = pages.GetValueOrDefault(page),
-                            OcrTextSource = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
-                                ? "manual"
-                                : pages.ContainsKey(page) ? "machine" : "legacy_unknown",
-                        });
+                            var importedPage = new FileScanPage
+                            {
+                                Barcode = file.Barcode, FileName = stored.OriginalFileName,
+                                PageNo = ++nextPage, OrderIndex = ++order, DocumentSize = file.DocumentSize,
+                                PageCount = studioJob?.TotalPages ?? rasterizedPageCount,
+                                PageIndex = page, StudioPdfImportJobId = studioJob?.Id,
+                                Status = PageStatus.PendingReview, Note = $"Imported from {doc.OriginalFileName}",
+                                UploadedAt = doc.UploadedAt, UploadedBy = doc.UploadedBy,
+                                StorageKey = stored.StorageKey, ContentType = stored.ContentType,
+                                SizeBytes = stored.SizeBytes, Sha256 = stored.Sha256,
+                                OcrText = pages.GetValueOrDefault(page),
+                                OcrTextSource = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
+                                    ? "manual"
+                                    : pages.ContainsKey(page) ? "machine" : "legacy_unknown",
+                            };
+                            db.ScanPages.Add(importedPage);
+                            if (studioJob is not null)
+                            {
+                                // Save each page row and its durable progress count in
+                                // one EF transaction. A restart can then skip exactly
+                                // the pages whose blobs and rows committed together.
+                                studioJob.PagesImported++;
+                                await db.SaveChangesAsync(ct);
+                                committedStudioPageKeys.Add(stored.StorageKey);
+                            }
+                        }
                     }
                     await audit.LogAsync(db, AuditAction.Create, "FileScanPage", doc.Id.ToString(),
-                        "-", $"{studioPages.Count} pages from {doc.OriginalFileName}",
+                        "-", $"{(studioJob is null ? studioPages.Count : committedStudioPageKeys.Count)} pages from {doc.OriginalFileName}",
                         $"Imported PDF pages uploaded by {doc.UploadedBy} into Studio for {file.Barcode}", ct);
                     if (doc.ImportToStudio) doc.ImportToStudio = false;
                 }
@@ -1009,8 +1042,9 @@ public class ScanProcessingJobs(
                 {
                     studioJob.Status = "Completed";
                     studioJob.Stage = extractionError is null ? "Completed" : "Imported; OCR failed";
-                    studioJob.PagesImported = studioPages.Count;
-                    studioJob.TotalPages = doc.PageCount ?? studioPages.Count;
+                    studioJob.PagesImported = await db.ScanPages.CountAsync(
+                        row => row.StudioPdfImportJobId == studioJob.Id, ct);
+                    studioJob.TotalPages = doc.PageCount ?? rasterizedPageCount;
                     studioJob.FailureCode = null;
                     studioJob.FinishedAt = DateTime.UtcNow;
                 }
@@ -1033,7 +1067,8 @@ public class ScanProcessingJobs(
             if (!committed)
             {
                 foreach (var (_, stored) in studioPages)
-                    await store.DeleteAsync(stored.StorageKey, CancellationToken.None);
+                    if (!committedStudioPageKeys.Contains(stored.StorageKey))
+                        await store.DeleteAsync(stored.StorageKey, CancellationToken.None);
             }
         }
 

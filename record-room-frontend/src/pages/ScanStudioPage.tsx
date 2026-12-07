@@ -2448,13 +2448,13 @@ export function ScanStudioPage() {
           </div>
 
           {/* Body: page canvas + optional OCR panel */}
-          <div className="flex min-h-[min(68dvh,680px)] flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-            {/* Persistent page navigator on larger screens. The header selector
-              remains the compact navigator on phones. */}
+          <div className="flex min-h-[min(68dvh,680px)] flex-1 flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">
+            {/* Keep the persistent page navigator for wide workspaces. The
+              header selector and stepper remain available below this width. */}
             <nav
               ref={pageRailRef}
               aria-label="Scan pages in composition order"
-              className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-white/10 bg-slate-900 p-2 lg:flex"
+              className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-white/10 bg-slate-900 p-2 xl:flex"
             >
               <p className="px-2 pb-1 pt-1 text-[10px] font-bold uppercase tracking-[0.12em] text-white/55">
                 Pages · {scans.length}
@@ -2505,7 +2505,7 @@ export function ScanStudioPage() {
               className={cn(
                 'relative flex min-h-[34dvh] min-w-0 flex-1 items-stretch',
                 showOcr || (compareUrl && compareScanId === lightboxScan.id)
-                  ? 'lg:flex-[1_1_0%]'
+                  ? 'xl:flex-[1_1_0%]'
                   : 'flex-1',
               )}
             >
@@ -2544,7 +2544,7 @@ export function ScanStudioPage() {
 
             {/* OCR on demand — only when asked for */}
             {showOcr && (
-              <div className="flex max-h-[34dvh] min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] lg:max-h-none lg:h-auto lg:w-96 lg:max-w-[38%]">
+              <div className="flex max-h-[34dvh] min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] xl:max-h-none xl:h-auto xl:w-96 xl:max-w-[38%]">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base px-3 py-2">
                   <div>
                     <p className="flex items-center gap-1.5 text-xs font-semibold">

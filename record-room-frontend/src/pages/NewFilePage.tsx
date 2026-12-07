@@ -1,5 +1,13 @@
 import { useFeatures } from '../lib/features';
-import { useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Barcode, CheckCircle, MapPin, Sparkle, WarningCircle } from '@phosphor-icons/react';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -11,6 +19,13 @@ import { Flash } from '../components/ui/Flash';
 import { BarcodeSymbol } from '../components/BarcodeSymbol';
 import { useQuery, useService, useSession } from '../hooks/useService';
 import { buildPayload } from '../lib/barcode';
+import {
+  clearAttachmentRecovery,
+  readAttachmentRecovery,
+  writeAttachmentRecovery,
+  type AttachmentRecoveryItem,
+  type AttachmentRecoveryRecord,
+} from '../lib/attachmentRecovery';
 import { documentAcceptAttribute, formatDocumentSize, validateDocumentFile } from '../lib/document';
 import type {
   Area,
@@ -86,6 +101,18 @@ interface AttachmentOutcome {
   scanId?: string;
   /** Stable server idempotency key reused when this item is retried. */
   uploadOperationId: string;
+  /** Fingerprint checked when an operator reselects a file after reload. */
+  sha256?: string;
+}
+
+async function fingerprint(file: File): Promise<string | undefined> {
+  if (!globalThis.crypto?.subtle) return undefined;
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return undefined;
+  }
 }
 
 /** Flatten the service's nested room hierarchy into shelf selector rows. */
@@ -132,7 +159,7 @@ export function NewFilePage() {
   const { barcode, recordRoom } = useFeatures();
   const service = useService();
   const navigate = useNavigate();
-  const { allowed } = useSession();
+  const { allowed, user } = useSession();
   // `?intent=digitize` comes from the Digitization workbench: after a
   // successful create the operator lands straight in the scan studio with the
   // uploaded images, ready to compose and build the deliverable PDF.
@@ -148,6 +175,7 @@ export function NewFilePage() {
   const [barcodeOverride, setBarcodeOverride] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const [createdOwner, setCreatedOwner] = useState<string | null>(null);
   const [createdReference, setCreatedReference] = useState('');
   const [saving, setSaving] = useState(false);
   /**
@@ -164,9 +192,98 @@ export function NewFilePage() {
   } | null>(null);
   const [attachmentOutcomes, setAttachmentOutcomes] = useState<AttachmentOutcome[]>([]);
   const [retryingAttachment, setRetryingAttachment] = useState<number | null>(null);
+  const [recovery, setRecovery] = useState<AttachmentRecoveryRecord | null>(() =>
+    readAttachmentRecovery(user),
+  );
+  const [recoveryOwner, setRecoveryOwner] = useState<string | null>(() => user?.id ?? null);
+  const [recoveryFiles, setRecoveryFiles] = useState<Record<number, File>>({});
+  const [workspaceOwner, setWorkspaceOwner] = useState<string | null>(() => user?.id ?? null);
+  const previousUserId = useRef(user?.id ?? null);
+  const activeUserId = useRef(user?.id ?? null);
+  useLayoutEffect(() => {
+    activeUserId.current = user?.id ?? null;
+  }, [user?.id]);
+
+  const publishRecovery = useCallback(
+    (ownerId: string | null, next: AttachmentRecoveryRecord | null) => {
+      if (activeUserId.current !== ownerId) return;
+      setRecovery(next);
+      setRecoveryOwner(ownerId);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const ownerId = user?.id ?? null;
+      if (previousUserId.current !== ownerId) {
+        previousUserId.current = ownerId;
+        setDraft(emptyForm);
+        setSelectedRoomId('');
+        setSelectedSectionId('');
+        setSelectedAlmirahId('');
+        setRecordKindManuallySet(false);
+        setBarcodeOverride(null);
+        setCreatedId(null);
+        setCreatedOwner(null);
+        setCreatedReference('');
+        setSelectedDocuments([]);
+        setCreatedPageCount(0);
+        setAttachmentOutcomes([]);
+        setRetryingAttachment(null);
+        setError(null);
+        setSaving(false);
+      }
+      publishRecovery(user?.id ?? null, readAttachmentRecovery(user));
+      setRecoveryFiles({});
+      setAttachmentMessage(null);
+      setWorkspaceOwner(ownerId);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, publishRecovery]);
+
+  const hasPendingRecovery = Boolean(
+    recovery && recoveryOwner === user?.id && recovery.items.some((item) => item.status !== 'stored'),
+  );
+  const hasCreatedRecord = Boolean(createdId && createdOwner === user?.id);
 
   const set = <K extends keyof FileCreateInput>(key: K, value: FileCreateInput[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
+
+  const updateRecoveryItem = (
+    recordId: string | null,
+    itemKey: number,
+    status: AttachmentRecoveryItem['status'],
+    message: string,
+    target?: Pick<AttachmentRecoveryItem, 'pageNo' | 'scanId'>,
+  ) => {
+    if (
+      !recordId ||
+      !recovery ||
+      recoveryOwner !== user?.id ||
+      activeUserId.current !== (user?.id ?? null) ||
+      recovery.recordId !== recordId
+    )
+      return;
+    const next = {
+      ...recovery,
+      updatedAt: new Date().toISOString(),
+      items: recovery.items.map((item) =>
+        item.key === itemKey ? { ...item, ...target, status, message } : item,
+      ),
+    };
+    if (next.items.every((item) => item.status === 'stored')) {
+      clearAttachmentRecovery(user);
+      publishRecovery(user?.id ?? null, null);
+    } else {
+      writeAttachmentRecovery(user, next);
+      publishRecovery(user?.id ?? null, next);
+    }
+  };
 
   // Never infer a unique identity from a truncated registry page. The API
   // allocates the next identifier when barcodes are disabled; when enabled,
@@ -279,6 +396,13 @@ export function NewFilePage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    const ownerId = user?.id ?? null;
+    const stillOwner = () => activeUserId.current === ownerId;
+    if (!stillOwner()) return;
+    if (hasPendingRecovery) {
+      setError('Resume or dismiss the previous attachment recovery before creating another file.');
+      return;
+    }
     for (const document of selectedDocuments) {
       const documentError = validateDocumentFile(document);
       if (documentError) {
@@ -289,34 +413,82 @@ export function NewFilePage() {
     setSaving(true);
     try {
       const result = await service.files.create(form);
+      if (!stillOwner()) return;
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setError(null);
       setCreatedId(result.value.id);
+      setCreatedOwner(ownerId);
       setCreatedReference(result.value.fileNumber || result.value.fileBarcode);
       setAttachmentMessage(null);
       setCreatedPageCount(0);
 
-      const outcomes: AttachmentOutcome[] = [];
+      const outcomes: AttachmentOutcome[] = selectedDocuments.map((document, key) => {
+        const isPdf =
+          document.type === 'application/pdf' || document.name.toLowerCase().endsWith('.pdf');
+        return {
+          key,
+          file: document,
+          kind: isPdf ? ('PDF document' as const) : ('page scan' as const),
+          status: 'failed' as const,
+          message: 'Upload did not complete.',
+          uploadOperationId: crypto.randomUUID(),
+        };
+      });
+      setAttachmentOutcomes(outcomes);
+      const initialRecovery: AttachmentRecoveryRecord = {
+        recordId: result.value.id,
+        reference: result.value.fileNumber || result.value.fileBarcode,
+        updatedAt: new Date().toISOString(),
+        items: outcomes.map((outcome) => ({
+          key: outcome.key,
+          name: outcome.file.name,
+          kind: outcome.kind,
+          status: outcome.status,
+          message: outcome.message,
+          uploadOperationId: outcome.uploadOperationId,
+          size: outcome.file.size,
+          lastModified: outcome.file.lastModified,
+          mimeType: outcome.file.type,
+          sha256: outcome.sha256,
+        })),
+      };
+      if (outcomes.length > 0) {
+        publishRecovery(user?.id ?? null, initialRecovery);
+        writeAttachmentRecovery(user, initialRecovery);
+      }
       let pageNo = 0;
       // The list is the source of truth for the next page number, so it is
       // re-read before every image: earlier uploads in this same batch already
       // claimed their numbers.
-      for (const [key, document] of selectedDocuments.entries()) {
-        const isPdf =
-          document.type === 'application/pdf' || document.name.toLowerCase().endsWith('.pdf');
-        const outcome: AttachmentOutcome = {
-          key,
-          file: document,
-          kind: isPdf ? 'PDF document' : 'page scan',
-          status: 'failed',
-          message: 'Upload did not complete.',
-          uploadOperationId: crypto.randomUUID(),
-        };
-        outcomes.push(outcome);
+      for (const outcome of outcomes) {
+        const { file: document } = outcome;
+        const isPdf = outcome.kind === 'PDF document';
         try {
+          outcome.sha256 = await fingerprint(document);
+          if (!stillOwner()) return;
+          const fingerprinted = {
+            ...initialRecovery,
+            updatedAt: new Date().toISOString(),
+            items: outcomes.map((current) => ({
+              key: current.key,
+              name: current.file.name,
+              kind: current.kind,
+              status: current.status,
+              message: current.message,
+              pageNo: current.pageNo,
+              scanId: current.scanId,
+              uploadOperationId: current.uploadOperationId,
+              size: current.file.size,
+              lastModified: current.file.lastModified,
+              mimeType: current.file.type,
+              sha256: current.sha256,
+            })),
+          };
+          publishRecovery(user?.id ?? null, fingerprinted);
+          writeAttachmentRecovery(user, fingerprinted);
           if (isPdf) {
             const upload = await service.files.uploadDocument(
               result.value.id,
@@ -324,6 +496,7 @@ export function NewFilePage() {
               true,
               outcome.uploadOperationId,
             );
+            if (!stillOwner()) return;
             if (!upload.ok) outcome.message = upload.error;
             else {
               outcome.status = 'stored';
@@ -331,6 +504,7 @@ export function NewFilePage() {
             }
           } else {
             const pages = await service.digitization.list(result.value.id);
+            if (!stillOwner()) return;
             pageNo = pages.reduce((max, row) => Math.max(max, row.pageNo), 0) + 1;
             outcome.pageNo = pageNo;
             const added = await service.digitization.add(result.value.id, {
@@ -339,16 +513,58 @@ export function NewFilePage() {
               documentSize: form.documentSize || 'Other',
               note: 'Uploaded while registering the file.',
             });
+            if (!stillOwner()) return;
             if (!added.ok) {
               outcome.message = added.error;
+              const failedTarget = {
+                ...initialRecovery,
+                updatedAt: new Date().toISOString(),
+                items: outcomes.map((current) => ({
+                  key: current.key,
+                  name: current.file.name,
+                  kind: current.kind,
+                  status: current.status,
+                  message: current.key === outcome.key ? added.error : current.message,
+                  pageNo: current.pageNo,
+                  scanId: current.scanId,
+                  uploadOperationId: current.uploadOperationId,
+                  size: current.file.size,
+                  lastModified: current.file.lastModified,
+                  mimeType: current.file.type,
+                  sha256: current.sha256,
+                })),
+              };
+              publishRecovery(user?.id ?? null, failedTarget);
+              writeAttachmentRecovery(user, failedTarget);
               continue;
             }
             outcome.scanId = added.value.id;
+            const knownTarget = {
+              ...initialRecovery,
+              updatedAt: new Date().toISOString(),
+              items: outcomes.map((current) => ({
+                key: current.key,
+                name: current.file.name,
+                kind: current.kind,
+                status: current.status,
+                message: current.message,
+                pageNo: current.key === outcome.key ? pageNo : current.pageNo,
+                scanId: current.key === outcome.key ? added.value.id : current.scanId,
+                uploadOperationId: current.uploadOperationId,
+                size: current.file.size,
+                lastModified: current.file.lastModified,
+                mimeType: current.file.type,
+                sha256: current.sha256,
+              })),
+            };
+            publishRecovery(user?.id ?? null, knownTarget);
+            writeAttachmentRecovery(user, knownTarget);
             const withDocument = await service.digitization.addDocument(
               added.value.id,
               document,
               outcome.uploadOperationId,
             );
+            if (!stillOwner()) return;
             if (!withDocument.ok) outcome.message = withDocument.error;
             else {
               outcome.status = 'stored';
@@ -356,12 +572,39 @@ export function NewFilePage() {
             }
           }
         } catch (uploadError) {
+          if (!stillOwner()) return;
           // A rejected request may have reached the server before the
           // connection failed. Keep its retry identity and call that out so
           // staff know to reconcile the existing target instead of recreating
           // the registration.
           outcome.status = 'uncertain';
           outcome.message = uploadError instanceof Error ? uploadError.message : 'Upload failed.';
+        }
+        setAttachmentOutcomes([...outcomes]);
+        const progressRecovery: AttachmentRecoveryRecord = {
+          ...initialRecovery,
+          updatedAt: new Date().toISOString(),
+          items: outcomes.map((item) => ({
+            key: item.key,
+            name: item.file.name,
+            kind: item.kind,
+            status: item.status,
+            message: item.message,
+            pageNo: item.pageNo,
+            scanId: item.scanId,
+            uploadOperationId: item.uploadOperationId,
+            size: item.file.size,
+            lastModified: item.file.lastModified,
+            mimeType: item.file.type,
+            sha256: item.sha256,
+          })),
+        };
+        if (progressRecovery.items.every((item) => item.status === 'stored')) {
+          clearAttachmentRecovery(user);
+          publishRecovery(user?.id ?? null, null);
+        } else {
+          publishRecovery(user?.id ?? null, progressRecovery);
+          writeAttachmentRecovery(user, progressRecovery);
         }
       }
 
@@ -371,6 +614,7 @@ export function NewFilePage() {
         .list(result.value.id)
         .then((rows) => rows.length)
         .catch(() => 0);
+      if (!stillOwner()) return;
       setCreatedPageCount(pagesAfter);
 
       if (outcomes.some((outcome) => outcome.status !== 'stored')) {
@@ -402,35 +646,53 @@ export function NewFilePage() {
         return;
       }
     } finally {
-      setSaving(false);
+      if (stillOwner()) setSaving(false);
     }
   };
 
-  const retryAttachment = async (outcome: AttachmentOutcome) => {
-    if (!createdId || retryingAttachment !== null) return;
+  const retryAttachment = async (outcome: AttachmentOutcome, recordId = createdId) => {
+    const ownerId = user?.id ?? null;
+    if (!recordId || retryingAttachment !== null || activeUserId.current !== ownerId) return;
     setRetryingAttachment(outcome.key);
     try {
       if (outcome.kind === 'page scan') {
-        const pages = await service.digitization.list(createdId);
-        const existing = outcome.scanId
-          ? pages.find((row) => row.id === outcome.scanId)
-          : pages.find((row) => row.pageNo === outcome.pageNo);
-        let targetId = existing?.id;
-        if (!targetId) {
-          const added = await service.digitization.add(createdId, {
-            pageNo: outcome.pageNo ?? pages.reduce((max, row) => Math.max(max, row.pageNo), 0) + 1,
-            filename: outcome.file.name,
-            documentSize: form.documentSize || 'Other',
-            note: 'Uploaded while registering the file.',
-          });
-          if (!added.ok) throw new Error(added.error);
-          targetId = added.value.id;
+        let scanId = outcome.scanId;
+        if (!scanId) {
+          if (outcome.pageNo === undefined)
+            throw new Error('The scan target is unknown. Open the record and inspect its scans before retrying.');
+          const candidates = (await service.digitization.list(recordId)).filter(
+            (scan) =>
+              scan.pageNo === outcome.pageNo &&
+              scan.filename === outcome.file.name &&
+              !scan.hasDocument,
+          );
+          if (activeUserId.current !== ownerId) return;
+          if (candidates.length !== 1)
+            throw new Error(
+              candidates.length === 0
+                ? 'The reserved scan target was not found. Open the record and inspect its scans before retrying.'
+                : 'More than one scan matches this recovery. Open the record and inspect its scans before retrying.',
+            );
+          scanId = candidates[0].id;
+          setAttachmentOutcomes((current) =>
+            current.map((item) =>
+              item.key === outcome.key ? { ...item, scanId } : item,
+            ),
+          );
+          updateRecoveryItem(
+            recordId,
+            outcome.key,
+            outcome.status,
+            'Confirmed the reserved scan target; upload is ready to resume.',
+            { pageNo: outcome.pageNo, scanId },
+          );
         }
         const stored = await service.digitization.addDocument(
-          targetId,
+          scanId,
           outcome.file,
           outcome.uploadOperationId,
         );
+        if (activeUserId.current !== ownerId) return;
         if (!stored.ok) throw new Error(stored.error);
         setAttachmentOutcomes((current) =>
           current.map((item) =>
@@ -439,13 +701,20 @@ export function NewFilePage() {
               : item,
           ),
         );
+        updateRecoveryItem(
+          recordId,
+          outcome.key,
+          'stored',
+          `Stored as page ${stored.value.pageNo}.`,
+        );
       } else {
         const uploaded = await service.files.uploadDocument(
-          createdId,
+          recordId,
           outcome.file,
           true,
           outcome.uploadOperationId,
         );
+        if (activeUserId.current !== ownerId) return;
         if (!uploaded.ok) throw new Error(uploaded.error);
         setAttachmentOutcomes((current) =>
           current.map((item) =>
@@ -453,6 +722,12 @@ export function NewFilePage() {
               ? { ...item, status: 'stored', message: `Stored as document version ${uploaded.value.version}.` }
               : item,
           ),
+        );
+        updateRecoveryItem(
+          recordId,
+          outcome.key,
+          'stored',
+          `Stored as document version ${uploaded.value.version}.`,
         );
       }
       setAttachmentMessage({ tone: 'success', text: `${outcome.file.name} was stored.` });
@@ -463,10 +738,40 @@ export function NewFilePage() {
           item.key === outcome.key ? { ...item, status: 'uncertain', message } : item,
         ),
       );
+      updateRecoveryItem(recordId, outcome.key, 'uncertain', message);
       setAttachmentMessage({ tone: 'danger', text: `${outcome.file.name}: ${message}` });
     } finally {
-      setRetryingAttachment(null);
+      if (activeUserId.current === ownerId) setRetryingAttachment(null);
     }
+  };
+
+  const resumeRecoveryItem = async (item: AttachmentRecoveryItem) => {
+    const file = recoveryFiles[item.key];
+    if (!recovery || recoveryOwner !== user?.id || !user || !file || retryingAttachment !== null) return;
+    if (
+      file.name !== item.name ||
+      file.size !== item.size ||
+      file.type !== item.mimeType ||
+      file.lastModified !== item.lastModified
+    ) {
+      setAttachmentMessage({ tone: 'danger', text: 'Select the same attachment that was used for this registration.' });
+      return;
+    }
+    const selectedFingerprint = await fingerprint(file);
+    if (activeUserId.current !== (user?.id ?? null)) return;
+    if (!item.sha256 || selectedFingerprint !== item.sha256) {
+      setAttachmentMessage({ tone: 'danger', text: 'The attachment contents could not be matched safely. Open the record and inspect it before retrying.' });
+      return;
+    }
+    if (item.kind === 'page scan' && item.pageNo === undefined) {
+      setAttachmentMessage({ tone: 'danger', text: 'The reserved scan page is unknown. Open the record and inspect its scans before retrying.' });
+      return;
+    }
+    const outcome: AttachmentOutcome = {
+      ...item,
+      file,
+    };
+    await retryAttachment(outcome, recovery.recordId);
   };
 
   const resetForm = () => {
@@ -477,6 +782,7 @@ export function NewFilePage() {
     setRecordKindManuallySet(false);
     setBarcodeOverride(null);
     setCreatedId(null);
+    setCreatedOwner(null);
     setCreatedReference('');
     setSelectedDocuments([]);
     setCreatedPageCount(0);
@@ -495,7 +801,103 @@ export function NewFilePage() {
         }
       />
 
-      {createdId ? (
+      {!hasCreatedRecord && recovery && recoveryOwner === user?.id && (
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold">Registration needs attachment follow-up</p>
+              <p className="muted mt-1 text-sm">
+                Record {recovery.reference || recovery.recordId} · ID {recovery.recordId}. Reselect
+                the original attachment to verify its contents before resuming.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={() => navigate(`/files/${recovery.recordId}`)}>
+                Open record
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  clearAttachmentRecovery(user);
+                  publishRecovery(user?.id ?? null, null);
+                }}
+              >
+                Dismiss
+              </Button>
+            </div>
+          </div>
+          {attachmentMessage && (
+            <div className="mt-3">
+              <Flash
+                tone={attachmentMessage.tone}
+                text={attachmentMessage.text}
+                onDismiss={() => setAttachmentMessage(null)}
+              />
+            </div>
+          )}
+          <ul className="mt-4 space-y-2" aria-label="Recovered attachment operations">
+            {recovery.items.map((item) => {
+              const canResume = item.status !== 'stored' && Boolean(item.sha256) &&
+                (item.kind === 'PDF document' || item.pageNo !== undefined);
+              const target = item.kind === 'PDF document'
+                ? `Record ${recovery.recordId} · operation ${item.uploadOperationId}`
+                : item.scanId
+                  ? `Scan ${item.scanId} · page ${item.pageNo ?? 'unknown'} · operation ${item.uploadOperationId}`
+                  : item.pageNo !== undefined
+                    ? `Reserved page ${item.pageNo} · target will be reconciled before retry · operation ${item.uploadOperationId}`
+                    : `Page ${item.pageNo ?? 'unconfirmed'} · scan target is unknown; inspect before retrying`;
+              return (
+                <li key={item.key} className="rounded-xl border border-base p-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="min-w-0 break-all">
+                      <strong>{item.name}</strong> · {item.kind} · {item.status}
+                      <span className="muted block text-xs">{target}</span>
+                      <span className="muted block text-xs">{item.message}</span>
+                    </span>
+                    {item.status !== 'stored' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          aria-label={`Reselect ${item.name}`}
+                          type="file"
+                          accept={documentAcceptAttribute()}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            if (file) setRecoveryFiles((current) => ({ ...current, [item.key]: file }));
+                          }}
+                        />
+                        <Button
+                          variant="ghost"
+                          disabled={!canResume || !recoveryFiles[item.key] || retryingAttachment !== null}
+                          onClick={() => void resumeRecoveryItem(item)}
+                        >
+                          {retryingAttachment === item.key ? 'Retrying…' : 'Resume item'}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="muted mt-3 text-xs">
+            File contents are not saved in this browser. An item with a reserved page but no
+            confirmed scan target is reconciled against the existing scan before retry; an item
+            without a reserved page requires inspection in the record.
+          </p>
+          {hasPendingRecovery && (
+            <p className="muted mt-3 text-sm">
+              Finish or dismiss this recovery before creating another file. This keeps saved retry
+              details attached to the correct record.
+            </p>
+          )}
+        </Card>
+      )}
+
+      {workspaceOwner !== (user?.id ?? null) ? (
+        <Card>
+          <p className="muted text-sm">Preparing this account’s registration workspace…</p>
+        </Card>
+      ) : hasCreatedRecord && createdId ? (
         <Card>
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div className="flex gap-3">
@@ -976,8 +1378,16 @@ export function NewFilePage() {
               {error && <Flash tone="danger" text={error} onDismiss={() => setError(null)} />}
 
               <div className="flex gap-2">
-                <Button type="submit" icon={<CheckCircle size={17} />} disabled={saving}>
-                  {saving ? 'Creating…' : 'Create file'}
+                <Button
+                  type="submit"
+                  icon={<CheckCircle size={17} />}
+                  disabled={saving || hasPendingRecovery}
+                >
+                  {saving
+                    ? 'Creating…'
+                    : hasPendingRecovery
+                      ? 'Resolve attachment recovery first'
+                      : 'Create file'}
                 </Button>
                 <Button type="button" variant="ghost" onClick={() => navigate('/files')}>
                   Cancel

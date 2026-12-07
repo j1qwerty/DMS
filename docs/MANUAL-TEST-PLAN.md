@@ -2,6 +2,17 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 35 — resumable imports and registration recovery; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-10 Studio responsive composition rail | With 1, 10 and 150 pages, select a middle page and verify the URL, page selector, Previous/Next and rail selection remain synchronized. Capture 1024px and just-below-1280px (stacked preview/inspector; no persistent rail), then 1280px+ (rail, preview and optional inspector side by side). Check light/dark, narrow toolbar wrapping, keyboard focus and rail scrolling. |
+| FE-11 account-scoped attachment recovery | Register multiple attachments, interrupt one upload, reload `/files/new`, reselect the same file and confirm metadata plus SHA-256 match before retrying with the same operation ID. Select a same-name/size file with different bytes and confirm retry is refused. Confirm success clears saved recovery only after every item is stored; unresolved recovery blocks creating another record unless deliberately dismissed. Switch accounts during a delayed create/upload response and confirm the previous account's record ID, filename, status, completed-result card and selected file never appear in the new account's UI; switch back and confirm the account-scoped recovery remains. Dismiss explicitly and confirm it no longer appears. Test browser storage unavailable/full as best-effort behavior. |
+| FE-11 reserved scan reconciliation | Interrupt after scan-row creation but before its image upload response is confirmed. Confirm recovery retains the reserved page number. Reselect the original image and resume; the UI must find exactly one empty scan row with that page number and filename, attach the image to that row with the original operation ID, and avoid adding a second row. Confirm no-match and ambiguous-match cases stop and instruct the operator to inspect the record. |
+| BE-03B same-job page checkpoint recovery | Apply migrations on disposable SQL Server, import a multi-page PDF, then stop a worker between page commits and allow stale-job recovery. Confirm already committed source page indexes are skipped, each new row advances durable `PagesImported`, and one job cannot duplicate a source page index. Confirm the same job resumes while an explicit new request creates a distinct job. Exercise failure after blob save but before row commit and inspect/clean any orphan blob. Confirm totals, source hash/version guard, lineage, audit count and terminal status. Race recovery workers and verify no duplicate lineage rows. |
+
+Batch 35 production builds passed: frontend `pnpm build` transformed 5,276 modules (existing SignalR annotation and empty `pretext` chunk warnings); API `dotnet build` passed with 0 errors (one run reported the two existing nullable warnings; the final incremental build reported 0 warnings). No tests, lint, format, HTTP/API calls, SQL, migrations, browser checks or screenshots were run. Frontend recovery received independent read-only Luna review; the reported overwrite, account-switch clearing and scan-reconciliation gaps were addressed before the final build. Manual acceptance remains pending.
+
 ## Batch 34 — workspace OCR history and import page lineage; 2026-12-07
 
 | Finding | Manual acceptance checklist |
