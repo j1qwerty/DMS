@@ -57,6 +57,7 @@ export function IssuePage() {
   const [receipt, setReceipt] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const requestAttempt = useRef<{ signature: string; id: string } | null>(null);
   const scanInputRef = useRef<HTMLInputElement>(null);
   const scanQueue = useRef<Promise<void>>(Promise.resolve());
 
@@ -135,7 +136,7 @@ export function IssuePage() {
   const commit = async () => {
     setCommitting(true);
     try {
-      const result = await service.issues.issueFiles({
+      const payload = {
         borrowerType,
         borrowerEmployeeCode: borrowerType === 'Employee' ? employeeCode : depositorCode,
         // A picked employee files under their own name; a typed-but-unmatched
@@ -149,12 +150,21 @@ export function IssuePage() {
         fileIds: cart.map((file) => file.id),
         dueAt,
         remark,
+      };
+      const signature = JSON.stringify(payload);
+      if (!requestAttempt.current || requestAttempt.current.signature !== signature) {
+        requestAttempt.current = { signature, id: window.crypto.randomUUID() };
+      }
+      const result = await service.issues.issueFiles({
+        ...payload,
+        requestId: requestAttempt.current.id,
       });
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setReceipt(result.value.receiptNumber);
+      requestAttempt.current = null;
       setError(null);
       setCart([]);
       setPurpose('');

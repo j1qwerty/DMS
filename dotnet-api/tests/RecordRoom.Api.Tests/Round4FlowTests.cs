@@ -496,7 +496,7 @@ public sealed class Round4FlowTests
         var issued = await h.Issues.IssueAsync(new IssueInput(
             BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
             Department: "Revenue", Purpose: "Field verification", FileIds: [file.Id],
-            DueAt: DateTime.UtcNow.AddDays(3), Remark: ""));
+            DueAt: DateTime.UtcNow.AddDays(3), Remark: "", RequestId: Guid.NewGuid()));
         Assert.True(issued.IsSuccess, string.Join("; ", issued.Errors.Select(e => e.Message)));
 
         var afterIssue = await h.Db.Files.FirstAsync(f => f.Id == file.Id);
@@ -525,6 +525,31 @@ public sealed class Round4FlowTests
     }
 
     [Fact]
+    public async Task IssueCreate_ReplaysSameRequestAndRejectsKeyReuseWithChangedPayload()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001005");
+        var requestId = Guid.NewGuid();
+        var input = new IssueInput(
+            BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
+            Department: "Revenue", Purpose: "Field verification", FileIds: [file.Id],
+            DueAt: DateTime.UtcNow.AddDays(3), Remark: "", RequestId: requestId);
+
+        var first = await h.Issues.IssueAsync(input);
+        var replay = await h.Issues.IssueAsync(input);
+        var changed = await h.Issues.IssueAsync(input with { Purpose = "Different purpose" });
+
+        Assert.True(first.IsSuccess);
+        Assert.True(replay.IsSuccess);
+        Assert.Equal(first.Value.Id, replay.Value.Id);
+        Assert.Equal(first.Value.ReceiptNumber, replay.Value.ReceiptNumber);
+        Assert.False(changed.IsSuccess);
+        Assert.Equal("issueRequestConflict", Assert.Single(changed.Errors).Field);
+        Assert.Equal(1, await h.Db.Issues.CountAsync());
+        Assert.Equal(1, await h.Db.IssueCreateOperations.CountAsync());
+    }
+
+    [Fact]
     public async Task Issue_RejectsSecondActiveClaim_AndAllocatesDistinctReceiptNumbers()
     {
         using var h = new Harness();
@@ -535,15 +560,15 @@ public sealed class Round4FlowTests
         var first = await h.Issues.IssueAsync(new IssueInput(
             BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
             Department: "Revenue", Purpose: "Inspection", FileIds: [firstFile.Id],
-            DueAt: dueAt, Remark: ""));
+            DueAt: dueAt, Remark: "", RequestId: Guid.NewGuid()));
         var duplicate = await h.Issues.IssueAsync(new IssueInput(
             BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-043", BorrowerName: "Another Officer",
             Department: "Revenue", Purpose: "Inspection", FileIds: [firstFile.Id],
-            DueAt: dueAt, Remark: ""));
+            DueAt: dueAt, Remark: "", RequestId: Guid.NewGuid()));
         var second = await h.Issues.IssueAsync(new IssueInput(
             BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-044", BorrowerName: "Third Officer",
             Department: "Revenue", Purpose: "Inspection", FileIds: [secondFile.Id],
-            DueAt: dueAt, Remark: ""));
+            DueAt: dueAt, Remark: "", RequestId: Guid.NewGuid()));
 
         Assert.True(first.IsSuccess);
         Assert.False(duplicate.IsSuccess);
@@ -563,7 +588,7 @@ public sealed class Round4FlowTests
         var issued = await h.Issues.IssueAsync(new IssueInput(
             BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
             Department: "Revenue", Purpose: "Inspection", FileIds: [file.Id],
-            DueAt: DateTime.UtcNow.AddDays(2), Remark: ""));
+            DueAt: DateTime.UtcNow.AddDays(2), Remark: "", RequestId: Guid.NewGuid()));
         Assert.True(issued.IsSuccess);
         var historicalReceipt = new IssueReceipt
         {
@@ -602,7 +627,7 @@ public sealed class Round4FlowTests
         var firstIssue = await h.Issues.IssueAsync(new IssueInput(
             BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
             Department: "Revenue", Purpose: "Inspection", FileIds: [firstFile.Id, secondFile.Id],
-            DueAt: dueAt, Remark: ""));
+            DueAt: dueAt, Remark: "", RequestId: Guid.NewGuid()));
         Assert.True(firstIssue.IsSuccess);
 
         var firstReturn = await h.Issues.ReturnAsync(firstIssue.Value.Id,
@@ -628,7 +653,7 @@ public sealed class Round4FlowTests
         var reissue = await h.Issues.IssueAsync(new IssueInput(
             BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-043", BorrowerName: "Replacement Officer",
             Department: "Revenue", Purpose: "Follow-up", FileIds: [firstFile.Id],
-            DueAt: dueAt, Remark: ""));
+            DueAt: dueAt, Remark: "", RequestId: Guid.NewGuid()));
         Assert.True(reissue.IsSuccess);
 
         var replay = await h.Issues.ReturnAsync(firstIssue.Value.Id,
@@ -668,7 +693,7 @@ public sealed class Round4FlowTests
         var attempt = await h.Issues.IssueAsync(new IssueInput(
             BorrowerType: "Employee", BorrowerEmployeeCode: "EMP-042", BorrowerName: "Field Officer",
             Department: "Revenue", Purpose: "Inspection", FileIds: [file.Id],
-            DueAt: DateTime.UtcNow.AddDays(2), Remark: ""));
+            DueAt: DateTime.UtcNow.AddDays(2), Remark: "", RequestId: Guid.NewGuid()));
 
         Assert.False(attempt.IsSuccess);
         Assert.Equal("fileIds", Assert.Single(attempt.Errors).Field);

@@ -1,5 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using System.Data;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore.Storage;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
@@ -135,6 +138,47 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
 
     public async Task<Result<IssueDto>> IssueAsync(IssueInput input, CancellationToken ct)
     {
+        if (input.RequestId == Guid.Empty)
+            return Result<IssueDto>.Fail("An issue request ID is required.", "requestId");
+        var issuerUserId = current.Require().Id;
+        var now = DateTime.UtcNow;
+        var receiptYear = now.Year;
+        var fingerprint = RequestFingerprint(input);
+        // Claim files and allocate the receipt in the same serializable commit;
+        // the filtered IssueLines index is the final database-level claim guard.
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+
+        if (db.Database.IsSqlServer())
+        {
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+            command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000; SELECT @result;";
+            var resource = command.CreateParameter();
+            resource.ParameterName = "@resource";
+            resource.Value = $"RecordRoom:IssueRequest:{issuerUserId}:{input.RequestId:N}";
+            command.Parameters.Add(resource);
+            var lockStatus = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+            if (lockStatus < 0)
+            {
+                await tx.RollbackAsync(ct);
+                return Result<IssueDto>.Fail("This issue request is still being processed. Retry with the same request ID.", "issueRequestConflict");
+            }
+        }
+
+        var priorRequest = await db.IssueCreateOperations.AsNoTracking()
+            .SingleOrDefaultAsync(operation => operation.IssuerUserId == issuerUserId && operation.RequestId == input.RequestId, ct);
+        if (priorRequest is not null)
+        {
+            await tx.RollbackAsync(ct);
+            if (!string.Equals(priorRequest.RequestFingerprint, fingerprint, StringComparison.Ordinal))
+                return Result<IssueDto>.Fail("This issue request ID was already used with a different payload.", "issueRequestConflict");
+            var previousReceipt = await db.Issues.AsNoTracking().Include(issue => issue.Lines)
+                .SingleOrDefaultAsync(issue => issue.Id == priorRequest.IssueReceiptId, ct);
+            if (previousReceipt is null)
+                return Result<IssueDto>.Fail("The issue receipt for this request could not be found.", "issueRequestConflict");
+            return Result<IssueDto>.Ok((await fileRefs.EnrichAsync(new[] { ToDto(previousReceipt) }, ct))[0]);
+        }
+
         if (input.FileIds.Length == 0) return Result<IssueDto>.Fail("Scan at least one file before issuing.", "fileIds");
         if (input.FileIds.Distinct().Count() != input.FileIds.Length)
             return Result<IssueDto>.Fail("The same file was scanned twice in one receipt.", "fileIds");
@@ -150,12 +194,6 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
                 "borrowerEmployeeCode");
         }
         if (input.DueAt == default) return Result<IssueDto>.Fail("Set a due date for the receipt.", "dueAt");
-
-        var now = DateTime.UtcNow;
-        var receiptYear = now.Year;
-        // Claim files and allocate the receipt in the same serializable commit;
-        // the filtered IssueLines index is the final database-level claim guard.
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
 
         var label = isEmployee
             ? $"{(string.IsNullOrWhiteSpace(input.BorrowerName) ? code : input.BorrowerName.Trim())} - {input.Department?.Trim() ?? string.Empty}"
@@ -271,12 +309,38 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
             $"status=Issued, files={files.Count}",
             $"Issued {files.Count} file(s) to {label} on {receipt.ReceiptNumber}");
         await db.SaveChangesAsync(ct);
+        var response = (await fileRefs.EnrichAsync(new[] { ToDto(receipt) }, ct))[0];
+        db.IssueCreateOperations.Add(new IssueCreateOperation
+        {
+            IssuerUserId = issuerUserId,
+            RequestId = input.RequestId,
+            RequestFingerprint = fingerprint,
+            IssueReceiptId = receipt.Id,
+            CreatedAt = now,
+        });
+        await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
         await audit.AnnounceAsync(RealtimeChannels.Issues, "issue.created", receipt.Id.ToString(),
             $"Receipt {receipt.ReceiptNumber}: {files.Count} file(s) issued to {label}");
 
-        return Result<IssueDto>.Ok((await fileRefs.EnrichAsync(new[] { ToDto(receipt) }, ct))[0]);
+        return Result<IssueDto>.Ok(response);
+    }
+
+    private static string RequestFingerprint(IssueInput input)
+    {
+        var canonical = JsonSerializer.Serialize(new
+        {
+            input.BorrowerType,
+            input.BorrowerEmployeeCode,
+            input.BorrowerName,
+            input.Department,
+            input.Purpose,
+            input.FileIds,
+            DueAt = input.DueAt.ToUniversalTime().Ticks,
+            input.Remark,
+        });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
     public async Task<Result<IssueDto>> ReturnAsync(long id, ReturnInput input, CancellationToken ct)

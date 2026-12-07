@@ -248,6 +248,10 @@ function WorkspacePage({
   const [draft, setDraft] = useState<string | null>(null);
   const [editTarget, setEditTarget] = useState<ScanOcrEditTarget | null>(null);
   const [conflict, setConflict] = useState<ScanOcrRevisionConflict | null>(null);
+  const [acknowledgedPageRevision, setAcknowledgedPageRevision] = useState<{
+    text: number;
+    source: string;
+  } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
   const [, refreshDraft] = useReducer((version: number) => version + 1, 0);
@@ -269,6 +273,27 @@ function WorkspacePage({
     editTarget.storageKey === draftKey &&
     draft !== null &&
     draft !== editTarget.baseText;
+  const currentPageRevision = page.ocrRevision ?? 0;
+  const currentPageSourceRevision = page.sourceRevision ?? '1';
+  const pageRevisionDiffersFromEdit =
+    editIsDirty &&
+    editTarget !== null &&
+    editTarget.scanId === page.id &&
+    (currentPageRevision !== editTarget.expectedRevision ||
+      currentPageSourceRevision !== editTarget.expectedSourceRevision);
+  const pageRevisionWasAcknowledged =
+    acknowledgedPageRevision?.text === currentPageRevision &&
+    acknowledgedPageRevision.source === currentPageSourceRevision;
+  const pageRevisionConflict =
+    pageRevisionDiffersFromEdit && !pageRevisionWasAcknowledged
+      ? {
+          currentRevision: currentPageRevision,
+          currentText: page.ocrText ?? null,
+          currentTextSource: page.ocrTextSource ?? 'legacy_unknown',
+          currentSourceRevision: currentPageSourceRevision,
+        }
+      : null;
+  const activeConflict = pageRevisionConflict ?? conflict;
   const matchingRecoverableDraft =
     recoverableDraft?.fileId === fileId &&
     recoverableDraft.scanId === page.id &&
@@ -345,6 +370,7 @@ function WorkspacePage({
     setDraft(text);
     setSaveError(null);
     setConflict(null);
+    setAcknowledgedPageRevision(null);
     onEditing(true);
   };
 
@@ -362,6 +388,7 @@ function WorkspacePage({
     setEditTarget({ ...recoverableDraft, storageKey: draftKey });
     setDraft(recoverableDraft.text);
     setSaveError(null);
+    setAcknowledgedPageRevision(null);
     const currentRevision = page.ocrRevision ?? 0;
     const currentSourceRevision = page.sourceRevision ?? '1';
     setConflict(
@@ -384,6 +411,7 @@ function WorkspacePage({
     setDraft(null);
     setEditTarget(null);
     setConflict(null);
+    setAcknowledgedPageRevision(null);
     setSaveError(null);
     onEditing(false);
     refreshDraft();
@@ -412,13 +440,14 @@ function WorkspacePage({
     setDraft(null);
     setEditTarget(null);
     setConflict(null);
+    setAcknowledgedPageRevision(null);
     setSaveError(null);
     onEditing(false);
     refreshDraft();
   };
 
   const save = async () => {
-    if (draft === null || !editTarget || !editorForScope || conflict) return;
+    if (draft === null || !editTarget || !editorForScope || activeConflict) return;
     setSaving(true);
     try {
       const result = await service.digitization.saveOcrText(
@@ -437,6 +466,7 @@ function WorkspacePage({
       setDraft(null);
       setEditTarget(null);
       setConflict(null);
+      setAcknowledgedPageRevision(null);
       setSaveError(null);
       setConfirmExit(false);
       onEditing(false);
@@ -451,14 +481,15 @@ function WorkspacePage({
   };
 
   const resolveConflictAndKeepDraft = () => {
-    if (!editTarget || !conflict) return;
+    if (!editTarget || !activeConflict) return;
+    setAcknowledgedPageRevision({ text: currentPageRevision, source: currentPageSourceRevision });
     setEditTarget((current) =>
       current
         ? {
             ...current,
-            baseText: conflict.currentText ?? '',
-            expectedRevision: conflict.currentRevision,
-            expectedSourceRevision: conflict.currentSourceRevision,
+            baseText: activeConflict.currentText ?? '',
+            expectedRevision: activeConflict.currentRevision,
+            expectedSourceRevision: activeConflict.currentSourceRevision,
           }
         : current,
     );
@@ -684,25 +715,25 @@ function WorkspacePage({
                   {saveError}
                 </p>
               )}
-              {conflict && editTarget && (
+              {activeConflict && editTarget && (
                 <div
                   role="alert"
                   className="space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3"
                 >
                   <p className="text-xs font-semibold text-[var(--rr-danger)]">
-                    {conflict.currentSourceRevision !== editTarget.expectedSourceRevision
+                    {activeConflict.currentSourceRevision !== editTarget.expectedSourceRevision
                       ? 'The scan source changed while you were editing.'
                       : 'OCR text changed while you were editing.'}{' '}
                     Your draft is safe and was not saved.
                   </p>
                   <p className="muted text-xs">
-                    Latest saved text · revision {conflict.currentRevision} · source{' '}
-                    {conflict.currentSourceRevision} · {conflict.currentTextSource}:
+                    Latest saved text · revision {activeConflict.currentRevision} · source{' '}
+                    {activeConflict.currentSourceRevision} · {activeConflict.currentTextSource}:
                   </p>
                   <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--rr-bg)] p-2 text-xs leading-5">
-                    {conflict.currentText === ''
+                    {activeConflict.currentText === ''
                       ? '(saved blank)'
-                      : conflict.currentText ?? '(no saved OCR text for this page)'}
+                      : activeConflict.currentText ?? '(no saved OCR text for this page)'}
                   </pre>
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="ghost" onClick={() => void copy(visibleDraft)}>
@@ -743,7 +774,11 @@ function WorkspacePage({
                 <Button size="sm" variant="ghost" disabled={saving} onClick={requestExit}>
                   Cancel
                 </Button>
-                <Button size="sm" disabled={saving || conflict !== null} onClick={() => void save()}>
+                <Button
+                  size="sm"
+                  disabled={saving || activeConflict !== null}
+                  onClick={() => void save()}
+                >
                   {saving ? 'Saving…' : 'Save correction'}
                 </Button>
               </div>

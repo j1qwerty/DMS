@@ -222,6 +222,7 @@ describeIfLive('issues against the API', () => {
     expect(targets.length).toBe(2);
 
     const issued = await httpIssuesService.issueFiles({
+      requestId: crypto.randomUUID(),
       borrowerType: 'Employee',
       borrowerEmployeeCode: 'EMP0001',
       borrowerName: 'Ramesh Kumar',

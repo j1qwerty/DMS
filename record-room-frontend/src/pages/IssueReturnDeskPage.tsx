@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowCounterClockwise,
   CheckCircle,
@@ -304,6 +304,7 @@ function IssueSection({
   const [error, setError] = useState('');
   const [receiptNumber, setReceiptNumber] = useState('');
   const [committing, setCommitting] = useState(false);
+  const requestAttempt = useRef<{ signature: string; id: string } | null>(null);
 
   const { data: found } = useQuery(
     () =>
@@ -354,7 +355,7 @@ function IssueSection({
     setCommitting(true);
     setError('');
     try {
-      const result = await service.issues.issueFiles({
+      const payload = {
         borrowerType,
         borrowerEmployeeCode:
           borrowerType === 'Employee' ? (employee?.employeeCode ?? '') : depositorCode,
@@ -365,12 +366,21 @@ function IssueSection({
         fileIds: cart.map((row) => row.id),
         dueAt,
         remark,
+      };
+      const signature = JSON.stringify(payload);
+      if (!requestAttempt.current || requestAttempt.current.signature !== signature) {
+        requestAttempt.current = { signature, id: window.crypto.randomUUID() };
+      }
+      const result = await service.issues.issueFiles({
+        ...payload,
+        requestId: requestAttempt.current.id,
       });
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setReceiptNumber(result.value.receiptNumber);
+      requestAttempt.current = null;
       setCart([]);
       setPurpose('');
       setRemark('');

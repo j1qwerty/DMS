@@ -52,6 +52,7 @@ const allShelves = async () => {
 
 const issue = (fileIds: string[], dueAt = '2030-01-01') =>
   service.issues.issueFiles({
+    requestId: crypto.randomUUID(),
     borrowerType: 'Employee',
     borrowerEmployeeCode: 'EMP0001',
     borrowerName: 'Ramesh Kumar',
@@ -272,6 +273,42 @@ describe('issues.issueFiles', () => {
       expect(after?.status).toBe('Issued');
       expect(after?.holderEmployeeCode).toBe('EMP0001');
     }
+  });
+
+  it('replays one issue request, conflicts on changed payload, and keeps distinct-key file conflicts', async () => {
+    const file = (await availableFiles(1))[0];
+    const requestId = crypto.randomUUID();
+    const payload = {
+      requestId,
+      borrowerType: 'Employee' as const,
+      borrowerEmployeeCode: 'EMP0001',
+      borrowerName: 'Ramesh Kumar',
+      department: 'Establishment',
+      purpose: 'Inspection',
+      fileIds: [file.id],
+      dueAt: '2030-01-01',
+      remark: '',
+    };
+
+    const first = await service.issues.issueFiles(payload);
+    const replay = await service.issues.issueFiles(payload);
+    expect(first.ok).toBe(true);
+    expect(replay.ok).toBe(true);
+    if (!first.ok || !replay.ok) return;
+    expect(replay.value.id).toBe(first.value.id);
+
+    const mismatch = await service.issues.issueFiles({ ...payload, purpose: 'Different' });
+    expect(mismatch.ok).toBe(false);
+    if (mismatch.ok) return;
+    expect(mismatch.field).toBe('issueRequestConflict');
+
+    const distinctRequest = await service.issues.issueFiles({
+      ...payload,
+      requestId: crypto.randomUUID(),
+    });
+    expect(distinctRequest.ok).toBe(false);
+    if (distinctRequest.ok) return;
+    expect(distinctRequest.field).toBe('issueConflict');
   });
 
   it('supports partial return and settles the receipt', async () => {

@@ -22,6 +22,8 @@ import { log } from './audit';
 import { filesService } from './files';
 import { session } from './session';
 
+const issueCreateResults = new Map<string, { fingerprint: string; result: IssueRecord }>();
+
 const isOpen = (issue: IssueRecord) => issue.status !== 'Returned';
 
 function deriveStatus(issue: IssueRecord, now = new Date()): IssueStatus {
@@ -109,6 +111,24 @@ export const issuesService: IssueApi = {
   },
 
   async issueFiles(input: IssueInput) {
+    const operationKey = `${session.userName()}|${input.requestId}`;
+    const fingerprint = JSON.stringify({
+      borrowerType: input.borrowerType,
+      borrowerEmployeeCode: input.borrowerEmployeeCode,
+      borrowerName: input.borrowerName,
+      department: input.department,
+      purpose: input.purpose,
+      fileIds: input.fileIds,
+      dueAt: input.dueAt,
+      remark: input.remark,
+    });
+    const prior = issueCreateResults.get(operationKey);
+    if (prior) {
+      return prior.fingerprint === fingerprint
+        ? ok(structuredClone(prior.result))
+        : err('This issue request ID was already used with a different payload.', 'issueRequestConflict');
+    }
+    if (!input.requestId) return err('An issue request ID is required.', 'requestId');
     if (input.fileIds.length === 0) {
       return err('Scan at least one file before issuing.', 'fileIds');
     }
@@ -132,9 +152,18 @@ export const issuesService: IssueApi = {
     const present = targets as RecordFile[];
     const blocked = present.filter((file) => file.status !== 'Available');
     if (blocked.length > 0) {
+      const hasActiveIssue = store
+        .getState()
+        .issues.some((issue) =>
+          issue.lines.some(
+            (line) => line.returnedAt === null && blocked.some((file) => file.id === line.fileId),
+          ),
+        );
       return err(
-        `${blocked[0].fileBarcode} is ${blocked[0].status.toLowerCase()} and cannot be issued.`,
-        'fileIds',
+        hasActiveIssue
+          ? 'One or more files already have an active issue receipt.'
+          : `${blocked[0].fileBarcode} is ${blocked[0].status.toLowerCase()} and cannot be issued.`,
+        hasActiveIssue ? 'issueConflict' : 'fileIds',
       );
     }
 
@@ -201,6 +230,8 @@ export const issuesService: IssueApi = {
         summary: `Issued ${present.length} file(s) to ${borrowerLabel(record)} on ${record.receiptNumber}`,
       });
     });
+
+    issueCreateResults.set(operationKey, { fingerprint, result: structuredClone(record) });
 
     return ok(record);
   },

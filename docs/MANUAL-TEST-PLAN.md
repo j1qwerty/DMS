@@ -2,6 +2,16 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 37 — live OCR conflicts and replay-safe issue creation; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-05 workspace OCR live revision conflict | Open a scan OCR draft and make it dirty. In a second session, save a newer OCR correction, then refresh the selected page data while keeping the first draft open. Confirm latest text/source revision is shown, Save is disabled, and the draft text is retained. Choose “Keep my draft for latest version”; confirm it rebases to the displayed revisions and Save becomes available. Repeat with a processed-source change and with a saved deliberate blank; a refresh with no revision change must not conflict. |
+| BE-04 unknown PDF page-number bound | Apply the current migrations to a disposable database. Use an encrypted/uncountable PDF with null page count and try correction at page 100 and 101; 100 is accepted by the conservative fallback, 101 is rejected without changing stored text or OCR revision. For a PDF with known count 2, accept page 2 and reject page 3. Confirm manual blank correction still survives rerun. Note that page numbers 1–100 are not proven to physically exist when the count is unknown. |
+| BE-08 issue-create replay | Apply `20261207150000_AddIssueCreateOperations`. Submit an issue with one request GUID, simulate a lost successful response, then retry identical payload/GUID: confirm the same receipt ID/number and one operation row. Reuse the GUID with changed borrower, file list, due date or purpose: expect 409 and no new receipt. Use a new GUID on a file already issued by another request: expect the existing active-file 409. Verify issuer A cannot replay/read issuer B's operation key; race two identical requests on SQL Server; verify receipt, line, movement, audit and operation row commit atomically. From both issue screens, confirm unchanged retries keep the GUID and a successful new attempt gets a fresh GUID. |
+
+Batch 37 production builds passed: frontend `pnpm build` transformed 5,276 modules with existing SignalR and empty `pretext` warnings; API `dotnet build` passed with 0 errors and 2 existing nullable warnings. API test project compiled, but no tests were executed. No SQL, migration application, API requests, browser checks, lint or formatting ran. FE-05, BE-04 and BE-08 remain PARTIAL pending remaining scope and final acceptance.
+
 ## Batch 36 — exact lookup failures and movement read authorization; 2026-12-07
 
 | Finding | Manual acceptance checklist |

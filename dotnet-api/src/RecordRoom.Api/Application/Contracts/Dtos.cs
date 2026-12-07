@@ -213,7 +213,8 @@ public sealed record IssueInput(
     string Purpose,
     int[] FileIds,
     DateTime DueAt,
-    string Remark);
+    string Remark,
+    Guid RequestId);
 
 public sealed record ReturnInput(int[] FileIds, string Condition);
 

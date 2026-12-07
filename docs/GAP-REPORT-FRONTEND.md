@@ -145,6 +145,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-05 implementation, commit `1884677`.** Attachment and scan editors now preserve recoverable, scoped drafts, guard dirty close/navigation actions, protect deliberate blank text, send expected OCR/source revisions, and show a stale-write conflict with the current text/source and copy/keep recovery. Local scan rerun now reports manual and non-empty legacy text as protected rather than replacing it. Reader-wide stale correction and reload acceptance remain open.
 
+**FE-05 live-revision continuation (Batch 37).** The workspace OCR editor now derives a conflict when refreshed scan text/source revisions move beyond a dirty draft's captured revision, surfaces the existing copy/rebase conflict UI, and disables Save until the operator explicitly rebases or discards. The draft is retained. Build passed; cross-session conflict/rebase acceptance remains pending.
+
 **FE-05.2 implementation.** When a newer OCR revision arrives while the current draft is dirty, the editor now keeps the draft visible and blocks a stale save. It offers explicit copy-draft, reload-latest, or keep-and-rebase actions; reload observes intentional blank markers and remains bound to the selected source/page. Build passed in Batch 18; editor conflict and reconnect behavior remains manual-pending.
 
 ### [ ] FE-06 · P1 · Make reader Find and download practical for large PDFs

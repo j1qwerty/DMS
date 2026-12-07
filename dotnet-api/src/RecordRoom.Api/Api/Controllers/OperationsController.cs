@@ -19,7 +19,7 @@ public class IssuesController(IIssuesService issues) : ControllerBase
         if (result.IsSuccess) return Results.Ok(ApiResponse<IssueDto>.Ok(result.Value));
 
         var isConflict = result.Errors.Any(error =>
-            error.Field is "issueConflict" or "returnConflict");
+            error.Field is "issueConflict" or "returnConflict" or "issueRequestConflict");
         var response = ApiResponse<IssueDto>.Fail(result.Errors);
         return isConflict ? Results.Conflict(response) : Results.BadRequest(response);
     }

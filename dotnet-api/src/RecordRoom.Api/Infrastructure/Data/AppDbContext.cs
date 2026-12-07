@@ -19,6 +19,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<RecordFile> Files => Set<RecordFile>();
     public DbSet<IssueReceipt> Issues => Set<IssueReceipt>();
     public DbSet<IssueLine> IssueLines => Set<IssueLine>();
+    public DbSet<IssueCreateOperation> IssueCreateOperations => Set<IssueCreateOperation>();
     public DbSet<MovementEvent> Movements => Set<MovementEvent>();
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
@@ -170,6 +171,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.RecordFileId, "IX_IssueLines_Active_RecordFileId")
                 .IsUnique().HasFilter("[ReturnedAt] IS NULL");
             e.HasOne(x => x.RecordFile).WithMany(x => x.IssueLines).HasForeignKey(x => x.RecordFileId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<IssueCreateOperation>(e =>
+        {
+            e.ToTable("IssueCreateOperations");
+            e.HasKey(x => new { x.IssuerUserId, x.RequestId });
+            e.Property(x => x.RequestFingerprint).HasMaxLength(64).IsRequired();
+            e.HasOne<IssueReceipt>().WithMany().HasForeignKey(x => x.IssueReceiptId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

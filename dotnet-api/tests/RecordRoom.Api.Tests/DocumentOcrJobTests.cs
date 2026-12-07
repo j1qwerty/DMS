@@ -114,7 +114,8 @@ public sealed class DocumentOcrJobTests
                 NullLogger<RecordFileDocumentsService>.Instance, new BackgroundJobClient(new MemoryStorage()));
         }
 
-        public static async Task<Harness> CreateAsync(bool fail = false, int pageCount = 1)
+        public static async Task<Harness> CreateAsync(bool fail = false, int pageCount = 1,
+            bool unknownPageCount = false)
         {
             QuestPDF.Settings.License = LicenseType.Community;
             var harness = new Harness(fail);
@@ -151,7 +152,7 @@ public sealed class DocumentOcrJobTests
                 ContentType = stored.Value.ContentType,
                 SizeBytes = stored.Value.SizeBytes,
                 Sha256 = stored.Value.Sha256,
-                PageCount = stored.Value.PageCount,
+                PageCount = unknownPageCount ? null : stored.Value.PageCount,
                 UploadedBy = "ocr.test",
             };
             harness.Db.FileDocuments.Add(row);
@@ -188,6 +189,32 @@ public sealed class DocumentOcrJobTests
         var audit = Assert.Single(await h.Db.Audit.Where(entry => entry.Entity == "RecordFileDocument").ToListAsync());
         Assert.Contains("page=1", audit.After);
         Assert.Contains("characters=0", audit.After);
+    }
+
+    [Fact]
+    public async Task Attachment_correction_bounds_unknown_pdf_page_count_and_preserves_known_count_validation()
+    {
+        await using var known = await Harness.CreateAsync(pageCount: 2);
+        var outsideKnownCount = await known.Documents.SaveOcrPageAsync(
+            known.FileId, known.DocumentId, 3, "out of range", 0);
+        Assert.False(outsideKnownCount.IsSuccess);
+        Assert.Contains(outsideKnownCount.Errors, error => error.Field == "pageNo");
+
+        await using var unknown = await Harness.CreateAsync(pageCount: 2, unknownPageCount: true);
+        var atHardLimit = await unknown.Documents.SaveOcrPageAsync(
+            unknown.FileId, unknown.DocumentId, 100, "bounded correction", 0);
+        Assert.True(atHardLimit.ValueOrThrow().Applied);
+
+        var beyondHardLimit = await unknown.Documents.SaveOcrPageAsync(
+            unknown.FileId, unknown.DocumentId, 101, "must not be saved", 1);
+        Assert.False(beyondHardLimit.IsSuccess);
+        Assert.Contains(beyondHardLimit.Errors, error => error.Field == "pageNo");
+
+        var saved = await unknown.Documents.GetOcrSnapshotAsync(unknown.FileId, unknown.DocumentId);
+        Assert.NotNull(saved);
+        Assert.Equal(1, saved.Revision);
+        Assert.Equal("bounded correction", saved.Pages[100]);
+        Assert.DoesNotContain(101, saved.Pages.Keys);
     }
 
     [Fact]

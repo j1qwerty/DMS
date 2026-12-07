@@ -717,6 +717,7 @@ export const httpIssuesService: IssueApi = {
 
   async issueFiles(input) {
     const result = await attempt<Dto>('POST', '/api/issues', {
+      requestId: input.requestId,
       borrowerType: input.borrowerType,
       borrowerEmployeeCode: input.borrowerEmployeeCode,
       borrowerName: input.borrowerName,

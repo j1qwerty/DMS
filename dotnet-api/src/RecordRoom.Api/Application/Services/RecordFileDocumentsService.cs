@@ -39,6 +39,10 @@ public sealed class RecordFileDocumentsService(
     ICurrentUserAccessor current, ILogger<RecordFileDocumentsService> logger,
     IBackgroundJobClient backgroundJobs, IOcrEngineSelector? engines = null) : IRecordFileDocumentsService
 {
+    // Keep manual OCR corrections bounded when a PDF page count could not be read.
+    // This is the hard ceiling used by OCR extraction, independent of its lower configurable limit.
+    private const int MaxOcrPageWhenPdfPageCountUnknown = 100;
+
     private static RecordFileDocumentDto ToDto(RecordFileDocument d, string barcode) =>
         new(d.Id, d.RecordFileId, barcode, d.Version, d.OriginalFileName, d.ContentType, d.SizeBytes, d.Sha256, d.UploadedAt, d.UploadedBy, d.PageCount, d.ImportToStudio);
 
@@ -316,7 +320,10 @@ public sealed class RecordFileDocumentsService(
         if (row is null) return Result<DocumentOcrCorrectionOutcome>.Fail("Document not found.", "documentId");
         if (expectedRevision < 0)
             return Result<DocumentOcrCorrectionOutcome>.Fail("An OCR revision is required.", "expectedRevision");
-        if (pageNo < 1 || pageNo > (row.PageCount ?? (row.ContentType == "application/pdf" ? int.MaxValue : 1)))
+        var maxPage = row.PageCount ?? (row.ContentType == "application/pdf"
+            ? MaxOcrPageWhenPdfPageCountUnknown
+            : 1);
+        if (pageNo < 1 || pageNo > maxPage)
             return Result<DocumentOcrCorrectionOutcome>.Fail("Page is outside this document.", "pageNo");
         if (row.OcrRevision != expectedRevision)
             return Result<DocumentOcrCorrectionOutcome>.Ok(new(false, row.OcrRevision));

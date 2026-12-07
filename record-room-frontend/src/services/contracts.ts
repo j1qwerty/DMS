@@ -290,6 +290,7 @@ export interface DocumentOcrSnapshot {
 // --------------------------------------------------------------- issue api
 
 export interface IssueInput {
+  requestId: string;
   borrowerType: 'Employee' | 'Depositor';
   borrowerEmployeeCode: string;
   borrowerName: string;

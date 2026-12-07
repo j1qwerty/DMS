@@ -153,6 +153,16 @@ public class IssueReceipt
     public List<IssueLine> Lines { get; set; } = [];
 }
 
+/// <summary>Successful issue-create operation, scoped to its authenticated issuer.</summary>
+public class IssueCreateOperation
+{
+    public int IssuerUserId { get; set; }
+    public Guid RequestId { get; set; }
+    public required string RequestFingerprint { get; set; }
+    public long IssueReceiptId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public class IssueLine
 {
     public long Id { get; set; }

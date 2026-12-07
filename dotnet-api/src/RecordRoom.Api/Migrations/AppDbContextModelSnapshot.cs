@@ -1115,6 +1115,32 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("IssueLines", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.IssueCreateOperation", b =>
+                {
+                    b.Property<int>("IssuerUserId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RequestFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<long>("IssueReceiptId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("IssuerUserId", "RequestId");
+
+                    b.HasIndex("IssueReceiptId");
+
+                    b.ToTable("IssueCreateOperations", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.IssueReceipt", b =>
                 {
                     b.Property<long>("Id")
@@ -1954,6 +1980,15 @@ namespace RecordRoom.Api.Migrations
                     b.Navigation("IssueReceipt");
 
                     b.Navigation("RecordFile");
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.IssueCreateOperation", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.IssueReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("IssueReceiptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.LayoutRevision", b =>
