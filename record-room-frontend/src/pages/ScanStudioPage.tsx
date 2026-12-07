@@ -1049,7 +1049,7 @@ export function ScanStudioPage() {
         setOcrBusy(false);
         setOcrJobId(null);
         setOcrJobScanId(null);
-        if (job.status === 'Completed') await reload();
+        if (job.status === 'Completed' || job.status === 'Failed') await reload();
       } catch {
         if (!cancelled) setOcrNotice({ scanId: lightboxScan.id, label: 'OCR status could not be refreshed.', error: true });
       }
@@ -1142,13 +1142,7 @@ export function ScanStudioPage() {
       if (result.ok) {
         setOcrJobId(result.value.id);
         setOcrJobScanId(scanId);
-        setOcrNotice({
-          scanId,
-          label: `OCR ${result.value.stage.toLowerCase()}…`,
-          active: true,
-          done: result.value.pagesCompleted,
-          total: result.value.totalPages,
-        });
+        setOcrNotice({ scanId, ...describeScanOcrJob(result.value) });
       } else {
         setOcrBusy(false);
         setOcrNotice({ scanId, label: result.error, error: true });

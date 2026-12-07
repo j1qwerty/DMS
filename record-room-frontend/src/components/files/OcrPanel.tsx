@@ -306,7 +306,7 @@ function WorkspacePage({
     ((page.ocrTextSource === 'manual' && page.ocrText === '') || confirmed?.after === '');
 
   useEffect(() => {
-    if (ocrRun.job?.status === 'Completed') reload();
+    if (ocrRun.job?.status === 'Completed' || ocrRun.job?.status === 'Failed') reload();
   }, [ocrRun.job?.id, ocrRun.job?.status, reload]);
 
   useEffect(() => {

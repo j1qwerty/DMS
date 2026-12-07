@@ -143,6 +143,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-04 built-PDF text snapshot continuation (Batch 43).** A Studio-generated PDF now labels displayed embedded text as a build-time snapshot. For a current output page with schema-v1 `approved_scan_pages` provenance and a valid source scan ID, the OCR panel offers a permission-gated link to that exact scan in Studio. Missing or non-scan provenance shows the snapshot explanation without a guessed link; rerunning the derivative itself is not offered. Frontend build passed; manual navigation acceptance remains pending.
 
+**FE-04 terminal partial-save continuation (Batch 52).** Workspace Reader and Studio now refresh the selected scan's saved text after either a Completed or Failed persisted OCR run. A failed run may already have committed successful page results; the refresh exposes those saved changes while preserving prior text on failed/blank pages. Studio immediately formats the accepted job with source variant/revision and page counts. Attachment reader status and worklist aggregate status were confirmed source-covered. Partial-failure, stale source, reconnect and manual UI acceptance remain pending.
+
 ### [ ] FE-05 · P0 · Protect OCR corrections and deliberate blanks
 
 **Observed.** `PageOcrViewer.saveCorrection` sends the current page number and a string draft without revision. The page stepper and Find hits are disabled during the edit. Source switching, route changes and panel closure have no dirty-draft protection. `savedText || embedded` and `copyAll` prefer a nonempty stored value, so a deliberately empty correction renders the earlier embedded text. `OcrPanel` uses an override keyed only by previous string equality.

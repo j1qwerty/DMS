@@ -999,9 +999,17 @@ public class ScanProcessingJobs(
             logger.LogWarning("Stored content is missing for document {DocumentId}.", documentId);
             return new(doc.PageCount, 0, doc.OcrRevision, "source_missing");
         }
-        using var buffer = new MemoryStream();
-        await stream.CopyToAsync(buffer, ct);
-        var bytes = buffer.ToArray();
+        byte[] bytes;
+        try
+        {
+            bytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
+        }
+        catch (OcrResourceLimitException ex)
+        {
+            logger.LogWarning("Document processing for {DocumentId} ended with category {FailureCategory}.",
+                documentId, ClassifyOcrFailure(ex));
+            return new(doc.PageCount, 0, doc.OcrRevision, "resource_limit");
+        }
         if (studioJob is not null)
         {
             var contentHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();

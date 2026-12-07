@@ -341,6 +341,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-12 bounded OCR stream continuation (Batch 51).** `OcrService` synchronous attachment/scan extraction and queued scan/attachment OCR now read stored streams through `OcrTextExtractor.ReadBoundedInputAsync`, which stops after the configured 48 MiB budget plus one detection byte rather than copying an arbitrarily large stream into memory. Oversized explicit scan OCR returns a failed outcome and background OCR records `resource_limit`; it does not create blank/success page outcomes. The shared `ProcessDocumentAsync` path used for attachment extraction/Studio import, compression and Studio service buffers are still not routed through the bounded reader. Blob reconciliation, low-storage, ACL, restore, concurrency, and platform acceptance also remain open.
 
+**BE-12 shared document worker bound (Batch 52).** The shared `ProcessDocumentAsync` attachment/import path now also uses the 48 MiB bounded reader. An oversized source returns `resource_limit` before saved OCR is changed or new Studio pages are added; the import job records a failed stage and existing committed page checkpoints are preserved. This closes the extra OCR/Studio-import copy identified in Batch 51. Compression and `ScanStudioService` reads remain unbounded, as do blob reconciliation, low-storage, ACL, restore, concurrency and platform acceptance.
+
 ## 6. Scale, audit and production operation
 
 ### [ ] BE-13 · P1 · Page the Worklist and Review before returning data

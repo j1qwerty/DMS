@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 52 — OCR partial-failure readback and shared worker size bound; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| FE-04 failed job with committed pages | Queue a multi-page scan OCR run in workspace Reader and Studio. Let page 1 save, then force a later page to fail terminally. Confirm both views present the same source variant/revision and actual completed/failed counts, refresh page 1 text after the Failed terminal state, and preserve prior text on the failed page. Reopen, navigate away/back and reconnect to confirm status and text still derive from persisted state. Verify source-switch late responses cannot update the newly selected scan. |
+| BE-12 shared document worker bound | Use a stored attachment at/below the 48 MiB budget and an oversized attachment above it. For attachment OCR and `ImportToStudio`, verify under-limit pages and text save as before; overflow produces terminal `resource_limit`, no empty/success OCR snapshot and no new pages, while prior checkpoints remain intact. Confirm the oversized source is not read beyond budget plus one byte. Verify ordinary source-missing/engine-disabled codes remain distinct. Compression and ScanStudioService bounds are still open. |
+
+Batch 52 backend/frontend source changes are pending production builds. No tests, SQL Server, migration/API runtime, browser, screenshots, lint or format checks should run during implementation.
+
 ## Batch 51 — OCR stream bounds and Administration route visibility; 2026-12-07
 
 | Finding | Manual acceptance checklist |
