@@ -10,6 +10,8 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 - `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
 
 | `889adc4` `fix(gaps): make scan uploads replay-safe` | FE-21, BE-10, BE-19 | Searchable barcode target empty/loading/error states; scan upload operation receipts and replay handling; retired unused sample forecast controller/model. Frontend build passed (5,275 modules). First API build exposed nullable wrapper returns in recovery; fixed, then full solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 31 in the manual plan. |
+| `b197762` `fix(gaps): improve OCR and document workflows` | FE-02, FE-03, FE-10, BE-06, BE-07, BE-12 | Reader source selection, visible attachment OCR activity, Studio latest-page OCR coverage, lazy legacy OCR-sidecar indexing, deleted-attachment import-status guard, and recurring abandoned-upload-temp cleanup. Frontend production build passed (5,275 modules). API solution build passed after updating four constructor call sites in test fixtures for the logger dependency (0 errors; final incremental build reported 0 warnings). No tests/API/SQL/browser checks. | See Batch 32 in the manual plan. |
+
 ## Recently pushed batches
 
 | Commit | Finding | State/evidence | Manual checks |
@@ -63,10 +65,10 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-04 | PARTIAL | `e5dfc18` |
 | BE-02 | PARTIAL | `bb885b3` |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938`) |
-| FE-03 | PARTIAL | `e5dfc18` |
+| FE-03 | PARTIAL | `b197762` (plus `e5dfc18`) |
 | FE-05 | PARTIAL | `1884677` |
 | FE-19 | PARTIAL | `e5dfc18` |
-| BE-07 | PARTIAL | `dec0270` |
+| BE-07 | PARTIAL | `b197762` (plus `dec0270`) |
 | BE-07B | PARTIAL | `8a9f761` |
 | BE-16A | PARTIAL | `e5dfc18` |
 | BE-08 | PARTIAL | `2158883` |
@@ -85,24 +87,24 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 
 | ID | Status | Latest implementation reference |
 |---|---|---|
-| FE-02 | PARTIAL | `cf2e5b4` (plus `63be29c`) |
+| FE-02 | PARTIAL | `b197762` (plus `cf2e5b4` and `63be29c`) |
 | FE-04 | PARTIAL | `dd2450b` (plus `a5942d2`) |
 | FE-06 | PARTIAL | `c51f2e9` |
 | FE-07 | PARTIAL | `b3fad3f` |
-| FE-10 | PARTIAL | `31c1bff` (plus `8c57bd7` and `d94dbb5`) |
+| FE-10 | PARTIAL | `b197762` (plus `31c1bff`, `8c57bd7` and `d94dbb5`) |
 | FE-11 | PARTIAL | `cf2e5b4` (plus `03cac89`) |
 | FE-14 | PARTIAL | `b81ef48` (plus `1884677`) |
 | FE-16 | PARTIAL | `31c1bff` (plus `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
-| FE-21 | PARTIAL | `bbedff8` (plus `1884677`) |
+| FE-21 | PARTIAL | `b197762` (plus `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `b443773` |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `e3743d6` (plus `ba6ed3b`) |
 | BE-05 | PARTIAL | `b4016ac` |
-| BE-06 | PARTIAL | `cf2e5b4` (plus `bb885b3`) |
-| BE-10 | PARTIAL | `81e53e6` (plus `03cac89`) |
+| BE-06 | PARTIAL | `b197762` (plus `cf2e5b4` and `bb885b3`) |
+| BE-10 | PARTIAL | `889adc4` (plus `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `cf2e5b4` (plus `ba6ed3b`) |
+| BE-12 | PARTIAL | `b197762` (plus `cf2e5b4` and `ba6ed3b`) |
 | BE-13 | PARTIAL | `a83d60d` |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |

@@ -24,7 +24,7 @@ This file tracks what to verify manually while implementation continues. Automat
 
 This slice only reclaims abandoned upload temporary files. SQL/blob orphan reconciliation, failed published-blob deletion, low-storage recovery, ACL review, concurrent-instance cleanup semantics, and coordinated database/blob backup and restore remain open under BE-12.
 
-Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` initially found four constructor call sites in test fixtures missing the newly required logger dependency; those fixtures now supply `NullLogger`, and the subsequent full solution build passed (0 errors, 0 warnings reported). No tests were executed; no API/SQL or browser checks/screenshots were run.
+Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` initially found four constructor call sites in test fixtures missing the newly required logger dependency; those fixtures now supply `NullLogger`, and the subsequent full solution build passed (0 errors, 0 warnings reported). Commit `b197762` (`fix(gaps): improve OCR and document workflows`) is pushed to `origin/v2c`. No tests were executed; no API/SQL or browser checks/screenshots were run.
 
 ## Batch 31 — build-only implementation; 2026-12-07
 
