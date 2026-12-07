@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 48 — resume Studio imports without rerasterizing checkpoints; 2026-12-07
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| BE-03B resumed import rasterization | Apply the Studio lineage migration in a disposable SQL Server database. Import a multi-page PDF, interrupt after several page rows commit, then resume the same job. Confirm previously committed source page indexes are skipped before rasterization, no duplicate scan rows/blobs are created, `PagesImported` matches durable rows and `TotalPages` remains the full known or highest observed source page. Confirm a deliberate second import creates a distinct page set. Repeat with OCR failure and attachment/version/hash change to verify existing guards and recovery outcome. |
+| BE-13 Worklist/Review paging audit | Query Worklist and Review at first, middle, out-of-range and empty pages with mixed filters. Confirm SQL-side 50-row default / 200 maximum, stable tie ordering, filtered totals, collection totals and page clamping agree with UI state. Confirm compatibility `pending-pdfs` is not used by the current UI; separately profile bulk-history details and borrower reads before adding further paging changes. |
+
+Batch 48 backend change is pending production builds. No tests, SQL Server, migrations, API/HTTP runtime, browser, lint or format checks should run during implementation.
+
 ## Batch 47 — upload recovery checkpoint and review selection visibility; 2026-12-07
 
 | Finding | Manual acceptance checklist |

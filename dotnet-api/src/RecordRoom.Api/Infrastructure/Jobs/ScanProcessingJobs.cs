@@ -1014,7 +1014,7 @@ public class ScanProcessingJobs(
 
         var studioPages = new List<(int Page, StoredDocument Document)>();
         var committedStudioPageKeys = new HashSet<string>(StringComparer.Ordinal);
-        var rasterizedPageCount = 0;
+        var sourcePageCount = 0;
         var committed = false;
         try
         {
@@ -1026,6 +1026,7 @@ public class ScanProcessingJobs(
                         .Where(page => page.StudioPdfImportJobId == studioJob.Id && page.PageIndex != null)
                         .Select(page => page.PageIndex!.Value)
                         .ToHashSetAsync(ct);
+                sourcePageCount = importedPageIndexes.DefaultIfEmpty(0).Max();
                 if (studioJob is not null)
                     studioJob.PagesImported = importedPageIndexes.Count;
                 if (studioJob is not null)
@@ -1033,13 +1034,13 @@ public class ScanProcessingJobs(
                         .ExecuteUpdateAsync(update => update
                             .SetProperty(row => row.Stage, "Importing pages")
                             .SetProperty(row => row.PagesImported, importedPageIndexes.Count), ct);
-                foreach (var (page, image) in OcrTextExtractor.RasterizePdf(bytes))
+                foreach (var (page, image) in OcrTextExtractor.RasterizePdf(
+                    bytes, skip: page => studioJob is not null && importedPageIndexes.Contains(page)))
                 {
                     ct.ThrowIfCancellationRequested();
-                    rasterizedPageCount++;
+                    sourcePageCount = Math.Max(sourcePageCount, page);
                     // A durable row is the checkpoint. Keep its blob and avoid
-                    // rasterizing/storing that page again on a recovered job.
-                    if (studioJob is not null && importedPageIndexes.Contains(page)) continue;
+                    // rendering/storing that page again on a recovered job.
                     var name = $"{Path.GetFileNameWithoutExtension(doc.OriginalFileName)}-page-{page}.png";
                     var result = await store.SaveBytesAsync(image, name, "image/png", ct);
                     if (!result.IsSuccess) throw new IOException($"Could not store page {page} of document {documentId}.");
@@ -1077,7 +1078,7 @@ public class ScanProcessingJobs(
                             {
                                 Barcode = file.Barcode, FileName = stored.OriginalFileName,
                                 PageNo = ++nextPage, OrderIndex = ++order, DocumentSize = file.DocumentSize,
-                                PageCount = studioJob?.TotalPages ?? rasterizedPageCount,
+                                PageCount = studioJob?.TotalPages ?? sourcePageCount,
                                 PageIndex = page, StudioPdfImportJobId = studioJob?.Id,
                                 Status = PageStatus.PendingReview, Note = $"Imported from {doc.OriginalFileName}",
                                 UploadedAt = doc.UploadedAt, UploadedBy = doc.UploadedBy,
@@ -1115,7 +1116,7 @@ public class ScanProcessingJobs(
                     studioJob.Stage = extractionError is null ? "Completed" : "Imported; OCR failed";
                     studioJob.PagesImported = await db.ScanPages.CountAsync(
                         row => row.StudioPdfImportJobId == studioJob.Id, ct);
-                    studioJob.TotalPages = doc.PageCount ?? rasterizedPageCount;
+                    studioJob.TotalPages = doc.PageCount ?? sourcePageCount;
                     studioJob.FailureCode = null;
                     studioJob.FinishedAt = DateTime.UtcNow;
                 }
