@@ -2,6 +2,7 @@ import { Suspense, useEffect, useMemo, useReducer, useRef, useState } from 'reac
 import { Copy, PencilSimple } from '@phosphor-icons/react';
 import { Document, Page } from 'react-pdf';
 import { usePageKeys } from '../../hooks/usePageKeys';
+import { useScanOcrRun } from '../../hooks/useScanOcrRun';
 import { OcrRunStatus } from './OcrRunStatus';
 import { useFlash, useService, useSession } from '../../hooks/useService';
 import { useReaderWidth } from '../../hooks/useReaderWidth';
@@ -79,13 +80,13 @@ export function OcrPanel({
 
   return (
     <section
-      aria-label="Studio workspace OCR"
+      aria-label="Workspace OCR"
       className="overflow-hidden rounded-xl border border-base bg-[var(--rr-surface)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base bg-[var(--rr-bg)] px-3 py-2">
         <div className="flex flex-wrap items-center gap-3">
           <PageStepper page={index + 1} total={scans.length} disabled={editing} onChange={select} />
-          <p className="muted text-xs">Studio workspace</p>
+          <p className="muted text-xs">Workspace OCR</p>
         </div>
         {allowed('studio.use') && (
           <LinkButton
@@ -138,9 +139,8 @@ function WorkspacePage({
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<{ url: string; pdf: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [runNotice, setRunNotice] = useState<{ label: string; error?: boolean } | null>(null);
   const [confirmed, setConfirmed] = useState<{ before?: string; after: string }>();
+  const ocrRun = useScanOcrRun(page);
   const canvasRef = useRef<HTMLDivElement>(null);
   const width = useReaderWidth(canvasRef);
   const canEdit = allowed('digitization.upload');
@@ -163,6 +163,10 @@ function WorkspacePage({
   const savedBlank =
     text.length === 0 &&
     ((page.ocrTextSource === 'manual' && page.ocrText === '') || confirmed?.after === '');
+
+  useEffect(() => {
+    if (ocrRun.job?.status === 'Completed') reload();
+  }, [ocrRun.job?.id, ocrRun.job?.status, reload]);
 
   useEffect(() => {
     if (!editTarget || !editorForScope || draft === null) return;
@@ -353,29 +357,30 @@ function WorkspacePage({
   };
 
   const rerun = async () => {
-    setRunning(true);
-    setRunNotice(null);
-    onEditing(true);
-    try {
-      const result = await service.digitization.runOcr(page.id);
-      if (!result.ok) {
-        setRunNotice({ label: result.error, error: true });
-        return;
-      }
-      if (result.value.ocrText.trim()) {
-        setConfirmed({ before: page.ocrText, after: result.value.ocrText });
-        setRunNotice({ label: 'OCR complete' });
-      } else {
-        setRunNotice({ label: 'OCR found no new text. Previous text is still available.' });
-      }
-      reload();
-    } catch {
-      setRunNotice({ label: 'Could not run OCR for this page. You can retry.', error: true });
-    } finally {
-      setRunning(false);
-      onEditing(false);
-    }
+    await ocrRun.start();
   };
+
+  const job = ocrRun.job;
+  const runStatus = job
+    ? job.status === 'Queued' || job.status === 'Running'
+      ? {
+          label: `OCR ${job.stage.toLowerCase()} · ${ocrRun.sourceVariant} scan`,
+          active: true,
+        }
+      : {
+          label:
+            job.status === 'Failed'
+              ? `OCR failed (${job.failureCode ?? 'unknown'}). Previous saved text remains available.`
+              : job.skippedCorrections > 0
+                ? 'OCR finished; saved corrections were kept.'
+                : job.blankPages > 0
+                  ? 'OCR found no new text. Previous saved text remains available.'
+                  : job.failedPages > 0
+                    ? `OCR finished with ${job.failedPages} failed page.`
+                    : 'OCR complete.',
+          error: job.status === 'Failed' || job.failedPages > 0,
+        }
+    : null;
 
   const copy = async (text: string) => {
     try {
@@ -436,20 +441,42 @@ function WorkspacePage({
           <div>
             <p className="text-sm font-semibold">OCR text</p>
             <p className="muted mt-0.5 text-xs">
-              Page {page.pageNo} · v{page.version} · text revision {page.ocrRevision ?? 0}
-              {page.ocrTextSource === 'manual' ? ' · manual correction' : ''}
+              Page {page.pageNo} · v{page.version} · source revision {page.sourceRevision ?? '1'} · text
+              revision {page.ocrRevision ?? 0}
+              {page.ocrTextSource === 'manual' ? ' · manual correction' : ''} ·{' '}
+              {ocrRun.sourceVariant} source
             </p>
           </div>
           <StatusBadge status={page.status} />
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
-          {running ? (
-            <OcrRunStatus label="Recognizing this page…" active />
-          ) : runNotice ? (
-            <OcrRunStatus {...runNotice} />
+          {ocrRun.submitting ? (
+            <OcrRunStatus label={`Queueing OCR for the ${ocrRun.sourceVariant} scan…`} active />
+          ) : ocrRun.loading && !job ? (
+            <OcrRunStatus label="Checking saved OCR job…" active />
+          ) : runStatus ? (
+            <OcrRunStatus
+              {...runStatus}
+              done={job?.pagesCompleted}
+              total={job?.totalPages}
+            />
           ) : isProcessing ? (
             <OcrRunStatus label="OCR is processing this page…" active />
           ) : null}
+          {ocrRun.error && (
+            <p className="text-xs text-[var(--rr-danger)]" role="alert">
+              Saved OCR job status could not be refreshed. The last saved page text remains shown.
+            </p>
+          )}
+          {ocrRun.submitError && (
+            <OcrRunStatus label={ocrRun.submitError} error />
+          )}
+          {ocrRun.localDemo && (
+            <p className="muted text-xs">
+              Local demo mode records a deterministic sample OCR result. Connect the API for real
+              recognition.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             {!!text.trim() && visibleDraft === null && (
               <Button
@@ -481,7 +508,12 @@ function WorkspacePage({
               </Button>
             )}
             {canEdit && visibleDraft === null && !matchingRecoverableDraft && (
-              <Button size="sm" variant="secondary" disabled={running} onClick={edit}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={ocrRun.active || ocrRun.submitting}
+                onClick={edit}
+              >
                 Edit text
               </Button>
             )}
@@ -489,10 +521,10 @@ function WorkspacePage({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={running || isProcessing}
+                disabled={ocrRun.active || ocrRun.submitting || isProcessing}
                 onClick={() => void rerun()}
               >
-                {running ? 'Running…' : 'Re-run OCR'}
+                {ocrRun.submitting ? 'Queueing…' : 'Re-run page OCR'}
               </Button>
             )}
           </div>

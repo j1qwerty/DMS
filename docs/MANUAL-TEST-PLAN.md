@@ -2,6 +2,20 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 21 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution (0 warnings, 0 errors). No tests, lint, formatting, browser checks, API harness, database queries or deployment checks were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| BE-03 attachment per-page outcomes | Run a multi-page document where one page has a recoverable OCR failure followed by a successful page; confirm the failed page is recorded and later pages still commit. Confirm job counters/revisions and previous saved text on the failed page; retry and verify only failed pages rerun. Confirm timeout, cancellation, malformed/oversize source and unavailable engine stop job-wide. |
+| FE-04 workspace OCR panel | Queue OCR, navigate to another page while it runs, return and confirm job is scoped to scan/revision/variant. Refresh or reconnect mid-run and confirm status recovers; inspect completed, partial, blank, correction-skipped and failed outcomes. Compare original and processed sources. In local mode verify deterministic sample wording. |
+| FE-17 command palette | As each API role, load until `/auth/me` resolves and confirm only permitted navigation appears. Delay or fail capabilities and confirm commands fail closed. Revoke a capability after opening the palette and try selecting a stale command; navigation must be blocked. Check feature flags, local-role behavior, search filtering and issue-only/return-only movement availability. |
+| BE-16 production readiness (existing implementation source-reviewed) | Start with production profile and verify in-memory Hangfire, invalid/unwritable document root and migration failures block startup. Request `/api/health` and check SQL/migration/storage/OCR/Hangfire readiness and 503 behavior; confirm Redis status remains separately reported. Then complete the paired SQL/document backup and isolated restore runbook in staging, verify hashes and persisted job recovery. |
+| FE-23 CSV source safeguard | Import representative exported CSVs into Excel and LibreOffice. Check formula markers directly and after whitespace, control characters and BOM; verify Hindi, numeric negatives, dates, commas, quotes and multiline values. HTTP export parity, row scope/cap wording and large-result paging remain separate checks. |
+
+Commit and push details will be added after this build-passing batch is committed.
+
 ## Batch 20 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,274 modules; SignalR annotation and empty `pretext` chunk warnings only). `dotnet build` passed for the solution, with 2 existing nullable warnings and 0 errors. No tests were run. No lint, formatting, API harness, SQL scenarios, migration application or browser checks were run.

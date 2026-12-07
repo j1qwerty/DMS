@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -10,7 +10,11 @@ import { Modal } from './ui/Modal';
 import { StatusBadge } from './ui/Flash';
 import { useQuery, useService, useSession } from '../hooks/useService';
 import { useFeatureLoadState, useFeatures } from '../lib/features';
-import { visiblePaletteCommands } from '../lib/paletteCommands';
+import {
+  isPaletteCommandAllowed,
+  visiblePaletteCommands,
+  type PaletteCommand,
+} from '../lib/paletteCommands';
 import {
   getRecentFiles,
   getRecentSearches,
@@ -26,7 +30,7 @@ const EMPTY_PAGE = { items: [] as RecordFile[], total: 0, page: 1, pageSize: 8 }
 type Item =
   | { key: string; kind: 'file'; file: RecordFile; context: string }
   | { key: string; kind: 'search'; term: string }
-  | { key: string; kind: 'nav'; label: string; to: string };
+  | { key: string; kind: 'nav'; command: PaletteCommand };
 
 /** Names every metadata field the query matched, so the row explains itself. */
 function matchContext(file: RecordFile, term: string): string {
@@ -59,7 +63,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const features = useFeatures();
   const featureState = useFeatureLoadState();
   const featuresReady = import.meta.env.VITE_API_MODE !== 'http' || featureState.status === 'ready';
-  const { allowed, user } = useSession();
+  const { allowed, capabilities, user } = useSession();
+  const capabilitiesReady =
+    import.meta.env.VITE_API_MODE !== 'http' ||
+    (!!user && capabilities.userId === user.id && capabilities.status === 'ready');
+  const canUseCommandPermission = useCallback(
+    (permission: Parameters<typeof allowed>[0]) => capabilitiesReady && allowed(permission),
+    [capabilitiesReady, allowed],
+  );
   const canSearchFiles = allowed('files.view');
   const accountId = user?.id;
   const accountName = user?.userName;
@@ -114,15 +125,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     () =>
       visiblePaletteCommands(
         featuresReady ? features : { barcode: false, recordRoom: false, maps: false, support: false },
-        allowed,
+        canUseCommandPermission,
         searching ? deferred : '',
       ).map((command) => ({
         key: `nav:${command.to}`,
         kind: 'nav' as const,
-        label: command.label,
-        to: command.to,
+        command,
       })),
-    [features, featuresReady, allowed, deferred, searching],
+    [features, featuresReady, canUseCommandPermission, deferred, searching],
   );
 
   const items = useMemo<Item[]>(() => {
@@ -182,7 +192,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       pushRecentSearch(item.term, scope);
       openRegistrySearch(item.term);
     } else {
-      navigate(item.to);
+      const availableFeatures = featuresReady
+        ? features
+        : { barcode: false, recordRoom: false, maps: false, support: false };
+      if (!isPaletteCommandAllowed(item.command, availableFeatures, canUseCommandPermission)) return;
+      navigate(item.command.to);
     }
     onClose();
   };
@@ -236,7 +250,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         ) : (
           <button type="button" onClick={select} className={`${shell} ${tone}`}>
             <SquaresFour size={16} className="muted shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            <span className="min-w-0 flex-1 truncate">{item.command.label}</span>
             <span className="muted shrink-0 text-xs">Go to</span>
           </button>
         )}

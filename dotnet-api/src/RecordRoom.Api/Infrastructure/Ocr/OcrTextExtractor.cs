@@ -160,7 +160,7 @@ public sealed class OcrTextExtractor(
                 catch (OcrResourceLimitException) { throw; }
                 catch (OperationCanceledException) { throw; }
                 catch (OcrEngineException) when (!engine.Describe().Available) { throw; }
-                catch (Exception ex) when (recordPageOutcome is not null)
+                catch (Exception ex) when (recordPageOutcome is not null && IsRecoverablePageFailure(ex))
                 {
                     await recordPageOutcome(page, null, "failure", ClassifyPageFailure(ex), ct);
                     return;
@@ -190,6 +190,9 @@ public sealed class OcrTextExtractor(
         IOException => "page_read_failed",
         _ => "page_processing_failed",
     };
+
+    private static bool IsRecoverablePageFailure(Exception exception) => exception is
+        OcrEngineException or IOException or InvalidOperationException;
 
     private static async Task<string?> RunEngineAsync(
         Func<CancellationToken, Task<string?>> run, CancellationToken callerCancellation,

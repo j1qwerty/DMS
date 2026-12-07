@@ -43,6 +43,18 @@ export const PALETTE_COMMANDS: PaletteCommand[] = [
   { label: 'Support', to: '/support', features: ['support'] },
 ];
 
+export function isPaletteCommandAllowed(
+  command: PaletteCommand,
+  features: Features,
+  can: (permission: Permission) => boolean,
+): boolean {
+  return (
+    (!command.permission || can(command.permission)) &&
+    (!command.anyOf || command.anyOf.some(can)) &&
+    (command.features ?? []).every((feature) => features[feature])
+  );
+}
+
 export function visiblePaletteCommands(
   features: Features,
   can: (permission: Permission) => boolean,
@@ -51,9 +63,7 @@ export function visiblePaletteCommands(
   const needle = query.trim().toLowerCase();
   return PALETTE_COMMANDS.filter(
     (command) =>
-      (!command.permission || can(command.permission)) &&
-      (!command.anyOf || command.anyOf.some(can)) &&
-      (command.features ?? []).every((feature) => features[feature]) &&
+      isPaletteCommandAllowed(command, features, can) &&
       (!needle || command.label.toLowerCase().includes(needle)),
   );
 }

@@ -123,6 +123,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-04.2.** Studio page OCR now queues the persisted scan job, shows server stage and page counts in the adjacent OCR inspector, polls until terminal, reloads saved text after completion, and restores the latest active job when the page is reopened. It selects the processed source when one exists, otherwise the original. Local demo mode returns a deterministic immediate result. Manual verification is pending; explicit source-variant selection, shared job controls in `OcrPanel`, and a full Studio workspace visual redesign remain open.
 
+**FE-04.3 implementation.** The workspace `OcrPanel` now also uses persisted scan OCR jobs, scopes job state by scan ID, source revision and original/processed variant, polls active work and refreshes after reconnect. It shows queued/running/terminal/failure outcomes beside the page text while leaving page navigation available. Local mode labels its result as deterministic demo output. The frontend production build passed; manual checks remain pending. Studio still has its own control flow, and shared reusable controls, explicit Studio source selection, built-PDF snapshot labeling and the larger visual redesign remain open.
+
 ### [ ] FE-05 · P0 · Protect OCR corrections and deliberate blanks
 
 **Observed.** `PageOcrViewer.saveCorrection` sends the current page number and a string draft without revision. The page stepper and Find hits are disabled during the edit. Source switching, route changes and panel closure have no dirty-draft protection. `savedText || embedded` and `copyAll` prefer a nonempty stored value, so a deliberately empty correction renders the earlier embedded text. `OcrPanel` uses an override keyed only by previous string equality.
@@ -282,6 +284,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 
 **FE-17.3 implementation, commit `655633c`.** AppShell keeps a bounded in-memory scroll position per `/files` history key and exact query and restores it on browser Back after page content is available. Direct-route permission parity and command-palette permission filtering remain open.
 
+**FE-17.4 implementation.** The command palette now fails closed until API caller capabilities are ready, filters commands by their declared permission and feature gates, and rechecks the selected command immediately before navigation. Local role-based behavior and search filtering are preserved. Frontend production build passed; role, capability-revocation and feature-profile checks remain manual-pending. Direct-route parity and Back/Forward plus scroll-restoration acceptance remain open.
+
 ### [ ] FE-18 · P3 · Optional N6 saved search filters
 
 After FE-17, allow a named filter to reopen its exact bounded query. Scope state to the account and deployment, or keep it server-side if approved. Confirm shared-terminal storage policy and test incompatible saved-filter versions.
@@ -351,6 +355,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 **Pass when** the first tab loads on its own, each new tab renders on first activation, switching quickly keeps rows titled correctly, failed load/export shows a recovery action, and 5,001 matching records and formula-like CSV fields report safely and accurately. Dependencies FE-19 and BE-15B.
 
 **FE-23.1.** The report tab uses its selected key for query loading, results, and retry. Chromium verified that both initial and newly selected reports render on the first visit, that a delayed response cannot replace another tab, and that retry recovers after a synthetic 503. Export now handles a rejected request and indicates when work is in progress. CSV scope, server limits and spreadsheet field handling remain open.
+
+**FE-23 CSV source review.** The shared `src/lib/csv.ts` export boundary already prefixes spreadsheet formula-like string values (including leading whitespace/control characters or BOM followed by `=`, `+`, `-` or `@`) while preserving numeric values and normal CSV quoting. Source coverage exists; Excel/LibreOffice import behavior remains manual-pending. Report scope, server limits, and HTTP export parity remain open.
 
 **FE-23.2.** The shared CSV cell formatter now neutralizes formula-like string values, including leading control/whitespace before `=`, `+`, `-`, or `@`, while keeping numeric values numeric and preserving normal quoting/Hindi text. Reports distinguish returned result rows from the 12-row display page, identify the latest 5,000-row cap for API movement/login history, and display generation timestamps in UTC because no display timezone is configured. The HTTP report-export adapter remains missing, and the local export helper is still used in API mode; export source/authorization parity and server paging remain open. Production build passed; manual checks remain pending.
 
