@@ -14,7 +14,7 @@ Build evidence: `pnpm build` passed (5,275 modules; known SignalR annotation and
 | BE-16 production readiness (existing implementation source-reviewed) | Start with production profile and verify in-memory Hangfire, invalid/unwritable document root and migration failures block startup. Request `/api/health` and check SQL/migration/storage/OCR/Hangfire readiness and 503 behavior; confirm Redis status remains separately reported. Then complete the paired SQL/document backup and isolated restore runbook in staging, verify hashes and persisted job recovery. |
 | FE-23 CSV source safeguard | Import representative exported CSVs into Excel and LibreOffice. Check formula markers directly and after whitespace, control characters and BOM; verify Hindi, numeric negatives, dates, commas, quotes and multiline values. HTTP export parity, row scope/cap wording and large-result paging remain separate checks. |
 
-Commit and push details will be added after this build-passing batch is committed.
+Commit `dd2450b` (`fix(gaps): surface OCR runs and gate commands`) is pushed to `origin/v2c`.
 
 ## Batch 20 — build-only implementation; 2026-12-07
 
