@@ -13,6 +13,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| Pending Batch 27 commit | FE-21 | Barcode label preview remains available without `barcodes.print`; print, queue and history actions are hidden and permission guidance is shown. Frontend production build passed (5,275 modules). No tests/browser checks. | See Batch 27 in the manual plan. |
 | `cf2e5b4` `fix(gaps): improve reader and recovery flows` | BE-06, BE-12, FE-02, FE-11 | Exact identity search ranking/stable pages; stale pending-write cleanup; narrow reader context and explicit upload retry targets/states. Frontend build passed (5,275 modules); full API solution build passed (0 errors, 2 existing nullable warnings). No tests/SQL/API/browser checks. | See Batch 26 in the manual plan. |
 | `81e53e6` `fix(gaps): harden retries and align registry access` | BE-06, BE-10, BE-15, FE-16 | Stable registry sort tie-breaks, pre-version idempotent upload replay, session-specific document-access audit attribution, and Rooms & Shelves feature-aware registry UI. Frontend production build passed (5,275 modules); full API solution build passed (0 errors, 2 existing nullable warnings). No tests/API/SQL/browser checks. | See Batch 25 in the manual plan. |
 | `43e38b3` `fix(gaps): scope worklist states and permissions` | BE-07, FE-14 | Additional controller reads/mutations now use the existing matrix grants; worklist shows persisted attachment OCR queued/running/failed states separately from scan/import states, with request concurrency bounded. Frontend and API production builds passed; no tests/HTTP/SQL checks. | See Batch 24 in the manual plan. |
@@ -89,7 +90,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-14 | PARTIAL | `1884677` |
 | FE-16 | PARTIAL | `81e53e6` (plus `1884677`) |
 | FE-17 | PARTIAL | `dd2450b` (plus `655633c`) |
-| FE-21 | PARTIAL | `1884677` |
+| FE-21 | PARTIAL | Pending Batch 27 (plus `1884677`) |
 | FE-23 | PARTIAL | `b443773` |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `ba6ed3b` |

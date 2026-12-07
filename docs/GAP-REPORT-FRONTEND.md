@@ -346,6 +346,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **FE-21 implementation, commit `1884677`.** New File reads the existing nested location hierarchy once instead of issuing per-branch fan-out; room detail and barcode targets use shelf-scoped/searchable file reads; location counts no longer issue one capped file request per shelf; queue and direct location routes observe permissions/feature gates. Remaining: no lazy hierarchy endpoint, generated file-number flow is not fully reconciled with identifier-off mode, and full large-registry occupancy/feature-flag acceptance is pending.
 
+**FE-21 barcode permission continuation.** Users without `barcodes.print` retain label preview, receive a clear explanation that printing is restricted, and no longer see print-sheet, queue, queue-history, or Mark printed actions. The direct route's shared feature gate still redirects to `/files` when barcode functionality is globally off; feature-off guidance, searchable targets beyond the existing endpoint scope, generated identifier-off workflow and large-registry occupancy remain open.
+
 ## Admin, reporting and shared UI
 
 ### [ ] FE-22 · P2 · Make existing settings, import and audit outcomes actionable

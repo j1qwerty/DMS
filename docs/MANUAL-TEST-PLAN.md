@@ -2,6 +2,16 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 27 — build-only implementation; 2026-12-07
+
+Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). No tests, API calls, SQL scenarios, browser checks or screenshots were run.
+
+| Finding | Manual checks to run |
+|---|---|
+| FE-21 barcode permissions | Visit the barcode page as users with and without `barcodes.print`. Without print permission, confirm preview remains usable but print sheet, queue, queue history and Mark printed actions are absent, with clear guidance. With permission, queue, inspect and mark a label printed. Revoke capability while the page is open and confirm protected actions fail closed; separately verify global barcode feature-off route behavior. |
+
+Commit and push details will be recorded after the build-passing batch is committed.
+
 ## Batch 26 — build-only implementation; 2026-12-07
 
 Build evidence: `pnpm build` passed (5,275 modules; existing SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution with 0 errors and two existing nullable warnings (`Program.cs` Redis registration, `RateLimitMiddleware.cs`). No tests, API calls, SQL scenarios, browser checks or screenshots were run.

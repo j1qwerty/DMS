@@ -148,11 +148,11 @@ export function BarcodesPage() {
       <PageHeader
         title="Generate, print and validate labels"
         description="Print Code 128 labels and QR stickers."
-        actions={
+        actions={canQueuePrint ? (
           <Button icon={<Printer size={17} />} onClick={print} disabled={!payload || !canQueuePrint}>
             Print label sheet
           </Button>
-        }
+        ) : undefined}
       />
 
       <div className="grid gap-5 xl:grid-cols-[.9fr_1.1fr]">
@@ -258,18 +258,22 @@ export function BarcodesPage() {
               />
             </Field>
 
-            <Button
-              className="w-full"
-              onClick={() => void queue()}
-              disabled={!payload || !canQueuePrint}
-              icon={<Printer size={17} />}
-            >
-              Queue print job
-            </Button>
             {!canQueuePrint && (
-              <p className="muted text-xs" role="status">
-                Your account can preview this label but cannot queue a print job.
+              <p className="rounded-xl border border-base p-3 text-xs leading-5" role="status">
+                Label preview is available, but printing and print queue access require the{' '}
+                <span className="font-mono">barcodes.print</span> permission. Ask an administrator
+                if you need access.
               </p>
+            )}
+            {canQueuePrint && (
+              <Button
+                className="w-full"
+                onClick={() => void queue()}
+                disabled={!payload}
+                icon={<Printer size={17} />}
+              >
+                Queue print job
+              </Button>
             )}
           </div>
         </Card>
@@ -306,6 +310,7 @@ export function BarcodesPage() {
             )}
           </Card>
 
+          {canQueuePrint ? (
           <Card padding={false} className="overflow-hidden">
             <div className="flex items-center justify-between border-b border-base p-5">
               <div>
@@ -359,6 +364,7 @@ export function BarcodesPage() {
               </ul>
             )}
           </Card>
+          ) : null}
         </div>
       </div>
 
