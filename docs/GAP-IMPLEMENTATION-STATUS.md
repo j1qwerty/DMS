@@ -13,6 +13,8 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `dec0270` `fix(gaps): retain failed attachment recovery` | FE-11, BE-07 | Upload-retry visibility and map-route authorization slices committed and pushed. Frontend build passed (5,274 modules; known bundler warnings); solution build passed (0 errors, 2 existing nullable warnings). Tasks remain partial; manual checks are pending. | See Batch 20 in the manual plan. |
+| `e5dfc18` `fix(gaps): protect review and stale sessions` | FE-03/10/13/19/31, BE-04/07/09/16/16A | Partial slices committed and pushed. `pnpm build` passed; `dotnet build` solution passed (0 warnings/errors). Stale test-project calls were updated only so the solution compiles; no tests were run. | See Batch 19 in the manual plan for attachment OCR recovery, Studio screenshots/layout, review selection, wake dedup, correction audit, route access, review races, session revocation, capability refresh and restore rehearsal. |
 | `1fbe3b2` `fix(gaps): recover OCR and harden Studio workflows` | FE-02/05/12/19/28, BE-02/07/07B | Implementation slices committed; frontend/API production builds passed (0 errors). Tasks remain partial pending manual acceptance and remaining scope. | See Batch 18 in the manual plan for reader, OCR conflict, Studio reset/refresh, entity realtime, scan recovery, permissions and reconnect cases. |
 | `4ffaadf` `feat(frontend): clarify scan studio workspace` | FE-10 | Partial; frontend production build passed | 1280×720, 768px and 390×844, light/dark; Studio page position/source/status, reorder, query selection, OCR and Compare, import prompts; capture screenshots. |
 | `b3fad3f` `fix(frontend): require deliberate PDF source selection` | FE-07 | Partial; frontend production build passed | Rejected-only, approved plus rejected, explicit source selection, source-qualified bookmarks across Document/Preview/OCR. |
@@ -30,6 +32,10 @@ Batch 17 build results: frontend `pnpm build` passed (5,274 modules); API Window
 
 Batch 18 build results: frontend `pnpm build` passed (5,274 modules); API Windows x64 project build passed with 0 errors and 2 nullable warnings (`Program.cs`, `RateLimitMiddleware.cs`). No tests, lint, format, migration application, harness or browser checks were run. Commit `1fbe3b2` was pushed to `origin/v2c`.
 
+Batch 19 build results: frontend `pnpm build` passed (5,274 modules; known Vite pure-annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution, including test-project compilation, with 0 warnings and 0 errors. A single-page enum qualification and two stale OCR method calls in test source were corrected to restore compile compatibility; no tests were executed. No runtime/database/browser checks were run. Commit `e5dfc18` was pushed to `origin/v2c`.
+
+Batch 20 build results: frontend `pnpm build` passed (5,274 modules; known SignalR annotation and empty `pretext` chunk warnings). `dotnet build` passed for the full solution with 0 errors and 2 existing nullable warnings (`Program.cs` Redis registration and `RateLimitMiddleware.cs`). No tests or runtime/browser checks were run. Commit `dec0270` was pushed to `origin/v2c`.
+
 ## P0 — release, authorization and data integrity
 
 | ID | Status | Latest implementation reference |
@@ -39,25 +45,25 @@ Batch 18 build results: frontend `pnpm build` passed (5,274 modules); API Window
 | FE-01 | PARTIAL | `4887f00` |
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | DONE | `2afe223` |
-| BE-04 | PARTIAL | `feb3887` |
+| BE-04 | PARTIAL | `e5dfc18` |
 | BE-02 | PARTIAL | `bb885b3` |
 | BE-03 | PARTIAL | `ef43938` |
-| FE-03 | PARTIAL | `53d450f` |
+| FE-03 | PARTIAL | `e5dfc18` |
 | FE-05 | PARTIAL | `1884677` |
-| FE-19 | PARTIAL | `1884677` |
-| BE-07 | PARTIAL | `a462103` |
+| FE-19 | PARTIAL | `e5dfc18` |
+| BE-07 | PARTIAL | `dec0270` |
 | BE-07B | PARTIAL | `8a9f761` |
-| BE-16A | PARTIAL | `946fae9` |
+| BE-16A | PARTIAL | `e5dfc18` |
 | BE-08 | PARTIAL | `2158883` |
 | BE-08B | PARTIAL | `bcb2f5c` |
-| BE-09 | PARTIAL | `c51f2e9` |
+| BE-09 | PARTIAL | `e5dfc18` |
 | FE-12 | PARTIAL | `1884677` |
 | FE-28 | PARTIAL | `1884677` |
-| FE-13 | PARTIAL | `1884677` |
+| FE-13 | PARTIAL | `e5dfc18` |
 | BE-11 | PARTIAL | `0bb0c69` |
-| FE-31 | PARTIAL | `f40ccb9` |
+| FE-31 | PARTIAL | `e5dfc18` |
 | FE-20 | PARTIAL | `a355a7e` |
-| BE-16 | PARTIAL | `feb3887` |
+| BE-16 | PARTIAL | `e5dfc18` |
 | BE-18 | PARTIAL | `1f15fa0` |
 
 ## P1 — core operator workflows and scale
@@ -68,8 +74,8 @@ Batch 18 build results: frontend `pnpm build` passed (5,274 modules); API Window
 | FE-04 | PARTIAL | `a5942d2` |
 | FE-06 | PARTIAL | `c51f2e9` |
 | FE-07 | PARTIAL | `b3fad3f` |
-| FE-10 | PARTIAL | `4ffaadf` |
-| FE-11 | PARTIAL | `03cac89` |
+| FE-10 | PARTIAL | `e5dfc18` |
+| FE-11 | PARTIAL | `dec0270` (plus `03cac89`) |
 | FE-14 | PARTIAL | `1884677` |
 | FE-16 | PARTIAL | `1884677` |
 | FE-17 | PARTIAL | `655633c` |

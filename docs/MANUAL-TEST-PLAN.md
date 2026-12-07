@@ -11,7 +11,7 @@ Build evidence: `pnpm build` passed (5,274 modules; SignalR annotation and empty
 | FE-11 attachment retry recovery | Enter registration from Digitization with `intent=digitize`, make one of multiple attachment transfers fail, and confirm the outcome screen remains with stored/failed states and per-item retry. Retry only the failed item, verify it targets the same record and row, then use Open in scan studio. Also check all-success and no-attachment auto-handoff. |
 | BE-07 map access | Directly request map list and map content with/without `files.view`; create map metadata with/without `digitization.upload`; upload a map document with/without `digitization.upload`; delete a map with/without `files.edit`. Confirm denied calls return 403, then revoke a grant and repeat. |
 
-Commit and push details will be added after this build-passing batch is committed.
+Commit `dec0270` (`fix(gaps): retain failed attachment recovery`) is pushed to `origin/v2c`.
 
 ## Batch 18 — build-only implementation; 2026-12-07
 
