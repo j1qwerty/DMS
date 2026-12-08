@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 67 — PDF image-only fallback failure (BE-11)
+
+API solution `dotnet build` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). No tests, SQL Server, migration, HTTP/API runtime, browser, lint or format checks were run.
+
+- Use a deterministic composition failure or controlled PDF/font fixture where searchable-text composition fails with the existing glyph-related exception and the image-only retry also fails. Confirm the caller receives the generic deliverable composition failure associated with `fileId`; the response does not leak exception details.
+- Confirm the log records the barcode-scoped composition failure and the underlying fallback exception for server diagnosis.
+- Confirm no derivative row, blob, successful lineage or fallback/searchability metadata is persisted after the second composition failure. Repeat with a retryable request and confirm a later successful image-only fallback persists the expected image-only/glyph-fallback provenance.
+- Also confirm a successful searchable-text composition remains unchanged. Manual acceptance is pending; this code path was build-checked only.
+
 ## Batch 55 — digitization report approved-page counts; 2026-12-08
 
 | Finding | Manual acceptance checklist |
