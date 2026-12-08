@@ -30,12 +30,13 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
-import { Field, TextArea, TextInput } from '../components/ui/Field';
+import { Field, TextInput } from '../components/ui/Field';
 import { StatusBadge } from '../components/ui/Flash';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PageImageViewer } from '../components/files/PageImageViewer';
 import { StudioPageTools } from '../components/studio/StudioPageTools';
 import { StudioPageRail } from '../components/studio/StudioPageRail';
+import { BuildDeliverablePdfForm, RejectPdfForm } from '../components/studio/StudioBuildForms';
 import { OcrRunStatus } from '../components/files/OcrRunStatus';
 import { describeScanOcrJob } from '../components/files/scanOcrJobStatus';
 import { service } from '../services';
@@ -2851,101 +2852,4 @@ function clearStoredBuildOperation(storageKey: string | null): void {
   } catch {
     // The API receipt remains authoritative when browser storage is unavailable.
   }
-}
-
-function BuildDeliverablePdfForm({
-  defaultName,
-  defaultRemarks,
-  operationId,
-  requestLocked,
-  busy,
-  onCancel,
-  onSubmit,
-}: {
-  defaultName: string;
-  defaultRemarks: string;
-  operationId: string;
-  requestLocked: boolean;
-  busy: boolean;
-  onCancel: () => void;
-  onSubmit: (name: string, remarks: string, operationId: string) => void;
-}) {
-  const [name, setName] = useState(defaultName);
-  const [remarks, setRemarks] = useState(defaultRemarks);
-
-  return (
-    <form
-      className="space-y-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!name.trim()) return;
-        onSubmit(name.trim(), remarks.trim(), operationId);
-      }}
-    >
-      <Field
-        label="Deliverable file name"
-        htmlFor="build-pdf-filename"
-        hint="Keeps the original base name and appends the next version suffix."
-        required
-      >
-        <TextInput
-          id="build-pdf-filename"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="e.g. Proposal_for_Zila_Panchayat_Mahoba_v3.pdf"
-          disabled={busy || requestLocked}
-          required
-          autoFocus
-        />
-      </Field>
-      <Field
-        label="Remarks"
-        htmlFor="build-pdf-remarks"
-        hint="Optional: describe what changed in this version."
-      >
-        <TextArea
-          id="build-pdf-remarks"
-          value={remarks}
-          onChange={(event) => setRemarks(event.target.value)}
-          placeholder="Reordered pages, added supplementary sheet…"
-          rows={3}
-          disabled={busy || requestLocked}
-        />
-      </Field>
-      <div className="flex items-center justify-end gap-2 pt-2">
-        <Button type="button" variant="secondary" onClick={onCancel} disabled={busy}>
-          Cancel
-        </Button>
-        <Button type="submit" icon={<FilePdf size={16} />} disabled={busy || !name.trim()}>
-          {busy ? 'Building PDF…' : 'Save & Build Deliverable PDF'}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function RejectPdfForm({ onSubmit }: { onSubmit: (note: string) => void }) {
-  const [note, setNote] = useState('');
-
-  return (
-    <form
-      className="space-y-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSubmit(note);
-      }}
-    >
-      <Field label="Reason" htmlFor="reject-pdf-note" required>
-        <TextArea
-          id="reject-pdf-note"
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-          placeholder="Wrong page order, two pages missing after page 4…"
-        />
-      </Field>
-      <Button type="submit" disabled={!note.trim()}>
-        Reject this build
-      </Button>
-    </form>
-  );
 }

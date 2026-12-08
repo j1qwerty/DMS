@@ -939,6 +939,15 @@ API solution build passed (`dotnet build`; 0 errors, 2 existing nullable warning
 - Repeat for `digitization.view` and relevant `locations.view`/feature gates; verify denied resource IDs, authorized IDs, logout cleanup and role-specific isolation.
 - Repeat with multiple API nodes and Redis backplane configured. The same-node failure path is implemented; cross-node grant cleanup remains an open limitation pending the distributed deployment policy/verification.
 
+## Batch 62 — Studio build/reject forms (FE-10)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,280 modules). No tests, lint, format, API, SQL or browser checks were run.
+
+- Open Studio build PDF. Confirm filename/remarks defaults and help text, required filename validation, request-locked fields during a pending replay, busy button state, Cancel behavior and the same operation ID through retry/reopen.
+- Open build rejection. Confirm required reason behavior and successful submit callback; cancel/reopen and verify the form resets only as before.
+- Check keyboard focus entry/return, field labels, validation announcement and narrow 390px layout; capture both modals at desktop and phone widths in light/dark mode.
+- Confirm authorization, build idempotency and review actions remain owned by ScanStudioPage and unchanged. Manual interaction/screenshots remain pending.
+
 ## Batch 14 — reader context, OCR resource limits and Studio import records
 
 ### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`
