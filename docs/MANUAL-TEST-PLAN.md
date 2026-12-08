@@ -919,6 +919,15 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - Confirm the page image/canvas retains usable width on wide and narrow layouts and the extracted toolbar actions still operate on the focused page only.
 - Manual visual and interaction acceptance remains pending; build success is not screenshot or behavior verification.
 
+## Batch 60 — Studio composition rail (FE-10)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,279 modules). No tests, lint, format, API, SQL or browser checks were run.
+
+- At widths 1280px, 1024px and below, confirm the persistent composition rail appears only at the existing `xl` breakpoint and the smaller-width selector/stepper remains available.
+- With 150 pages, scroll the rail independently from the canvas and page inspector; select first/middle/last pages and confirm the focused page, URL query and selected rail item stay aligned and the selected item scrolls into view.
+- Keyboard through rail items and verify current-page state, composition position, page/version, filename and review status are announced without horizontal overflow or clipped focus.
+- Capture 1280×720, 1024×768, 768 and 390 layouts in light/dark mode. Manual browser and screenshot acceptance remains pending; build success is not visual verification.
+
 ## Batch 14 — reader context, OCR resource limits and Studio import records
 
 ### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`
