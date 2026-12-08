@@ -40,14 +40,20 @@ import { BuildDeliverablePdfForm, RejectPdfForm } from '../components/studio/Stu
 import { StudioOcrInspector, type StudioOcrRunNotice } from '../components/studio/StudioOcrInspector';
 import { StudioCompareInspector } from '../components/studio/StudioCompareInspector';
 import { describeScanOcrJob } from '../components/files/scanOcrJobStatus';
-import { service } from '../services';
-import { useFlash, useSession } from '../hooks/useService';
+import { dataSource, service } from '../services';
+import { useFlash, useQuery, useSession } from '../hooks/useService';
 import { isTyping, usePageKeys } from '../hooks/usePageKeys';
 import { realtime } from '../services/realtime';
 import { documentAcceptAttribute } from '../lib/document';
 import { extractPdfPagesToImages } from '../lib/pdf-unpack';
 import { cn } from '../lib/utils';
-import type { DocumentDerivative, FileScan, RecordFile, RecordFileDocument } from '../types';
+import type {
+  DocumentDerivative,
+  FileScan,
+  RecordFile,
+  RecordFileDocument,
+  StudioPdfImportJob,
+} from '../types';
 import {
   type StudioDraftState,
   type UnifiedDocumentVersion,
@@ -98,6 +104,56 @@ const previewSignature = (page: FileScan, invalidation = 0) =>
 
 const MAX_PREVIEW_LOADS = 4;
 const MAX_CACHED_PREVIEWS = 32;
+const MAX_STUDIO_IMPORT_STATUS_READS = 4;
+
+type StudioPdfImportStatusRow = {
+  document: RecordFileDocument;
+  job: StudioPdfImportJob | null;
+};
+
+const EMPTY_STUDIO_PDF_IMPORT_ROWS: StudioPdfImportStatusRow[] = [];
+
+async function loadStudioPdfImportStatuses(
+  fileId: string,
+  documents: readonly RecordFileDocument[],
+): Promise<StudioPdfImportStatusRow[]> {
+  const rows = new Array<StudioPdfImportStatusRow>(documents.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(MAX_STUDIO_IMPORT_STATUS_READS, documents.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < documents.length) {
+        const index = nextIndex++;
+        const document = documents[index];
+        if (!document) continue;
+        const job = await service.files.latestStudioPdfImportJob(fileId, document.id);
+        rows[index] = { document, job };
+      }
+    }),
+  );
+  return rows;
+}
+
+function isActiveStudioImport(job: StudioPdfImportJob | null): boolean {
+  return job?.status === 'Requested' || job?.status === 'Queued' || job?.status === 'Running';
+}
+
+function studioImportProgress(job: StudioPdfImportJob): string {
+  if (job.totalPages !== null) return `${job.pagesImported} / ${job.totalPages} pages imported`;
+  return job.pagesImported > 0
+    ? `${job.pagesImported} page${job.pagesImported === 1 ? '' : 's'} imported`
+    : '';
+}
+
+function studioImportDetail(row: StudioPdfImportStatusRow): string {
+  const { document, job } = row;
+  if (!job) return '';
+  const progress = job.status === 'Running' ? studioImportProgress(job) : '';
+  const failure = job.status === 'Failed' && job.failureCode ? ` · ${job.failureCode}` : '';
+  const stage = job.status === 'Requested' || job.status === 'Queued' ? ` · ${job.stage}` : '';
+  const detail = progress ? ` · ${progress}` : '';
+  return `${document.filename} v${job.sourceVersion}: ${job.status}${stage}${detail}${failure}`;
+}
 
 function getReaderReturnPath(candidate: string | null, fileId: string | undefined): string | null {
   if (!candidate || !fileId) return null;
@@ -161,6 +217,34 @@ export function ScanStudioPage() {
   const resetApprovedKeptPages = scans.filter((scan) => !isAdmin && isImmutableScan(scan));
   const [derivatives, setDerivatives] = useState<DocumentDerivative[]>([]);
   const [documents, setDocuments] = useState<RecordFileDocument[]>([]);
+  const pdfDocuments = useMemo(
+    () =>
+      documents.filter(
+        (document) =>
+          document.fileId === fileId &&
+          (document.contentType.toLowerCase() === 'application/pdf' ||
+            document.filename.toLowerCase().endsWith('.pdf')),
+      ),
+    [documents, fileId],
+  );
+  const pdfDocumentKey = pdfDocuments
+    .map((document) => `${document.id}:${document.version}:${document.sha256}`)
+    .join(',');
+  const canReadPdfImportStatus = allowed('files.view');
+  const {
+    data: studioPdfImportRows,
+    loading: studioPdfImportLoading,
+    error: studioPdfImportError,
+    reload: reloadStudioPdfImportStatuses,
+  } = useQuery(
+    () =>
+      dataSource !== 'api' || !fileId || !canReadPdfImportStatus || pdfDocuments.length === 0
+        ? Promise.resolve(EMPTY_STUDIO_PDF_IMPORT_ROWS)
+        : loadStudioPdfImportStatuses(fileId, pdfDocuments),
+    [fileId, pdfDocumentKey, dataSource, canReadPdfImportStatus],
+    EMPTY_STUDIO_PDF_IMPORT_ROWS,
+    ['digitization'],
+  );
   const [previews, setPreviews] = useState<Record<string, StudioPreview>>({});
   const [previewErrors, setPreviewErrors] = useState<Record<string, boolean>>({});
   const previewCache = useRef<Record<string, StudioPreview>>({});
@@ -599,11 +683,12 @@ export function ScanStudioPage() {
     return () => observer.disconnect();
   }, [scans, requestPreview]);
 
-  // While the API's background OCR pass is running on any page, refresh the
-  // grid so the status dots flip to their final colour on their own.
+  // API-backed imports have their own persisted status query and active-job
+  // polling. Keep the legacy boolean only for the local demo's background import.
   const hasProcessing =
     scans.some((scan) => scan.status === 'Processing') ||
-    documents.some((document) => document.studioImportPending);
+    (dataSource === 'local' &&
+      documents.some((document) => document.fileId === fileId && document.studioImportPending));
   useEffect(() => {
     void realtime.join(['digitization']);
     return realtime.subscribe((notification) => {
@@ -615,6 +700,12 @@ export function ScanStudioPage() {
     const timer = window.setInterval(() => void reload(), 3000);
     return () => window.clearInterval(timer);
   }, [hasProcessing, reload]);
+  const hasActiveStudioPdfImports = studioPdfImportRows.some((row) => isActiveStudioImport(row.job));
+  useEffect(() => {
+    if (dataSource !== 'api' || !hasActiveStudioPdfImports) return;
+    const timer = window.setInterval(() => reloadStudioPdfImportStatuses(), 3000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveStudioPdfImports, reloadStudioPdfImportStatuses]);
 
   // Revoke the compare blob when its page changes or the lightbox closes.
   useEffect(() => {
@@ -1414,7 +1505,72 @@ export function ScanStudioPage() {
     .join(' · ');
   const latestReviewComplete =
     latestPages.size > 0 && [...latestPages.values()].every((scan) => scan.status === 'Approved');
-  const pendingImportCount = documents.filter((document) => document.studioImportPending).length;
+  const studioPdfJobs = studioPdfImportRows.flatMap((row) => (row.job ? [row] : []));
+  const requestedImportCount = studioPdfJobs.filter((row) => row.job?.status === 'Requested').length;
+  const queuedImportCount = studioPdfJobs.filter((row) => row.job?.status === 'Queued').length;
+  const runningImportRows = studioPdfJobs.filter((row) => row.job?.status === 'Running');
+  const failedImportRows = studioPdfJobs.filter((row) => row.job?.status === 'Failed');
+  const completedImportCount = studioPdfJobs.filter((row) => row.job?.status === 'Completed').length;
+  const hasStudioImportFailure = failedImportRows.length > 0;
+  const importCountsSummary = [
+    requestedImportCount > 0 ? `${requestedImportCount} requested` : null,
+    queuedImportCount > 0 ? `${queuedImportCount} queued` : null,
+    runningImportRows.length > 0 ? `${runningImportRows.length} running` : null,
+    failedImportRows.length > 0 ? `${failedImportRows.length} failed` : null,
+    completedImportCount > 0 ? `${completedImportCount} completed` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const importJobDetails = studioPdfJobs
+    .filter((row) => row.job?.status !== 'Completed' || completedImportCount === 1)
+    .slice(0, 3)
+    .map(studioImportDetail);
+  const importStatusUnavailable = pdfDocuments.length > 0 && !canReadPdfImportStatus;
+  const importStatusSummary =
+    pdfDocuments.length === 0
+      ? null
+      : dataSource === 'local'
+        ? 'Durable PDF import-job tracking is unsupported in local demo mode.'
+        : importStatusUnavailable
+          ? 'PDF import status is unavailable because files.view permission is required.'
+          : studioPdfImportError
+            ? `PDF import status could not be refreshed: ${studioPdfImportError}${studioPdfJobs.length > 0 ? ' Last loaded status may be outdated.' : ''}`
+            : studioPdfImportLoading && studioPdfJobs.length === 0
+              ? 'Checking persisted PDF import status…'
+              : studioPdfJobs.length === 0
+                ? 'No persisted Studio import job is recorded for the stored PDF attachment(s).'
+                : `${importCountsSummary}${importJobDetails.length > 0 ? ` · ${importJobDetails.join(' · ')}` : ''}${studioPdfImportLoading ? ' · Refreshing status…' : ''}`;
+  const importStepState =
+    pdfDocuments.length > 0 && dataSource === 'local'
+      ? 'Persisted status unsupported'
+      : importStatusUnavailable
+        ? 'Import status unavailable'
+        : studioPdfImportError
+          ? 'Import status unavailable'
+          : studioPdfImportLoading && studioPdfJobs.length === 0
+            ? 'Checking PDF imports'
+            : requestedImportCount > 0 || queuedImportCount > 0 || runningImportRows.length > 0
+              ? `${requestedImportCount + queuedImportCount + runningImportRows.length} import(s) active`
+              : failedImportRows.length > 0
+                ? `${failedImportRows.length} import(s) failed`
+                : completedImportCount > 0
+                  ? `${completedImportCount} import(s) completed`
+                  : scans.length > 0
+                    ? `${scans.length} page(s) loaded`
+                    : 'No pages loaded';
+  const importStepDetail =
+    importStatusSummary ??
+    (scans.length > 0
+      ? 'Sources are in this workspace.'
+      : 'Add scans or select a stored version.');
+  const importStepComplete =
+    scans.length > 0 &&
+    !hasActiveStudioPdfImports &&
+    !hasStudioImportFailure &&
+    !studioPdfImportLoading &&
+    !studioPdfImportError &&
+    !importStatusUnavailable &&
+    !(dataSource === 'local' && pdfDocuments.length > 0);
   const workflowCurrentStep =
     scans.length === 0
       ? 1
@@ -1423,22 +1579,26 @@ export function ScanStudioPage() {
         : !latestReviewComplete || buildablePageCount === 0
           ? 3
           : 4;
-  const workflowSummary =
+  const coreWorkflowSummary =
     scans.length === 0
-      ? pendingImportCount > 0
-        ? 'A stored version is being imported. Its pages will appear when processing finishes.'
+      ? pdfDocuments.length > 0 ||
+        hasStudioImportFailure ||
+        studioPdfImportError ||
+        hasActiveStudioPdfImports
+        ? ''
         : 'Start by adding scanned pages or loading a stored version.'
-      : pendingImportCount > 0
-        ? `${pendingImportCount} stored version import(s) are in progress; ${scans.length} page(s) are currently in the workspace.`
-        : pendingReviewCount > 0
-          ? `${pendingReviewCount} latest page(s) await review; ${buildablePageCount} approved page(s) can be built.`
-          : latestProcessingCount > 0
-            ? `${latestProcessingCount} latest page(s) are still processing. Their OCR status will refresh automatically.`
-            : orderDirty
-              ? 'The page order has unsaved changes. Save it before building.'
-              : buildablePageCount > 0
-                ? `${buildablePageCount} approved page(s) are available to build.`
-                : 'No approved pages are currently available to build.';
+      : pendingReviewCount > 0
+        ? `${pendingReviewCount} latest page(s) await review; ${buildablePageCount} approved page(s) can be built.`
+        : latestProcessingCount > 0
+          ? `${latestProcessingCount} latest page(s) are still processing. Their OCR status will refresh automatically.`
+          : orderDirty
+            ? 'The page order has unsaved changes. Save it before building.'
+            : buildablePageCount > 0
+              ? `${buildablePageCount} approved page(s) are available to build.`
+              : 'No approved pages are currently available to build.';
+  const workflowSummary = [coreWorkflowSummary, importStatusSummary]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div className="space-y-5">
@@ -1493,23 +1653,11 @@ export function ScanStudioPage() {
               number={1}
               title="Import"
               current={workflowCurrentStep === 1}
-              state={
-                pendingImportCount > 0
-                  ? scans.length > 0
-                    ? `Importing · ${scans.length} loaded`
-                    : 'Import in progress'
-                  : scans.length > 0
-                    ? `${scans.length} page(s) loaded`
-                    : 'No pages loaded'
-              }
-              complete={scans.length > 0 && pendingImportCount === 0}
-              detail={
-                pendingImportCount > 0
-                  ? `${pendingImportCount} stored version import(s) pending.`
-                  : scans.length > 0
-                    ? 'Sources are in this workspace.'
-                    : 'Add scans or select a stored version.'
-              }
+              state={importStepState}
+              complete={importStepComplete}
+              detail={importStepDetail}
+              onRetry={studioPdfImportError && canReadPdfImportStatus ? reloadStudioPdfImportStatuses : undefined}
+              retryDisabled={studioPdfImportLoading}
             />
             <WorkflowStep
               number={2}
@@ -2667,6 +2815,8 @@ function WorkflowStep({
   detail,
   current,
   complete = false,
+  onRetry,
+  retryDisabled = false,
 }: {
   number: number;
   title: string;
@@ -2674,6 +2824,8 @@ function WorkflowStep({
   detail: string;
   current: boolean;
   complete?: boolean;
+  onRetry?: () => void;
+  retryDisabled?: boolean;
 }) {
   return (
     <li
@@ -2719,6 +2871,17 @@ function WorkflowStep({
             {state}
           </p>
           <p className="muted mt-1 text-[11px] leading-4">{detail}</p>
+          {onRetry && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-2"
+              onClick={onRetry}
+              disabled={retryDisabled}
+            >
+              Retry import status
+            </Button>
+          )}
         </div>
       </div>
     </li>

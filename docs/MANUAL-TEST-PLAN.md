@@ -967,6 +967,17 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - At 1280×720, 1024×768, 768 and 390, check that both panes remain reachable, labels and image alt text are clear, images are contained without distortion, and scrolling/overflow remain usable in light/dark modes.
 - Manual browser and screenshot acceptance remains pending; build success does not verify image alignment or pane layout.
 
+## Batch 66 — Studio persisted PDF import status (FE-11)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,282 modules). No tests, lint, format, API, SQL or browser checks were run.
+
+- In API mode, load a file with several PDF attachments and confirm status reads never exceed four concurrent requests, remain scoped to the selected file/documents, and stale results do not appear after switching files.
+- Cover Requested, Queued, Running with known/unknown total, Completed and Failed jobs. A Failed job with zero imported scan rows must be visible in the Import step and not collapse to “No pages loaded.” Running progress must use actual server counts only.
+- Confirm active jobs refresh every three seconds, terminal/no-job states stop polling, and unmount/file switch stops scheduled reads.
+- Simulate a latest-job read failure. Confirm the error is distinct from no job and has a permission-gated Retry status action, disabled during loading; verify previously loaded status is labeled as potentially outdated if a refresh failed.
+- In local mode, confirm the UI explicitly reports durable job tracking unsupported and does not use the legacy `studioImportPending` flag as persisted status. Confirm no fabricated retry/cancel action appears.
+- Capture Import step/status at 1280×720, 1024×768, 768 and 390 in light/dark; verify long filenames/stage codes wrap. Browser, API and role acceptance remains pending.
+
 ## Batch 63 — bounded staged stream validation (BE-12)
 
 API solution build passed (`dotnet build`; 0 errors, 2 existing nullable warnings, API and test projects compiled). No tests, SQL, migration, HTTP/API, browser, lint or format checks were run.
