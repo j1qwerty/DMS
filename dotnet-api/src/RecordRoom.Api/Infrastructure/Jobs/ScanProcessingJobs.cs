@@ -133,7 +133,7 @@ public class ScanProcessingJobs(
     public async Task ExtractDocumentOcrAsync(long documentId, CancellationToken ct = default)
     {
         var outcome = await ProcessDocumentAsync(documentId, rerun: false, ct);
-        if (outcome.FailureCode is not null && outcome.FailureCode != "source_missing")
+        if (outcome.FailureCode is not null)
             throw new InvalidOperationException($"Document OCR processing failed ({outcome.FailureCode}).");
     }
 
@@ -142,7 +142,7 @@ public class ScanProcessingJobs(
     public async Task ReextractDocumentOcrAsync(long documentId, CancellationToken ct = default)
     {
         var outcome = await ProcessDocumentAsync(documentId, rerun: true, ct);
-        if (outcome.FailureCode is not null && outcome.FailureCode != "source_missing")
+        if (outcome.FailureCode is not null)
             throw new InvalidOperationException($"Document OCR processing failed ({outcome.FailureCode}).");
     }
 

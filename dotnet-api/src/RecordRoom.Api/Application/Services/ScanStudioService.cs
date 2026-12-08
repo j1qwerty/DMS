@@ -88,6 +88,11 @@ public sealed class ScanStudioService(
     IFileRefs fileRefs,
     ILogger<ScanStudioService> logger) : IScanStudioService
 {
+    // Individual scans are capped by the document store, but a build retains every
+    // selected source in memory until composition finishes. Keep the aggregate input
+    // set bounded as well so a large approved workspace cannot consume unbounded RAM.
+    private const long MaxPdfBuildSourceBytes = 192L * 1024 * 1024;
+
     private sealed class StoredContentTooLargeException(long maxBytes)
         : Exception($"Stored scan content exceeds the {maxBytes / (1024 * 1024)} MiB document limit.");
 
@@ -701,6 +706,7 @@ public sealed class ScanStudioService(
         var sheets = new List<(byte[] Bytes, string? Text, string Size)>();
         var provenancePages = new List<PdfPageProvenanceDto>(sources.Count);
         var blockers = new List<string>();
+        long aggregateSourceBytes = 0;
         foreach (var page in sources)
         {
             var key = page.ProcessedStorageKey ?? page.StorageKey;
@@ -724,12 +730,19 @@ public sealed class ScanStudioService(
                     blockers.Add(BuildSourceBlocker(page, "has empty scan bytes."));
                     continue;
                 }
+                if (aggregateSourceBytes + bytes.LongLength > MaxPdfBuildSourceBytes)
+                {
+                    blockers.Add(BuildSourceBlocker(page,
+                        $"would take the PDF build source total over {MaxPdfBuildSourceBytes / (1024 * 1024)} MiB."));
+                    break;
+                }
                 var sourceVariant = !string.IsNullOrWhiteSpace(page.ProcessedStorageKey)
                     && string.Equals(key, page.ProcessedStorageKey, StringComparison.Ordinal)
                         ? "processed"
                         : "original";
                 var text = string.IsNullOrWhiteSpace(page.OcrText) ? null : page.OcrText;
                 sheets.Add((bytes, text, page.DocumentSize));
+                aggregateSourceBytes += bytes.LongLength;
                 provenancePages.Add(new(
                     sheets.Count, page.Id, page.PageNo, page.Version, sourceVariant,
                     Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),

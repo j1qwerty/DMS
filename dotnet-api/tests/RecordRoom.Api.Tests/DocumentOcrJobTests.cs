@@ -370,6 +370,29 @@ public sealed class DocumentOcrJobTests
     }
 
     [Fact]
+    public async Task Legacy_queued_and_rerun_jobs_do_not_acknowledge_missing_source_as_success()
+    {
+        await using var h = await Harness.CreateAsync();
+        await h.Store.DeleteAsync(h.StorageKey);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => h.Worker.ExtractDocumentOcrAsync(h.DocumentId));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => h.Worker.ReextractDocumentOcrAsync(h.DocumentId));
+
+        var initialRetryPolicy = typeof(ScanProcessingJobs)
+            .GetMethod(nameof(ScanProcessingJobs.ExtractDocumentOcrAsync))!
+            .GetCustomAttributes(typeof(AutomaticRetryAttribute), inherit: true)
+            .Cast<AutomaticRetryAttribute>().Single();
+        var rerunRetryPolicy = typeof(ScanProcessingJobs)
+            .GetMethod(nameof(ScanProcessingJobs.ReextractDocumentOcrAsync))!
+            .GetCustomAttributes(typeof(AutomaticRetryAttribute), inherit: true)
+            .Cast<AutomaticRetryAttribute>().Single();
+        Assert.Equal(2, initialRetryPolicy.Attempts);
+        Assert.Equal(2, rerunRetryPolicy.Attempts);
+    }
+
+    [Fact]
     public async Task Legacy_initial_processing_accepts_pages_intentionally_skipped_from_saved_text()
     {
         await using var h = await Harness.CreateAsync();

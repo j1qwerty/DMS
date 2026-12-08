@@ -10,10 +10,11 @@ const PARENT_ROUTES: Array<[RegExp, string]> = [
   [/^\/files\/new\/?$/, '/files'],
   [/^\/files\/[^/]+(\/.*)?$/, '/files'],
   [/^\/rooms\/[^/]+\/?$/, '/rooms'],
+  [/^\/review\/[^/]+\/?$/, '/review'],
   [/^\/admin\/.+$/, '/admin'],
 ];
 
-function parentOf(pathname: string): string | null {
+export function parentOf(pathname: string): string | null {
   for (const [pattern, to] of PARENT_ROUTES) {
     if (pattern.test(pathname)) return to;
   }
