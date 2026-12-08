@@ -349,6 +349,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-12 Studio/compression bounded reads (Batch 53).** Stored source reads in `ScanStudioService` (process/rotate/enhance, duplicate and PDF build) and `PdfCompressionService` (attachment and derivative compression) now stop at `PrivateDocumentStore.MaxUploadBytes`, capped at the existing 48 MiB limit. Oversized input returns an explicit failure or a PDF-build blocker before mutating source rows, deleting/replacing content or creating a derivative. Duplicate storage failures are propagated instead of persisting a null key. Seekable staged replacement content is size-checked before replacement. Individual buffers are now bounded; aggregate PDF-build memory/concurrency, non-seekable staged-content accounting, blob reconciliation, low-storage, ACL, restore and cross-platform acceptance remain open.
 
+**BE-12 non-seekable staged-content continuation (Batch 63).** Studio workspace replacement now counts staged bytes incrementally with an 80 KiB buffer, stopping at the existing per-document cap plus one byte. Empty and over-limit streams fail before old workspace rows/blobs are removed, and the validator no longer reads `Length` or requires seeking. API solution build passed (0 errors, 2 existing nullable warnings; test project compiled). Regression source covers empty, exact-cap and over-cap non-seekable streams plus old-row preservation; tests were not run. Aggregate PDF-build memory/concurrency and storage reconciliation/operations remain open.
+
 ## 6. Scale, audit and production operation
 
 ### [ ] BE-13 · P1 · Page the Worklist and Review before returning data

@@ -149,6 +149,39 @@ public sealed class Round4FlowTests
             Task.FromResult(Result<(byte[], string)>.Ok((output, "processed test copy")));
     }
 
+    private sealed class NonSeekableDocumentStore(
+        IPrivateDocumentStore inner, long maxUploadBytes, byte[] content) : IPrivateDocumentStore
+    {
+        public long MaxUploadBytes => maxUploadBytes;
+        public string RootPath => inner.RootPath;
+        public bool ProbeWritable() => inner.ProbeWritable();
+        public int CleanupAbandonedPendingWrites() => inner.CleanupAbandonedPendingWrites();
+        public Task<Result<StoredDocument>> SaveAsync(IFormFile? upload, CancellationToken ct = default) =>
+            inner.SaveAsync(upload, ct);
+        public Task<Result<StoredDocument>> SaveBytesAsync(
+            byte[] bytes, string fileName, string contentType, CancellationToken ct = default) =>
+            inner.SaveBytesAsync(bytes, fileName, contentType, ct);
+        public Task<Stream?> OpenReadAsync(string storageKey, CancellationToken ct = default) =>
+            Task.FromResult<Stream?>(new NonSeekableStream(content));
+        public Task DeleteAsync(string storageKey, CancellationToken ct = default) => inner.DeleteAsync(storageKey, ct);
+        public Task<string?> ReadOcrAsync(string storageKey, CancellationToken ct = default) =>
+            inner.ReadOcrAsync(storageKey, ct);
+        public Task SaveOcrAsync(string storageKey, string ocrJson, CancellationToken ct = default) =>
+            inner.SaveOcrAsync(storageKey, ocrJson, ct);
+    }
+
+    private sealed class NonSeekableStream(byte[] content) : MemoryStream(content, writable: false)
+    {
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+        public override long Seek(long offset, SeekOrigin loc) => throw new NotSupportedException();
+    }
+
     private sealed class TestEnvironment(string contentRoot) : IHostEnvironment
     {
         public string ApplicationName { get; set; } = "RecordRoom.Api.Tests";
@@ -191,7 +224,11 @@ public sealed class Round4FlowTests
         /// </summary>
         private readonly ServiceProvider _provider;
 
-        public Harness(IOcrService? ocr = null, TestEngine? engine = null, IScanEnhancer? enhancer = null)
+        public Harness(
+            IOcrService? ocr = null,
+            TestEngine? engine = null,
+            IScanEnhancer? enhancer = null,
+            Func<IPrivateDocumentStore, IPrivateDocumentStore>? studioStore = null)
         {
             Connection.Open();
             var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -245,7 +282,8 @@ public sealed class Round4FlowTests
             Custody = new CustodyService(Db, audit, User);
             Scans = new FileScansService(Db, audit, User, store, fileRefs, configuration,
                 NullLogger<FileScansService>.Instance, backgroundJobs);
-            Studio = new ScanStudioService(Db, audit, User, store, enhancer ?? new FakeEnhancer(), fileRefs,
+            Studio = new ScanStudioService(Db, audit, User, studioStore?.Invoke(store) ?? store,
+                enhancer ?? new FakeEnhancer(), fileRefs,
                 new ConsoleLogger<ScanStudioService>());
         }
 
@@ -1258,6 +1296,53 @@ public sealed class Round4FlowTests
         Assert.False(refused.IsSuccess);
         Assert.Contains("Approved scans", refused.Errors[0].Message);
         Assert.Equal(2, await h.Db.ScanPages.CountAsync(p => p.Barcode == file.Barcode));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(4, true)]
+    [InlineData(5, false)]
+    public async Task ReplaceWorkspace_CountsNonSeekableStagedContentBeforeDeletingPages(
+        int stagedContentLength, bool expectedSuccess)
+    {
+        const long maxUploadBytes = 4;
+        using var h = new Harness(studioStore: store =>
+            new NonSeekableDocumentStore(store, maxUploadBytes, new byte[stagedContentLength]));
+        var file = await h.CreateFileAsync("RF-00001047");
+        var old = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "old.png", PageNo = 1, Version = 1,
+            DocumentSize = "A4", Status = PageStatus.PendingReview,
+            UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+        };
+        var staged = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "staged.png", PageNo = 1, Version = 2,
+            DocumentSize = "A4", Status = PageStatus.PendingReview, StorageKey = "staged-content",
+            UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+        };
+        h.Db.ScanPages.AddRange(old, staged);
+        await h.Db.SaveChangesAsync();
+        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).First().WorkspaceRevision;
+
+        var result = await h.Studio.ReplaceWorkspaceAsync(
+            file.Id, [old.Id], [staged.Id], workspaceRevision);
+
+        Assert.Equal(expectedSuccess, result.IsSuccess);
+        if (expectedSuccess)
+        {
+            var remaining = Assert.Single(await h.Db.ScanPages.Where(page => page.Barcode == file.Barcode).ToListAsync());
+            Assert.Equal(staged.Id, remaining.Id);
+        }
+        else
+        {
+            var rows = await h.Db.ScanPages.Where(page => page.Barcode == file.Barcode).ToListAsync();
+            Assert.Equal(2, rows.Count);
+            Assert.Contains(rows, page => page.Id == old.Id);
+            Assert.Contains(rows, page => page.Id == staged.Id);
+            Assert.Contains(stagedContentLength == 0 ? "saved scan content" : "exceeds",
+                result.Errors[0].Message);
+        }
     }
 
     [Fact]

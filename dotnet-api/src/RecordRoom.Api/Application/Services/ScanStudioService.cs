@@ -112,6 +112,22 @@ public sealed class ScanStudioService(
         return memory.ToArray();
     }
 
+    private static async Task<long> CountStagedContentAsync(
+        Stream source, long maxBytes, CancellationToken ct)
+    {
+        var total = 0L;
+        var buffer = new byte[81920];
+        while (true)
+        {
+            var remaining = maxBytes - total;
+            var readLimit = (int)Math.Min(buffer.Length, remaining + 1);
+            var read = await source.ReadAsync(buffer.AsMemory(0, readLimit), ct);
+            if (read == 0) return total;
+            total += read;
+            if (total > maxBytes) return total;
+        }
+    }
+
     static ScanStudioService()
     {
         QuestPDF.Settings.License = LicenseType.Community;
@@ -264,10 +280,15 @@ public sealed class ScanStudioService(
         foreach (var stagedPage in stagedPages)
         {
             await using var content = await documentStore.OpenReadAsync(stagedPage.StorageKey!, ct);
-            if (content is null || content.Length == 0)
+            if (content is null)
                 return Result<FileScanPageDto[]>.Fail(
                     "Every staged page must have saved scan content before the workspace can be replaced.", "stagedScanIds");
-            if (content.CanSeek && content.Length > documentStore.MaxUploadBytes)
+            var stagedBytes = await CountStagedContentAsync(
+                content, documentStore.MaxUploadBytes, ct);
+            if (stagedBytes == 0)
+                return Result<FileScanPageDto[]>.Fail(
+                    "Every staged page must have saved scan content before the workspace can be replaced.", "stagedScanIds");
+            if (stagedBytes > documentStore.MaxUploadBytes)
                 return Result<FileScanPageDto[]>.Fail(
                     $"Stored scan content exceeds the {documentStore.MaxUploadBytes / (1024 * 1024)} MiB document limit.", "stagedScanIds");
         }

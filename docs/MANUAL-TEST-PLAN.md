@@ -948,6 +948,16 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - Check keyboard focus entry/return, field labels, validation announcement and narrow 390px layout; capture both modals at desktop and phone widths in light/dark mode.
 - Confirm authorization, build idempotency and review actions remain owned by ScanStudioPage and unchanged. Manual interaction/screenshots remain pending.
 
+## Batch 63 — bounded staged stream validation (BE-12)
+
+API solution build passed (`dotnet build`; 0 errors, 2 existing nullable warnings, API and test projects compiled). No tests, SQL, migration, HTTP/API, browser, lint or format checks were run.
+
+- Through a test store or equivalent staged-content source, provide streams that do not support `Length`, `Position`, or `Seek`; verify non-empty content exactly at the configured byte cap is accepted.
+- Verify an empty non-seekable staged stream and a stream one byte above the cap are rejected with the appropriate saved-content/size explanation.
+- In each rejected case, confirm the previous workspace rows and source blobs are untouched and the workspace revision remains valid; accepted content proceeds through the existing replacement flow.
+- Repeat with cancellation during the count and confirm the existing rows remain intact. Manual tests remain pending; the test source was not executed.
+- Separate open BE-12 work: aggregate memory/concurrency for large PDF composition, orphan reconciliation, low-storage recovery, ACL, backup/restore and platform checks.
+
 ## Batch 14 — reader context, OCR resource limits and Studio import records
 
 ### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`
