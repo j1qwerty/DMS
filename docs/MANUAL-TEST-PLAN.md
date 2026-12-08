@@ -1181,3 +1181,12 @@ Code commit: `ac77ec2` `fix(gaps): surface import-only work and improve Studio`.
 - **FE-10 inspector layout:** With OCR open, capture light/dark at 1280×720, 1024, 768 and 390. Confirm side-by-side preview/inspector from `lg`, stacked access on narrower screens, independent long-text scrolling, visible progress/retry, action reachability, keyboard focus and that the 1536px rail does not squeeze the canvas.
 
 Manual acceptance remains pending. Source regression was compiled only; not executed.
+
+## Batch 81 — reader context identity and BE-07 permission source audit
+
+Code commit: `17464aa` `fix(reader): clarify selected record and scan`. Frontend `pnpm build` passed (5,285 modules; known SignalR annotation and empty `pretext` warnings). No tests, browser screenshots, API/SQL runtime, lint or format checks were run.
+
+- **FE-02 reader context:** Capture 1280×720, 768 and 390×844 in Document, Full page, stored Page text and workspace Page text. Include an older selected PDF version and an exact Studio scan. Confirm record number/barcode and source/version/page or scan ID/version/sheet stay correct across route changes, refresh and Back/Forward; inspect focus and wrapping.
+- **BE-07 policy audit:** No additional code gap was identified. At final acceptance, decide the read policy for authenticated-only issue, custody, movement list, dashboard, inquiry and media-link surfaces before adding or substituting permissions, then run the direct API role matrix. Do not infer authorization requirements from UI visibility.
+
+Manual acceptance remains pending; no BE-07 code was changed in this source review.

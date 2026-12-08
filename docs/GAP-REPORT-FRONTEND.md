@@ -694,3 +694,9 @@ Manual acceptance remains pending. Optional features N1–N11 remain deferred. T
 **FE-10 Studio OCR layout — code commit `ac77ec2`.** With the OCR inspector open, Studio places the page preview and independently scrolling inspector beside each other from the `lg` breakpoint. At smaller widths the existing stacked layout remains. Inspector height/width are bounded at tablet/desktop sizes; the existing 1536px composition rail and direct page selector remain. No browser or screenshot check was run. Capture light/dark at 1280×720, 1024, 768 and 390 widths, with OCR open; verify preview scale, inspector scroll, sticky actions/status, focus and long text/filename wrapping.
 
 Manual acceptance remains pending. Optional features remain deferred. No tests, SQL/API runtime, browser/screenshots, lint or format checks were run.
+
+## Build-only implementation checkpoint — Batch 81 (2026-12-08)
+
+**FE-02 reader context identity — code commit `17464aa`.** The shared reader context now identifies the registry record above the selected source location. Workspace OCR adds the exact scan ID, scan version and sheet number so operators can distinguish individual scans. Existing Document/Full page/Page text URLs, query keys, navigation and permissions are unchanged. Frontend production build passed (5,285 modules; recurring upstream SignalR annotation and empty `pretext` warnings). No tests or browser checks were run.
+
+Capture 1280×720, 768 and 390×844 in Document, Full page, stored Page text and workspace Page text; include a non-default attachment version and a specific workspace scan. Confirm record identity, source/version/page/scan labels remain correct through view changes, refresh and Back/Forward, and verify wrapping/focus at narrow widths. FE-02 remains partial pending visual and browser acceptance.
