@@ -2,6 +2,14 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 55 — digitization report approved-page counts; 2026-12-08
+
+| Finding | Manual acceptance checklist |
+|---|---|
+| BE-15B approved/active totals | Seed a file with scan pages in `Approved`, `Active`, `Rejected`, `PendingReview`, `Duplicate` and other non-counted states. Confirm the digitization report `Pages` equals all related scans, `Approved` includes both Approved and Active, and Rejected/Pending match their exact states without counting duplicates as approved. Verify file-level SQL projection returns bounded preview rows, total-row metadata reports truncation, barcode-off column stripping stays aligned, and authorized CSV export matches the preview scope. |
+
+Batch 55 API source change is pending production build. No tests, SQL Server, API/HTTP runtime, browser, lint or format checks should run during implementation.
+
 ## Batch 54 — reader page-number validation; 2026-12-08
 
 | Finding | Manual acceptance checklist |

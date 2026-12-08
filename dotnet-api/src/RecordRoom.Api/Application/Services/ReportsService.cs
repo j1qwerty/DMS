@@ -166,7 +166,7 @@ public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IRepo
             {
                 f.FileNumber, f.Barcode, f.Department, f.Year, f.Status,
                 Pages = f.ScanPages.Count(),
-                Approved = f.ScanPages.Count(p => p.Status == PageStatus.Approved),
+                Approved = f.ScanPages.Count(p => p.Status == PageStatus.Approved || p.Status == PageStatus.Active),
                 Rejected = f.ScanPages.Count(p => p.Status == PageStatus.Rejected),
                 Pending = f.ScanPages.Count(p => p.Status == PageStatus.PendingReview),
             }).ToList()

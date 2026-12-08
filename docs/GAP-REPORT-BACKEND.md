@@ -401,6 +401,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **Pass when** report counts match known scan fixtures, 5,001+ rows yield either a full scoped export or a stated cap, Hindi text/formatting and timestamps render faithfully, and an unauthorized export is denied. Test the actual CSV with stable permission and barcode configurations. Coordinates FE-23.
 
+**BE-15B digitization approval total continuation (Batch 55).** Digitization report's Approved column now includes both `Approved` and `Active` scan page states, matching the application’s accepted-page semantics and its aggregate status counts. Query remains a SQL projection with per-file child counts rather than loading complete scan rows. Validate mixed page states, exact totals and query behavior on SQL Server; export scope and the broader report-paging/performance review remain open.
+
 ### [ ] BE-16 · P0 · Harden deployment readiness and prove restore
 
 **Observed.** `deploy-recordroom.ps1` already sets SQL Server Hangfire storage and protects the configured document root from the deploy wipe. `Program.cs` permits volatile Hangfire in other configurations. The public health endpoint verifies SQL reachability and pending EF migrations, responds HTTP `200` with `Degraded`, and returns detailed errors. Its current readiness does not include worker, document storage or OCR health. Startup migration and seed defaults are on, with continue-on-error logging.
