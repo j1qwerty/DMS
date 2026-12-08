@@ -1,4 +1,5 @@
-import { TextAa, X } from '@phosphor-icons/react';
+import { Copy, TextAa, X } from '@phosphor-icons/react';
+import { useState } from 'react';
 import { OcrRunStatus } from '../files/OcrRunStatus';
 import { Button } from '../ui/Button';
 import type { FileScan, ScanOcrJob, ScanOcrSourceVariant } from '../../types';
@@ -64,6 +65,20 @@ export function StudioOcrInspector({
   onHide,
 }: StudioOcrInspectorProps) {
   const currentNotice = getCurrentStudioOcrNotice(notice, scan, sourceVariant);
+  const [copyFeedback, setCopyFeedback] = useState<{ key: string; message: string } | null>(null);
+  const textKey = JSON.stringify([scan.id, scan.ocrText ?? '']);
+  const currentCopyFeedback = copyFeedback?.key === textKey ? copyFeedback.message : '';
+  const hasText = Boolean(scan.ocrText?.trim());
+
+  const copyText = async () => {
+    if (!scan.ocrText?.trim()) return;
+    try {
+      await navigator.clipboard.writeText(scan.ocrText);
+      setCopyFeedback({ key: textKey, message: 'OCR text copied.' });
+    } catch {
+      setCopyFeedback({ key: textKey, message: 'Clipboard access blocked.' });
+    }
+  };
 
   return (
     <div className="flex max-h-[34dvh] min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] lg:h-[min(68dvh,680px)] lg:max-h-none lg:w-[min(40%,24rem)] lg:max-w-[40%] xl:w-96 xl:max-w-[38%]">
@@ -136,6 +151,22 @@ export function StudioOcrInspector({
         </div>
       )}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+        <div className="sticky top-0 z-10 flex min-h-9 items-center justify-between gap-2 bg-[var(--rr-surface)] py-1">
+          <p className="muted min-w-0 truncate text-[11px]" role="status" aria-live="polite">
+            {currentCopyFeedback || (hasText ? 'Saved OCR text' : 'No saved OCR text')}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            icon={<Copy size={14} />}
+            disabled={!hasText}
+            onClick={() => void copyText()}
+            aria-label={`Copy OCR text for page ${scan.pageNo}`}
+          >
+            Copy text
+          </Button>
+        </div>
         {scan.ocrText?.trim() ? (
           <p className="whitespace-pre-wrap break-words text-sm leading-6">{scan.ocrText}</p>
         ) : (
