@@ -504,7 +504,10 @@ public sealed record DigitizationProgressDto(
     int StudioImportsQueued = 0,
     int StudioImportsRunning = 0,
     int StudioImportsFailed = 0,
-    int StudioImportsCompleted = 0);
+    int StudioImportsCompleted = 0,
+    int AttachmentOcrQueued = 0,
+    int AttachmentOcrRunning = 0,
+    int AttachmentOcrFailed = 0);
 
 public sealed record ScanOcrDto(
     long ScanId,

@@ -81,7 +81,8 @@ public sealed class FileScansService(
         int PagesTotal, int Approved, int Processing, int Pending, int Rejected, int Duplicate,
         int ImportsPending, int Deliverables, int DeliverablesPending, DateTime? LastActivityAt,
         int StudioImportsRequested, int StudioImportsQueued, int StudioImportsRunning,
-        int StudioImportsFailed, int StudioImportsCompleted);
+        int StudioImportsFailed, int StudioImportsCompleted,
+        int AttachmentOcrQueued, int AttachmentOcrRunning, int AttachmentOcrFailed);
 
     private static FileScanPageDto ToPage(FileScanPage p, int fileId) => new(
         p.Id, fileId, p.Barcode, p.FileName, p.PageNo, p.Version, p.DocumentSize,
@@ -209,7 +210,8 @@ public sealed class FileScansService(
         row.PagesTotal, row.Approved, row.Processing, row.Pending, row.Rejected, row.Duplicate,
         row.ImportsPending, row.Deliverables, row.DeliverablesPending, row.LastActivityAt,
         row.StudioImportsRequested, row.StudioImportsQueued, row.StudioImportsRunning,
-        row.StudioImportsFailed, row.StudioImportsCompleted);
+        row.StudioImportsFailed, row.StudioImportsCompleted,
+        row.AttachmentOcrQueued, row.AttachmentOcrRunning, row.AttachmentOcrFailed);
 
     private IQueryable<ProgressRow> BuildProgressQuery(string? search)
     {
@@ -270,6 +272,24 @@ public sealed class FileScansService(
             Completed = (int?)group.Count(job => job.Status == "Completed"),
             Latest = group.Max(job => (DateTime?)job.ActivityAt),
         });
+        // Count only the latest durable OCR request per attachment. Historical
+        // retries stay in storage without inflating the operator worklist.
+        var currentDocumentOcrJobs = db.DocumentOcrJobs.AsNoTracking()
+            .Where(job => db.FileDocuments.AsNoTracking().Any(document =>
+                document.Id == job.DocumentId && document.RecordFileId == job.RecordFileId));
+        var latestAttachmentOcrJobs = currentDocumentOcrJobs
+            .GroupBy(job => new { job.RecordFileId, job.DocumentId })
+            .Select(group => group.OrderByDescending(job => job.RequestedAt)
+                .ThenByDescending(job => job.Id)
+                .Select(job => new { job.RecordFileId, job.Status })
+                .First());
+        var attachmentOcr = latestAttachmentOcrJobs.GroupBy(job => job.RecordFileId).Select(group => new
+        {
+            FileId = group.Key,
+            Queued = (int?)group.Count(job => job.Status == "Queued"),
+            Running = (int?)group.Count(job => job.Status == "Running"),
+            Failed = (int?)group.Count(job => job.Status == "Failed"),
+        });
 
         return from file in files
                join pageTotal in pageTotals on file.Barcode equals pageTotal.Barcode into pageGroup
@@ -280,6 +300,8 @@ public sealed class FileScansService(
                from import in importGroup.DefaultIfEmpty()
                join studioImportTotal in studioImports on file.Id equals studioImportTotal.FileId into studioImportGroup
                from studioImport in studioImportGroup.DefaultIfEmpty()
+               join attachmentOcrTotal in attachmentOcr on file.Id equals attachmentOcrTotal.FileId into attachmentOcrGroup
+               from attachmentOcrJobs in attachmentOcrGroup.DefaultIfEmpty()
                where pages.Total > 0 || pdfs.Total > 0 || import.Total > 0 || studioImport.Total > 0
                    || file.Status == RecordStatus.UnderDigitization
                select new ProgressRow(
@@ -315,7 +337,10 @@ public sealed class FileScansService(
                    studioImport.Queued ?? 0,
                    studioImport.Running ?? 0,
                    studioImport.Failed ?? 0,
-                   studioImport.Completed ?? 0);
+                   studioImport.Completed ?? 0,
+                   attachmentOcrJobs.Queued ?? 0,
+                   attachmentOcrJobs.Running ?? 0,
+                   attachmentOcrJobs.Failed ?? 0);
     }
 
     private IQueryable<DigitizationReviewQueueDto> BuildReviewQueueQuery(string? search)

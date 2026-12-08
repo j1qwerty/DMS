@@ -590,6 +590,10 @@ export interface FileDigitizationProgress {
   studioImportsRunning: number;
   studioImportsFailed: number;
   studioImportsCompleted: number;
+  /** Latest durable OCR state per uploaded attachment, distinct from scan-page OCR. */
+  attachmentOcrQueued: number;
+  attachmentOcrRunning: number;
+  attachmentOcrFailed: number;
 }
 
 /** SQL-paged review summary. Full page/PDF rows are loaded only on file open. */

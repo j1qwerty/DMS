@@ -11,7 +11,7 @@ import { RowSkeleton } from '../components/ui/Skeletons';
 import { StatusBadge } from '../components/ui/Flash';
 import { Pagination } from '../components/ui/Pagination';
 import { useQuery, useService, useSession } from '../hooks/useService';
-import type { DocumentOcrJob, RecordFile } from '../types';
+import type { RecordFile } from '../types';
 import type { FileDigitizationProgress, Page } from '../services/contracts';
 import { CustodyRegister } from './CustodyPage';
 
@@ -22,15 +22,6 @@ const EMPTY_PROGRESS: Page<FileDigitizationProgress> = {
   pageSize: 50,
 };
 const EMPTY_FILES: RecordFile[] = [];
-const EMPTY_ATTACHMENT_JOBS: AttachmentOcrCountsByFile = {};
-
-interface AttachmentOcrCounts {
-  queued: number;
-  running: number;
-  failed: number;
-}
-
-type AttachmentOcrCountsByFile = Record<string, AttachmentOcrCounts>;
 
 /**
  * The Digitization section (round 5): the operator's home. The worklist tab
@@ -300,33 +291,16 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   );
   const rows = result.items;
   const canReadAttachmentJobs = allowed('files.view');
-  // The server-side worklist aggregate follows the attachment visibility gate.
-  // Reading import status does not require Studio write/use capability.
+  // Attachment OCR and import status are returned in the paged aggregate and
+  // redacted by the API unless the caller can view files.
   const canReadStudioImportJobs = canReadAttachmentJobs;
-  const worklistFileIds = rows.map((row) => row.fileId);
-  const worklistFileKey = worklistFileIds.join(',');
-  const worklistPageKey = `${search}|${page}|${pageSize}|${worklistFileKey}`;
-  const {
-    data: attachmentJobs,
-    loading: attachmentJobsLoading,
-    error: attachmentJobsError,
-    reload: reloadAttachmentJobs,
-  } = useQuery<AttachmentOcrCountsByFile>(
-    () =>
-      canReadAttachmentJobs
-        ? loadAttachmentOcrCounts(service, rows)
-        : Promise.resolve(EMPTY_ATTACHMENT_JOBS),
-    [worklistFileKey, canReadAttachmentJobs],
-    EMPTY_ATTACHMENT_JOBS,
-    ['digitization'],
-  );
   const processing = (row: FileDigitizationProgress) => row.pagesProcessing;
   const reviewing = (row: FileDigitizationProgress) => row.pagesPending + row.deliverablesPending;
-  const attachmentTotals = Object.values(attachmentJobs).reduce<AttachmentOcrCounts>(
-    (total, counts) => ({
-      queued: total.queued + counts.queued,
-      running: total.running + counts.running,
-      failed: total.failed + counts.failed,
+  const attachmentTotals = rows.reduce(
+    (total, row) => ({
+      queued: total.queued + row.attachmentOcrQueued,
+      running: total.running + row.attachmentOcrRunning,
+      failed: total.failed + row.attachmentOcrFailed,
     }),
     { queued: 0, running: 0, failed: 0 },
   );
@@ -341,6 +315,7 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
     { requested: 0, queued: 0, running: 0, failed: 0, completed: 0 },
   );
   const activeJobsPolling = useRef({ pageKey: '', attempts: 0 });
+  const worklistPageKey = `${search}|${page}|${pageSize}`;
   const hasActiveJobs =
     attachmentTotals.queued > 0 ||
     attachmentTotals.running > 0 ||
@@ -356,34 +331,20 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
       activeJobsPolling.current.attempts = 0;
       return;
     }
-    // Wait for an in-flight status query before starting another poll. The
-    // query scopes itself to this URL-paged set of files, and this timer is
-    // cleaned up when that set changes or the worklist unmounts.
-    if (attachmentJobsLoading) return;
-
+    if (loading) return;
     const delay = Math.min(3000 * 2 ** activeJobsPolling.current.attempts, 30000);
     const timer = window.setTimeout(() => {
       activeJobsPolling.current.attempts += 1;
       reload();
-      reloadAttachmentJobs();
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [
-    worklistPageKey,
-    hasActiveJobs,
-    attachmentJobsLoading,
-    reload,
-    reloadAttachmentJobs,
-  ]);
+  }, [worklistPageKey, hasActiveJobs, loading, reload]);
 
-  const attachmentFilterReady =
-    canReadAttachmentJobs && !attachmentJobsLoading && !attachmentJobsError;
+  const attachmentFilterReady = canReadAttachmentJobs && !loading && !error;
   const studioImportFilterReady = canReadStudioImportJobs;
   const attachmentFilterSelected = filter === 'attachment-ocr-failed';
-  const selectedJobFilterLoading =
-    attachmentFilterSelected && canReadAttachmentJobs && attachmentJobsLoading;
-  const selectedJobFilterError =
-    attachmentFilterSelected && canReadAttachmentJobs && Boolean(attachmentJobsError);
+  const selectedJobFilterLoading = attachmentFilterSelected && canReadAttachmentJobs && loading;
+  const selectedJobFilterError = attachmentFilterSelected && canReadAttachmentJobs && Boolean(error);
   const visible = rows.filter((row) => {
     switch (filter) {
       case 'processing':
@@ -393,7 +354,7 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
       case 'attention':
         return row.pagesRejected + row.pagesDuplicate > 0;
       case 'attachment-ocr-failed':
-        return attachmentFilterReady && (attachmentJobs[row.fileId]?.failed ?? 0) > 0;
+        return attachmentFilterReady && row.attachmentOcrFailed > 0;
       case 'studio-import-queued':
         return studioImportFilterReady && row.studioImportsRequested + row.studioImportsQueued > 0;
       case 'studio-import-failed':
@@ -418,7 +379,7 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
           value={rows.reduce((sum, row) => sum + row.importsPending, 0)}
           label="PDF attachments marked for Studio on this page"
         />
-        {canReadAttachmentJobs && !attachmentJobsError && (
+        {canReadAttachmentJobs && !error && (
           <>
             <StatFigure value={attachmentTotals.queued} label="Attachment OCR queued on this page" />
             <StatFigure value={attachmentTotals.running} label="Attachment OCR running on this page" />
@@ -497,16 +458,6 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
           <div className="p-4">
             <Notice text="Could not load the digitization worklist." onRetry={reload} />
           </div>
-        )}
-        {canReadAttachmentJobs && attachmentJobsError && (
-          <div className="px-4 pb-3">
-            <Notice text="Could not load attachment OCR job states." onRetry={reloadAttachmentJobs} />
-          </div>
-        )}
-        {canReadAttachmentJobs && attachmentJobsLoading && (
-          <p className="muted px-4 pb-3 text-xs" role="status">
-            Loading persisted attachment OCR job states…
-          </p>
         )}
         {canReadStudioImportJobs && import.meta.env.VITE_API_MODE !== 'http' && (
           <p className="muted px-4 pb-3 text-xs">
@@ -594,10 +545,10 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {canReadAttachmentJobs &&
-                      !attachmentJobsError &&
-                      (attachmentJobs[row.fileId]?.queued ?? 0) > 0 && (
+                      !error &&
+                      row.attachmentOcrQueued > 0 && (
                         <Badge tone="info">
-                          {attachmentJobs[row.fileId]?.queued} attachment OCR queued
+                          {row.attachmentOcrQueued} attachment OCR queued
                         </Badge>
                       )}
                     {canReadStudioImportJobs &&
@@ -631,17 +582,17 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
                         </Badge>
                       )}
                     {canReadAttachmentJobs &&
-                      !attachmentJobsError &&
-                      (attachmentJobs[row.fileId]?.running ?? 0) > 0 && (
+                      !error &&
+                      row.attachmentOcrRunning > 0 && (
                         <Badge tone="info">
-                          {attachmentJobs[row.fileId]?.running} attachment OCR running
+                          {row.attachmentOcrRunning} attachment OCR running
                         </Badge>
                       )}
                     {canReadAttachmentJobs &&
-                      !attachmentJobsError &&
-                      (attachmentJobs[row.fileId]?.failed ?? 0) > 0 && (
+                      !error &&
+                      row.attachmentOcrFailed > 0 && (
                         <Badge tone="danger">
-                          {attachmentJobs[row.fileId]?.failed} attachment OCR failed
+                          {row.attachmentOcrFailed} attachment OCR failed
                         </Badge>
                       )}
                     {row.importsPending > 0 && (
@@ -708,48 +659,4 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
       </Card>
     </div>
   );
-}
-
-async function loadAttachmentOcrCounts(
-  service: ReturnType<typeof useService>,
-  rows: FileDigitizationProgress[],
-): Promise<AttachmentOcrCountsByFile> {
-  const countsByFile: AttachmentOcrCountsByFile = {};
-  await mapWithLimit(rows, 4, async (row) => {
-    const documents = await service.files.listDocuments(row.fileId);
-    const jobs = await mapWithLimit(
-      documents,
-      4,
-      (document) => service.files.latestDocumentOcrJob(row.fileId, document.id),
-    );
-    countsByFile[row.fileId] = jobs.reduce(
-      (counts, job: DocumentOcrJob | null) => {
-        if (job?.status === 'Queued') counts.queued += 1;
-        if (job?.status === 'Running') counts.running += 1;
-        if (job?.status === 'Failed') counts.failed += 1;
-        return counts;
-      },
-      { queued: 0, running: 0, failed: 0 },
-    );
-  });
-  return countsByFile;
-}
-
-async function mapWithLimit<TItem, TResult>(
-  items: readonly TItem[],
-  limit: number,
-  action: (item: TItem, index: number) => Promise<TResult>,
-): Promise<TResult[]> {
-  const results = new Array<TResult>(items.length);
-  let nextIndex = 0;
-  const workerCount = Math.min(Math.max(1, limit), items.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextIndex < items.length) {
-        const index = nextIndex++;
-        results[index] = await action(items[index], index);
-      }
-    }),
-  );
-  return results;
 }

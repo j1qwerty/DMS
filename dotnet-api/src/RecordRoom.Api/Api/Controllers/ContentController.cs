@@ -23,7 +23,7 @@ public class DigitizationController(IFileScansService scans, IPermissionService 
     public async Task<IResult> Progress([FromQuery] string? search, CancellationToken ct)
     {
         var rows = await scans.ProgressAsync(search, ct);
-        if (!await CanViewAttachmentsAsync(ct)) rows = rows.Select(HideImportCounts).ToArray();
+        if (!await CanViewAttachmentsAsync(ct)) rows = rows.Select(HideAttachmentJobCounts).ToArray();
         return Results.Ok(ApiResponse<DigitizationProgressDto[]>.Ok(rows));
     }
 
@@ -45,13 +45,16 @@ public class DigitizationController(IFileScansService scans, IPermissionService 
         return role is not null && await permissions.HasAsync(role, "files.view", ct);
     }
 
-    private static DigitizationProgressDto HideImportCounts(DigitizationProgressDto row) => row with
+    private static DigitizationProgressDto HideAttachmentJobCounts(DigitizationProgressDto row) => row with
     {
         StudioImportsRequested = 0,
         StudioImportsQueued = 0,
         StudioImportsRunning = 0,
         StudioImportsFailed = 0,
         StudioImportsCompleted = 0,
+        AttachmentOcrQueued = 0,
+        AttachmentOcrRunning = 0,
+        AttachmentOcrFailed = 0,
     };
 
     /// <summary>The pending deliverable PDFs across files awaiting review.</summary>

@@ -709,6 +709,10 @@ export const scansService: ScanApi = {
           studioImportsRunning: 0,
           studioImportsFailed: 0,
           studioImportsCompleted: 0,
+          // Local mode has no durable attachment OCR job store.
+          attachmentOcrQueued: 0,
+          attachmentOcrRunning: 0,
+          attachmentOcrFailed: 0,
           lastActivityAt:
             (pages?.lastActivityAt ?? '') > (deliverables?.latest ?? '')
               ? (pages?.lastActivityAt ?? null)

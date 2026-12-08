@@ -29,7 +29,7 @@ public sealed class DigitizationPagesController(IFileScansService scans, IPermis
     {
         var result = await scans.ProgressPageAsync(search, page, pageSize, ct);
         if (!await CanViewAttachmentsAsync(ct))
-            result = result with { Items = result.Items.Select(HideImportCounts).ToArray() };
+            result = result with { Items = result.Items.Select(HideAttachmentJobCounts).ToArray() };
         return Results.Ok(ApiResponse<PagedResult<DigitizationProgressDto>>.Ok(result));
     }
 
@@ -50,12 +50,15 @@ public sealed class DigitizationPagesController(IFileScansService scans, IPermis
         return role is not null && await permissions.HasAsync(role, "files.view", ct);
     }
 
-    private static DigitizationProgressDto HideImportCounts(DigitizationProgressDto row) => row with
+    private static DigitizationProgressDto HideAttachmentJobCounts(DigitizationProgressDto row) => row with
     {
         StudioImportsRequested = 0,
         StudioImportsQueued = 0,
         StudioImportsRunning = 0,
         StudioImportsFailed = 0,
         StudioImportsCompleted = 0,
+        AttachmentOcrQueued = 0,
+        AttachmentOcrRunning = 0,
+        AttachmentOcrFailed = 0,
     };
 }
