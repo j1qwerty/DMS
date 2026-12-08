@@ -502,6 +502,7 @@ export function ScanStudioPage() {
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrJobId, setOcrJobId] = useState<string | null>(null);
   const [ocrJobScanId, setOcrJobScanId] = useState<string | null>(null);
+  const [ocrStatusRefreshing, setOcrStatusRefreshing] = useState(false);
   const [ocrNotice, setOcrNotice] = useState<StudioOcrRunNotice | null>(null);
   const [ocrSourceSelections, setOcrSourceSelections] = useState<Record<string, ScanOcrSourceVariant>>({});
   const [compareUrl, setCompareUrl] = useState<string | null>(null);
@@ -1388,6 +1389,75 @@ export function ScanStudioPage() {
         label: 'Could not run OCR. You can retry.',
         error: true,
       });
+    }
+  };
+
+  const refreshLightboxOcrStatus = async () => {
+    if (!lightboxScan || ocrStatusRefreshing) return;
+    const scanId = lightboxScan.id;
+    const sourceRevision = lightboxSourceRevision;
+    const sourceVariant = lightboxOcrSourceVariant;
+    const contextKey = JSON.stringify([scanId, sourceRevision, sourceVariant]);
+    setOcrStatusRefreshing(true);
+    try {
+      const matchingJobId =
+        ocrJobId !== null &&
+        ocrJobScanId === scanId &&
+        ocrNotice?.scanId === scanId &&
+        ocrNotice?.sourceRevision === sourceRevision &&
+        ocrNotice?.sourceVariant === sourceVariant
+          ? ocrJobId
+          : null;
+      const job = matchingJobId
+        ? await service.digitization.ocrJob(scanId, matchingJobId)
+        : await service.digitization.latestOcrJob(scanId, sourceRevision, sourceVariant);
+      if (ocrContextRef.current !== contextKey) return;
+      if (job && !matchesStudioOcrJobSource(job, scanId, sourceRevision, sourceVariant)) {
+        setOcrNotice({
+          scanId,
+          sourceRevision,
+          sourceVariant,
+          label: 'The refreshed OCR status belongs to a different source. You can retry.',
+          error: true,
+        });
+        return;
+      }
+      if (!job) {
+        setOcrJobId(null);
+        setOcrJobScanId(null);
+        setOcrBusy(false);
+        setOcrNotice({
+          scanId,
+          sourceRevision,
+          sourceVariant,
+          label: 'No saved OCR run was found for this source.',
+          detail: 'You can start a new page OCR run when ready.',
+        });
+        return;
+      }
+      const active = job.status === 'Queued' || job.status === 'Running';
+      setOcrJobId(active ? job.id : null);
+      setOcrJobScanId(active ? scanId : null);
+      setOcrBusy(active);
+      setOcrNotice({
+        scanId,
+        sourceRevision,
+        sourceVariant,
+        ...describeScanOcrJob(job),
+      });
+      if (!active) await reload();
+    } catch {
+      if (ocrContextRef.current === contextKey) {
+        setOcrNotice({
+          scanId,
+          sourceRevision,
+          sourceVariant,
+          label: 'OCR status could not be refreshed.',
+          error: true,
+        });
+      }
+    } finally {
+      setOcrStatusRefreshing(false);
     }
   };
 
@@ -2903,10 +2973,12 @@ export function ScanStudioPage() {
                 scan={lightboxScan}
                 immutable={lightboxScanImmutable}
                 busy={ocrBusy}
+                statusRefreshing={ocrStatusRefreshing}
                 notice={ocrNotice}
                 sourceVariant={lightboxOcrSourceVariant}
                 onSourceVariantChange={selectOcrSource}
                 onRerun={() => void lightboxOcr()}
+                onRefreshStatus={() => void refreshLightboxOcrStatus()}
                 onHide={() => setShowOcr(false)}
               />
             )}

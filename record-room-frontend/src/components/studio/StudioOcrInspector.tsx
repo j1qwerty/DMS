@@ -20,10 +20,12 @@ export interface StudioOcrInspectorProps {
   scan: FileScan;
   immutable: boolean;
   busy: boolean;
+  statusRefreshing: boolean;
   notice: StudioOcrRunNotice | null;
   sourceVariant: ScanOcrSourceVariant;
   onSourceVariantChange: (variant: ScanOcrSourceVariant) => void;
   onRerun: () => void;
+  onRefreshStatus: () => void;
   onHide: () => void;
 }
 
@@ -58,10 +60,12 @@ export function StudioOcrInspector({
   scan,
   immutable,
   busy,
+  statusRefreshing,
   notice,
   sourceVariant,
   onSourceVariantChange,
   onRerun,
+  onRefreshStatus,
   onHide,
 }: StudioOcrInspectorProps) {
   const currentNotice = getCurrentStudioOcrNotice(notice, scan, sourceVariant);
@@ -148,6 +152,18 @@ export function StudioOcrInspector({
             total={currentNotice.total}
             detail={currentNotice.detail}
           />
+          {currentNotice.error && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="mt-2"
+              disabled={statusRefreshing}
+              onClick={onRefreshStatus}
+            >
+              {statusRefreshing ? 'Refreshing status…' : 'Refresh OCR status'}
+            </Button>
+          )}
         </div>
       )}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
