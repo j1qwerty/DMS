@@ -145,6 +145,20 @@ public sealed class RecordFileDocumentsService(
             }
         }
 
+        IOcrEngine? uploadOcrEngine = null;
+        if (!requestedImportToStudio && engines is not null)
+        {
+            try
+            {
+                uploadOcrEngine = await engines.GetAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // OCR selection must not make a successfully uploaded attachment fail.
+                logger.LogWarning(ex, "Could not snapshot the OCR engine for an uploaded document.");
+            }
+        }
+
         IDbContextTransaction uploadTransaction;
         try { uploadTransaction = await db.Database.BeginTransactionAsync(ct); }
         catch { await TryDeleteAsync(stored.StorageKey); throw; }
@@ -184,21 +198,75 @@ public sealed class RecordFileDocumentsService(
                     ImportToStudio = requestedImportToStudio
                 };
                 db.FileDocuments.Add(row);
+                DocumentOcrJob? uploadOcrJob = null;
                 await audit.LogAsync(db, AuditAction.Create, "RecordFileDocument", "pending", "-",
                     $"{stored.OriginalFileName} v{version}; bytes={stored.SizeBytes}; sha256={stored.Sha256}",
                     $"Uploaded attachment {stored.OriginalFileName} v{version} for {file.Barcode}", ct);
                 await db.SaveChangesAsync(ct);
+
+                // The upload row and its OCR intent commit together. Studio imports
+                // retain their existing import worker because it also creates scan pages.
+                if (!requestedImportToStudio)
+                {
+                    var engineName = uploadOcrEngine?.Name;
+                    uploadOcrJob = new DocumentOcrJob
+                    {
+                        Id = Guid.NewGuid(),
+                        RecordFileId = fileId,
+                        DocumentId = row.Id,
+                        SourceVersion = row.Version,
+                        Engine = engineName,
+                        Languages = uploadOcrEngine?.Languages,
+                        Model = engineName is null ? null : OcrEngineNames.ModelLabel(engineName),
+                        RequestedAt = DateTime.UtcNow,
+                        TotalPages = row.PageCount ?? (row.ContentType.StartsWith(
+                            "image/", StringComparison.OrdinalIgnoreCase) ? 1 : null),
+                    };
+                    db.DocumentOcrJobs.Add(uploadOcrJob);
+                    await db.SaveChangesAsync(ct);
+                }
+
                 await uploadTransaction.CommitAsync(ct);
                 uploadCommitted = true;
 
-                try
+                if (uploadOcrJob is not null)
                 {
-                    backgroundJobs.Enqueue<ScanProcessingJobs>(job =>
-                        job.ExtractDocumentOcrAsync(row.Id, CancellationToken.None));
+                    var durableJob = uploadOcrJob;
+                    try
+                    {
+                        backgroundJobs.Enqueue<ScanProcessingJobs>(worker =>
+                            worker.ReextractDocumentOcrJobAsync(row.Id, durableJob.Id, CancellationToken.None));
+                        durableJob.LastEnqueuedAt = DateTime.UtcNow;
+                        await db.SaveChangesAsync(ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex,
+                            "Could not queue durable OCR job {JobId} for uploaded document {DocumentId}.",
+                            durableJob.Id, row.Id);
+                        durableJob.LastEnqueuedAt = null;
+                        durableJob.Stage = "Dispatch pending";
+                        durableJob.FailureCode = "dispatch_pending";
+                        try { await db.SaveChangesAsync(CancellationToken.None); }
+                        catch (Exception persistException)
+                        {
+                            logger.LogWarning(persistException,
+                                "Could not save dispatch status for OCR job {JobId}; its queued row remains recoverable.",
+                                durableJob.Id);
+                        }
+                    }
                 }
-                catch (Exception ex)
+                else
                 {
-                    logger.LogError(ex, "Could not queue processing for document {DocumentId}.", row.Id);
+                    try
+                    {
+                        backgroundJobs.Enqueue<ScanProcessingJobs>(job =>
+                            job.ExtractDocumentOcrAsync(row.Id, CancellationToken.None));
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Could not queue processing for document {DocumentId}.", row.Id);
+                    }
                 }
                 await audit.AnnounceAsync(RealtimeChannels.Files, "file.document.uploaded", fileId.ToString(),
                     $"{stored.OriginalFileName} uploaded as version {version}");
