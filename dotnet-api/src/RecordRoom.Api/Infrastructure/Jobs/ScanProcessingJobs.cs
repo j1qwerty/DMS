@@ -239,6 +239,8 @@ public class ScanProcessingJobs(
             job.ResultRevision = outcome.ResultRevision;
         }
         await db.SaveChangesAsync(CancellationToken.None);
+        await PublishDocumentOcrRefreshHintAsync(
+            scope.ServiceProvider, job.RecordFileId, "document.ocr.job.updated");
         timer.Stop();
         logger.LogInformation(
             "OCR job {JobId} completed lifecycle with status {Status}, category {FailureCategory}, queueAgeMs {QueueAgeMs}, durationMs {DurationMs}, attempt {Attempt}, pagesCompleted {PagesCompleted}.",
@@ -920,6 +922,8 @@ public class ScanProcessingJobs(
                 try
                 {
                     await db.SaveChangesAsync(cancellationToken);
+                    await PublishDocumentOcrRefreshHintAsync(
+                        scopedServices, doc.RecordFileId, "document.ocr.page.updated");
                     return;
                 }
                 catch (DbUpdateConcurrencyException)
@@ -937,6 +941,23 @@ public class ScanProcessingJobs(
                     }
                 }
             }
+        }
+    }
+
+    private async Task PublishDocumentOcrRefreshHintAsync(
+        IServiceProvider scopedServices, int recordFileId, string action)
+    {
+        try
+        {
+            await scopedServices.GetRequiredService<IRealtimePublisher>().PublishAsync(
+                RealtimeChannels.Digitization, action, recordFileId.ToString(),
+                "Attachment OCR data was updated.", string.Empty);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Realtime refresh hint {Action} failed for record file {RecordFileId}; committed OCR data remains available.",
+                action, recordFileId);
         }
     }
 

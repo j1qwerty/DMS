@@ -46,19 +46,22 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
       : latestForSource;
   const active = job?.status === 'Queued' || job?.status === 'Running';
 
-  // Rejoin the digitization feed after reconnect and refresh this attachment's
-  // persisted job when its completion event arrives. Active runs still poll so
-  // page counts advance even though the server only announces final text saves.
+  // Rejoin both resource groups after reconnect. Page and terminal hints refresh
+  // this attachment's persisted job; active runs still poll as a recovery path.
   useEffect(() => {
     if (!supported || !fileId || !documentId) return;
-    const releaseGroup = realtime.retain(realtimeGroupsForQuery(['digitization'], [documentId]));
+    const releaseGroup = realtime.retain(
+      realtimeGroupsForQuery(['digitization'], [documentId, fileId]),
+    );
     const unsubscribeNotification = realtime.subscribe((notification) => {
-      if (
-        notification.channel === 'digitization' &&
-        notification.action === 'document.ocr.processed' &&
-        notification.entityId === documentId
-      )
-        reload();
+      if (notification.channel !== 'digitization') return;
+      const legacyCompletion =
+        notification.action === 'document.ocr.processed' && notification.entityId === documentId;
+      const attachmentRefresh =
+        (notification.action === 'document.ocr.page.updated' ||
+          notification.action === 'document.ocr.job.updated') &&
+        notification.entityId === fileId;
+      if (legacyCompletion || attachmentRefresh) reload();
     });
     const unsubscribeReconnect = realtime.onReconnect(reload);
     const refreshWhenOnline = () => reload();

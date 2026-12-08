@@ -236,7 +236,7 @@ export function PageOcrViewer({
     [attachment?.fileId, attachment?.id, needsOcr],
     null,
     needsOcr ? ['digitization'] : [],
-    attachment?.id ? [attachment.id] : undefined,
+    attachment ? [attachment.id, attachment.fileId] : undefined,
   );
   const snapshotReady = loadedDocOcr !== null;
   const docOcr = loadedDocOcr ?? EMPTY_OCR;

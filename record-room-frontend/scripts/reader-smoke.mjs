@@ -86,7 +86,10 @@ try {
       );
     }
   }
-  if (process.env.RR_SMOKE_OCR === '1') {
+  if (process.env.RR_SMOKE_OCR === '1' || process.env.RR_SMOKE_OCR_FAILURE === '1') {
+    if (process.env.RR_SMOKE_OCR_FAILURE === '1') {
+      await verifyOcrFailureAndRecovery(page, frontendUrl, apiUrl, recordId, documentIds.at(-1));
+    }
     await verifyOcrRun(page, api, recordId, documentIds.at(-1), ocrMarker);
     await verifyStudioInspector(page, recordId);
     assert.deepEqual(pageErrors, [], 'The OCR and Studio flow raised browser errors.');
@@ -226,6 +229,7 @@ async function verifyOcrRun(page, api, recordId, documentId, ocrMarker) {
   assert.match(String(acceptedJobId), /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
   const completedJob = await waitForOcrJob(api, recordId, documentId, acceptedJobId);
   assert.equal(completedJob.status, 'Completed', 'The accepted OCR job did not complete.');
+  assert.equal(completedJob.pagesBlank, 1, 'The routed OCR fixture should contain one blank page.');
   await page.getByText('OCR complete', { exact: true }).waitFor({ timeout: 90_000 });
   await page.getByText('3 / 3 pages processed', { exact: true }).waitFor();
 
@@ -254,6 +258,85 @@ async function verifyOcrRun(page, api, recordId, documentId, ocrMarker) {
     { timeout: 30_000 },
   );
   assert.ok(await textPanel.isVisible(), 'Saved OCR text was not visible after reload.');
+}
+
+async function verifyOcrFailureAndRecovery(page, frontendUrl, apiUrl, recordId, documentId) {
+  const jobsUrl = new URL(
+    `/api/files/${recordId}/documents/${documentId}/ocr/jobs`,
+    apiUrl,
+  ).href;
+  const routePattern = `${jobsUrl}*`;
+  const syntheticJobId = randomUUID();
+  let failedJobReturned = false;
+  const interceptFirstJob = async (route) => {
+    const requestUrl = new URL(route.request().url());
+    if (requestUrl.pathname.endsWith('/latest') && route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: null }),
+      });
+      return;
+    }
+    if (route.request().method() === 'POST' && !failedJobReturned) {
+      failedJobReturned = true;
+      await route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            id: syntheticJobId,
+            fileId: Number(recordId),
+            documentId: Number(documentId),
+            sourceVersion: 2,
+            engine: 'controlled-smoke-fixture',
+            languages: null,
+            model: null,
+            status: 'Failed',
+            stage: 'Failed',
+            requestedAt: '2026-01-01T00:00:00.000Z',
+            startedAt: '2026-01-01T00:00:00.000Z',
+            finishedAt: '2026-01-01T00:00:00.000Z',
+            totalPages: 3,
+            pagesCompleted: 0,
+            pagesSucceeded: 0,
+            pagesBlank: 0,
+            pagesFailed: 0,
+            pageOutcomes: [],
+            resultRevision: null,
+            failureCode: 'controlled_smoke_failure',
+          },
+        }),
+      });
+      return;
+    }
+    await route.continue();
+  };
+  await page.route(routePattern, interceptFirstJob);
+  try {
+    const route = new URL(`/files/${recordId}/ocr`, frontendUrl);
+    route.searchParams.set('v', `document:${documentId}`);
+    route.searchParams.set('p', '2');
+    await page.goto(route.href, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Re-run OCR', exact: true }).click();
+    assert.ok(failedJobReturned, 'The controlled OCR failure was not intercepted.');
+    await page
+      .getByText('OCR failed. You can retry.', { exact: true })
+      .waitFor({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Re-run OCR', exact: true }).waitFor({ state: 'visible' });
+
+    await waitForNextEnabled(page);
+    const next = page.getByRole('button', { name: 'Next page' });
+    await next.click();
+    await page.waitForURL((url) => url.searchParams.get('p') === '3', { timeout: 10_000 });
+    await waitForPageNumber(page, 3);
+    const previous = page.getByRole('button', { name: 'Previous page' });
+    await previous.click();
+    await page.waitForURL((url) => url.searchParams.get('p') === '2', { timeout: 10_000 });
+    await waitForPageNumber(page, 2);
+  } finally {
+    await page.unroute(routePattern, interceptFirstJob);
+  }
 }
 
 function normalizeOcrText(text) {
@@ -349,16 +432,19 @@ async function createPdf(context, version, pageTwoMarker = null) {
   const pages = [1, 2, 3]
     .map(
       (page) =>
-        `<section><h1>FE-01 ${version.toUpperCase()} · page ${page}</h1>` +
-        `<p>Distinct reader fixture ${version} page ${page}.</p>` +
-        (page === 2 && pageTwoMarker ? `<p>${pageTwoMarker}</p>` : '') +
-        `<p lang="hi">हिंदी नमूना पृष्ठ ${page}</p></section>`,
+        page === 3 && version === 'v2'
+          ? '<section class="blank-page"></section>'
+          : `<section><h1>FE-01 ${version.toUpperCase()} · page ${page}</h1>` +
+            `<p>Distinct reader fixture ${version} page ${page}.</p>` +
+            (page === 2 && pageTwoMarker ? `<p>${pageTwoMarker}</p>` : '') +
+            `<p lang="hi">हिंदी नमूना पृष्ठ ${page}</p></section>`,
     )
     .join('');
   await fixture.setContent(
     `<html lang="en"><head><meta charset="utf-8"><style>` +
       `@page{size:A4;margin:22mm}body{font:18pt sans-serif}` +
       `section{break-after:page}section:last-child{break-after:auto}` +
+      `.blank-page{height:245mm}` +
       `</style></head><body>${pages}</body></html>`,
   );
   const pdf = await fixture.pdf({ preferCSSPageSize: true, printBackground: true });
