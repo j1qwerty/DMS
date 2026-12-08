@@ -400,6 +400,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **FE-19 fresh-connection recovery continuation (Batch 56).** When SignalR closes after exhausting retries, the client now clears any pending group-sync promise tied to that connection. A later fresh connection therefore waits for its own desired entity groups to be rejoined before notifying active query listeners, avoiding recovery against a stale sync promise. Reconnect/wake deduplication and entity isolation remain manual-pending.
 
+**FE-19 barcode payload error continuation (Batch 57).** The HTTP barcode payload adapter now treats only HTTP 404 as a missing payload and propagates permission, server and transport failures. The Barcode centre reports payload loading and retryable errors, distinguishes a missing payload from no target selection, and keeps preview/print actions unavailable until a valid payload is loaded. Frontend production build passed; the API failure/retry states and missing-target behavior remain manual-pending.
+
 
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope
 

@@ -886,6 +886,17 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - Confirm ordinary automatic reconnect, foregrounding while already connected, scoped notifications, and unmount/query-change group cleanup still behave as before.
 - Manual browser acceptance remains pending; build success does not verify realtime behavior.
 
+## Batch 57 — barcode payload failure handling (FE-19)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,277 modules). No tests, lint, format, API, SQL, or browser checks were run.
+
+- Select each supported label subject and target in API mode; confirm loading feedback appears and a loaded payload enables preview, print and queue actions according to permission.
+- Select a target whose payload returns HTTP 404; confirm it reports a missing payload, keeps print/queue disabled, and allows selecting a different target.
+- Simulate 403/500/network failure; confirm the message is an API lookup failure (not “not found”), Retry payload lookup recovers after service restoration, and no stale payload from the previous target remains visible.
+- Clear the selected target and confirm payload errors/loading clear without requesting or reporting a missing payload.
+- Confirm a read-only operator can preview the payload but does not gain print/queue access.
+- Manual API/browser acceptance remains pending; build success does not verify the states above.
+
 ## Batch 14 — reader context, OCR resource limits and Studio import records
 
 ### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`

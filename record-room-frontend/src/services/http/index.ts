@@ -1421,8 +1421,9 @@ export const httpBarcodesService: BarcodeApi = {
   async payloadFor(subject, id) {
     try {
       return toPayload(await get<Dto>(`/api/barcodes/payload/${subject}/${id}`));
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
     }
   },
 

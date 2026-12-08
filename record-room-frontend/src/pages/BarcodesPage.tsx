@@ -120,14 +120,23 @@ export function BarcodesPage() {
     return areas.map((area) => ({ id: area.id, label: `${area.name} · ${area.pincode}` }));
   }, [activeSubject, files, rooms, areas, barcode]);
 
-  const { data: payload } = useQuery(
-    () => service.barcodes.payloadFor(activeSubject, targetId),
+  const {
+    data: payload,
+    loading: loadingPayload,
+    error: payloadError,
+    reload: reloadPayload,
+  } = useQuery(
+    () =>
+      targetId
+        ? service.barcodes.payloadFor(activeSubject, targetId)
+        : Promise.resolve(EMPTY_PAYLOADS),
     [activeSubject, targetId],
     EMPTY_PAYLOADS,
   );
+  const payloadReady = Boolean(targetId && payload && !loadingPayload && !payloadError);
 
   const queue = async () => {
-    if (!targetId || !canQueuePrint) return;
+    if (!payloadReady || !canQueuePrint) return;
     const result = await service.barcodes.createJob({ subject: activeSubject, targetId, quantity });
     if (result.ok) {
       success(`Queued ${result.value.quantity} label(s) for ${result.value.label}.`);
@@ -149,7 +158,7 @@ export function BarcodesPage() {
         title="Generate, print and validate labels"
         description="Print Code 128 labels and QR stickers."
         actions={canQueuePrint ? (
-          <Button icon={<Printer size={17} />} onClick={print} disabled={!payload || !canQueuePrint}>
+          <Button icon={<Printer size={17} />} onClick={print} disabled={!payloadReady || !canQueuePrint}>
             Print label sheet
           </Button>
         ) : undefined}
@@ -277,6 +286,26 @@ export function BarcodesPage() {
               />
             </Field>
 
+            {targetId && loadingPayload && (
+              <p className="muted rounded-xl border border-base p-3 text-xs" role="status">
+                Loading label payload…
+              </p>
+            )}
+            {targetId && payloadError && (
+              <div className="rounded-xl border border-base p-3" role="alert">
+                <p className="text-xs font-semibold">Label payload could not be loaded.</p>
+                <p className="muted mt-1 text-xs">{payloadError}</p>
+                <Button className="mt-2" size="sm" variant="secondary" onClick={reloadPayload}>
+                  Retry payload lookup
+                </Button>
+              </div>
+            )}
+            {targetId && !loadingPayload && !payloadError && !payload && (
+              <p className="rounded-xl border border-base p-3 text-xs" role="status">
+                No label payload was found for this target. Choose another target.
+              </p>
+            )}
+
             {!canQueuePrint && (
               <p className="rounded-xl border border-base p-3 text-xs leading-5" role="status">
                 Label preview is available, but printing and print queue access require the{' '}
@@ -288,7 +317,7 @@ export function BarcodesPage() {
               <Button
                 className="w-full"
                 onClick={() => void queue()}
-                disabled={!payload}
+                disabled={!payloadReady}
                 icon={<Printer size={17} />}
               >
                 Queue print job
@@ -325,7 +354,15 @@ export function BarcodesPage() {
                 </div>
               </div>
             ) : (
-              <p className="muted text-sm">Select a target to preview its label.</p>
+              <p className="muted text-sm">
+                {!targetId
+                  ? 'Select a target to preview its label.'
+                  : loadingPayload
+                    ? 'Loading label payload…'
+                    : payloadError
+                      ? 'The label preview is unavailable until the payload loads.'
+                      : 'No label payload is available for this target.'}
+              </p>
             )}
           </Card>
 
