@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `f1ca215` `fix(reports): neutralize Unicode CSV controls (BE-15B)` | BE-15B | Shared API export boundary now detects all Unicode control characters plus whitespace/BOM before spreadsheet formula markers; non-string numeric cells and CsvHelper quoting are unchanged across all eight report exports. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests or spreadsheet checks. | See Batch 86 in the manual plan. |
 | `ec6e76e` `fix(storage): retry superseded scan blob cleanup (BE-12)` | BE-12 | Studio processed-image replacement/revert now writes exact superseded-key cleanup intent in the source transaction; a minutely worker retries only those keys after checking both original and processed references. Migration `20261208140000_AddProcessedScanBlobCleanupIntents`. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No migration/SQL/runtime checks. | See Batch 85 in the manual plan. |
 | `d6966e1` `perf(locations): load New File branches on demand (FE-21)` | FE-21 | New File loads room choices, then sections/almirahs/shelves only for the selected branch. API routes keep `recordRoom` feature and `locations.view` guards; loading, empty and retry UI is shown per branch. Frontend and API solution builds passed. No tests, SQL/HTTP or browser checks. | See Batch 85 in the manual plan. |
 | `94d719b` `fix(import): retry failed raster cleanup (BE-03B)` | BE-03B | Failed Studio imports with a known bounded page count retain durable cleanup-pending state, reference-check every deterministic key, retry with a lease/backoff, and stop after five failed passes. Migration `20261208130000_AddStudioPdfRasterCleanupRetries` enrolls known-bound failed rows. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No SQL/migration/runtime tests. | See Batch 84 in the manual plan. |
@@ -171,7 +172,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
 | BE-15 | PARTIAL | `81e53e6` (plus `03cac89`) |
-| BE-15B | PARTIAL | `3888250` (plus `b443773`) |
+| BE-15B | PARTIAL | `f1ca215` (plus `3888250` and `b443773`) |
 
 ## P2/P3 — approved existing improvements
 

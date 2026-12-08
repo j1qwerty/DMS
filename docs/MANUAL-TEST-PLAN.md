@@ -1227,3 +1227,12 @@ Code commits: `d6966e1` `perf(locations): load New File branches on demand (FE-2
 - **BE-12 processed-image blob cleanup:** Apply migration `20261208140000_AddProcessedScanBlobCleanupIntents`. Force delete failure and process interruption after ProcessAsync replacement and RevertAsync; verify persisted exact-key intent is recovered later, source/current keys remain readable, both original and processed references protect a key, duplicate reconciler passes do not double-delete, backoff applies, and intent is removed only after safe completion. Inspect retry logs and SQL lease claims.
 
 Manual acceptance remains pending; this batch is build-verified only.
+
+## Batch 86 — API CSV safety and FE-11 staged replacement gap
+
+Code commit: `f1ca215` `fix(reports): neutralize Unicode CSV controls (BE-15B)`. `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/API runtime, browser, Excel/LibreOffice, lint or format checks were run.
+
+- **BE-15B/FE-23 report CSV:** For authorized test data, export all eight report routes with string values beginning with `=`, `+`, `-`, `@` after BOM, ordinary/Unicode whitespace, ASCII controls and C1 controls. Open in Excel and LibreOffice: no formula may execute; text should remain readable, Hindi/delimiters/quotes/newlines remain valid, and negative numeric cells remain numeric. Verify `reports.export` denies unauthorized calls.
+- **FE-11 stored PDF replacement audit (no implementation in this batch):** The current browser path rasterizes a selected stored PDF into ordinary visible scan rows before the replacement endpoint commits. The durable attachment importer does not provide hidden staging or append/replace publication semantics. Before the next manual acceptance, implement an exact-source durable staging lifecycle: no partial replacement pages visible, append/replace intent persists across reload, replacement commits against the expected workspace revision, failed/conflicting jobs expose a safe retry/recovery path, and source PDF/page/version lineage is preserved. Then verify interrupted rasterization, a second-desk workspace change, ambiguous commit response, append, replace, reload, and cleanup.
+
+Manual acceptance remains pending; the code change is build-verified only. FE-11 remains open for the staging/publication implementation.
