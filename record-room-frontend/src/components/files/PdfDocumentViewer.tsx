@@ -98,6 +98,7 @@ function PdfViewerInner({
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const searchRequest = useRef(0);
   const [pageSizeName, setPageSizeName] = useState<string>('A4');
   const [isLargeFormat, setIsLargeFormat] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -111,6 +112,10 @@ function PdfViewerInner({
     width: 595,
     height: 842,
   });
+
+  useEffect(() => () => {
+    searchRequest.current += 1;
+  }, []);
 
   useEffect(() => {
     if (!pdf || pageNumber < 1 || pageNumber > numPages) return;
@@ -183,6 +188,7 @@ function PdfViewerInner({
   const findNext = async (needle: string) => {
     const normalizedNeedle = needle.trim();
     if (!pdf || !normalizedNeedle || searching) return;
+    const request = ++searchRequest.current;
     setSearching(true);
     setSearchMessage(null);
     try {
@@ -191,7 +197,9 @@ function PdfViewerInner({
       for (let offset = 0; offset < pdf.numPages; offset++) {
         const candidate = ((start - 1 + offset) % pdf.numPages) + 1;
         const page = await pdf.getPage(candidate);
+        if (searchRequest.current !== request) return;
         const content = await page.getTextContent();
+        if (searchRequest.current !== request) return;
         const found = content.items.some(
           (item) => 'str' in item && item.str.toLowerCase().includes(target),
         );
@@ -201,11 +209,14 @@ function PdfViewerInner({
           return;
         }
       }
+      if (searchRequest.current !== request) return;
       setSearchMessage(`No match for “${normalizedNeedle}” in this document.`);
     } catch {
-      setSearchMessage('Could not search this document. Try again.');
+      if (searchRequest.current === request) {
+        setSearchMessage('Could not search this document. Try again.');
+      }
     } finally {
-      setSearching(false);
+      if (searchRequest.current === request) setSearching(false);
     }
   };
 
@@ -371,7 +382,9 @@ function PdfViewerInner({
             <input
               value={query}
               onChange={(event) => {
+                searchRequest.current += 1;
                 setQuery(event.target.value);
+                setSearching(false);
                 setSearchMessage(null);
               }}
               onKeyDown={(event) => {
