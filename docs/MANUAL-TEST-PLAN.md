@@ -1150,3 +1150,13 @@ Code commit: `c9b2521` `fix(gaps): page movement history and verify Studio build
 - **FE-05 source-reviewed behavior:** Manually keep a dirty draft while closing the OCR pane, switch source/page only after a deliberate choice, re-open and recover the exact draft, trigger two remote revisions, and confirm stale save is blocked until reload/rebase/copy. Save an intentional blank, reload, Copy page/all, and verify Find explains that embedded PDF text may still match.
 
 Manual acceptance remains pending; this batch is build-verified only.
+
+## Batch 78 — reader views, Studio rail width, PDF build concurrency
+
+Code commit: `47531c4` `fix(gaps): improve reader flows and bound PDF builds`. Frontend `pnpm build` passed (5,285 modules; existing SignalR annotation and empty `pretext` chunk warnings). API `dotnet build RecordRoom.slnx --no-restore` initially found a missing test-helper constructor argument for the new gate; the helper was corrected and the final incremental API solution build passed (0 errors, 0 warnings; API/test projects compiled). `git diff --check` passed. A backend concurrency regression source was added but not run. No tests, SQL, API runtime, browser/screenshots, lint or format checks were run.
+
+- **FE-02 reader views:** Open Document, Full page and Page text on an older stored PDF and a Studio scan. Confirm active view, version/page/scan query preservation, Back/Forward, direct links, keyboard focus order and usability at 390, 768, 1280 and 200% zoom.
+- **FE-10 Studio composition rail:** At 1024, 1280 and 1536px, confirm the rail is hidden below 1536px and the selector/Previous/Next remain available; at 1536px and wider confirm the rail appears and selected-page navigation/URL/auto-scroll stay correct. Capture light/dark screenshots at 1280×720, 768 and 390; verify preview and inspector width, OCR/Compare reachability, focus and long filenames.
+- **BE-12 PDF build gate:** Start a near-limit PDF build and submit a second operation to the same API process; confirm the second receives an actionable retry response and does not allocate render/source buffers. Confirm the first succeeds/fails cleanly and releases the gate, same operation ID retries/replays correctly, unrelated file reads/writes continue, and cancellation/exception paths do not leave the gate locked. Repeat across multiple API nodes and measure aggregate memory; the current guard is per-process only.
+
+Manual acceptance remains pending; this batch is build-verified only.
