@@ -295,6 +295,7 @@ function IssueSection({
   const [scan, setScan] = useState('');
   const [fileSearch, setFileSearch] = useState('');
   const [cart, setCart] = useState<RecordFile[]>([]);
+  const cartRef = useRef(cart);
   const [borrowerType, setBorrowerType] = useState<'Employee' | 'Depositor'>('Employee');
   const [employeeText, setEmployeeText] = useState('');
   const [employee, setEmployee] = useState<Employee | null>(null);
@@ -306,6 +307,12 @@ function IssueSection({
   const [receiptNumber, setReceiptNumber] = useState('');
   const [committing, setCommitting] = useState(false);
   const requestAttempt = useRef<{ signature: string; id: string } | null>(null);
+
+  const updateCart = (update: RecordFile[] | ((current: RecordFile[]) => RecordFile[])) => {
+    const next = typeof update === 'function' ? update(cartRef.current) : update;
+    cartRef.current = next;
+    setCart(next);
+  };
 
   const { data: found } = useQuery(
     () =>
@@ -334,7 +341,7 @@ function IssueSection({
         );
         return;
       }
-      if (cart.some((row) => row.id === match.id)) {
+      if (cartRef.current.some((row) => row.id === match.id)) {
         setError(`${match.fileNumber} is already on this receipt.`);
         return;
       }
@@ -345,7 +352,9 @@ function IssueSection({
         return;
       }
       setError('');
-      setCart((rows) => [...rows, match]);
+      updateCart((rows) =>
+        rows.some((row) => row.id === match.id) ? rows : [...rows, match],
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The scan could not be resolved.');
     }
@@ -356,7 +365,8 @@ function IssueSection({
     void addScan(value);
   });
 
-  const removeFromCart = (id: string) => setCart((rows) => rows.filter((row) => row.id !== id));
+  const removeFromCart = (id: string) =>
+    updateCart((rows) => rows.filter((row) => row.id !== id));
 
   const commit = async () => {
     setCommitting(true);
@@ -388,7 +398,7 @@ function IssueSection({
       }
       setReceiptNumber(result.value.receiptNumber);
       requestAttempt.current = null;
-      setCart([]);
+      updateCart([]);
       setPurpose('');
       setRemark('');
       setEmployee(null);
@@ -484,7 +494,7 @@ function IssueSection({
                     <button
                       type="button"
                       onClick={() => {
-                        setCart((rows) =>
+                        updateCart((rows) =>
                           rows.some((r) => r.id === row.id) ? rows : [...rows, row],
                         );
                         setFileSearch('');

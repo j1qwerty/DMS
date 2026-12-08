@@ -260,6 +260,21 @@ type WorkFilter =
   | 'studio-import-failed'
   | 'marked-for-studio';
 
+const WORK_FILTERS: WorkFilter[] = [
+  'all',
+  'processing',
+  'review',
+  'attention',
+  'attachment-ocr-failed',
+  'studio-import-queued',
+  'studio-import-failed',
+  'marked-for-studio',
+];
+
+export function workFilterFromParam(value: string | null): WorkFilter {
+  return WORK_FILTERS.includes(value as WorkFilter) ? (value as WorkFilter) : 'all';
+}
+
 function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   const service = useService();
   const { allowed } = useSession();
@@ -269,7 +284,7 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
   const rawPageSize = Number.parseInt(params.get('pageSize') ?? '50', 10);
   const pageSize = [10, 25, 50].includes(rawPageSize) ? rawPageSize : 50;
-  const [filter, setFilter] = useState<WorkFilter>('all');
+  const filter = workFilterFromParam(params.get('status'));
   const search = useDebouncedTerm(query);
   const updateParams = (updates: Record<string, string | null>, replace = true) => {
     setParams((current) => {
@@ -475,8 +490,8 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
             value={filter}
             className="w-auto"
             onChange={(event) => {
-              setFilter(event.target.value as WorkFilter);
-              updateParams({ page: null });
+              const nextFilter = workFilterFromParam(event.target.value);
+              updateParams({ status: nextFilter === 'all' ? null : nextFilter, page: null });
             }}
           >
             <option value="all">All files</option>
@@ -568,7 +583,11 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
               }
               action={
                 result.total > 0 && filter !== 'all' ? (
-                  <Button size="sm" variant="ghost" onClick={() => setFilter('all')}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => updateParams({ status: null, page: null })}
+                  >
                     Clear status filter
                   </Button>
                 ) : !search && filter === 'all' && allowed('studio.use') ? (

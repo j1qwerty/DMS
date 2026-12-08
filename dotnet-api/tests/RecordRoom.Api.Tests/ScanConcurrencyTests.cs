@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
@@ -14,6 +15,32 @@ namespace RecordRoom.Api.Tests;
 
 public sealed class ScanConcurrencyTests
 {
+    [Fact]
+    public async Task Adding_a_scan_page_appends_membership_and_allocates_the_next_version()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+
+        var file = new RecordFile { Barcode = "RR-ADD-1", FileNumber = "1", Subject = "Add page" };
+        var first = new FileScanPage
+        {
+            Barcode = file.Barcode, FileName = "one.png", PageNo = 1, Version = 1, OrderIndex = 1,
+        };
+        db.AddRange(file, first);
+        await db.SaveChangesAsync();
+
+        var service = CreateFileScans(db);
+        var added = await service.AddAsync(file.Id, new ScanAddInput("two.png", 1, "A4"), CancellationToken.None);
+
+        Assert.True(added.IsSuccess, string.Join("; ", added.Errors.Select(error => error.Message)));
+        Assert.Equal(2, added.Value.Version);
+        Assert.Equal(2, added.Value.OrderIndex);
+        Assert.Equal(new[] { 1, 2 }, await db.ScanPages.OrderBy(page => page.OrderIndex)
+            .Select(page => page.Version).ToArrayAsync());
+    }
+
     [Fact]
     public async Task Reorder_ignores_status_only_changes_and_requires_the_current_order_revision()
     {
@@ -124,6 +151,10 @@ public sealed class ScanConcurrencyTests
     private static ScanStudioService CreateStudio(AppDbContext db) => new(
         db, new NoopAudit(), new TestUser(), null!, null!, new PassthroughFileRefs(),
         NullLogger<ScanStudioService>.Instance);
+
+    private static FileScansService CreateFileScans(AppDbContext db) => new(
+        db, new NoopAudit(), new TestUser(), null!, new PassthroughFileRefs(),
+        new ConfigurationBuilder().Build(), NullLogger<FileScansService>.Instance, null!);
 
     private static string OrderRevision(IEnumerable<FileScanPage> pages)
     {

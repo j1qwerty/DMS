@@ -292,11 +292,13 @@ export function PageOcrViewer({
 
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
   const textCache = useRef(new PageTextCache());
+  const textCacheGeneration = useRef(0);
 
   // Blob lifecycle: one object URL per docKey, revoked on change/unmount.
   useEffect(() => {
     let live = true;
     let created: string | null = null;
+    textCacheGeneration.current += 1;
     textCache.current.clear();
     pdfRef.current = null;
     load()
@@ -317,6 +319,7 @@ export function PageOcrViewer({
       });
     return () => {
       live = false;
+      textCacheGeneration.current += 1;
       searchRequest.current += 1;
       copyRequest.current += 1;
       if (created) URL.revokeObjectURL(created);
@@ -331,6 +334,7 @@ export function PageOcrViewer({
       const pdf = pdfRef.current;
       if (!pdf || pageNo < 1 || pageNo > pdf.numPages)
         return { text: '', extractionFailed: false };
+      const cacheGeneration = textCacheGeneration.current;
       try {
         const page = await pdf.getPage(pageNo);
         const content = await page.getTextContent();
@@ -338,7 +342,12 @@ export function PageOcrViewer({
           .map((item) => ('str' in item ? `${item.str}${item.hasEOL ? '\n' : ' '}` : ''))
           .join('')
           .trim();
-        if (!isCurrent || isCurrent()) textCache.current.set(pageNo, text);
+        if (
+          cacheGeneration === textCacheGeneration.current &&
+          (!isCurrent || isCurrent())
+        ) {
+          textCache.current.set(pageNo, text);
+        }
         return { text, extractionFailed: false };
       } catch {
         return { text: '', extractionFailed: true };

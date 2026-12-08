@@ -303,6 +303,15 @@ public sealed class FileScansService(
         if (!DocumentSizes.Contains(size))
             return Result<FileScanPageDto>.Fail("Choose one of A0, A1, A2, A3, A4 or Other.", "documentSize");
 
+        // Page membership, the latest-version decision and the appended order
+        // must be one workspace write. Otherwise two concurrent registrations
+        // can both allocate the same version/order from the same snapshot, or
+        // publish membership while a reorder/review is validating its snapshot.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await ScanRevision.LockWorkspaceAsync(db, fileId, ct))
+            return Result<FileScanPageDto>.Fail(
+                "The workspace is being updated. Reload and retry adding this page.", "workspace");
+
         // Legacy duplicate-page rule, kept per file: the same file and page
         // re-scanned becomes the next version rather than overwriting an
         // approved page.
@@ -341,6 +350,7 @@ public sealed class FileScansService(
             "-", $"{page.FileName} v{page.Version}",
             $"Page {page.PageNo} of {file.Barcode} added");
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "page.added", page.Id.ToString(),
             $"{page.FileName} added to {file.Barcode}");
 
@@ -406,11 +416,23 @@ public sealed class FileScansService(
 
         // Serialize uploads to the logical page, not just a scan-row ID. A
         // metadata-only row can be filled once; after that, each intentional
-        // upload is a new version. The lock is transaction-owned so the page
-        // refresh, version allocation, scan row and receipt commit atomically.
+        // upload is a new version. Take the workspace lock before the per-page
+        // upload lock, matching review/source-edit lock order. This keeps the
+        // membership change in the same serialized workspace sequence as a
+        // reorder, replacement or review decision.
         await using var uploadTransaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
+            var workspaceFileId = await db.Files.AsNoTracking()
+                .Where(file => file.Barcode == page.Barcode)
+                .Select(file => (int?)file.Id).FirstOrDefaultAsync(ct);
+            if (workspaceFileId is null || !await ScanRevision.LockWorkspaceAsync(db, workspaceFileId.Value, ct))
+            {
+                await uploadTransaction.RollbackAsync(ct);
+                await TryDeleteAsync(stored.StorageKey);
+                return Result<FileScanPageDto>.Fail(
+                    "The workspace is being updated. Reload and retry this upload.", "workspace");
+            }
             await AcquirePageUploadLockAsync(page.Barcode, page.PageNo, ct);
             await db.Entry(page).ReloadAsync(ct);
             if (db.Entry(page).State == EntityState.Detached)
