@@ -1249,3 +1249,23 @@ Code commits: `5bbb026` `fix(studio): queue stored PDF imports in Studio (FE-11)
 - **BE-11 cleanup/migration:** Verify migration up/down against a disposable SQL Server database. Force failed imports with more than 100 pages/keys and transient blob-store delete failures; each pass must process at most 100 exact intents, retry later without skipping remaining keys, retain any key referenced by a scan/attachment/map/derivative/other import, and retain exhausted intents for diagnosis. Confirm successful replacement's old-blob cleanup is best-effort only: a failed delete may leave an orphan for operator follow-up.
 
 Manual acceptance remains pending. These commits are build-verified only; do not mark FE-11 fully accepted until the SQL Server and UI scenarios above are completed.
+
+## Batch 88 — Studio OCR status refresh recovery (FE-04)
+
+Code commit: `c3e69fb` `fix(studio): refresh failed OCR status (FE-04)`. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` warnings). No tests, browser, lint or format checks were run.
+
+- **FE-04 status read recovery:** Open Studio OCR for a scan with a persisted active run. Force the status read to fail, confirm the error and Refresh OCR status action are visible, then restore connectivity and refresh; verify the same job ID, stage, counts and progress resume. Repeat after a terminal result and confirm the latest terminal outcome and saved OCR text appear.
+- **FE-04 source binding:** Start a status refresh, switch to another page or switch Original/Processed before the response returns. Confirm the previous source's response cannot replace the selected source's status. Switch back and refresh; verify the correct qualified run is recovered. Confirm a successful “no job” response has a distinct message and removes the recovery action, while another read failure keeps it available.
+- **FE-04 accessibility/responsive:** Use Tab/Enter to activate the refresh action and verify its busy label/disabled state. Check at 1280, 768 and 390 widths in light and dark themes; the action must remain associated with the status and avoid horizontal overflow.
+
+Manual acceptance remains pending; this frontend slice is unverified.
+
+## Batch 89 — explicit report time semantics (BE-15B)
+
+Code commit: `8d70315` `fix(reports): clarify UTC timestamps (BE-15B)`. `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/API runtime, browser, lint or format checks were run.
+
+- **UTC event timestamps:** Export Issue, Return, Movement, File Registry, Login History and Overdue reports with known events. Confirm event instants are formatted `yyyy-MM-dd HH:mm UTC` in both report views and CSV, including returned-at and last-movement values. Compare against the persisted UTC event timestamps.
+- **Calendar due dates:** Create an issue with the date-only due-date input and confirm Issue Register and Overdue reports show `yyyy-MM-dd` only, with no `00:00` time or timezone suffix. Include a partial return and confirm its literal status remains intact.
+- **CSV and display parity:** Confirm all timestamps/date-only values match between authorized report screens and CSV, while existing Hindi text, formula neutralization, row caps, counts and barcode-off column behavior remain unchanged.
+
+Manual acceptance remains pending; this slice has not been built or runtime-verified.
