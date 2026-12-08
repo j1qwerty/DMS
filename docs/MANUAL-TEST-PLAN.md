@@ -1128,3 +1128,14 @@ Code commit: `ceb5500` `fix(gaps): close reader and workflow edges`. Frontend `p
 - **FE-20 concurrent lookup/cart:** Trigger overlapping scanner resolution and manual search selection for the same file; confirm it appears once. Resolve multiple different scans out of order and confirm each available file is appended once. Remove a row or clear after a delayed lookup and confirm no stale duplicate is reintroduced. Confirm exact number and barcode checks from Batch 74 still apply and issue conflict from another desk is reported cleanly.
 
 Manual acceptance remains pending; this slice is build-verified only.
+
+## Batch 76 — bounded borrower list, map route guard and employee lookup errors
+
+Code commit: `781057a` `fix(gaps): page borrowers and handle lookup errors`. Frontend `pnpm build` passed (5,284 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API `dotnet build RecordRoom.slnx --no-restore` passed with 2 existing nullable warnings and 0 errors; API and test projects compiled. `git diff --check` passed. Employee lookup regression source and updated API harness assertions were not executed. No tests, SQL, API runtime, browser, lint or format checks were run.
+
+- **BE-13 borrower paging:** With multiple open receipts, verify each borrower is counted once and `openFiles` equals unreturned lines; confirm overdue and oldest due sort order, deterministic employee-code ties, and totals across page boundaries. Request page sizes 1, 25, 200 and above 200; confirm clamping. Request negative, zero, very large and past-last-page numbers; confirm safe normalized page values and no overflow. Confirm no borrowers returns total 0/page 1. Compare HTTP and local adapters; dashboard `activeBorrowers` must use total, not current page length. Inspect generated SQL/query plan and verify memory no longer scales with all loaded receipt lines.
++- **FE issue screens:** Page the borrower summaries in both Issue and Issue/Return screens while another desk issues/returns files; verify the current rows refresh and totals remain accurate.
++- **FE-17 Maps direct route:** With Maps disabled, open `/files/:fileId/map` directly and from a stale bookmark; confirm feature guard prevents the disabled endpoint request and gives the standard unavailable flow. With Maps enabled, confirm `files.view` still applies and the file's normal Document tab remains accessible.
++- **FE-19 employee lookup:** For an existing employee, missing employee (404), expired session (401), forbidden role (403), server error (500) and network outage, confirm only 404 appears as “not found.” Other failures must show their actual retryable error; Save displays pending state and cannot be double-submitted.
++
++Manual acceptance remains pending; this batch is build-verified only.
