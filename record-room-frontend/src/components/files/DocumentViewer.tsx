@@ -17,6 +17,7 @@ const PdfDocumentViewer = lazy(() =>
 
 interface ViewerState {
   key: string;
+  attempt: number;
   url: string | null;
   type: string;
   error: string | null;
@@ -60,7 +61,14 @@ export function DocumentViewer({
   /** Extra controls placed at the start of the toolbar (fill mode). */
   toolbar?: ReactNode;
 }) {
-  const [state, setState] = useState<ViewerState>({ key: '', url: null, type: '', error: null });
+  const [state, setState] = useState<ViewerState>({
+    key: '',
+    attempt: -1,
+    url: null,
+    type: '',
+    error: null,
+  });
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [zoom, setZoom] = useState(100);
 
   useEffect(() => {
@@ -72,12 +80,13 @@ export function DocumentViewer({
         const type = blob.type || contentType || inferType(filename);
         const typed = blob.type ? blob : new Blob([blob], { type });
         created = URL.createObjectURL(typed);
-        setState({ key: docKey, url: created, type, error: null });
+        setState({ key: docKey, attempt: loadAttempt, url: created, type, error: null });
       },
       (cause: unknown) => {
         if (!live) return;
         setState({
           key: docKey,
+          attempt: loadAttempt,
           url: null,
           type: '',
           error: cause instanceof Error ? cause.message : 'Could not load this document.',
@@ -90,16 +99,17 @@ export function DocumentViewer({
     };
     // `load` closes over the same ids that make up `docKey`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docKey]);
+  }, [docKey, loadAttempt]);
 
-  const loading = state.key !== docKey;
+  const loading = state.key !== docKey || state.attempt !== loadAttempt;
   const isPdf = state.type === 'application/pdf';
   const isImage = state.type.startsWith('image/');
   const src = state.url ? `${state.url}${isPdf ? pdfPageFragment(pageIndex) : ''}` : null;
+  const canOpen = !loading && !state.error && Boolean(src);
   const height = fill ? 'h-[calc(100dvh-11rem)] min-h-[700px] lg:min-h-[880px]' : 'h-[58dvh]';
 
   const download = () => {
-    if (!state.url) return;
+    if (!canOpen || !state.url) return;
     const anchor = document.createElement('a');
     anchor.href = state.url;
     anchor.download = filename || 'document';
@@ -135,16 +145,16 @@ export function DocumentViewer({
         variant="ghost"
         size="sm"
         onClick={download}
-        disabled={!state.url}
+        disabled={!canOpen}
         icon={<DownloadSimple size={16} />}
       >
         Download
       </Button>
       <a
-        href={src ?? undefined}
+        href={canOpen ? src ?? undefined : undefined}
         target="_blank"
         rel="noreferrer"
-        aria-disabled={!src}
+        aria-disabled={!canOpen}
         className="focus-ring inline-flex min-h-9 items-center gap-2 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-[13px] font-semibold hover:bg-[var(--rr-surface-2)] aria-disabled:pointer-events-none aria-disabled:opacity-50"
       >
         <ArrowSquareOut size={16} /> Open in new tab
@@ -170,7 +180,17 @@ export function DocumentViewer({
       >
         <WarningCircle size={28} className="text-[var(--rr-danger)]" />
         <p className="text-sm font-semibold">This document could not be opened</p>
-        <p className="muted max-w-sm text-sm">{state.error}</p>
+        <p className="muted max-w-sm text-sm">
+          {state.error || 'The browser could not render this document.'}
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+        >
+          Retry loading document
+        </Button>
       </div>
     );
   } else if (isPdf) {
@@ -194,6 +214,13 @@ export function DocumentViewer({
         <img
           src={src}
           alt={filename}
+          onError={() => {
+            setState((current) =>
+              current.key === docKey && current.attempt === loadAttempt
+                ? { ...current, error: 'The image could not be rendered. Retry loading the source.' }
+                : current,
+            );
+          }}
           style={{ width: `${zoom}%`, maxWidth: zoom <= 100 ? '100%' : 'none' }}
           className="mx-auto h-auto"
         />
