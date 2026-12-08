@@ -1218,3 +1218,12 @@ Code commits: `cf09723` `fix(worklist): aggregate attachment OCR status (FE-14)`
 - **BE-03B retryable raster cleanup:** Apply migration `20261208130000_AddStudioPdfRasterCleanupRetries` on SQL Server. Simulate a transient delete failure, restore storage and verify later bounded retry deletes only unreferenced deterministic keys. Verify existing failed jobs with known page bounds are enrolled while unknown-bound jobs are skipped; test 100-key bound, later-job fairness, duplicate/concurrent reconcilers, lease expiry after process interruption, 2/4/8/16-minute backoff, five-attempt exhaustion and safe logs. Confirm committed scan-row blobs survive cleanup.
 
 Manual acceptance remains pending; this batch is build-verified only.
+
+## Batch 85 — lazy location selection and processed-image cleanup recovery
+
+Code commits: `d6966e1` `perf(locations): load New File branches on demand (FE-21)`; `ec6e76e` `fix(storage): retry superseded scan blob cleanup (BE-12)`. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` warnings). `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, migration application, SQL/API/HTTP runtime, storage failure injection, browser/screenshots, lint or format checks were run.
+
+- **FE-21 location branch:** Under HTTP and local adapters, select a room, section, almirah and shelf; confirm each selection loads only its direct child branch, parent change clears downstream selections, and a failed request offers Retry instead of looking empty. Check no-room/no-section/no-almirah/no-shelf states, active/full/inactive shelves, record-room disabled, unauthorized direct requests, optional empty placement and final API active-ancestor validation.
+- **BE-12 processed-image blob cleanup:** Apply migration `20261208140000_AddProcessedScanBlobCleanupIntents`. Force delete failure and process interruption after ProcessAsync replacement and RevertAsync; verify persisted exact-key intent is recovered later, source/current keys remain readable, both original and processed references protect a key, duplicate reconciler passes do not double-delete, backoff applies, and intent is removed only after safe completion. Inspect retry logs and SQL lease claims.
+
+Manual acceptance remains pending; this batch is build-verified only.

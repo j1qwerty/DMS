@@ -25,6 +25,8 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `ec6e76e` `fix(storage): retry superseded scan blob cleanup (BE-12)` | BE-12 | Studio processed-image replacement/revert now writes exact superseded-key cleanup intent in the source transaction; a minutely worker retries only those keys after checking both original and processed references. Migration `20261208140000_AddProcessedScanBlobCleanupIntents`. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No migration/SQL/runtime checks. | See Batch 85 in the manual plan. |
+| `d6966e1` `perf(locations): load New File branches on demand (FE-21)` | FE-21 | New File loads room choices, then sections/almirahs/shelves only for the selected branch. API routes keep `recordRoom` feature and `locations.view` guards; loading, empty and retry UI is shown per branch. Frontend and API solution builds passed. No tests, SQL/HTTP or browser checks. | See Batch 85 in the manual plan. |
 | `94d719b` `fix(import): retry failed raster cleanup (BE-03B)` | BE-03B | Failed Studio imports with a known bounded page count retain durable cleanup-pending state, reference-check every deterministic key, retry with a lease/backoff, and stop after five failed passes. Migration `20261208130000_AddStudioPdfRasterCleanupRetries` enrolls known-bound failed rows. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No SQL/migration/runtime tests. | See Batch 84 in the manual plan. |
 | `cf09723` `fix(worklist): aggregate attachment OCR status (FE-14)` | FE-14 | Latest attachment OCR queued/running/failed counts now come from the existing paged worklist response; per-file document/job request fan-out is removed. Counts are hidden without `files.view`; local demo states no durable OCR jobs. Frontend and API solution builds passed. No tests, SQL/HTTP runtime or browser checks. | See Batch 84 in the manual plan. |
 | `240b78b` `fix(api): minimize public readiness response (BE-16)` | BE-16 | Anonymous `/api/health` now exposes only aggregate status; production degraded readiness still returns 503, while bounded dependency categories remain in server logs. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, deployment, SQL, runtime or HTTP checks. | See Batch 83 in the manual plan. |
@@ -156,7 +158,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-14 | PARTIAL | `cf09723` (plus `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
-| FE-21 | PARTIAL | `67aa52c` (plus `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
+| FE-21 | PARTIAL | `d6966e1` (plus `67aa52c`, `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `a4f0c77` (plus `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `94d719b` (plus `ac77ec2`, `67aa52c`, `d61bbc7`, `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |
@@ -164,7 +166,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `a0fd853` (plus `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
+| BE-12 | PARTIAL | `ec6e76e` (plus `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
 | BE-13 | PARTIAL | `781057a` (plus `a83d60d`) |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
