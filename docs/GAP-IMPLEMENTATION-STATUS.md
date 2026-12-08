@@ -25,6 +25,8 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `1847b40` `fix(studio): clarify shared OCR text` | FE-04 | The Studio source selector now explains that the chosen Original/Processed image is the rerun input while saved OCR text is one shared value for the scan page. The help text is programmatically associated with the source group. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` warnings). No tests or browser checks. | See Batch 79 in the manual plan. |
+| `67aa52c` `fix(gaps): scope Studio OCR and shelf reads` | FE-04, FE-21, BE-03B, BE-07B | Studio OCR can select Original/Processed and only reports jobs for that exact scan/revision/variant; shelf scans use a permission-gated aggregate instead of the first 200 files; Studio imported-page reads expose attachment/version/job/hash lineage; Redis role invalidation evicts remote role cache and reconciles tracked SignalR subscriptions after grant changes/reconnect. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` warnings). API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Regression sources added, not run. No tests, SQL/API runtime, browser/screenshots, lint or format checks. | See Batch 79 in the manual plan. |
 | `47531c4` `fix(gaps): improve reader flows and bound PDF builds` | FE-02, FE-10, BE-12 | Routed Document/Full page/Page text views now have consistent active navigation through source-aware links; the Studio lightbox composition rail starts at 1536px so the canvas/inspector retain width at 1280px; one Studio PDF build per API process is admitted, with bounded immediate retry rejection and same-operation retry compatibility. Added backend busy-gate regression source; not executed. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` chunk warnings). API first build caught a missing direct test-helper constructor argument; after correction `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 0 warnings incremental; API/test projects compiled). `git diff --check` passed. No tests, SQL/API runtime, browser/screenshots, lint or format checks. | See Batch 78 in the manual plan. |
 | `c9b2521` `fix(gaps): page movement history and verify Studio builds` | BE-11, FE-20, FE-28; FE-05 source review | PDF registration now rehashes the exact selected storage bytes inside the final source-set transaction and deletes the staged output if any source bytes changed; Studio reset success text counts both protected Approved and Active rows; movement history now uses a bounded, server-paged API/local contract with stable order, true filtered totals and past-last-page normalization. FE-05 source review found the dirty-draft, scoped recovery, version conflict and corrected-blank behavior already present; no code change. Added FE-20 and FE-28 regression sources, not executed. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` chunk warnings); API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled); `git diff --check` passed. No tests, SQL/API runtime, browser, lint or format checks. | See Batch 77 in the manual plan. |
 | `781057a` `fix(gaps): page borrowers and handle lookup errors` | BE-13, FE-17, FE-19 | Borrower summaries are aggregated and paged server-side with stable order and normalized bounds; API harness source now checks the page envelope. Issue screens and local dashboard use total/page shape. Maps-disabled direct map routes now use the existing feature guard; employee lookup treats only 404 as absence and surfaces other failures. API solution build passed with 0 errors and 2 existing nullable warnings; frontend build passed (5,284 modules; existing SignalR annotation/empty `pretext` warnings). Employee HTTP regression source was added but not run. No tests, API harness, SQL or browser checks. | See Batch 76 in the manual plan. |
@@ -119,7 +121,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-05 | PARTIAL | `a5a5c3f` (plus `672128d` and `1884677`) |
 | FE-19 | PARTIAL | `781057a` (plus `c657b80`, `21a72d9`, `e5dfc18`, `8004185` and `0ebf27c`) |
 | BE-07 | PARTIAL | `21a72d9` (plus `b197762` and `dec0270`) |
-| BE-07B | PARTIAL | `a5a5c3f` (plus `37d9a32`, `8a9f761` and `e202fb8`) |
+| BE-07B | PARTIAL | `67aa52c` (plus `a5a5c3f`, `37d9a32`, `8a9f761` and `e202fb8`) |
 | BE-16A | PARTIAL | `a5a5c3f` (plus `8c0e439` and `e5dfc18`) |
 | BE-08 | PARTIAL | `672128d` (plus `2158883`) |
 | BE-08B | PARTIAL | `a5a5c3f` (plus `bcb2f5c` and `bbe16f4`) |
@@ -138,7 +140,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | ID | Status | Latest implementation reference |
 |---|---|---|
 | FE-02 | PARTIAL | `99cdb10` (plus `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
-| FE-04 | PARTIAL | `32f744e` (plus `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
+| FE-04 | PARTIAL | `1847b40` (plus `67aa52c`, `32f744e`, `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
 | FE-06 | PARTIAL | `ceb5500` (plus `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `c657b80` (plus `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
@@ -146,10 +148,10 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-14 | PARTIAL | `ceb5500` (plus `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
-| FE-21 | PARTIAL | `6339163` (plus `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
+| FE-21 | PARTIAL | `67aa52c` (plus `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `a4f0c77` (plus `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
-| BE-03B | PARTIAL | `d61bbc7` (plus `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |
+| BE-03B | PARTIAL | `67aa52c` (plus `d61bbc7`, `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |
 | BE-05 | PARTIAL | `4ffa6d1` (plus `b4016ac`) |
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
