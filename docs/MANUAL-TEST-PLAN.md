@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 70 — correction outcome counts and source page context (BE-01, FE-01, FE-02)
+
+Frontend production build passed (`pnpm build`, 5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API solution `dotnet build` passed with 0 warnings and 0 errors; API and test projects compiled. The first API build caught and fixed one local-name conflict; a later build caught and fixed an xUnit analyzer warning in source. No test was executed, no SQL Server/migration, HTTP/API runtime, browser, lint or format checks were run. `git diff --check` passed.
+
+- Apply migration `20261208120000_AddDocumentOcrSkippedCorrections` to a disposable SQL Server. Confirm old job rows default to zero without rewriting historical outcome JSON, and new job DTOs return `pagesSkippedCorrections`.
+- Run attachment OCR where page 2 already has manual text, including a deliberate manual blank. Confirm OCR does not replace either correction, `pageOutcomes` marks the page `skipped_correction`, the count increases, and `PagesCompleted` equals the sum of success + blank + failure + skipped-correction categories. Confirm a page checkpoint is visible before the job finishes and retry/recovery does not double-count.
+- Enter OCR status after a terminal job and verify the summary labels pages skipped to preserve manual corrections; with a legacy response missing the field, confirm no misleading “0 skipped” segment appears.
+- Open an attachment at page 2 and switch among PDF source versions that have at least two pages; confirm page 2 is retained. Switch to a known one-page version and confirm invalid `p` is cleared. Try an unknown page count, then enter/leave workspace OCR and verify the correct source-specific query behavior remains. Check browser back/forward, keyboard and 1280/768/390 layouts. Manual acceptance remains pending; regression test source was compiled but not executed.
+
 ## Batch 69 — routed OCR failure/blank coverage and persisted page refresh (FE-01, BE-03, FE-03)
 
 Frontend production build passed (`pnpm build`, 5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API solution `dotnet build` passed (0 warnings, 0 errors; API and test projects compiled). `git diff --check` passed. No tests, reader-smoke script, browser, SQL Server, HTTP/API runtime, lint or format checks were run.

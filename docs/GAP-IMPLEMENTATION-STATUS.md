@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `7464786` `fix(ocr): count pages skipped for corrections` | BE-01, FE-01, FE-02 | Attachment OCR outcomes now include skipped manual corrections and a persisted count; page completion categories remain unique and consistent. Reader source switching preserves a valid selected page across PDF versions. OCR status exposes the skip count and hides it for older DTOs. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 warnings/errors; API/test projects compiled). No tests, migrations/SQL, API/HTTP or browser checks. | See Batch 70 in the manual plan. |
 | `fdefa70` `fix(ocr): refresh page results and cover reader failures` | FE-01, BE-03, FE-03 | Added opt-in controlled OCR failure/retry and blank-page coverage to the routed reader smoke harness. Tracked OCR emits generic file-scoped page/terminal refresh hints after durable writes; reader consumers join file and attachment groups and refetch job/text snapshots. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 warnings/errors). No tests, smoke script, browser, SQL, API/HTTP runtime, lint or format checks. | See Batch 69 in the manual plan. |
 | `96fea23` `fix(gaps): validate OCR pages and link Studio blockers` | BE-04, FE-10 | Unknown-count PDF OCR corrections now inspect the stored source with PDFium within the upload-size bound; an out-of-range source page is rejected, and unreadable sources retain the prior conservative 100-page fallback. Studio build errors link to loaded scans only when scan ID, page and version match. Frontend and API production builds passed (API 0 errors, 2 existing nullable warnings). No tests, browser, SQL, HTTP/API, lint or format checks. | See Batch 68 in the manual plan. |
 | `66f1108` `fix(studio): handle PDF text fallback failures` | BE-11 | If the glyph-safe image-only PDF composition also fails, the build now logs the barcode-scoped failure and returns the existing safe composition error; it does not update fallback lineage or continue toward derivative persistence. API solution build passed with 0 errors and 2 existing nullable warnings. No tests, SQL, HTTP/API runtime, browser, lint or format checks. | See Batch 67 in the manual plan. |
@@ -100,9 +101,9 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 |---|---|---|
 | FE-29 | DONE | `e7681be` |
 | BE-00B | DONE | `885a97e` |
-| FE-01 | PARTIAL | `21a72d9` (plus `4887f00` and `fdefa70`) |
+| FE-01 | PARTIAL | `21a72d9` (plus `4887f00`, `fdefa70` and `7464786`) |
 | BE-00 | DONE | `eeae9dd` |
-| BE-01 | PARTIAL | `429c8b6` (plus `d94dbb5` and `2afe223`) |
+| BE-01 | PARTIAL | `429c8b6` (plus `d94dbb5`, `2afe223` and `7464786`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18` and `96fea23`) |
 | BE-02 | PARTIAL | `56ef388` (plus `bb885b3`) |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938` and `fdefa70`) |
@@ -128,7 +129,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 
 | ID | Status | Latest implementation reference |
 |---|---|---|
-| FE-02 | PARTIAL | `99cdb10` (plus `b197762`, `cf2e5b4` and `63be29c`) |
+| FE-02 | PARTIAL | `99cdb10` (plus `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
 | FE-04 | PARTIAL | `32f744e` (plus `2706f64`, `69dc127`, `8401071`, `dd2450b` and `a5942d2`) |
 | FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
