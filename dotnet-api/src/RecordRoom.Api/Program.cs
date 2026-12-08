@@ -522,7 +522,6 @@ else
 
 app.MapGet("/api/health", async (
     AppDbContext db,
-    ICacheService cache,
     IPrivateDocumentStore documentStore,
     IOcrEngineSelector ocrSelector,
     ILogger<Program> logger) =>
@@ -585,32 +584,18 @@ app.MapGet("/api/health", async (
         ? workerConnected ? "Persistent worker connected" : "Persistent worker unavailable"
         : "In-memory (non-persistent)";
 
-    // Redis is optional; it is reported separately and does not block core readiness.
-    var redisOk = cache.IsDistributed && cache.IsReachable;
-    var staleMinutes = Math.Clamp(app.Configuration.GetValue("Ocr:JobStaleMinutes", 15), 2, 1440);
-    var staleBefore = DateTime.UtcNow.AddMinutes(-staleMinutes);
-    int? stuckOcrJobs = null;
-    if (dbOk)
-    {
-        try
-        {
-            var staleAttachmentJobs = await db.DocumentOcrJobs.AsNoTracking().CountAsync(job =>
-                job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore));
-            var staleScanJobs = await db.ScanOcrJobs.AsNoTracking().CountAsync(job =>
-                job.Status == "Running" && (job.HeartbeatAt == null || job.HeartbeatAt <= staleBefore));
-            stuckOcrJobs = staleAttachmentJobs + staleScanJobs;
-        }
-        catch
-        {
-            // Null means the metric could not be measured; it must not look like zero.
-            logger.LogWarning("Readiness OCR job metric unavailable with category ocr_job_metric_unavailable.");
-        }
-    }
     var productionReady = dbOk && storageOk && persistentHangfire && workerConnected && ocrOk;
     var status = productionReady ? "Healthy" : "Degraded";
-    var payload = new DeploymentHealthDto(status, dbStatus, redisOk, hangfireStatus, DateTime.UtcNow,
-        storageStatus, ocrStatus, stuckOcrJobs);
-    return Results.Json(payload, statusCode: status == "Healthy" || !app.Environment.IsProduction()
+    if (!productionReady)
+    {
+        // This anonymous endpoint is also used by load balancers. Keep its body
+        // minimal; dependency categories belong in server-side diagnostics.
+        logger.LogWarning(
+            "Readiness degraded: database {DatabaseStatus}, storage {StorageStatus}, Hangfire {HangfireStatus}, OCR {OcrStatus}.",
+            dbStatus, storageStatus, hangfireStatus, ocrStatus);
+    }
+
+    return Results.Json(new { status }, statusCode: status == "Healthy" || !app.Environment.IsProduction()
         ? StatusCodes.Status200OK
         : StatusCodes.Status503ServiceUnavailable);
 }).WithTags("Health").AllowAnonymous();
@@ -628,16 +613,6 @@ static bool IsSameOrInside(string parentPath, string candidatePath)
             && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
             && !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal));
 }
-
-public sealed record DeploymentHealthDto(
-    string Status,
-    string Database,
-    bool Redis,
-    string Hangfire,
-    DateTime At,
-    string Storage,
-    string Ocr,
-    int? StuckOcrJobs);
 
 /// <summary>Exposed so the integration tests can boot the real pipeline.</summary>
 public partial class Program;

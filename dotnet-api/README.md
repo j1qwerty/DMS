@@ -128,11 +128,13 @@ Ocr__TessDataPath=/usr/share/tesseract-ocr/5/tessdata
 #### 4. Production dependency verification
 
 Use the target operating system and deployment profile for this check. The
-API's `/api/health` endpoint reports SQL connectivity and pending migrations,
-document-store writability, a connected persistent Hangfire worker, and
-availability of the selected OCR engine. Production returns HTTP `503` when
-one of those required dependencies is unavailable. `/api/config` is product
-configuration for clients; it is not the deployment-readiness endpoint.
+API's `/api/health` endpoint returns only the aggregate `Healthy` or `Degraded`
+state. Server-side logs carry dependency categories for SQL connectivity and
+pending migrations, document-store writability, a connected persistent
+Hangfire worker, and availability of the selected OCR engine. Production
+returns HTTP `503` when one of those required dependencies is unavailable.
+`/api/config` is product configuration for clients; it is not the
+deployment-readiness endpoint.
 
 Follow [Production dependency verification](PRODUCTION-DEPENDENCY-CHECKLIST.md)
 for the required configuration, expected readiness response, and the native

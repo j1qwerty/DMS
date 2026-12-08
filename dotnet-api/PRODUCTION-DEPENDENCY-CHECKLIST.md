@@ -67,12 +67,16 @@ curl --fail-with-body --silent --show-error http://127.0.0.1:5006/api/health
 curl --fail-with-body --silent --show-error https://api.example.org/api/health
 ```
 
-Both requests should return HTTP `200` with `status: "Healthy"`. Confirm the
-payload reports a connected database with no pending migrations, writable
-storage, a connected persistent Hangfire worker, and available selected OCR.
-Redis is reported separately and is not a readiness requirement for a
-single-node configuration. In Production, a missing required dependency should
-return HTTP `503`; do not route production traffic to a degraded instance.
+Both requests should return HTTP `200` with the minimal body
+`{"status":"Healthy"}`. The anonymous response intentionally omits dependency
+details; a healthy result means SQL connectivity with no pending migrations,
+writable storage, a connected persistent Hangfire worker, and the selected OCR
+engine are available. Redis is optional for a single-node configuration and is
+not a readiness requirement. In Production, a missing required dependency
+should return HTTP `503` with
+`{"status":"Degraded"}`; do not route production traffic to a degraded
+instance. For a failed probe, use server-side logs to identify the dependency
+category; do not expose detailed diagnostics through the public endpoint.
 
 The endpoint deliberately returns generic statuses. Review the service logs
 for diagnostics without copying credentials, tokens, connection strings or
