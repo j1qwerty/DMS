@@ -43,6 +43,7 @@ public sealed record PasswordResetRequest(string UserName, string Otp, string Pa
 // Locations -------------------------------------------------------------------
 
 public sealed record AreaDto(int Id, string Name, string Pincode, bool Active);
+public sealed record LocationRoomChoiceDto(int Id, string Code, string Name);
 
 public sealed record ShelfDto(
     int Id,

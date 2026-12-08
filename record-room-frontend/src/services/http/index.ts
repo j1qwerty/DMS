@@ -85,6 +85,9 @@ import {
   toStudioPdfImportJob,
   toScanOcrJob,
   toRoom,
+  toSection,
+  toShelf,
+  toUnit,
   toScanResult,
   toStats,
   toTimeline,
@@ -297,32 +300,42 @@ export const httpLocationsService: LocationsApi = {
     return list(await get<Dto[]>('/api/locations/rooms'), toRoom);
   },
 
+  async selectionRooms() {
+    return list(await get<Dto[]>('/api/locations/selection/rooms'), (dto) => ({
+      id: toId(dto.id as number),
+      code: String(dto.code ?? ''),
+      name: String(dto.name ?? ''),
+    }));
+  },
+
   async room(id) {
     const rooms = await httpLocationsService.listRooms();
     return rooms.find((room) => room.id === id) ?? null;
   },
 
   async sectionsOf(roomId) {
-    const room = await httpLocationsService.room(roomId);
-    return room?.sections ?? [];
+    return list(
+      await get<Dto[]>(`/api/locations/rooms/${toApiId(roomId, 'room')}/sections`),
+      (dto) => toSection(dto, roomId),
+    );
   },
 
   async unitsOf(sectionId) {
-    const rooms = await httpLocationsService.listRooms();
-    for (const room of rooms) {
-      const unit = room.storageUnits.find((item) => item.sectionId === sectionId);
-      if (unit) return [unit];
-    }
-    return [];
+    return list(
+      await get<Dto[]>(`/api/locations/sections/${toApiId(sectionId, 'section')}/almirahs`),
+      (dto) => {
+        const unit = toUnit(dto, '');
+        unit.sectionId = sectionId;
+        return unit;
+      },
+    );
   },
 
   async shelvesOf(almirahId) {
-    const rooms = await httpLocationsService.listRooms();
-    for (const room of rooms) {
-      const unit = room.storageUnits.find((item) => item.id === almirahId);
-      if (unit) return unit.shelves;
-    }
-    return [];
+    return list(
+      await get<Dto[]>(`/api/locations/almirahs/${toApiId(almirahId, 'almirah')}/shelves`),
+      (dto) => toShelf(dto, almirahId),
+    );
   },
 
   async findShelf(id) {

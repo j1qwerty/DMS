@@ -184,6 +184,8 @@ export interface RoomInput {
 
 export interface LocationsApi {
   listRooms(): Promise<Room[]>;
+  /** Lightweight root choices for forms that load one location branch at a time. */
+  selectionRooms(): Promise<Array<Pick<Room, 'id' | 'code' | 'name'>>>;
   addRoom(input: RoomInput): Promise<Result<Room>>;
   updateRoom(roomId: string, input: Partial<RoomInput>): Promise<Result<Room>>;
   /** Refused while the room still holds sections, almirahs or files. */

@@ -24,6 +24,26 @@ public class LocationsController(ILocationsService locations) : ControllerBase
         return Results.Ok(ApiResponse<RoomDto[]>.Ok(rooms.IsSuccess ? rooms.Value! : []));
     }
 
+    [HttpGet("selection/rooms")]
+    [Authorize(Policy = "perm:locations.view")]
+    public async Task<IResult> SelectionRooms(CancellationToken ct) =>
+        Results.Ok(ApiResponse<LocationRoomChoiceDto[]>.Ok(await locations.SelectionRoomsAsync(ct)));
+
+    [HttpGet("rooms/{roomId:int}/sections")]
+    [Authorize(Policy = "perm:locations.view")]
+    public async Task<IResult> Sections(int roomId, CancellationToken ct) =>
+        Results.Ok(ApiResponse<SectionDto[]>.Ok(await locations.SectionsAsync(roomId, ct)));
+
+    [HttpGet("sections/{sectionId:int}/almirahs")]
+    [Authorize(Policy = "perm:locations.view")]
+    public async Task<IResult> Almirahs(int sectionId, CancellationToken ct) =>
+        Results.Ok(ApiResponse<StorageUnitDto[]>.Ok(await locations.AlmirahsAsync(sectionId, ct)));
+
+    [HttpGet("almirahs/{almirahId:int}/shelves")]
+    [Authorize(Policy = "perm:locations.view")]
+    public async Task<IResult> Shelves(int almirahId, CancellationToken ct) =>
+        Results.Ok(ApiResponse<ShelfDto[]>.Ok(await locations.ShelvesAsync(almirahId, ct)));
+
     [HttpGet("rooms/{id:int}")]
     [Authorize(Policy = "perm:locations.view")]
     public async Task<IResult> Room(int id, CancellationToken ct)

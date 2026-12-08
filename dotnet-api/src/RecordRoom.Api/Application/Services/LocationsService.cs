@@ -15,6 +15,10 @@ namespace RecordRoom.Api.Application.Services;
 public interface ILocationsService
 {
     Task<Result<RoomDto[]>> RoomsAsync(CancellationToken ct = default);
+    Task<LocationRoomChoiceDto[]> SelectionRoomsAsync(CancellationToken ct = default);
+    Task<SectionDto[]> SectionsAsync(int roomId, CancellationToken ct = default);
+    Task<StorageUnitDto[]> AlmirahsAsync(int sectionId, CancellationToken ct = default);
+    Task<ShelfDto[]> ShelvesAsync(int almirahId, CancellationToken ct = default);
     Task<RoomDto?> RoomAsync(int id, CancellationToken ct = default);
     Task<Result<RoomDto>> AddRoomAsync(RoomInput input, CancellationToken ct = default);
     Task<Result<RoomDto>> UpdateRoomAsync(int id, RoomInput input, CancellationToken ct = default);
@@ -99,6 +103,41 @@ public sealed class LocationsService(
 
     public async Task<Result<RoomDto[]>> RoomsAsync(CancellationToken ct = default) =>
         Result<RoomDto[]>.Ok(await LoadRoomsAsync(ct));
+
+    public async Task<LocationRoomChoiceDto[]> SelectionRoomsAsync(CancellationToken ct = default) =>
+        await db.Rooms.AsNoTracking()
+            .OrderBy(r => r.Code)
+            .Select(r => new LocationRoomChoiceDto(r.Id, r.Code, r.Name))
+            .ToArrayAsync(ct);
+
+    public async Task<SectionDto[]> SectionsAsync(int roomId, CancellationToken ct = default)
+    {
+        var sections = await db.Sections.AsNoTracking()
+            .Where(s => s.RoomId == roomId)
+            .OrderBy(s => s.Code)
+            .ToArrayAsync(ct);
+        return sections.Select(s => new SectionDto(s.Id, s.RoomId, s.Code, s.Name,
+            Display.Storage(s.Status), [])).ToArray();
+    }
+
+    public async Task<StorageUnitDto[]> AlmirahsAsync(int sectionId, CancellationToken ct = default)
+    {
+        var units = await db.StorageUnits.AsNoTracking()
+            .Where(u => u.SectionId == sectionId)
+            .OrderBy(u => u.Code)
+            .ToListAsync(ct);
+        return units.Select(u => ToUnit(u, new Dictionary<int, int>())).ToArray();
+    }
+
+    public async Task<ShelfDto[]> ShelvesAsync(int almirahId, CancellationToken ct = default)
+    {
+        var shelves = await db.Shelves.AsNoTracking()
+            .Where(s => s.StorageUnitId == almirahId)
+            .OrderBy(s => s.PositionOrder)
+            .ThenBy(s => s.Code)
+            .ToListAsync(ct);
+        return shelves.Select(s => ToShelf(s, 0)).ToArray();
+    }
 
     public async Task<RoomDto?> RoomAsync(int id, CancellationToken ct = default)
     {

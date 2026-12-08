@@ -34,9 +34,11 @@ import type {
   FileCreateInput,
   FileType,
   RecordKind,
+  Section,
+  Shelf,
   StorageStatus,
+  StorageUnit,
 } from '../types';
-import type { RecordRoomService } from '../services/contracts';
 
 const FILE_TYPES: FileType[] = ['Letter', 'File', 'Register', 'Map', 'Drawing', 'Report'];
 const DOCUMENT_SIZES: DocumentSize[] = ['A0', 'A1', 'A2', 'A3', 'A4', 'Other'];
@@ -116,36 +118,52 @@ async function fingerprint(file: File): Promise<string | undefined> {
   }
 }
 
-/** Flatten the service's nested room hierarchy into shelf selector rows. */
-async function loadShelfPaths(service: RecordRoomService): Promise<ShelfPath[]> {
-  const rooms = await service.locations.listRooms();
-  // listRooms already returns the nested location tree. Flatten that response
-  // once instead of re-fetching the same tree for every room and shelf branch.
-  return rooms.flatMap((room) =>
-    room.sections.flatMap((section) =>
-      room.storageUnits
-        .filter((unit) => unit.sectionId === section.id)
-        .flatMap((unit) =>
-          unit.shelves.map((shelf) => ({
-            id: shelf.id,
-            status: shelf.status,
-            roomId: room.id,
-            roomLabel: `${room.code} — ${room.name}`,
-            sectionId: section.id,
-            sectionLabel: `${section.code} — ${section.name}`,
-            almirahId: unit.id,
-            almirahLabel: `${unit.code} — ${unit.name}`,
-            barcode: shelf.barcode,
-            code: shelf.code,
-            capacity: shelf.capacity,
-            occupied: shelf.occupied,
-            free: shelf.capacity - shelf.occupied,
-            label: `${room.code} / ${section.code} / ${unit.code} / ${shelf.code}`,
-            blockedLabel: `${room.code} / ${unit.code} / ${shelf.code}`,
-            path: [room.code, section.code, unit.code, shelf.code].filter(Boolean).join(' / '),
-          })),
-        ),
-    ),
+function shelfPathsForSelection(
+  room: { id: string; code: string; name: string } | undefined,
+  section: Section | undefined,
+  almirah: StorageUnit | undefined,
+  shelves: Shelf[],
+): ShelfPath[] {
+  if (!room || !section || !almirah) return [];
+  return shelves.map((shelf) => ({
+    id: shelf.id,
+    status: shelf.status,
+    roomId: room.id,
+    roomLabel: `${room.code} — ${room.name}`,
+    sectionId: section.id,
+    sectionLabel: `${section.code} — ${section.name}`,
+    almirahId: almirah.id,
+    almirahLabel: `${almirah.code} — ${almirah.name}`,
+    barcode: shelf.barcode,
+    code: shelf.code,
+    capacity: shelf.capacity,
+    occupied: shelf.occupied,
+    free: shelf.capacity - shelf.occupied,
+    label: `${room.code} / ${section.code} / ${almirah.code} / ${shelf.code}`,
+    blockedLabel: `${room.code} / ${almirah.code} / ${shelf.code}`,
+    path: [room.code, section.code, almirah.code, shelf.code].filter(Boolean).join(' / '),
+  }));
+}
+
+function LocationLoadStatus({ text }: { text: string }) {
+  return (
+    <p className="muted mt-1.5 text-xs" role="status">
+      {text}
+    </p>
+  );
+}
+
+function LocationLoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <div
+      className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base bg-[var(--rr-bg)] px-2 py-1.5"
+      role="alert"
+    >
+      <p className="text-xs text-[var(--rr-danger)]">{text}</p>
+      <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
   );
 }
 
@@ -295,10 +313,54 @@ export function NewFilePage() {
     shelfId: recordRoom ? draft.shelfId : '',
   };
 
-  const { data: shelfPaths } = useQuery(
-    () => (recordRoom ? loadShelfPaths(service) : Promise.resolve([] as ShelfPath[])),
+  const {
+    data: roomOptions,
+    loading: roomsLoading,
+    error: roomsError,
+    reload: reloadRooms,
+  } = useQuery(
+    () => (recordRoom ? service.locations.selectionRooms() : Promise.resolve([])),
     [recordRoom],
-    [] as ShelfPath[],
+    [] as Array<{ id: string; code: string; name: string }>,
+  );
+  const {
+    data: sectionOptions,
+    loading: sectionsLoading,
+    error: sectionsError,
+    reload: reloadSections,
+  } = useQuery(
+    () =>
+      recordRoom && selectedRoomId
+        ? service.locations.sectionsOf(selectedRoomId)
+        : Promise.resolve([] as Section[]),
+    [recordRoom, selectedRoomId],
+    [] as Section[],
+  );
+  const {
+    data: almirahOptions,
+    loading: almirahsLoading,
+    error: almirahsError,
+    reload: reloadAlmirahs,
+  } = useQuery(
+    () =>
+      recordRoom && selectedSectionId
+        ? service.locations.unitsOf(selectedSectionId)
+        : Promise.resolve([] as StorageUnit[]),
+    [recordRoom, selectedSectionId],
+    [] as StorageUnit[],
+  );
+  const {
+    data: selectedShelves,
+    loading: shelvesLoading,
+    error: shelvesError,
+    reload: reloadShelves,
+  } = useQuery(
+    () =>
+      recordRoom && selectedAlmirahId
+        ? service.locations.shelvesOf(selectedAlmirahId)
+        : Promise.resolve([] as Shelf[]),
+    [recordRoom, selectedAlmirahId],
+    [] as Shelf[],
   );
   const { data: areas } = useQuery(
     () => (recordRoom ? service.locations.areas() : Promise.resolve([] as Area[])),
@@ -306,48 +368,16 @@ export function NewFilePage() {
     [] as Area[],
   );
 
-  const roomOptions = useMemo(
-    () => [
-      ...new Map(
-        shelfPaths.map((path) => [path.roomId, { id: path.roomId, label: path.roomLabel }]),
-      ).values(),
-    ],
-    [shelfPaths],
-  );
-  const sectionOptions = useMemo(
-    () => [
-      ...new Map(
-        shelfPaths
-          .filter((path) => !selectedRoomId || path.roomId === selectedRoomId)
-          .map((path) => [path.sectionId, { id: path.sectionId, label: path.sectionLabel }]),
-      ).values(),
-    ],
-    [shelfPaths, selectedRoomId],
-  );
-  const almirahOptions = useMemo(
-    () => [
-      ...new Map(
-        shelfPaths
-          .filter(
-            (path) =>
-              (!selectedRoomId || path.roomId === selectedRoomId) &&
-              (!selectedSectionId || path.sectionId === selectedSectionId),
-          )
-          .map((path) => [path.almirahId, { id: path.almirahId, label: path.almirahLabel }]),
-      ).values(),
-    ],
-    [shelfPaths, selectedRoomId, selectedSectionId],
+  const selectedRoom = roomOptions.find((room) => room.id === selectedRoomId);
+  const selectedSection = sectionOptions.find((section) => section.id === selectedSectionId);
+  const selectedAlmirah = almirahOptions.find((almirah) => almirah.id === selectedAlmirahId);
+  const shelfPaths = useMemo(
+    () => shelfPathsForSelection(selectedRoom, selectedSection, selectedAlmirah, selectedShelves),
+    [selectedRoom, selectedSection, selectedAlmirah, selectedShelves],
   );
   const shelfOptions = useMemo(
-    () =>
-      shelfPaths.filter(
-        (path) =>
-          path.status === 'Active' &&
-          (!selectedRoomId || path.roomId === selectedRoomId) &&
-          (!selectedSectionId || path.sectionId === selectedSectionId) &&
-          (!selectedAlmirahId || path.almirahId === selectedAlmirahId),
-      ),
-    [shelfPaths, selectedRoomId, selectedSectionId, selectedAlmirahId],
+    () => shelfPaths.filter((path) => path.status === 'Active'),
+    [shelfPaths],
   );
   const blockedShelves = useMemo(
     () => shelfPaths.filter((path) => path.status !== 'Active'),
@@ -1286,6 +1316,7 @@ export function NewFilePage() {
                       <SelectInput
                         id="file-room"
                         value={selectedRoomId}
+                        disabled={roomsLoading || Boolean(roomsError)}
                         onChange={(event) => {
                           setSelectedRoomId(event.target.value);
                           setSelectedSectionId('');
@@ -1296,10 +1327,15 @@ export function NewFilePage() {
                         <option value="">Not placed yet</option>
                         {roomOptions.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {item.label}
+                            {item.code} — {item.name}
                           </option>
                         ))}
                       </SelectInput>
+                      {roomsLoading && <LocationLoadStatus text="Loading rooms…" />}
+                      {roomsError && <LocationLoadError text="Could not load rooms." onRetry={reloadRooms} />}
+                      {!roomsLoading && !roomsError && roomOptions.length === 0 && (
+                        <LocationLoadStatus text="No rooms are configured." />
+                      )}
                     </Field>
                     <Field label="Section" htmlFor="file-section">
                       <SelectInput
@@ -1310,15 +1346,20 @@ export function NewFilePage() {
                           setSelectedAlmirahId('');
                           set('shelfId', '');
                         }}
-                        disabled={!selectedRoomId}
+                        disabled={!selectedRoomId || sectionsLoading || Boolean(sectionsError)}
                       >
                         <option value="">Select a section</option>
                         {sectionOptions.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {item.label}
+                            {item.code} — {item.name}
                           </option>
                         ))}
                       </SelectInput>
+                      {sectionsLoading && <LocationLoadStatus text="Loading sections…" />}
+                      {sectionsError && <LocationLoadError text="Could not load sections." onRetry={reloadSections} />}
+                      {!sectionsLoading && !sectionsError && selectedRoomId && sectionOptions.length === 0 && (
+                        <LocationLoadStatus text="No sections are configured for this room." />
+                      )}
                     </Field>
                     <Field label="Almirah / rack" htmlFor="file-almirah">
                       <SelectInput
@@ -1328,15 +1369,20 @@ export function NewFilePage() {
                           setSelectedAlmirahId(event.target.value);
                           set('shelfId', '');
                         }}
-                        disabled={!selectedSectionId}
+                        disabled={!selectedSectionId || almirahsLoading || Boolean(almirahsError)}
                       >
                         <option value="">Select an almirah or rack</option>
                         {almirahOptions.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {item.label}
+                            {item.code} — {item.name}
                           </option>
                         ))}
                       </SelectInput>
+                      {almirahsLoading && <LocationLoadStatus text="Loading almirahs…" />}
+                      {almirahsError && <LocationLoadError text="Could not load almirahs." onRetry={reloadAlmirahs} />}
+                      {!almirahsLoading && !almirahsError && selectedSectionId && almirahOptions.length === 0 && (
+                        <LocationLoadStatus text="No almirahs are configured for this section." />
+                      )}
                     </Field>
                     <Field
                       label="Shelf"
@@ -1344,15 +1390,24 @@ export function NewFilePage() {
                       error={errorsFor('shelfId')}
                       hint={
                         warningFor('shelfId') ??
-                        (selectedRoomId
-                          ? `${shelfOptions.length} active shelves available`
-                          : 'Empty keeps the file unplaced')
+                        (shelvesError
+                          ? 'Shelf lookup failed. Retry the request below.'
+                          : selectedAlmirahId
+                            ? shelfOptions.length > 0
+                              ? `${shelfOptions.length} active shelves available`
+                              : 'No shelves are configured for this almirah.'
+                            : selectedSectionId
+                              ? 'Select an almirah to load its shelves'
+                              : selectedRoomId
+                                ? 'Select a section to continue'
+                                : 'Empty keeps the file unplaced')
                       }
                       className="sm:col-span-2"
                     >
                       <SelectInput
                         id="file-shelf"
                         value={form.shelfId}
+                        disabled={!selectedAlmirahId || shelvesLoading || Boolean(shelvesError)}
                         onChange={(event) => set('shelfId', event.target.value)}
                         invalid={Boolean(errorsFor('shelfId'))}
                       >
@@ -1363,6 +1418,8 @@ export function NewFilePage() {
                           </option>
                         ))}
                       </SelectInput>
+                      {shelvesLoading && <LocationLoadStatus text="Loading shelves…" />}
+                      {shelvesError && <LocationLoadError text="Could not load shelves." onRetry={reloadShelves} />}
                     </Field>
                     <Field
                       label="Position on shelf (1–100)"
