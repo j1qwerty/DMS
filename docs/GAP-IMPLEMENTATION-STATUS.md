@@ -1,6 +1,6 @@
 # v2c gap implementation status
 
-Updated 2026-12-07. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
+Updated 2026-12-08. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
 
 ## Progress
 
@@ -25,6 +25,7 @@ Updated 2026-12-07. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `3888250` `fix(api): count active digitized pages as approved` | BE-15B | Digitization progress report now treats `Active` scan pages as approved in addition to `Approved`, matching the accepted-page semantics while retaining SQL child-count projection. API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, API runtime, browser, lint or format checks. | See Batch 55 in the manual plan. |
 | `99cdb10` `fix(frontend): explain invalid reader pages` | FE-02 | Shared Document/Full page/stored OCR page control now shows an accessible allowed range for invalid page entries and keeps the value editable; valid navigation remains URL-backed. Frontend production build passed (5,277 modules; existing Rollup warnings). No tests, browser, screenshots, API, SQL, lint or format checks. | See Batch 54 in the manual plan. |
 | `b439e57` `fix(api): bound Studio and compression reads` | BE-12 | ScanStudio processing/duplicate/build and PDF attachment/derivative compression now cap each stored source read at the configured document-store upload limit (maximum 48 MiB). Oversized sources fail or block the build before source replacement or derivative creation; duplicate storage errors are surfaced. API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL, migration, API runtime, browser, lint or format checks. Per-source buffers are bounded; aggregate build memory/concurrency and storage reconciliation/operations remain open. | See Batch 53 in the manual plan. |
 | `32f744e` `fix(gaps): refresh partial OCR results safely` | FE-04, BE-12 | Reader and Studio now reload persisted scan text after both Completed and Failed OCR jobs, exposing page results saved before a later failure. Studio immediately shows accepted job source revision and page counts. The shared attachment/import worker read now applies the 48 MiB bound and returns `resource_limit` before changing OCR or adding import pages, preserving committed checkpoints. Frontend build passed (5,277 modules; existing Rollup warnings); API build passed (0 errors, 2 existing nullable warnings; test project compiled). No tests, SQL/migrations, API/HTTP runtime, browser, lint or format checks. Compression and Studio service reads remain unbounded. | See Batch 52 in the manual plan. |
@@ -135,7 +136,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
 | BE-15 | PARTIAL | `81e53e6` (plus `03cac89`) |
-| BE-15B | PARTIAL | `b443773` |
+| BE-15B | PARTIAL | `3888250` (plus `b443773`) |
 
 ## P2/P3 — approved existing improvements
 
