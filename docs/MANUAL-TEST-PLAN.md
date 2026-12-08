@@ -1209,3 +1209,12 @@ Code commits: `5ada447` `fix(studio): copy saved OCR text (FE-10)`; `c9635b9` `f
 - **BE-16 health privacy/readiness:** In the Production profile confirm healthy is HTTP 200 `{"status":"Healthy"}` and unavailable required database, storage, persistent worker or OCR dependency is HTTP 503 `{"status":"Degraded"}`. Inspect server logs for useful categories without secrets or OCR content; confirm Redis remains optional for single-node readiness, `/api/config` is unchanged, and operators can still observe necessary signals through protected logs/metrics. Rehearse paired SQL/document-store restore.
 
 Manual acceptance remains pending; this batch is build-verified only.
+
+## Batch 84 — Paged worklist OCR aggregation and failed import cleanup retry
+
+Code commits: `cf09723` `fix(worklist): aggregate attachment OCR status (FE-14)`; `94d719b` `fix(import): retry failed raster cleanup (BE-03B)`. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` warnings). `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). `git diff --check` passed after removing one trailing blank line. No tests, migration, SQL/API/HTTP runtime, storage failure injection, browser/screenshots, lint or format checks were run.
+
+- **FE-14 OCR status aggregation:** With several attachments and multiple OCR attempts, page through the Worklist and verify only each current attachment's latest OCR state counts; older failed jobs do not inflate totals. Confirm search/status filters, stable row order, page totals, active-job refresh and failure retry. Verify callers without `files.view` receive neither attachment OCR nor Studio import counts, but retain permitted scan/page summaries. Inspect the SQL query plan for historical job volume and EF translation.
+- **BE-03B retryable raster cleanup:** Apply migration `20261208130000_AddStudioPdfRasterCleanupRetries` on SQL Server. Simulate a transient delete failure, restore storage and verify later bounded retry deletes only unreferenced deterministic keys. Verify existing failed jobs with known page bounds are enrolled while unknown-bound jobs are skipped; test 100-key bound, later-job fairness, duplicate/concurrent reconcilers, lease expiry after process interruption, 2/4/8/16-minute backoff, five-attempt exhaustion and safe logs. Confirm committed scan-row blobs survive cleanup.
+
+Manual acceptance remains pending; this batch is build-verified only.

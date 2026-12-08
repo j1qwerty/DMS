@@ -25,6 +25,8 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `94d719b` `fix(import): retry failed raster cleanup (BE-03B)` | BE-03B | Failed Studio imports with a known bounded page count retain durable cleanup-pending state, reference-check every deterministic key, retry with a lease/backoff, and stop after five failed passes. Migration `20261208130000_AddStudioPdfRasterCleanupRetries` enrolls known-bound failed rows. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No SQL/migration/runtime tests. | See Batch 84 in the manual plan. |
+| `cf09723` `fix(worklist): aggregate attachment OCR status (FE-14)` | FE-14 | Latest attachment OCR queued/running/failed counts now come from the existing paged worklist response; per-file document/job request fan-out is removed. Counts are hidden without `files.view`; local demo states no durable OCR jobs. Frontend and API solution builds passed. No tests, SQL/HTTP runtime or browser checks. | See Batch 84 in the manual plan. |
 | `240b78b` `fix(api): minimize public readiness response (BE-16)` | BE-16 | Anonymous `/api/health` now exposes only aggregate status; production degraded readiness still returns 503, while bounded dependency categories remain in server logs. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, deployment, SQL, runtime or HTTP checks. | See Batch 83 in the manual plan. |
 | `c9635b9` `fix(ocr): persist upload recognition jobs (BE-02)` | BE-01/02 | Non-Studio attachment uploads now persist a source-version and OCR-engine-qualified job in the same transaction as the attachment, then dispatch through the durable worker/reconciler. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL or Hangfire/runtime checks. | See Batch 83 in the manual plan. |
 | `5ada447` `fix(studio): copy saved OCR text (FE-10)` | FE-10 | Studio OCR inspector can copy the focused scan's saved text, disables copy for blank text and announces clipboard success/failure without carrying feedback to a different source/text. Frontend `pnpm build` passed (5,285 modules; known warnings). No tests/browser checks. | See Batch 83 in the manual plan. |
@@ -151,13 +153,13 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `5ada447` (plus `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
-| FE-14 | PARTIAL | `ac77ec2` (plus `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
+| FE-14 | PARTIAL | `cf09723` (plus `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
 | FE-21 | PARTIAL | `67aa52c` (plus `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `a4f0c77` (plus `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
-| BE-03B | PARTIAL | `ac77ec2` (plus `67aa52c`, `d61bbc7`, `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |
+| BE-03B | PARTIAL | `94d719b` (plus `ac77ec2`, `67aa52c`, `d61bbc7`, `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |
 | BE-05 | PARTIAL | `4ffa6d1` (plus `b4016ac`) |
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
