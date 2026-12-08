@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `96fea23` `fix(gaps): validate OCR pages and link Studio blockers` | BE-04, FE-10 | Unknown-count PDF OCR corrections now inspect the stored source with PDFium within the upload-size bound; an out-of-range source page is rejected, and unreadable sources retain the prior conservative 100-page fallback. Studio build errors link to loaded scans only when scan ID, page and version match. Frontend and API production builds passed (API 0 errors, 2 existing nullable warnings). No tests, browser, SQL, HTTP/API, lint or format checks. | See Batch 68 in the manual plan. |
 | `66f1108` `fix(studio): handle PDF text fallback failures` | BE-11 | If the glyph-safe image-only PDF composition also fails, the build now logs the barcode-scoped failure and returns the existing safe composition error; it does not update fallback lineage or continue toward derivative persistence. API solution build passed with 0 errors and 2 existing nullable warnings. No tests, SQL, HTTP/API runtime, browser, lint or format checks. | See Batch 67 in the manual plan. |
 | `93e0cec` `feat(studio): show persisted PDF import status (FE-11)` | FE-11 | Studio reads persisted import jobs for the selected file's PDF attachments with ≤4 concurrent requests; status separates requested/queued/running/completed/failed, polls active jobs only, and offers retry for status-read failures. Local mode explains its limitation. Frontend production build passed (5,282 modules; existing Rollup warnings). No tests, browser/screenshots, API, SQL, lint or format checks. | See Batch 66 in the manual plan. |
 | `dbc8dad` `refactor(studio): isolate compare inspector (FE-10)` | FE-10 | Extracted the Studio Original/Processed pane; parent retains source identity/URLs/close state. Existing labels, responsive layout and missing-preview fallback remain. Frontend production build passed (5,282 modules; existing Rollup warnings). No tests, browser/screenshots, API, SQL, lint or format checks. | See Batch 65 in the manual plan. |
@@ -101,7 +102,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-01 | PARTIAL | `21a72d9` (plus `4887f00`) |
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | PARTIAL | `429c8b6` (plus `d94dbb5` and `2afe223`) |
-| BE-04 | PARTIAL | `672128d` (plus `e5dfc18`) |
+| BE-04 | PARTIAL | `672128d` (plus `e5dfc18` and `96fea23`) |
 | BE-02 | PARTIAL | `56ef388` (plus `bb885b3`) |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938`) |
 | FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762` and `e5dfc18`) |
@@ -130,7 +131,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-04 | PARTIAL | `32f744e` (plus `2706f64`, `69dc127`, `8401071`, `dd2450b` and `a5942d2`) |
 | FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
-| FE-10 | PARTIAL | `a4f0c77` (plus `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7` and `d94dbb5`) |
+| FE-10 | PARTIAL | `a4f0c77` (plus `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `9be9ec2` (plus `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |

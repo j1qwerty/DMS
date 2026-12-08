@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 68 — OCR source-page bounds and Studio blocker navigation (BE-04, FE-10)
+
+Frontend production build passed (`pnpm build`, 5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API solution `dotnet build` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). `git diff --check` passed. No tests, SQL Server, migrations, HTTP/API runtime, browser/screenshots, lint or format checks were run.
+
+- For a stored two-page PDF whose metadata `PageCount` is null, save OCR correction to page 2 and confirm it succeeds; attempt page 3 and confirm a page-bound error with no text or revision change. Repeat with known page count to ensure its existing path remains exact.
+- Cover missing source bytes, a PDFium-unreadable/encrypted source and a stored content size that is inconsistent with the stream; confirm the bounded 100-page fallback behavior remains safe and correction changes no source bytes. Check cancellation during source read.
+- Produce a Studio PDF build failure naming one or more approved scans. Confirm each **Open page** action appears only when scan ID, page number and version match the currently loaded scan, and opens that exact page through `?page=<scanId>` without losing source context.
+- Confirm mismatched/stale identities, deleted/unloaded scans and generic build errors do not get links. Check keyboard activation, focus visibility, repeated blockers, desktop/390px wrapping and screen-reader labels. Manual acceptance remains pending; added regression source was not executed.
+
 ## Batch 67 — PDF image-only fallback failure (BE-11)
 
 API solution `dotnet build` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). No tests, SQL Server, migration, HTTP/API runtime, browser, lint or format checks were run.
