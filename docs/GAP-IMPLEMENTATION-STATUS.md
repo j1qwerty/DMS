@@ -4,7 +4,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 ## Progress
 
-- **53 approved existing-fix/UI tasks:** 3 done, 4 build-pass, 46 partial, 0 untouched.
+- **53 approved existing-fix/UI tasks:** 3 done, 5 build-pass, 45 partial, 0 untouched.
 - These labels are not a count of findings with no code: most PARTIAL findings already have one or more commits and build evidence. PARTIAL means the report card still has implementation follow-up or final acceptance open; consult each card and the manual plan for the actual remaining work.
 - **11 optional feature additions (N1–N11):** deferred by owner. Do not implement without renewed approval.
 - **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
@@ -25,6 +25,8 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `2c9f880` `feat(studio): publish staged PDF replacements (BE-11)` | FE-11 | Durable Studio PDF import now accepts Append/Replace. Replace stores pages in hidden per-job staging and exact blob-key intent rows, then publishes only under a serializable workspace lock after checking source hash/version, workspace revision/membership, and current requester permission/admin role. Cleanup is bounded to 100 exact intents per pass with per-key retry backoff. Migration `20261208150000_AddStudioPdfReplacementStaging`. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/migration/runtime or browser checks. | See Batch 87 in the manual plan. |
+| `5bbb026` `fix(studio): queue stored PDF imports in Studio (FE-11)` | FE-11 | Stored-PDF import in API mode now queues durable Append/Replace work, shows mode-specific state/progress and conflict feedback, and refreshes Studio only after the selected job completes. Local mode explicitly reports that durable staging is unsupported. Frontend production build passed (5,285 modules; known SignalR annotation/empty `pretext` warnings). No tests or browser/screenshots. | See Batch 87 in the manual plan. |
 | `f1ca215` `fix(reports): neutralize Unicode CSV controls (BE-15B)` | BE-15B | Shared API export boundary now detects all Unicode control characters plus whitespace/BOM before spreadsheet formula markers; non-string numeric cells and CsvHelper quoting are unchanged across all eight report exports. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests or spreadsheet checks. | See Batch 86 in the manual plan. |
 | `ec6e76e` `fix(storage): retry superseded scan blob cleanup (BE-12)` | BE-12 | Studio processed-image replacement/revert now writes exact superseded-key cleanup intent in the source transaction; a minutely worker retries only those keys after checking both original and processed references. Migration `20261208140000_AddProcessedScanBlobCleanupIntents`. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No migration/SQL/runtime checks. | See Batch 85 in the manual plan. |
 | `d6966e1` `perf(locations): load New File branches on demand (FE-21)` | FE-21 | New File loads room choices, then sections/almirahs/shelves only for the selected branch. API routes keep `recordRoom` feature and `locations.view` guards; loading, empty and retry UI is shown per branch. Frontend and API solution builds passed. No tests, SQL/HTTP or browser checks. | See Batch 85 in the manual plan. |
@@ -155,7 +157,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-06 | PARTIAL | `2d04a39` (plus `ceb5500`, `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `5ada447` (plus `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
-| FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
+| FE-11 | BUILD PASS | `5bbb026`, `2c9f880` (plus `dcab3c9`, `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `cf09723` (plus `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
