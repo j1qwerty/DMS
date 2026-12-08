@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `ceb5500` `fix(gaps): close reader and workflow edges` | BE-09, FE-06, FE-14, FE-20 | Scan registration/upload now use the workspace transaction lock before version/order allocation and page upload lock; reader text cache rejects source-generation-stale writes; Worklist status filter is URL-backed; issue cart checks ref-backed current rows so concurrent lookups cannot add the same file twice. API solution build passed with 2 existing nullable warnings and 0 errors; frontend build passed (5,284 modules; existing SignalR annotation/empty `pretext` warnings). Regression sources added for scan version allocation and worklist status parsing but not executed. No tests, SQL or browser checks. | See Batch 75 in the manual plan. |
 | `c657b80` `fix(gaps): scope OCR status and document desk actions` | BE-01, FE-10, FE-19, FE-20 | Latest scan OCR job reads can be source/revision-qualified end-to-end; reconnect recovery retries desired group restoration and notifies queries only after success; Studio adds a direct small-screen jump to document versions; non-barcode issue scans require one exact file-number match and no longer accept a fuzzy first result. API solution build passed (0 warnings/errors; API/test projects compiled). Frontend build passed (5,284 modules; existing SignalR annotation and empty `pretext` warnings); added file-number helper regression source, not executed. No tests, SQL/API runtime or browser checks. | See Batch 74 in the manual plan. |
 | `a0fd853` `fix(gaps): cap studio builds and recover missing OCR` | BE-02, BE-12, FE-17 | Legacy OCR now retries `source_missing` through its existing bounded Hangfire policy; Studio PDF build limits one build's retained scan source bytes to 192 MiB; shell back navigation resolves review detail deep links to the review queue. API solution build passed (0 warnings/errors; API/test projects compiled); frontend production build passed (5,283 modules; existing SignalR annotation and empty `pretext` chunk warnings). Regression source added for retry policy and navigation but not executed. No tests, SQL, API runtime or browser checks. | See Batch 73 in the manual plan. |
 | `a5a5c3f` `fix(gaps): harden custody and session workflows` | BE-07B, BE-08B, BE-16A, FE-05, FE-13 | Upload notifications require `MapsEnabled` and `files.view`; reconciliation has request-key idempotency with stored original outcome; account identity/access changes close and broadcast session revocations; OCR conflict recovery selects the latest revision; page review can compare Original/Processed variants without changing selection. Frontend production build passed (5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings); API solution build passed (0 warnings/errors; API/test projects compiled). Regression source added but no tests, SQL/migration, HTTP/API runtime or browser checks. | See Batch 72 in the manual plan. |
@@ -119,13 +120,13 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-16A | PARTIAL | `a5a5c3f` (plus `8c0e439` and `e5dfc18`) |
 | BE-08 | PARTIAL | `672128d` (plus `2158883`) |
 | BE-08B | PARTIAL | `a5a5c3f` (plus `bcb2f5c` and `bbe16f4`) |
-| BE-09 | PARTIAL | `56ef388` (plus `e5dfc18`) |
+| BE-09 | PARTIAL | `ceb5500` (plus `56ef388` and `e5dfc18`) |
 | FE-12 | PARTIAL | `56ef388` (plus `1884677`) |
 | FE-28 | PARTIAL | `1884677` |
 | FE-13 | PARTIAL | `a5a5c3f` (plus `dcab3c9`, `2706f64` and `e5dfc18`) |
 | BE-11 | PARTIAL | `8c57bd7` (plus `0bb0c69`, `41464ec` and `66f1108`) |
 | FE-31 | PARTIAL | `56ef388` (plus `e3743d6` and `e5dfc18`) |
-| FE-20 | PARTIAL | `c657b80` (plus `56ef388` and `a355a7e`) |
+| FE-20 | PARTIAL | `ceb5500` (plus `c657b80`, `56ef388` and `a355a7e`) |
 | BE-16 | PARTIAL | `56ef388` (plus `e5dfc18`) |
 | BE-18 | PARTIAL | `1f15fa0` |
 
@@ -135,11 +136,11 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 |---|---|---|
 | FE-02 | PARTIAL | `99cdb10` (plus `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
 | FE-04 | PARTIAL | `32f744e` (plus `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
-| FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
+| FE-06 | PARTIAL | `ceb5500` (plus `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `c657b80` (plus `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
-| FE-14 | PARTIAL | `9be9ec2` (plus `b81ef48` and `1884677`) |
+| FE-14 | PARTIAL | `ceb5500` (plus `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `a0fd853` (plus `5aab0a6`, `dd2450b` and `655633c`) |
 | FE-21 | PARTIAL | `6339163` (plus `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
