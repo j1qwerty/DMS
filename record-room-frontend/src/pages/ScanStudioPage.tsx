@@ -11,15 +11,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  ArrowClockwise,
-  ArrowCounterClockwise,
   ArrowLeft,
   ArrowRight,
   ArrowsDownUp,
-  ArrowsInLineHorizontal,
   ArrowsOut,
   CheckCircle,
-  Copy,
   DownloadSimple,
   FilePdf,
   FloppyDisk,
@@ -27,7 +23,6 @@ import {
   Plus,
   Spinner,
   TextAa,
-  Trash,
   X,
   XCircle,
 } from '@phosphor-icons/react';
@@ -39,6 +34,7 @@ import { Field, TextArea, TextInput } from '../components/ui/Field';
 import { StatusBadge } from '../components/ui/Flash';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PageImageViewer } from '../components/files/PageImageViewer';
+import { StudioPageTools } from '../components/studio/StudioPageTools';
 import { OcrRunStatus } from '../components/files/OcrRunStatus';
 import { describeScanOcrJob } from '../components/files/scanOcrJobStatus';
 import { service } from '../services';
@@ -2479,146 +2475,22 @@ export function ScanStudioPage() {
             </div>
           </div>
 
-          <div
-            role="group"
-            aria-label="Page tools"
-            className="flex flex-wrap items-start gap-2 border-b border-white/10 bg-slate-900 px-3 py-2 sm:gap-3 sm:px-4"
-          >
-            {lightboxScanImmutable && (
-              <p
-                role="status"
-                className="basis-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs leading-5 text-white/80"
-              >
-                Approved and active scan pages are immutable. An Admin must replace the page to
-                change it.
-              </p>
-            )}
-            {!lightboxScanImmutable && (
-              <div role="group" aria-label="Adjust page" className="min-w-0">
-              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
-                Adjust
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void lightboxRotate(270)}
-                  disabled={busy}
-                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-                  title="Rotate this page 90° left"
-                  aria-label="Rotate page 90 degrees left"
-                >
-                  <ArrowCounterClockwise size={15} /> Left
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void lightboxRotate(90)}
-                  disabled={busy}
-                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-                  title="Rotate this page 90° right"
-                  aria-label="Rotate page 90 degrees right"
-                >
-                  <ArrowClockwise size={15} /> Right
-                </button>
-                <select
-                  className="h-9 max-w-full rounded-lg border border-white/20 bg-white/10 px-2 text-xs font-semibold text-white outline-none"
-                  defaultValue=""
-                  disabled={busy}
-                  aria-label="Choose page enhancement"
-                  onChange={(event) => {
-                    const operation = event.target.value;
-                    event.target.value = '';
-                    if (operation) void lightboxEnhance(operation);
-                  }}
-                >
-                  <option value="" className="text-[var(--rr-text)]">
-                    Enhance…
-                  </option>
-                  {ENHANCEMENTS.map((operation) => (
-                    <option key={operation} value={operation} className="text-[var(--rr-text)]">
-                      {operation}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              </div>
-            )}
-
-            <div role="group" aria-label="Inspect page" className="min-w-0">
-              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
-                Inspect
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => (showOcr ? setShowOcr(false) : showOcrInspector())}
-                  className={cn(
-                    'focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
-                    showOcr
-                      ? 'bg-[var(--rr-accent-fill)] text-white'
-                      : 'bg-white/10 text-white hover:bg-white/20',
-                  )}
-                  aria-pressed={showOcr}
-                >
-                  <TextAa size={15} /> {showOcr ? 'Hide OCR text' : 'View OCR text'}
-                </button>
-                {lightboxScan.hasProcessed && (
-                  <button
-                    type="button"
-                    onClick={() => void lightboxCompare()}
-                    className={cn(
-                      'focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition',
-                      compareUrl
-                        ? 'bg-[var(--rr-accent-fill)] text-white'
-                        : 'bg-white/10 text-white hover:bg-white/20',
-                    )}
-                    title="Compare the processed copy with the original"
-                  >
-                    <ArrowsInLineHorizontal size={15} /> Compare copies
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {!lightboxScanImmutable && (
-              <div role="group" aria-label="Manage page" className="min-w-0">
-              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
-                Manage
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {lightboxScan.hasProcessed && (
-                  <button
-                    type="button"
-                    onClick={() => void lightboxRevert()}
-                    disabled={busy}
-                    className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-                    title="Remove the processed copy and use the original scan"
-                  >
-                    Restore original
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void lightboxDuplicate()}
-                  disabled={busy}
-                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-40"
-                  title="Create a separate copy of this page"
-                  aria-label={`Duplicate page ${lightboxScan.pageNo}`}
-                >
-                  <Copy size={15} /> Duplicate
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDeleteTarget(lightboxScan)}
-                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--rr-danger)_25%,transparent)] px-3 py-2 text-xs font-semibold text-white hover:bg-[color-mix(in_srgb,var(--rr-danger)_45%,transparent)]"
-                  title="Permanently remove this page from the workspace"
-                  aria-label={`Delete page ${lightboxScan.pageNo}`}
-                >
-                  <Trash size={15} /> Delete page
-                </button>
-              </div>
-              </div>
-            )}
-          </div>
+          <StudioPageTools
+            pageNo={lightboxScan.pageNo}
+            immutable={lightboxScanImmutable}
+            busy={busy}
+            hasProcessed={Boolean(lightboxScan.hasProcessed)}
+            showOcr={showOcr}
+            compareActive={Boolean(compareUrl && compareScanId === lightboxScan.id)}
+            enhancements={ENHANCEMENTS}
+            onRotate={(degrees) => void lightboxRotate(degrees)}
+            onEnhance={(operation) => void lightboxEnhance(operation)}
+            onToggleOcr={() => (showOcr ? setShowOcr(false) : showOcrInspector())}
+            onToggleCompare={() => void lightboxCompare()}
+            onRevert={() => void lightboxRevert()}
+            onDuplicate={() => void lightboxDuplicate()}
+            onDelete={() => setDeleteTarget(lightboxScan)}
+          />
 
           {/* Body: page canvas + optional OCR panel */}
           <div className="flex min-h-[min(68dvh,680px)] flex-1 flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">

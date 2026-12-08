@@ -909,6 +909,16 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - In the UI, simulate a timeout after server commit, retry unchanged inputs including after closing/reopening the form, and confirm one return. Change count or remarks, retry, and confirm a new request key is used. Confirm errors preserve the entry and confirmed success closes the form.
 - Verify unauthorized users remain denied and normal custody audit/realtime behavior remains intact. Manual SQL/API/browser acceptance remains pending; builds do not verify these outcomes.
 
+## Batch 59 — Studio focused-page toolbar (FE-10)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,278 modules). No tests, lint, format, API, SQL or browser checks were run.
+
+- At 1280×720, 1024×768, 768px and 390px, capture Studio's focused-page tools in light and dark modes; confirm Adjust, Inspect and Manage remain readable, reachable and wrapped without horizontal overflow.
+- Keyboard through the toolbar. Confirm every control has a visible focus indicator and the existing accessible name, and controls remain at least 36px high.
+- Compare a mutable page, a processed page and an Approved/Active immutable page. Confirm OCR and Compare remain mutually exclusive, page adjustment/deletion actions are hidden for immutable pages, and busy operations disable only the existing gated actions.
+- Confirm the page image/canvas retains usable width on wide and narrow layouts and the extracted toolbar actions still operate on the focused page only.
+- Manual visual and interaction acceptance remains pending; build success is not screenshot or behavior verification.
+
 ## Batch 14 — reader context, OCR resource limits and Studio import records
 
 ### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`
