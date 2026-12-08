@@ -35,7 +35,7 @@ public sealed record ReportScopeResult(
 public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IReportsService
 {
     private static readonly Regex SpreadsheetFormulaPrefix = new(
-        @"^[\s\u0000-\u001f\u007f\ufeff]*[=+\-@]",
+        @"^[\s\p{Cc}\ufeff]*[=+\-@]",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly ReportDefinitionDto[] Defs =
