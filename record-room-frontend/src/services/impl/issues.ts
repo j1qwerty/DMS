@@ -15,6 +15,7 @@ import {
   type IssueApi,
   type IssueInput,
   type IssueQuery,
+  type Page,
 } from '../contracts';
 import { newId, store, timestamp } from '../store';
 import type { IssueRecord, IssueStatus, RecordFile } from '../../types';
@@ -80,7 +81,7 @@ export const issuesService: IssueApi = {
     return store.getState().issues.find((issue) => issue.id === id) ?? null;
   },
 
-  async borrowers(): Promise<BorrowerRow[]> {
+  async borrowers(query = {}): Promise<Page<BorrowerRow>> {
     const rows: BorrowerRow[] = [];
     store
       .getState()
@@ -104,10 +105,18 @@ export const issuesService: IssueApi = {
           overdue: issue.status === 'Overdue',
         });
       });
-    return rows.sort((a, b) => {
+    const sorted = rows.sort((a, b) => {
       if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
-      return a.oldestDue.localeCompare(b.oldestDue);
+      return a.oldestDue.localeCompare(b.oldestDue) || a.employeeCode.localeCompare(b.employeeCode);
     });
+    const pageSize = Math.min(200, Math.max(1, query.pageSize ?? 25));
+    const page = Math.max(1, query.page ?? 1);
+    return {
+      items: sorted.slice((page - 1) * pageSize, page * pageSize),
+      total: sorted.length,
+      page,
+      pageSize,
+    };
   },
 
   async issueFiles(input: IssueInput) {

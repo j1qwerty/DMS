@@ -18,6 +18,7 @@ import { Field, FormGrid, SelectInput, TextInput } from '../components/ui/Field'
 import { EmployeeCombobox } from '../components/EmployeeCombobox';
 import { Flash } from '../components/ui/Flash';
 import { EmptyState } from '../components/ui/EmptyState';
+import { Pagination } from '../components/ui/Pagination';
 import { useQuery, useService, useSession } from '../hooks/useService';
 import { useScanAutoSubmit } from '../hooks/useScanAutoSubmit';
 import type { Employee, RecordFile } from '../types';
@@ -25,6 +26,7 @@ import type { BorrowerRow, Page } from '../services/contracts';
 
 const EMPTY_EMPLOYEES: Page<Employee> = { items: [], total: 0, page: 1, pageSize: 100 };
 const EMPTY_FILES: Page<RecordFile> = { items: [], total: 0, page: 1, pageSize: 8 };
+const EMPTY_BORROWERS: Page<BorrowerRow> = { items: [], total: 0, page: 1, pageSize: 25 };
 
 /**
  * Scanner-first multi-file issue desk.
@@ -57,6 +59,7 @@ export function IssuePage() {
   const [receipt, setReceipt] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [borrowerPage, setBorrowerPage] = useState(1);
   const requestAttempt = useRef<{ signature: string; id: string } | null>(null);
   const scanInputRef = useRef<HTMLInputElement>(null);
   const scanQueue = useRef<Promise<void>>(Promise.resolve());
@@ -86,9 +89,9 @@ export function IssuePage() {
     '…',
   );
   const { data: borrowers, reload: reloadBorrowers } = useQuery(
-    () => service.issues.borrowers(),
-    [],
-    [] as BorrowerRow[],
+    () => service.issues.borrowers({ page: borrowerPage, pageSize: 25 }),
+    [borrowerPage],
+    EMPTY_BORROWERS,
     // Issue and return on another desk change who still has files out.
     ['issues'],
   );
@@ -504,12 +507,19 @@ export function IssuePage() {
         </Card>
       </div>
 
-      <BorrowerPanel rows={borrowers} />
+      <BorrowerPanel page={borrowers} onPage={setBorrowerPage} />
     </div>
   );
 }
 
-function BorrowerPanel({ rows }: { rows: BorrowerRow[] }) {
+function BorrowerPanel({
+  page,
+  onPage,
+}: {
+  page: Page<BorrowerRow>;
+  onPage: (page: number) => void;
+}) {
+  const rows = page.items;
   return (
     <Card padding={false} className="overflow-hidden">
       <div className="border-b border-base p-5">
@@ -518,7 +528,7 @@ function BorrowerPanel({ rows }: { rows: BorrowerRow[] }) {
           `borrow_list` equivalent — every borrower with files still out, oldest due first.
         </p>
       </div>
-      {rows.length === 0 ? (
+      {page.total === 0 ? (
         <div className="p-6">
           <EmptyState
             title="Nothing is out on loan"
@@ -582,6 +592,15 @@ function BorrowerPanel({ rows }: { rows: BorrowerRow[] }) {
               </li>
             ))}
           </ul>
+          {page.total > page.pageSize && (
+            <Pagination
+              page={page.page}
+              pageSize={page.pageSize}
+              total={page.total}
+              onPage={onPage}
+              label="borrowers"
+            />
+          )}
         </>
       )}
     </Card>

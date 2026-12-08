@@ -37,8 +37,11 @@ public class IssuesController(IIssuesService issues) : ControllerBase
             await issues.ListAsync(status, borrower, fileId, open, page, pageSize, ct)));
 
     [HttpGet("borrowers")]
-    public async Task<IResult> Borrowers(CancellationToken ct) =>
-        Results.Ok(ApiResponse<BorrowerDto[]>.Ok(await issues.BorrowersAsync(ct)));
+    public async Task<IResult> Borrowers(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default) =>
+        Results.Ok(ApiResponse<PagedResult<BorrowerDto>>.Ok(await issues.BorrowersAsync(page, pageSize, ct)));
 
     [HttpGet("overdue")]
     public async Task<IResult> Overdue(CancellationToken ct) =>

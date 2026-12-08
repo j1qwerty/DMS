@@ -28,6 +28,7 @@ import type { BorrowerRow, Page } from '../services/contracts';
 
 const EMPTY_FILES: Page<RecordFile> = { items: [], total: 0, page: 1, pageSize: 8 };
 const EMPTY_RECEIPTS: Page<IssueRecord> = { items: [], total: 0, page: 1, pageSize: 50 };
+const EMPTY_BORROWERS: Page<BorrowerRow> = { items: [], total: 0, page: 1, pageSize: 10 };
 const CONDITIONS = ['Good', 'Minor damage', 'Torn pages', 'Missing pages', 'Needs repair'];
 
 function defaultDueDate(): string {
@@ -55,6 +56,7 @@ export function IssueReturnDeskPage({
   const [returnReceiptId, setReturnReceiptId] = useState('');
   const [receiptPage, setReceiptPage] = useState(1);
   const [receiptPageSize, setReceiptPageSize] = useState(50);
+  const [borrowerPage, setBorrowerPage] = useState(1);
 
   const canIssue = allowed('issue.issue');
   const canReturn = allowed('issue.return');
@@ -72,9 +74,9 @@ export function IssueReturnDeskPage({
   );
 
   const { data: borrowers, reload: reloadBorrowers } = useQuery(
-    () => service.issues.borrowers(),
-    [],
-    [] as BorrowerRow[],
+    () => service.issues.borrowers({ page: borrowerPage, pageSize: 10 }),
+    [borrowerPage],
+    EMPTY_BORROWERS,
     ['issues'],
   );
 
@@ -247,11 +249,11 @@ export function IssueReturnDeskPage({
             <p className="text-sm font-semibold">Files still out</p>
             <p className="muted mt-0.5 text-xs">Borrowers with open receipts</p>
           </div>
-          {borrowers.length === 0 ? (
+          {borrowers.total === 0 ? (
             <p className="muted p-5 text-xs">Nothing is issued right now.</p>
           ) : (
             <ul className="divide-y divide-[var(--rr-border)]">
-              {borrowers.map((row) => (
+              {borrowers.items.map((row) => (
                 <li key={row.employeeCode} className="px-5 py-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -272,6 +274,15 @@ export function IssueReturnDeskPage({
                 </li>
               ))}
             </ul>
+          )}
+          {borrowers.total > borrowers.pageSize && (
+            <Pagination
+              page={borrowers.page}
+              pageSize={borrowers.pageSize}
+              total={borrowers.total}
+              onPage={setBorrowerPage}
+              label="borrowers"
+            />
           )}
         </Card>
       </div>

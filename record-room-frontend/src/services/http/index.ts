@@ -706,15 +706,23 @@ export const httpIssuesService: IssueApi = {
     }
   },
 
-  async borrowers() {
-    return list(await get<Dto[]>('/api/issues/borrowers'), (dto) => ({
-      employeeCode: str(dto.employeeCode),
-      name: str(dto.name),
-      department: str(dto.department),
-      openFiles: Number(dto.openFiles),
-      oldestDue: str(dto.oldestDue),
-      overdue: dto.overdue === true,
-    }));
+  async borrowers(query = {}) {
+    const page = await get<Dto>(
+      `/api/issues/borrowers${qs({ page: query.page, pageSize: query.pageSize })}`,
+    );
+    return {
+      items: list(page.items, (dto) => ({
+        employeeCode: str(dto.employeeCode),
+        name: str(dto.name),
+        department: str(dto.department),
+        openFiles: Number(dto.openFiles),
+        oldestDue: str(dto.oldestDue),
+        overdue: dto.overdue === true,
+      })),
+      total: Number(page.total),
+      page: Number(page.page),
+      pageSize: Number(page.pageSize),
+    };
   },
 
   async issueFiles(input) {
@@ -815,8 +823,9 @@ export const httpEmployeesService: EmployeesApi = {
   async get(id) {
     try {
       return toEmployee(await get<Dto>(`/api/employees/${id}`));
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
     }
   },
 

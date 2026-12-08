@@ -47,7 +47,7 @@ export const dashboardService: DashboardApi = {
         : 0,
       overdueCount: overdue.length,
       roomCount: state.rooms.length,
-      activeBorrowers: (await issuesService.borrowers()).length,
+      activeBorrowers: (await issuesService.borrowers({ pageSize: 200 })).total,
       pendingApprovals: store
         .getState()
         .scanPages.filter((page) => page.status === 'Pending review').length,

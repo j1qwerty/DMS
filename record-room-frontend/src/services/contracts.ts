@@ -320,10 +320,15 @@ export interface BorrowerRow {
   overdue: boolean;
 }
 
+export interface BorrowerQuery {
+  page?: number;
+  pageSize?: number;
+}
+
 export interface IssueApi {
   list(query?: IssueQuery): Promise<Page<IssueRecord>>;
   get(id: string): Promise<IssueRecord | null>;
-  borrowers(): Promise<BorrowerRow[]>;
+  borrowers(query?: BorrowerQuery): Promise<Page<BorrowerRow>>;
   /** Guards: every file must exist and be Available; no duplicates. */
   issueFiles(input: IssueInput): Promise<Result<IssueRecord>>;
   returnFiles(issueId: string, fileIds: string[], condition: string): Promise<Result<IssueRecord>>;

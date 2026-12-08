@@ -15,7 +15,7 @@ public interface IIssuesService
 {
     Task<PagedResult<IssueDto>> ListAsync(string? status, string? borrower, int? fileId, bool? open, int page, int pageSize, CancellationToken ct = default);
     Task<IssueDto?> GetAsync(long id, CancellationToken ct = default);
-    Task<BorrowerDto[]> BorrowersAsync(CancellationToken ct = default);
+    Task<PagedResult<BorrowerDto>> BorrowersAsync(int page, int pageSize, CancellationToken ct = default);
     Task<string> NextReceiptNumberAsync(CancellationToken ct = default);
     Task<Result<IssueDto>> IssueAsync(IssueInput input, CancellationToken ct = default);
     Task<Result<IssueDto>> ReturnAsync(long id, ReturnInput input, CancellationToken ct = default);
@@ -96,26 +96,36 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
         return issue is null ? null : (await fileRefs.EnrichAsync(new[] { ToDto(issue) }, ct))[0];
     }
 
-    public async Task<BorrowerDto[]> BorrowersAsync(CancellationToken ct = default)
+    public async Task<PagedResult<BorrowerDto>> BorrowersAsync(int page, int pageSize, CancellationToken ct = default)
     {
-        var open = await db.Issues.AsNoTracking().Include(i => i.Lines)
-            .Where(i => i.Status != IssueStatus.Returned)
-            .ToListAsync(ct);
+        var activeLines = from line in db.IssueLines.AsNoTracking()
+                          join receipt in db.Issues.AsNoTracking()
+                              on line.IssueReceiptId equals receipt.Id
+                          where line.ReturnedAt == null && receipt.Status != IssueStatus.Returned
+                          select new { line, receipt };
+        var borrowers = activeLines
+            .GroupBy(item => item.receipt.BorrowerEmployeeCode)
+            .Select(group => new BorrowerDto(
+                group.Key,
+                group.Max(item => item.receipt.BorrowerName) ?? string.Empty,
+                group.Max(item => item.receipt.Department) ?? string.Empty,
+                group.Count(),
+                group.Min(item => item.receipt.DueAt),
+                group.Any(item => item.receipt.Status == IssueStatus.Overdue)));
 
-        return open
-            .SelectMany(issue => issue.Lines.Where(l => l.ReturnedAt is null)
-                .Select(_ => new { issue, _ }))
-            .GroupBy(x => x.issue.BorrowerEmployeeCode)
-            .Select(g => new BorrowerDto(
-                g.Key,
-                g.First().issue.BorrowerName,
-                g.First().issue.Department,
-                g.Count(),
-                g.Min(x => x.issue.DueAt),
-                g.Any(x => x.issue.Status == IssueStatus.Overdue)))
+        var total = await borrowers.CountAsync(ct);
+        var size = Math.Clamp(pageSize, 1, 200);
+        var lastPage = Math.Max(1, (total - 1) / size + 1);
+        var p = Math.Clamp(page, 1, lastPage);
+        var rows = await borrowers
             .OrderByDescending(b => b.Overdue)
             .ThenBy(b => b.OldestDue)
-            .ToArray();
+            .ThenBy(b => b.EmployeeCode)
+            .Skip((p - 1) * size)
+            .Take(size)
+            .ToArrayAsync(ct);
+
+        return new PagedResult<BorrowerDto>(rows, total, p, size, total);
     }
 
     public Task<string> NextReceiptNumberAsync(CancellationToken ct = default) =>

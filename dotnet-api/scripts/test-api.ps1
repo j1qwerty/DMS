@@ -606,8 +606,11 @@ foreach ($t in $targets) {
     Assert-Equal 'Issued' $after.Data.data.status "$($t.fileBarcode) flipped to Issued"
 }
 
-$borrowers = Invoke-Api -Path '/api/issues/borrowers' -Token $admin
-Assert-True (@($borrowers.Data.data).Count -gt 0) 'the borrower list includes the new receipt'
+$borrowers = Invoke-Api -Path '/api/issues/borrowers?page=1&pageSize=25' -Token $admin
+Assert-True (@($borrowers.Data.data.items).Count -gt 0) 'the borrower page includes the new receipt'
+Assert-True ($borrowers.Data.data.total -gt 0) 'the borrower page returns its filtered total'
+Assert-Equal 1 $borrowers.Data.data.page 'the borrower page reports the requested page'
+Assert-True ($borrowers.Data.data.pageSize -le 200) 'the borrower page size stays bounded'
 
 $partial = Invoke-Api -Method POST -Path "/api/issues/$receiptId/return" -Token $admin -Body @{
     fileIds = @($targets[0].id); condition = 'Good'
