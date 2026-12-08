@@ -64,6 +64,16 @@ export interface CustodyReturnOperation {
   returnEventId: string;
 }
 
+/** Local-mode receipt that makes an unchanged custody reconciliation retry idempotent. */
+export interface CustodyReconcileOperation {
+  actorId: string;
+  intakeId: string;
+  requestId: string;
+  reconciledCount: number;
+  remarks: string;
+  outcome: CustodyEvent;
+}
+
 export interface DbShape {
   areas: Area[];
   rooms: Room[];
@@ -86,6 +96,7 @@ export interface DbShape {
   maps: MapUpload[];
   custodyEvents: CustodyEvent[];
   custodyReturnOperations: CustodyReturnOperation[];
+  custodyReconcileOperations: CustodyReconcileOperation[];
   departments: Department[];
   barcodeJobs: BarcodeJob[];
   bulkJobs: BulkImportJob[];
@@ -114,6 +125,7 @@ export function createSeed(): DbShape {
     maps: structuredClone(mapUploads),
     custodyEvents: structuredClone(custodyEvents),
     custodyReturnOperations: [],
+    custodyReconcileOperations: [],
     departments: structuredClone(departments),
     barcodeJobs: structuredClone(barcodeJobs),
     bulkJobs: structuredClone(bulkImportJobs),

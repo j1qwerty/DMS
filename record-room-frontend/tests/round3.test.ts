@@ -8,10 +8,16 @@ import { MATRIX_V1, PERMISSIONS } from '../src/services/permissions';
 import { suggestedBatchRef } from '../src/lib/batchRef';
 
 let returnRequestSequence = 0;
+let reconcileRequestSequence = 0;
 const returnInput = (fileCount: number, remarks = '') => ({
   fileCount,
   remarks,
   requestId: `round3-return-${++returnRequestSequence}`,
+});
+const reconcileInput = (reconciledCount: number, remarks = '') => ({
+  reconciledCount,
+  remarks,
+  requestId: `round3-reconcile-${++reconcileRequestSequence}`,
 });
 
 /**
@@ -24,6 +30,7 @@ const returnInput = (fileCount: number, remarks = '') => ({
 beforeEach(async () => {
   await service.reset();
   returnRequestSequence = 0;
+  reconcileRequestSequence = 0;
 });
 
 describe('custody returns recorded against an intake batch', () => {
@@ -88,7 +95,7 @@ describe('custody returns recorded against an intake batch', () => {
     expect((await custodyService.returnAgainst(event.id, returnInput(2))).ok).toBe(true);
     expect(await custodyService.returnsFor(event.id)).toHaveLength(2);
 
-    expect((await custodyService.reconcile(event.id, 3)).ok).toBe(false);
+    expect((await custodyService.reconcile(event.id, reconcileInput(3))).ok).toBe(false);
     const signer = 'Department Secretary';
     const signed = await custodyService.signOff(event.id, signer);
     expect(signed.ok).toBe(true);
@@ -118,7 +125,7 @@ describe('custody returns recorded against an intake batch', () => {
     const event = await intake(10);
     if (!event) throw new Error('intake failed');
 
-    const reconciled = await custodyService.reconcile(event.id, 8);
+    const reconciled = await custodyService.reconcile(event.id, reconcileInput(8));
     expect(reconciled.ok).toBe(true);
     if (reconciled.ok) expect(reconciled.value.reconciledBy).toBeTruthy();
 
@@ -128,6 +135,53 @@ describe('custody returns recorded against an intake batch', () => {
     const over = await custodyService.returnAgainst(event.id, returnInput(3));
     expect(over.ok).toBe(false);
     expect((await custodyService.returnAgainst(event.id, returnInput(2))).ok).toBe(true);
+  });
+
+  it('replays a reconciliation without restoring an older count or duplicating audit', async () => {
+    const event = await intake(10);
+    if (!event) throw new Error('intake failed');
+
+    const firstInput = reconcileInput(8, 'First count');
+    const first = await custodyService.reconcile(event.id, firstInput);
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error('first reconciliation failed');
+
+    const later = await custodyService.reconcile(event.id, reconcileInput(9, 'Recount confirmed'));
+    expect(later.ok).toBe(true);
+    if (!later.ok) throw new Error('later reconciliation failed');
+    const auditBeforeReplay = (await service.audit.list({ entity: 'CustodyEvent' })).filter(
+      (entry) => entry.entityId === event.id && entry.action === 'Update',
+    ).length;
+
+    const replay = await custodyService.reconcile(event.id, {
+      ...firstInput,
+      remarks: '  First count  ',
+    });
+    expect(replay).toEqual(first);
+
+    const current = (await custodyService.list({ direction: 'Intake' })).items.find(
+      (row) => row.id === event.id,
+    );
+    expect(current?.reconciledCount).toBe(9);
+    expect(current?.remarks).toBe('Recount confirmed');
+    const auditAfterReplay = (await service.audit.list({ entity: 'CustodyEvent' })).filter(
+      (entry) => entry.entityId === event.id && entry.action === 'Update',
+    ).length;
+    expect(auditAfterReplay).toBe(auditBeforeReplay);
+
+    const changed = await custodyService.reconcile(event.id, {
+      ...firstInput,
+      reconciledCount: 7,
+    });
+    expect(changed.ok).toBe(false);
+    if (!changed.ok) expect(changed.field).toBe('custodyReconcileRequestConflict');
+    const changedRemarks = await custodyService.reconcile(event.id, {
+      ...firstInput,
+      remarks: 'A different explanation',
+    });
+    expect(changedRemarks.ok).toBe(false);
+    if (!changedRemarks.ok)
+      expect(changedRemarks.field).toBe('custodyReconcileRequestConflict');
   });
 
   it('lists the returns of a batch newest first', async () => {

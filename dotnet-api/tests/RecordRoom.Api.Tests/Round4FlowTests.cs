@@ -452,7 +452,7 @@ public sealed class Round4FlowTests
 
         // Counted 9 of the declared 10: the variance is recorded, not lost.
         var reconciled = await h.Custody.ReconcileAsync(intake.Value.Id,
-            new CustodyReconcileInput(9, "One file missing from the box"));
+            new CustodyReconcileInput(9, Guid.NewGuid(), "One file missing from the box"));
         Assert.True(reconciled.IsSuccess);
         Assert.Equal(9, reconciled.Value.ReconciledCount);
 
@@ -490,7 +490,7 @@ public sealed class Round4FlowTests
             BatchRef: "BATCH-C", Vendor: "Vendor Z", Remarks: "Department handover"));
         Assert.True(intake.IsSuccess);
         Assert.True((await h.Custody.ReconcileAsync(intake.Value.Id,
-            new CustodyReconcileInput(5, "Count confirmed"))).IsSuccess);
+            new CustodyReconcileInput(5, Guid.NewGuid(), "Count confirmed"))).IsSuccess);
 
         // Equal partial counts are legitimate separate handovers; no implicit
         // retry deduplication can collapse the two rows.
@@ -501,7 +501,7 @@ public sealed class Round4FlowTests
         Assert.Equal(2, await h.Db.CustodyEvents.CountAsync(e => e.SourceCustodyId == intake.Value.Id));
 
         var invalidReconcile = await h.Custody.ReconcileAsync(intake.Value.Id,
-            new CustodyReconcileInput(3, "Below the returned total"));
+            new CustodyReconcileInput(3, Guid.NewGuid(), "Below the returned total"));
         Assert.False(invalidReconcile.IsSuccess);
         Assert.Equal(5, (await h.Db.CustodyEvents.SingleAsync(e => e.Id == intake.Value.Id)).ReconciledCount);
 
@@ -552,6 +552,50 @@ public sealed class Round4FlowTests
             new CustodyReturnAgainstInput(3, requestId, "Two folders back"));
         Assert.False(changed.IsSuccess);
         Assert.Contains(changed.Errors, error => error.Field == "custodyReturnRequestConflict");
+    }
+
+    [Fact]
+    public async Task CustodyReconcileRequest_ReplayReturnsOriginalWithoutOverwritingNewerCount()
+    {
+        using var h = new Harness();
+        var intake = await h.Custody.RecordAsync(new CustodyRecordInput(
+            Direction: "Intake", Department: "Land Records", FileCount: 10,
+            BatchRef: "BATCH-RECONCILE-RETRY", Vendor: "Vendor", Remarks: "Department handover"));
+        Assert.True(intake.IsSuccess);
+
+        var firstInput = new CustodyReconcileInput(8, Guid.NewGuid(), "First count");
+        var first = await h.Custody.ReconcileAsync(intake.Value.Id, firstInput);
+        Assert.True(first.IsSuccess);
+        var later = await h.Custody.ReconcileAsync(intake.Value.Id,
+            new CustodyReconcileInput(9, Guid.NewGuid(), "Recount confirmed"));
+        Assert.True(later.IsSuccess);
+        var laterRow = await h.Db.CustodyEvents.SingleAsync(e => e.Id == intake.Value.Id);
+        var laterAt = laterRow.ReconciledAt;
+        var auditCountAfterLater = await h.Db.Audit.CountAsync(e =>
+            e.Entity == "CustodyEvent" && e.EntityId == intake.Value.Id.ToString() && e.Action == AuditAction.Update);
+
+        // Simulate the original response being lost after a newer recount.
+        // Whitespace is normalized before fingerprinting.
+        var replay = await h.Custody.ReconcileAsync(intake.Value.Id,
+            firstInput with { Remarks = "  First count  " });
+        Assert.True(replay.IsSuccess);
+        Assert.Equal(first.Value, replay.Value);
+        var current = await h.Db.CustodyEvents.SingleAsync(e => e.Id == intake.Value.Id);
+        Assert.Equal(9, current.ReconciledCount);
+        Assert.Equal("Recount confirmed", current.Remarks);
+        Assert.Equal(laterAt, current.ReconciledAt);
+        Assert.Equal(auditCountAfterLater, await h.Db.Audit.CountAsync(e =>
+            e.Entity == "CustodyEvent" && e.EntityId == intake.Value.Id.ToString() && e.Action == AuditAction.Update));
+
+        var changed = await h.Custody.ReconcileAsync(intake.Value.Id,
+            firstInput with { ReconciledCount = 7 });
+        Assert.False(changed.IsSuccess);
+        Assert.Contains(changed.Errors, error => error.Field == "custodyReconcileRequestConflict");
+        var changedRemarks = await h.Custody.ReconcileAsync(intake.Value.Id,
+            firstInput with { Remarks = "A different explanation" });
+        Assert.False(changedRemarks.IsSuccess);
+        Assert.Contains(changedRemarks.Errors, error => error.Field == "custodyReconcileRequestConflict");
+        Assert.Equal(9, (await h.Db.CustodyEvents.SingleAsync(e => e.Id == intake.Value.Id)).ReconciledCount);
     }
 
     // ----------------------------------------------------------- issue/return

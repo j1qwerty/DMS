@@ -386,6 +386,35 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("CustodyReturnOperations", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReconcileOperation", b =>
+                {
+                    b.Property<int>("ActorUserId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("IntakeId")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("OutcomeJson")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<string>("RequestFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("ActorUserId", "IntakeId", "RequestId");
+
+                    b.ToTable("CustodyReconcileOperations", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.Department", b =>
                 {
                     b.Property<int>("Id")
@@ -1198,6 +1227,15 @@ namespace RecordRoom.Api.Migrations
                     b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
                         .WithMany()
                         .HasForeignKey("ReturnEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReconcileOperation", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
+                        .WithMany()
+                        .HasForeignKey("IntakeId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

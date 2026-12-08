@@ -39,8 +39,15 @@ public class CustodyController(ICustodyService custody) : ControllerBase
     /// <summary>Sets the counted file total on an intake (the reconciliation step).</summary>
     [Authorize(Policy = "perm:digitization.review")]
     [HttpPost("{id:long}/reconcile")]
-    public async Task<IResult> Reconcile(long id, CustodyReconcileInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await custody.ReconcileAsync(id, input, ct));
+    public async Task<IResult> Reconcile(long id, CustodyReconcileInput input, CancellationToken ct)
+    {
+        var result = await custody.ReconcileAsync(id, input, ct);
+        if (result.IsSuccess) return Results.Ok(ApiResponse<CustodyEventDto>.Ok(result.Value!));
+        var response = ApiResponse<CustodyEventDto>.Fail(result.Errors);
+        return result.Errors.Any(error => error.Field == "custodyReconcileRequestConflict")
+            ? Results.Conflict(response)
+            : Results.BadRequest(response);
+    }
 
     /// <summary>Closes an event with a sign-off; closed events become read-only.</summary>
     [Authorize(Policy = "perm:digitization.review")]

@@ -5,6 +5,7 @@ using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
 using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Realtime;
 
 namespace RecordRoom.Api.Application.Services;
 
@@ -191,7 +192,12 @@ public interface IUsersService
     Task<Result<bool>> DeleteAsync(int id, CancellationToken ct = default);
 }
 
-public sealed class UsersService(AppDbContext db, IAuditWriter audit, ICurrentUserAccessor current) : IUsersService
+public sealed class UsersService(
+    AppDbContext db,
+    IAuditWriter audit,
+    ICurrentUserAccessor current,
+    IRealtimePublisher realtime,
+    ILogger<UsersService> logger) : IUsersService
 {
     public async Task<AppUser[]> ListAsync(CancellationToken ct = default) =>
         (await db.Users.AsNoTracking().OrderBy(u => u.UserName).ToListAsync(ct)).ToArray();
@@ -247,17 +253,55 @@ public sealed class UsersService(AppDbContext db, IAuditWriter audit, ICurrentUs
         }
 
         var role = Enum.TryParse<Role>(input.Role, true, out var r) ? r : user.Role;
+        var displayName = input.DisplayName?.Trim() ?? user.DisplayName;
+        var employeeCode = string.IsNullOrWhiteSpace(input.EmployeeCode)
+            ? null
+            : input.EmployeeCode.Trim().ToUpperInvariant();
+        var identityChanged = userName != user.UserName
+            || displayName != user.DisplayName
+            || employeeCode != user.EmployeeCode;
+        var accessChanged = role != user.Role || input.Active != user.Active;
+        var sessionsToRevoke = identityChanged || accessChanged
+            ? await db.LoginHistory
+                .Where(session => session.UserName == user.UserName
+                    && session.Outcome == LoginOutcome.Success
+                    && session.LogoutAt == null)
+                .ToListAsync(ct)
+            : new List<LoginHistoryEntry>();
         var before = $"{user.UserName} - {user.Role} - active={user.Active}";
         user.UserName = userName;
-        user.DisplayName = input.DisplayName?.Trim() ?? user.DisplayName;
+        user.DisplayName = displayName;
         user.Role = role;
-        user.EmployeeCode = string.IsNullOrWhiteSpace(input.EmployeeCode) ? null : input.EmployeeCode.Trim().ToUpperInvariant();
+        user.EmployeeCode = employeeCode;
         user.Active = input.Active;
+
+        foreach (var session in sessionsToRevoke)
+        {
+            session.LogoutAt = DateTime.UtcNow;
+            await audit.LogAsync(db, AuditAction.Logout, "Session", session.Id.ToString(),
+                "session=active", "session=closed",
+                $"{session.UserName} session revoked after account update");
+        }
 
         await audit.LogAsync(db, AuditAction.Update, "AppUser", id.ToString(),
             before, $"{user.UserName} - {user.Role} - active={user.Active}",
             $"Login updated for {user.DisplayName}");
         await db.SaveChangesAsync(ct);
+        foreach (var sessionId in sessionsToRevoke
+                     .Select(session => session.SessionId)
+                     .Where(sessionId => !string.IsNullOrWhiteSpace(sessionId))
+                     .Distinct(StringComparer.Ordinal))
+        {
+            try
+            {
+                await realtime.PublishSessionRevokedAsync(sessionId!);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Realtime revocation for a session failed after account update; the database revocation succeeded.");
+            }
+        }
         return Result<UserDto>.Ok(AuthService.ToDto(user));
     }
 

@@ -294,3 +294,14 @@ public class CustodyReturnOperation
     public long ReturnEventId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>Successful custody reconciliation outcome, scoped to actor and intake.</summary>
+public class CustodyReconcileOperation
+{
+    public int ActorUserId { get; set; }
+    public long IntakeId { get; set; }
+    public Guid RequestId { get; set; }
+    public required string RequestFingerprint { get; set; }
+    public required string OutcomeJson { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

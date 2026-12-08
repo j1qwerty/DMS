@@ -100,9 +100,32 @@ export const custodyService: CustodyApi = {
     return ok(event);
   },
 
-  async reconcile(id, reconciledCount, remarks) {
-    const row = store.getState().custodyEvents.find((event) => event.id === id);
+  async reconcile(id, input) {
+    if (!input.requestId.trim()) return err('A reconciliation request ID is required.', 'requestId');
+    const rows = store.getState().custodyEvents;
+    const row = rows.find((event) => event.id === id);
     if (!row) return err('Custody event not found.');
+
+    const actorId = session.get()?.id ?? 'system';
+    const remarks = input.remarks?.trim() ?? '';
+    const priorRequest = store
+      .getState()
+      .custodyReconcileOperations.find(
+        (operation) =>
+          operation.actorId === actorId &&
+          operation.intakeId === id &&
+          operation.requestId === input.requestId,
+      );
+    if (priorRequest) {
+      if (priorRequest.reconciledCount !== input.reconciledCount || priorRequest.remarks !== remarks) {
+        return err(
+          'This reconciliation request ID was already used with a different payload.',
+          'custodyReconcileRequestConflict',
+        );
+      }
+      return ok(priorRequest.outcome);
+    }
+
     // Counting is the intake step; a return closes by sign-off, not a recount.
     if (row.direction !== 'Intake') {
       return err('Only intake events are counted; returns close by sign-off.');
@@ -110,14 +133,14 @@ export const custodyService: CustodyApi = {
     if (row.signedOffAt) {
       return err('This event is already signed off and can no longer be changed.');
     }
-    if (!Number.isFinite(reconciledCount) || reconciledCount < 0) {
+    if (!Number.isFinite(input.reconciledCount) || input.reconciledCount < 0) {
       return err('Reconciled count cannot be negative.', 'reconciledCount');
     }
     const alreadyReturned = store
       .getState()
       .custodyEvents.filter((event) => event.sourceCustodyId === id)
       .reduce((sum, event) => sum + event.fileCount, 0);
-    if (reconciledCount < alreadyReturned) {
+    if (input.reconciledCount < alreadyReturned) {
       return err(
         `The reconciled count cannot be less than the ${alreadyReturned} file(s) already recorded as returned.`,
         'reconciledCount',
@@ -128,21 +151,38 @@ export const custodyService: CustodyApi = {
     store.update((draft) => {
       const event = draft.custodyEvents.find((item) => item.id === id);
       if (!event) return;
-      event.reconciledCount = reconciledCount;
+      event.reconciledCount = input.reconciledCount;
       event.reconciledBy = session.actorName();
       event.reconciledAt = timestamp();
-      if (remarks?.trim()) event.remarks = remarks.trim();
+      event.returnedCount = alreadyReturned;
+      if (remarks) event.remarks = remarks;
+      const outcome = structuredClone(event);
+      draft.custodyReconcileOperations.push({
+        actorId,
+        intakeId: id,
+        requestId: input.requestId,
+        reconciledCount: input.reconciledCount,
+        remarks,
+        outcome,
+      });
       log(draft, {
         action: 'Update',
         entity: 'CustodyEvent',
         entityId: id,
         before,
-        after: `counted ${reconciledCount}`,
-        summary: `Intake for ${event.department} reconciled: declared ${event.fileCount}, counted ${reconciledCount}.`,
+        after: `counted ${input.reconciledCount}`,
+        summary: `Intake for ${event.department} reconciled: declared ${event.fileCount}, counted ${input.reconciledCount}.`,
       });
     });
-    const updated = store.getState().custodyEvents.find((event) => event.id === id);
-    return updated ? ok(updated) : err('Custody event not found.');
+    const saved = store
+      .getState()
+      .custodyReconcileOperations.find(
+        (operation) =>
+          operation.actorId === actorId &&
+          operation.intakeId === id &&
+          operation.requestId === input.requestId,
+      );
+    return saved ? ok(saved.outcome) : err('Custody event not found.');
   },
 
   async returnAgainst(id, input) {

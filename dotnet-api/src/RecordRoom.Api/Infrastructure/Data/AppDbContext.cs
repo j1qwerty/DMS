@@ -39,6 +39,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<MediaLink> MediaLinks => Set<MediaLink>();
     public DbSet<CustodyEvent> CustodyEvents => Set<CustodyEvent>();
     public DbSet<CustodyReturnOperation> CustodyReturnOperations => Set<CustodyReturnOperation>();
+    public DbSet<CustodyReconcileOperation> CustodyReconcileOperations =>
+        Set<CustodyReconcileOperation>();
     public DbSet<Department> Departments => Set<Department>();
 
     public DbSet<FeatureSetting> FeatureSettings => Set<FeatureSetting>();
@@ -409,6 +411,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasOne<CustodyEvent>().WithMany().HasForeignKey(x => x.ReturnEventId)
                 .OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => x.ReturnEventId).IsUnique();
+        });
+
+        b.Entity<CustodyReconcileOperation>(e =>
+        {
+            e.ToTable("CustodyReconcileOperations");
+            e.HasKey(x => new { x.ActorUserId, x.IntakeId, x.RequestId });
+            e.Property(x => x.RequestFingerprint).HasMaxLength(64).IsRequired();
+            e.Property(x => x.OutcomeJson).HasMaxLength(4000).IsRequired();
+            e.HasOne<CustodyEvent>().WithMany().HasForeignKey(x => x.IntakeId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         b.Entity<Department>(e =>

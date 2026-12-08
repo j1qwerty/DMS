@@ -1640,13 +1640,14 @@ export const httpCustodyService: CustodyApi = {
     return result.ok ? ok(toCustodyEvent(result.value)) : result;
   },
 
-  async reconcile(id, reconciledCount, remarks) {
+  async reconcile(id, input) {
     const result = await attempt<CustodyDto>(
       'POST',
       `/api/custody/${toApiId(id, 'custody')}/reconcile`,
       {
-        reconciledCount,
-        remarks: remarks ?? '',
+        reconciledCount: input.reconciledCount,
+        requestId: input.requestId,
+        remarks: input.remarks ?? '',
       },
     );
     return result.ok ? ok(toCustodyEvent(result.value)) : result;

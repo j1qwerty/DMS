@@ -140,7 +140,16 @@ export function CustodyRegister() {
   const [signing, setSigning] = useState<CustodyEvent | null>(null);
   const [returning, setReturning] = useState<CustodyEvent | null>(null);
   const [inspecting, setInspecting] = useState<CustodyEvent | null>(null);
-  const returnRequestAttempt = useRef<{ intakeId: string; signature: string; id: string } | null>(null);
+  const returnRequestAttempt = useRef<{
+    intakeId: string;
+    signature: string;
+    id: string;
+  } | null>(null);
+  const reconcileRequestAttempt = useRef<{
+    intakeId: string;
+    signature: string;
+    id: string;
+  } | null>(null);
 
   const mayWrite = allowed('digitization.review');
 
@@ -176,6 +185,17 @@ export function CustodyRegister() {
       returnRequestAttempt.current = { intakeId, signature, id: window.crypto.randomUUID() };
     }
     return returnRequestAttempt.current.id;
+  };
+
+  const requestIdForReconcile = (intakeId: string, signature: string) => {
+    if (
+      !reconcileRequestAttempt.current ||
+      reconcileRequestAttempt.current.intakeId !== intakeId ||
+      reconcileRequestAttempt.current.signature !== signature
+    ) {
+      reconcileRequestAttempt.current = { intakeId, signature, id: window.crypto.randomUUID() };
+    }
+    return reconcileRequestAttempt.current.id;
   };
 
   const exportCsv = () => {
@@ -424,19 +444,32 @@ export function CustodyRegister() {
 
       <Modal
         open={counting !== null}
-        onClose={() => setCounting(null)}
+        onClose={() => {
+          reconcileRequestAttempt.current = null;
+          setCounting(null);
+        }}
         title={`Count the ${counting?.department ?? ''} intake`}
         description="The reconciliation step: what was actually received against what was declared."
       >
         {counting && (
           <CountForm
+            intakeId={counting.id}
             declared={counting.fileCount}
-            onDone={async (count, note) => {
+            requestIdFor={requestIdForReconcile}
+            onDone={async (count, note, requestId) => {
               const saved = await apply(
-                service.custody.reconcile(counting.id, count, note),
+                service.custody.reconcile(counting.id, {
+                  reconciledCount: count,
+                  remarks: note,
+                  requestId,
+                }),
                 `Intake reconciled: ${count} of ${counting.fileCount} counted.`,
               );
-              if (saved) setCounting(null);
+              if (saved) {
+                reconcileRequestAttempt.current = null;
+                setCounting(null);
+              }
+              return saved;
             }}
           />
         )}
@@ -609,11 +642,15 @@ function RecordForm({ onDone }: { onDone: (input: RecordInput) => Promise<void> 
 }
 
 function CountForm({
+  intakeId,
   declared,
+  requestIdFor,
   onDone,
 }: {
+  intakeId: string;
   declared: number;
-  onDone: (count: number, note: string) => Promise<void>;
+  requestIdFor: (intakeId: string, signature: string) => string;
+  onDone: (count: number, note: string, requestId: string) => Promise<boolean>;
 }) {
   const [count, setCount] = useState(String(declared));
   const [note, setNote] = useState('');
@@ -629,7 +666,10 @@ function CountForm({
         event.preventDefault();
         if (!valid || busy) return;
         setBusy(true);
-        void onDone(value, note.trim()).finally(() => setBusy(false));
+        const normalizedRemarks = note.trim();
+        const signature = JSON.stringify({ reconciledCount: value, remarks: normalizedRemarks });
+        const requestId = requestIdFor(intakeId, signature);
+        void onDone(value, normalizedRemarks, requestId).finally(() => setBusy(false));
       }}
     >
       <p className="text-sm">

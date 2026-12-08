@@ -249,12 +249,22 @@ export function PageOcrViewer({
 
   const editIsDirty =
     editTarget !== null && editingText !== null && editingText !== editTarget.baseText;
-  const visibleConflict =
-    conflict ??
-    (editTarget && editIsDirty && loadedDocOcr &&
+  const liveConflictSnapshot =
+    editTarget &&
+    editIsDirty &&
+    attachment &&
+    attachment.fileId === editTarget.fileId &&
+    attachment.id === editTarget.documentId &&
+    loadedDocOcr &&
     loadedDocOcr.revision > editTarget.expectedRevision
-      ? { latest: loadedDocOcr }
-      : null);
+      ? loadedDocOcr
+      : null;
+  const conflictSnapshot =
+    conflict &&
+    (!liveConflictSnapshot || conflict.latest.revision >= liveConflictSnapshot.revision)
+      ? conflict.latest
+      : liveConflictSnapshot ?? conflict?.latest ?? null;
+  const visibleConflict = conflictSnapshot ? { latest: conflictSnapshot } : null;
   useEffect(() => {
     if (!editTarget || editingText === null) return;
     if (editingText === editTarget.baseText) {

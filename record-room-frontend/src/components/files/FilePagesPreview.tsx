@@ -95,6 +95,10 @@ export function FilePagesPreview({
   const [busy, setBusy] = useState(false);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [zoomed, setZoomed] = useState<FileScan | null>(null);
+  const [zoomedSource, setZoomedSource] = useState<{
+    key: string;
+    variant: 'original' | 'processed';
+  } | null>(null);
   const [pdfPreviewId, setPdfPreviewId] = useState<string | null>(null);
   const [rejectingPdf, setRejectingPdf] = useState<DocumentDerivative | null>(null);
 
@@ -113,6 +117,14 @@ export function FilePagesPreview({
   // Bind each deliberate choice to the exact scan revision. If another desk
   // edits an already-selected page, its newer revision must be selected again.
   const selectionKey = (page: FileScan) => JSON.stringify([page.id, page.version]);
+  const zoomedSourceKey = zoomed ? selectionKey(zoomed) : null;
+  const zoomedVariant = zoomed
+    ? zoomedSource?.key === zoomedSourceKey
+      ? zoomedSource.variant
+      : zoomed.hasProcessed
+        ? 'processed'
+        : 'original'
+    : 'original';
   const pendingIds = pendingPages.map(selectionKey);
   const selected = new Set(
     eligibleReviewSelection(pendingIds, [...selection.ids], selection.explicit),
@@ -547,16 +559,37 @@ export function FilePagesPreview({
               <ArrowLeft size={20} />
             </button>
             <div className="min-w-0 flex-1 overflow-hidden rounded-xl bg-white">
+              {zoomed.hasProcessed && zoomed.hasDocument && (
+                <div className="flex flex-wrap items-center justify-center gap-2 border-b border-base p-3">
+                  <div role="group" aria-label="Preview source" className="flex gap-1">
+                    {(['original', 'processed'] as const).map((variant) => (
+                      <button
+                        key={variant}
+                        type="button"
+                        aria-pressed={zoomedVariant === variant}
+                        onClick={() => setZoomedSource({ key: selectionKey(zoomed), variant })}
+                        className={cn(
+                          'focus-ring min-h-11 rounded-md px-3 text-xs font-semibold',
+                          zoomedVariant === variant
+                            ? 'bg-[var(--rr-accent-fill)] text-white'
+                            : 'muted hover:text-[var(--rr-text)]',
+                        )}
+                      >
+                        {variant === 'original' ? 'Original' : 'Processed'}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="muted text-xs" role="status" aria-live="polite">
+                    Showing {zoomedVariant} source for page {zoomed.pageNo}, version{' '}
+                    {zoomed.version}.
+                  </span>
+                </div>
+              )}
               <DocumentViewer
                 fill
-                docKey={zoomed.id}
-                load={() =>
-                  service.digitization.scanBlob(
-                    zoomed.id,
-                    zoomed.hasProcessed ? 'processed' : 'original',
-                  )
-                }
-                filename={zoomed.filename}
+                docKey={`${zoomed.id}:${zoomed.version}:${zoomedVariant}`}
+                load={() => service.digitization.scanBlob(zoomed.id, zoomedVariant)}
+                filename={`${zoomed.filename} · ${zoomedVariant} source`}
                 contentType={zoomed.contentType}
                 pageIndex={zoomed.pageIndex}
               />

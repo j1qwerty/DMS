@@ -5,6 +5,7 @@ using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
 using RecordRoom.Api.Infrastructure.Cache;
 using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Features;
 using RecordRoom.Api.Infrastructure.Realtime;
 
 namespace RecordRoom.Api.Tests;
@@ -132,6 +133,21 @@ public class BarcodeGrammarTests
 
 public class RealtimeGroupTests
 {
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    public void Map_upload_channel_requires_feature_and_file_read_grant(
+        bool mapsEnabled, bool hasFileReadGrant, bool expected)
+    {
+        var flags = new TestFeatureFlags(mapsEnabled);
+        var grants = hasFileReadGrant
+            ? new HashSet<string>(["files.view"], StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+
+        Assert.Equal(expected, RealtimeChannelCatalog.CanRead(RealtimeChannels.Uploads, grants, flags));
+    }
+
     [Fact]
     public void A_connection_is_placed_in_a_namespaced_group_per_channel()
     {
@@ -180,6 +196,26 @@ public class RealtimeGroupTests
     public void Null_channel_lists_are_treated_as_empty()
     {
         Assert.Empty(RealtimeChannelCatalog.Valid(null));
+    }
+
+    private sealed class TestFeatureFlags(bool mapsEnabled) : IFeatureFlags
+    {
+        public bool BarcodeEnabled => false;
+        public bool RecordRoomEnabled => false;
+        public bool MapsEnabled { get; } = mapsEnabled;
+        public bool SupportEnabled => false;
+
+        public bool IsEnabled(string featureKey) => featureKey == "maps" && MapsEnabled;
+
+        public IReadOnlyDictionary<string, bool> Snapshot() => new Dictionary<string, bool>
+        {
+            ["barcode"] = BarcodeEnabled,
+            ["recordRoom"] = RecordRoomEnabled,
+            ["maps"] = MapsEnabled,
+            ["support"] = SupportEnabled,
+        };
+
+        public void Apply(IReadOnlyDictionary<string, bool> overrides) { }
     }
 
     [Fact]

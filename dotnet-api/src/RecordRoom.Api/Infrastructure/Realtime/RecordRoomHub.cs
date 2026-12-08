@@ -193,7 +193,7 @@ public static class RealtimeChannelCatalog
                 || grants.Contains("digitization.review")
                 || grants.Contains("studio.use"),
             RealtimeChannels.Audit => grants.Contains("audit.view"),
-            RealtimeChannels.Uploads => flags.MapsEnabled,
+            RealtimeChannels.Uploads => flags.MapsEnabled && grants.Contains("files.view"),
             // These API views are available to any authenticated user. The mapped
             // hub endpoint requires authentication before any method can be called.
             RealtimeChannels.Config or RealtimeChannels.Issues or RealtimeChannels.Movements

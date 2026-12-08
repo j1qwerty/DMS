@@ -512,7 +512,11 @@ describe('custody chain (intake register + return sign-off)', () => {
     if (!intake.ok) throw new Error('intake failed');
     expect(intake.value.reconciledCount ?? null).toBeNull();
 
-    const reconciled = await service.custody.reconcile(intake.value.id, 9, 'One torn cover');
+    const reconciled = await service.custody.reconcile(intake.value.id, {
+      reconciledCount: 9,
+      remarks: 'One torn cover',
+      requestId: 'services-reconcile-1',
+    });
     if (!reconciled.ok) throw new Error('reconcile failed');
     expect(reconciled.value.reconciledCount).toBe(9);
     expect(reconciled.value.remarks).toBe('One torn cover');
@@ -530,7 +534,14 @@ describe('custody chain (intake register + return sign-off)', () => {
       fileCount: 4,
     });
     if (!returned.ok) throw new Error('return failed');
-    expect((await service.custody.reconcile(returned.value.id, 4)).ok).toBe(false);
+    expect(
+      (
+        await service.custody.reconcile(returned.value.id, {
+          reconciledCount: 4,
+          requestId: 'services-reconcile-invalid-1',
+        })
+      ).ok,
+    ).toBe(false);
 
     const unsigned = (await service.custody.list({})).items.find((event) => !event.signedOffAt);
     if (!unsigned) throw new Error('register seed has no open event');
@@ -538,7 +549,14 @@ describe('custody chain (intake register + return sign-off)', () => {
     expect((await service.custody.signOff(unsigned.id, '')).ok).toBe(false);
     // A signed-off intake can no longer be counted either.
     if (unsigned.direction === 'Intake') {
-      expect((await service.custody.reconcile(unsigned.id, 1)).ok).toBe(false);
+      expect(
+        (
+          await service.custody.reconcile(unsigned.id, {
+            reconciledCount: 1,
+            requestId: 'services-reconcile-signed-1',
+          })
+        ).ok,
+      ).toBe(false);
     }
   });
 

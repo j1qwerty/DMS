@@ -1009,7 +1009,9 @@ Assert-Equal 'Intake' $intake.Data.data.direction 'the intake keeps the contract
 Assert-Equal 'Farida Begum' $intake.Data.data.recordedBy 'the intake names the recorder by display name'
 
 $reconcile = Invoke-Api -Method POST -Path "/api/custody/$custodyId/reconcile" -Token $admin -Body @{
-    reconciledCount = 4; remarks = 'One file short at counting.'
+    reconciledCount = 4
+    requestId = [guid]::NewGuid().ToString()
+    remarks = 'One file short at counting.'
 }
 Assert-Equal 200 $reconcile.Status 'the intake is reconciled'
 Assert-Equal 4 $reconcile.Data.data.reconciledCount 'the counted total is stored'
@@ -1022,6 +1024,7 @@ $returnId = $return.Data.data.id
 
 $returnCount = Invoke-Api -Method POST -Path "/api/custody/$returnId/reconcile" -Token $admin -Body @{
     reconciledCount = 4
+    requestId = [guid]::NewGuid().ToString()
 }
 Assert-Equal 400 $returnCount.Status 'a return cannot be reconciled'
 
@@ -1041,6 +1044,7 @@ Assert-Equal 'Farida Begum' $intakeSign.Data.data.signedOffBy 'a blank sign-off 
 
 $reCount = Invoke-Api -Method POST -Path "/api/custody/$custodyId/reconcile" -Token $admin -Body @{
     reconciledCount = 5
+    requestId = [guid]::NewGuid().ToString()
 }
 Assert-Equal 400 $reCount.Status 'a signed-off event can no longer be changed'
 

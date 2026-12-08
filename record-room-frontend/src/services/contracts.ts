@@ -633,7 +633,10 @@ export interface CustodyApi {
     remarks?: string;
   }): Promise<Result<CustodyEvent>>;
   /** Sets the counted file total on an intake (the reconciliation step). */
-  reconcile(id: string, reconciledCount: number, remarks?: string): Promise<Result<CustodyEvent>>;
+  reconcile(
+    id: string,
+    input: { reconciledCount: number; requestId: string; remarks?: string },
+  ): Promise<Result<CustodyEvent>>;
   /** Closes an event with a sign-off; closed events become read-only. */
   signOff(id: string, signedOffBy?: string): Promise<Result<CustodyEvent>>;
   /**

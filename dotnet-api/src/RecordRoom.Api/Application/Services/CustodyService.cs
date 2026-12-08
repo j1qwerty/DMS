@@ -146,6 +146,12 @@ public sealed class CustodyService(
 
     public async Task<Result<CustodyEventDto>> ReconcileAsync(long id, CustodyReconcileInput input, CancellationToken ct = default)
     {
+        if (input.RequestId == Guid.Empty)
+            return Result<CustodyEventDto>.Fail("A reconciliation request ID is required.", "requestId");
+
+        var actorUserId = current.Require().Id;
+        var remarks = input.Remarks?.Trim() ?? string.Empty;
+        var fingerprint = ReconcileRequestFingerprint(input.ReconciledCount, remarks);
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (!await AcquireIntakeLockAsync(id, ct))
         {
@@ -155,6 +161,28 @@ public sealed class CustodyService(
 
         var custody = await db.CustodyEvents.FirstOrDefaultAsync(e => e.Id == id, ct);
         if (custody is null) return Result<CustodyEventDto>.Fail("Custody event not found.");
+
+        // Resolve a committed request before current-state validation. The intake
+        // may have been recounted or signed off after a response was lost; an
+        // exact retry returns its original snapshot without restoring old state.
+        var priorRequest = await db.CustodyReconcileOperations.AsNoTracking()
+            .SingleOrDefaultAsync(operation => operation.ActorUserId == actorUserId
+                && operation.IntakeId == id
+                && operation.RequestId == input.RequestId, ct);
+        if (priorRequest is not null)
+        {
+            if (!string.Equals(priorRequest.RequestFingerprint, fingerprint, StringComparison.Ordinal))
+                return Result<CustodyEventDto>.Fail(
+                    "This reconciliation request ID was already used with a different payload.",
+                    "custodyReconcileRequestConflict");
+
+            var previousOutcome = JsonSerializer.Deserialize<CustodyEventDto>(priorRequest.OutcomeJson);
+            return previousOutcome is null
+                ? Result<CustodyEventDto>.Fail(
+                    "The outcome for this reconciliation request could not be read.",
+                    "custodyReconcileRequestConflict")
+                : Result<CustodyEventDto>.Ok(previousOutcome);
+        }
 
         // Counting is the intake step: a return handover leaves the room and is
         // closed by sign-off, not by a recount.
@@ -179,7 +207,17 @@ public sealed class CustodyService(
         custody.ReconciledCount = input.ReconciledCount;
         custody.ReconciledBy = current.User?.DisplayName ?? current.UserName;
         custody.ReconciledAt = DateTime.UtcNow;
-        if (!string.IsNullOrWhiteSpace(input.Remarks)) custody.Remarks = input.Remarks.Trim();
+        if (remarks.Length > 0) custody.Remarks = remarks;
+
+        var outcome = ToDto(custody, alreadyReturned);
+        db.CustodyReconcileOperations.Add(new CustodyReconcileOperation
+        {
+            ActorUserId = actorUserId,
+            IntakeId = id,
+            RequestId = input.RequestId,
+            RequestFingerprint = fingerprint,
+            OutcomeJson = JsonSerializer.Serialize(outcome),
+        });
 
         await audit.LogAsync(
             db, AuditAction.Update, "CustodyEvent", custody.Id.ToString(), before,
@@ -191,7 +229,7 @@ public sealed class CustodyService(
         await audit.AnnounceAsync(
             RealtimeChannels.Digitization, "custody.reconciled", custody.Id.ToString(),
             $"Intake · {custody.Department} · counted {input.ReconciledCount} of {custody.FileCount}");
-        return Result<CustodyEventDto>.Ok(ToDto(custody));
+        return Result<CustodyEventDto>.Ok(outcome);
     }
 
     public async Task<Result<CustodyEventDto>> SignOffAsync(long id, CustodySignOffInput input, CancellationToken ct = default)
@@ -352,6 +390,12 @@ public sealed class CustodyService(
     private static string ReturnRequestFingerprint(int fileCount, string remarks)
     {
         var canonical = JsonSerializer.Serialize(new { fileCount, remarks });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    private static string ReconcileRequestFingerprint(int reconciledCount, string remarks)
+    {
+        var canonical = JsonSerializer.Serialize(new { reconciledCount, remarks });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
