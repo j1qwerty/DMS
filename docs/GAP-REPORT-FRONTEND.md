@@ -398,6 +398,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **FE-19 query-scope continuation (Batch 39).** File detail and review file/scan/PDF subscriptions now release their previous entity group when the file ID changes. Return receipt lists and selected receipts in both return surfaces subscribe to issue invalidations so writes on another desk refresh the open data. Existing `useQuery` request-key handling owns stale-response cleanup. Frontend production build passed; account switching, rapid file navigation and cross-desk receipt updates remain manual-pending.
 
+**FE-19 fresh-connection recovery continuation (Batch 56).** When SignalR closes after exhausting retries, the client now clears any pending group-sync promise tied to that connection. A later fresh connection therefore waits for its own desired entity groups to be rejoined before notifying active query listeners, avoiding recovery against a stale sync promise. Reconnect/wake deduplication and entity isolation remain manual-pending.
+
 
 ### [ ] FE-20 · P0/P1 · Resolve the exact physical file and show return/custody scope
 

@@ -876,6 +876,16 @@ Message: `fix(frontend): restore focus when navigation expands`. Included in the
 
 Manual acceptance remains outstanding. These are implementation commits only; do not treat build success as feature acceptance.
 
+## Batch 56 — fresh SignalR connection recovery (FE-19)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,277 modules). No tests, lint, format, API, SQL, HTTP, or browser checks were run.
+
+- Exhaust SignalR's automatic reconnect attempts, then restore connectivity or wake the app and confirm a new connection rejoins the currently desired entity groups before active queries refresh.
+- Trigger a wake/reconnect overlap and confirm the same active query is not refreshed twice for one recovery burst.
+- Navigate from one file/entity to another during recovery; confirm the old entity group is released and only the current file's updates invalidate the view.
+- Confirm ordinary automatic reconnect, foregrounding while already connected, scoped notifications, and unmount/query-change group cleanup still behave as before.
+- Manual browser acceptance remains pending; build success does not verify realtime behavior.
+
 ## Batch 14 — reader context, OCR resource limits and Studio import records
 
 ### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`

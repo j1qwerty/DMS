@@ -287,6 +287,10 @@ class RealtimeClient {
           if (this.connection !== connection) return;
           this.connection = null;
           this.joined.clear();
+          // A pending invoke belongs to the closed connection. Do not let a
+          // later fresh connection reuse its sync promise and announce
+          // recovery before its own desired groups have been joined.
+          this.syncTask = null;
         });
 
         this.connection = connection;
