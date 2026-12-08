@@ -13,6 +13,7 @@ import {
   type FieldIssue,
   type FileQuery,
   type FilesApi,
+  type ShelfFileSummary,
 } from '../contracts';
 import { newId, store, timestamp } from '../store';
 import type { FileCreateInput, RecordFile, Room, Section, Shelf, StorageUnit } from '../../types';
@@ -146,6 +147,20 @@ export const filesService: FilesApi = {
 
   async byShelf(shelfId) {
     return store.getState().files.filter((file) => file.shelfId === shelfId);
+  },
+
+  async shelfSummary(shelfId): Promise<ShelfFileSummary> {
+    const files = store.getState().files.filter((file) => file.shelfId === shelfId);
+    const positions = files.reduce(
+      (range, file) => ({
+        min: Math.min(range.min, file.position),
+        max: Math.max(range.max, file.position),
+      }),
+      { min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY },
+    );
+    return files.length
+      ? { total: files.length, minPosition: positions.min, maxPosition: positions.max }
+      : { total: 0, minPosition: null, maxPosition: null };
   },
 
   async departments() {

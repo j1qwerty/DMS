@@ -519,6 +519,12 @@ export const httpFilesService: FilesApi = {
     return list(page.items, toFile);
   },
 
+  async shelfSummary(shelfId) {
+    return get<{ total: number; minPosition: number | null; maxPosition: number | null }>(
+      `/api/files/by-shelf/${toApiId(shelfId, 'shelf')}/summary`,
+    );
+  },
+
   async departments() {
     return list(await get<string[]>('/api/files/departments'), str);
   },

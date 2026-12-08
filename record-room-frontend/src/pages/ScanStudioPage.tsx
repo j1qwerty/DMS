@@ -38,7 +38,11 @@ import { StudioPageTools } from '../components/studio/StudioPageTools';
 import { StudioPageRail } from '../components/studio/StudioPageRail';
 import { BuildDeliverablePdfForm, RejectPdfForm } from '../components/studio/StudioBuildForms';
 import { StudioBuildBlockerLinks } from '../components/studio/StudioBuildBlockerLinks';
-import { StudioOcrInspector, type StudioOcrRunNotice } from '../components/studio/StudioOcrInspector';
+import {
+  matchesStudioOcrJobSource,
+  StudioOcrInspector,
+  type StudioOcrRunNotice,
+} from '../components/studio/StudioOcrInspector';
 import { StudioCompareInspector } from '../components/studio/StudioCompareInspector';
 import { describeScanOcrJob } from '../components/files/scanOcrJobStatus';
 import { dataSource, service } from '../services';
@@ -53,6 +57,7 @@ import type {
   FileScan,
   RecordFile,
   RecordFileDocument,
+  ScanOcrSourceVariant,
   StudioPdfImportJob,
 } from '../types';
 import {
@@ -489,6 +494,7 @@ export function ScanStudioPage() {
   const [ocrJobId, setOcrJobId] = useState<string | null>(null);
   const [ocrJobScanId, setOcrJobScanId] = useState<string | null>(null);
   const [ocrNotice, setOcrNotice] = useState<StudioOcrRunNotice | null>(null);
+  const [ocrSourceSelections, setOcrSourceSelections] = useState<Record<string, ScanOcrSourceVariant>>({});
   const [compareUrl, setCompareUrl] = useState<string | null>(null);
   const [compareScanId, setCompareScanId] = useState<string | null>(null);
 
@@ -1073,6 +1079,21 @@ export function ScanStudioPage() {
   // ---------------------------------------------------------------- lightbox
   const lightboxIndex = lightboxId ? scans.findIndex((scan) => scan.id === lightboxId) : -1;
   const lightboxScan = lightboxIndex >= 0 ? scans[lightboxIndex] : null;
+  const lightboxSourceRevision = lightboxScan?.sourceRevision ?? '1';
+  const lightboxSourceKey = lightboxScan
+    ? JSON.stringify([lightboxScan.id, lightboxSourceRevision])
+    : '';
+  const lightboxOcrSourceVariant: ScanOcrSourceVariant = lightboxScan
+    ? lightboxScan.hasProcessed
+      ? ocrSourceSelections[lightboxSourceKey] ?? 'processed'
+      : 'original'
+    : 'original';
+  const ocrContextRef = useRef('');
+  ocrContextRef.current = JSON.stringify([
+    lightboxScan?.id ?? '',
+    lightboxSourceRevision,
+    lightboxOcrSourceVariant,
+  ]);
   const lightboxScanImmutable = isImmutableStudioScan(lightboxScan);
   const lightboxPreview = lightboxScan ? previews[lightboxScan.id] : undefined;
   const lightboxPreviewUrl =
@@ -1092,11 +1113,19 @@ export function ScanStudioPage() {
   useEffect(() => {
     let cancelled = false;
     if (!lightboxScan) return () => { cancelled = true; };
-    const sourceRevision = lightboxScan.sourceRevision ?? '1';
-    const sourceVariant = lightboxScan.hasProcessed ? 'processed' : 'original';
+    const sourceRevision = lightboxSourceRevision;
+    const sourceVariant = lightboxOcrSourceVariant;
+    const contextKey = JSON.stringify([lightboxScan.id, sourceRevision, sourceVariant]);
     void service.digitization.latestOcrJob(lightboxScan.id, sourceRevision, sourceVariant).then((job) => {
-      if (cancelled) return;
+      if (cancelled || ocrContextRef.current !== contextKey) return;
       if (!job) {
+        setOcrJobId(null);
+        setOcrJobScanId(null);
+        setOcrBusy(false);
+        setOcrNotice(null);
+        return;
+      }
+      if (!matchesStudioOcrJobSource(job, lightboxScan.id, sourceRevision, sourceVariant)) {
         setOcrJobId(null);
         setOcrJobScanId(null);
         setOcrBusy(false);
@@ -1107,37 +1136,58 @@ export function ScanStudioPage() {
         setOcrJobId(job.id);
         setOcrJobScanId(lightboxScan.id);
         setOcrBusy(true);
-        setOcrNotice({ scanId: lightboxScan.id, ...describeScanOcrJob(job) });
+        setOcrNotice({ scanId: lightboxScan.id, sourceRevision, sourceVariant, ...describeScanOcrJob(job) });
       } else {
         setOcrJobId(null);
         setOcrJobScanId(null);
         setOcrBusy(false);
-        setOcrNotice({ scanId: lightboxScan.id, ...describeScanOcrJob(job) });
+        setOcrNotice({ scanId: lightboxScan.id, sourceRevision, sourceVariant, ...describeScanOcrJob(job) });
       }
     }).catch(() => {
-      if (!cancelled) setOcrNotice({ scanId: lightboxScan.id, label: 'OCR job status is unavailable.', error: true });
+      if (!cancelled && ocrContextRef.current === contextKey) {
+        setOcrBusy(false);
+        setOcrNotice({
+          scanId: lightboxScan.id,
+          sourceRevision,
+          sourceVariant,
+          label: 'OCR job status is unavailable.',
+          error: true,
+        });
+      }
     });
     return () => { cancelled = true; };
-  }, [lightboxScan?.id, lightboxScan?.sourceRevision, lightboxScan?.hasProcessed]);
+  }, [lightboxScan?.id, lightboxSourceRevision, lightboxOcrSourceVariant]);
 
   useEffect(() => {
     if (!ocrJobId || !lightboxScan || ocrJobScanId !== lightboxScan.id) return;
     let cancelled = false;
+    const sourceRevision = lightboxSourceRevision;
+    const sourceVariant = lightboxOcrSourceVariant;
+    const contextKey = JSON.stringify([lightboxScan.id, sourceRevision, sourceVariant]);
     const poll = async () => {
       try {
         const job = await service.digitization.ocrJob(lightboxScan.id, ocrJobId);
-        if (cancelled || !job) return;
+        if (cancelled || ocrContextRef.current !== contextKey || !job) return;
+        if (!matchesStudioOcrJobSource(job, lightboxScan.id, sourceRevision, sourceVariant)) return;
         if (job.status === 'Queued' || job.status === 'Running') {
-          setOcrNotice({ scanId: lightboxScan.id, ...describeScanOcrJob(job) });
+          setOcrNotice({ scanId: lightboxScan.id, sourceRevision, sourceVariant, ...describeScanOcrJob(job) });
           return;
         }
-        setOcrNotice({ scanId: lightboxScan.id, ...describeScanOcrJob(job) });
+        setOcrNotice({ scanId: lightboxScan.id, sourceRevision, sourceVariant, ...describeScanOcrJob(job) });
         setOcrBusy(false);
         setOcrJobId(null);
         setOcrJobScanId(null);
         if (job.status === 'Completed' || job.status === 'Failed') await reload();
       } catch {
-        if (!cancelled) setOcrNotice({ scanId: lightboxScan.id, label: 'OCR status could not be refreshed.', error: true });
+        if (!cancelled && ocrContextRef.current === contextKey) {
+          setOcrNotice({
+            scanId: lightboxScan.id,
+            sourceRevision,
+            sourceVariant,
+            label: 'OCR status could not be refreshed.',
+            error: true,
+          });
+        }
       }
     };
     void poll();
@@ -1146,7 +1196,7 @@ export function ScanStudioPage() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [ocrJobId, ocrJobScanId, lightboxScan?.id, reload]);
+  }, [ocrJobId, ocrJobScanId, lightboxScan?.id, lightboxSourceRevision, lightboxOcrSourceVariant, reload]);
   const openLightbox = (scan: FileScan) => {
     if (reorderMode) return;
     setLightboxId(scan.id);
@@ -1215,28 +1265,61 @@ export function ScanStudioPage() {
   const lightboxOcr = async () => {
     if (!lightboxScan || isImmutableStudioScan(lightboxScan) || ocrBusy) return;
     const scanId = lightboxScan.id;
+    const sourceRevision = lightboxSourceRevision;
+    const sourceVariant = lightboxOcrSourceVariant;
+    const contextKey = JSON.stringify([scanId, sourceRevision, sourceVariant]);
     setOcrBusy(true);
     showOcrInspector();
-    const sourceVariant = lightboxScan.hasProcessed ? 'processed' : 'original';
-    setOcrNotice({ scanId, label: `Queueing OCR for the ${sourceVariant} scan…`, active: true });
+    setOcrNotice({
+      scanId,
+      sourceRevision,
+      sourceVariant,
+      label: `Queueing OCR for the ${sourceVariant} scan…`,
+      active: true,
+    });
     try {
       const result = await service.digitization.queueOcrJob(
         scanId,
-        lightboxScan.sourceRevision ?? '',
+        sourceRevision,
         sourceVariant,
       );
-      if (result.ok) {
-        setOcrJobId(result.value.id);
-        setOcrJobScanId(scanId);
-        setOcrNotice({ scanId, ...describeScanOcrJob(result.value) });
-      } else {
+      if (ocrContextRef.current !== contextKey) return;
+      if (!result.ok || !matchesStudioOcrJobSource(result.value, scanId, sourceRevision, sourceVariant)) {
         setOcrBusy(false);
-        setOcrNotice({ scanId, label: result.error, error: true });
+        setOcrNotice({
+          scanId,
+          sourceRevision,
+          sourceVariant,
+          label: result.ok ? 'The OCR job source did not match this scan. You can retry.' : result.error,
+          error: true,
+        });
+        return;
       }
+      setOcrJobId(result.value.id);
+      setOcrJobScanId(scanId);
+      setOcrNotice({
+        scanId,
+        sourceRevision,
+        sourceVariant,
+        ...describeScanOcrJob(result.value),
+      });
     } catch {
+      if (ocrContextRef.current !== contextKey) return;
       setOcrBusy(false);
-      setOcrNotice({ scanId, label: 'Could not run OCR. You can retry.', error: true });
+      setOcrNotice({
+        scanId,
+        sourceRevision,
+        sourceVariant,
+        label: 'Could not run OCR. You can retry.',
+        error: true,
+      });
     }
+  };
+
+  const selectOcrSource = (variant: ScanOcrSourceVariant) => {
+    if (!lightboxScan) return;
+    const key = JSON.stringify([lightboxScan.id, lightboxSourceRevision]);
+    setOcrSourceSelections((current) => ({ ...current, [key]: variant }));
   };
 
   const closeComparison = () => {
@@ -2604,7 +2687,19 @@ export function ScanStudioPage() {
               </span>
               <span className="text-white/65">
                 Source{' '}
-                {lightboxScan.pageIndex ? (
+                {lightboxScan.sourceAttachmentFileName &&
+                lightboxScan.sourceAttachmentVersion != null &&
+                lightboxScan.pageIndex ? (
+                  <strong
+                    className="text-white"
+                    aria-label={`From ${lightboxScan.sourceAttachmentFileName} v${lightboxScan.sourceAttachmentVersion} · PDF page ${lightboxScan.pageIndex}${lightboxScan.pageCount ? ` of ${lightboxScan.pageCount}` : ''}`}
+                  >
+                    from {lightboxScan.sourceAttachmentFileName} v{lightboxScan.sourceAttachmentVersion}
+                    {' · PDF page '}
+                    {lightboxScan.pageIndex}
+                    {lightboxScan.pageCount ? ` of ${lightboxScan.pageCount}` : ''}
+                  </strong>
+                ) : lightboxScan.pageIndex ? (
                   <strong className="text-white">
                     PDF page {lightboxScan.pageIndex}
                     {lightboxScan.pageCount ? ` of ${lightboxScan.pageCount}` : ''}
@@ -2721,6 +2816,8 @@ export function ScanStudioPage() {
                 immutable={lightboxScanImmutable}
                 busy={ocrBusy}
                 notice={ocrNotice}
+                sourceVariant={lightboxOcrSourceVariant}
+                onSourceVariantChange={selectOcrSource}
                 onRerun={() => void lightboxOcr()}
                 onHide={() => setShowOcr(false)}
               />

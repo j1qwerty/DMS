@@ -377,6 +377,11 @@ export function toFileScan(dto: Record<string, unknown>): FileScan {
     sha256: dto.sha256 ? str(dto.sha256) : undefined,
     pageCount: dto.pageCount == null ? undefined : num(dto.pageCount),
     pageIndex: dto.pageIndex == null ? undefined : num(dto.pageIndex),
+    sourceAttachmentFileName: str(dto.sourceAttachmentFileName) || undefined,
+    sourceAttachmentVersion:
+      dto.sourceAttachmentVersion == null ? undefined : num(dto.sourceAttachmentVersion),
+    studioPdfImportJobId: str(dto.studioPdfImportJobId) || undefined,
+    sourceSha256: str(dto.sourceSha256) || undefined,
     orderIndex: num(dto.orderIndex),
     orderRevision: dto.orderRevision ? str(dto.orderRevision) : undefined,
     workspaceRevision: dto.workspaceRevision ? str(dto.workspaceRevision) : undefined,

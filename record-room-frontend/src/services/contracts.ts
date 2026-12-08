@@ -242,6 +242,7 @@ export interface FilesApi {
   get(id: string): Promise<RecordFile | null>;
   byBarcode(barcode: string): Promise<RecordFile | null>;
   byShelf(shelfId: string): Promise<RecordFile[]>;
+  shelfSummary(shelfId: string): Promise<ShelfFileSummary>;
   departments(): Promise<string[]>;
   validateCreate(input: FileCreateInput): Promise<FieldIssue[]>;
   create(input: FileCreateInput): Promise<Result<RecordFile>>;
@@ -278,6 +279,12 @@ export interface FilesApi {
     expectedRevision: number,
   ): Promise<Result<boolean>>;
   remove(fileId: string): Promise<Result<true>>;
+}
+
+export interface ShelfFileSummary {
+  total: number;
+  minPosition: number | null;
+  maxPosition: number | null;
 }
 
 /** Saved OCR plus correction provenance for one attached document. */

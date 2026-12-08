@@ -244,6 +244,7 @@ builder.Services.AddScoped<IScanStudioService, ScanStudioService>();
 builder.Services.AddScoped<ICustodyService, CustodyService>();
 builder.Services.AddScoped<IFeatureSettingsService, FeatureSettingsService>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
+builder.Services.AddScoped<RoleRealtimePermissionReconciler>();
 builder.Services.AddScoped<IEmployeesService, EmployeesService>();
 builder.Services.AddScoped<IUsersService, UsersService>();
 builder.Services.AddScoped<IContentService, ContentService>();
@@ -274,6 +275,10 @@ builder.Services.AddSingleton<IRealtimePublisher, RealtimePublisher>();
 builder.Services.AddSingleton<RealtimeSubscriptionRegistry>();
 builder.Services.AddSingleton<SessionRevocationRelay>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SessionRevocationRelay>());
+builder.Services.AddSingleton<RolePermissionInvalidationRelay>();
+builder.Services.AddSingleton<IRolePermissionInvalidationPublisher>(sp =>
+    sp.GetRequiredService<RolePermissionInvalidationRelay>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<RolePermissionInvalidationRelay>());
 builder.Services.AddHttpContextAccessor();
 
 // Permission policies (§3.7): [Authorize(Policy = "perm:...")] resolves against

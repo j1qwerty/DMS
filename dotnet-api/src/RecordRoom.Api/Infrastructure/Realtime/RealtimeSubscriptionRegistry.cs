@@ -73,6 +73,16 @@ public sealed class RealtimeSubscriptionRegistry(
 
     public void RemoveConnection(string connectionId) => connections.TryRemove(connectionId, out _);
 
+    /// <summary>Distinct roles with active, authenticated connections on this API node.</summary>
+    public string[] TrackedRoles() => connections.Values
+        .Where(entry =>
+        {
+            lock (entry.Gate) return entry.Tracked && !entry.Revoked;
+        })
+        .Select(entry => entry.Role)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
     /// <summary>
     /// Removes all session and subscribed group memberships known to this API
     /// node. The role lock serializes cleanup against subscribe/unsubscribe and

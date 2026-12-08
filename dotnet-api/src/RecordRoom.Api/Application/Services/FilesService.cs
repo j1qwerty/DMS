@@ -10,6 +10,7 @@ namespace RecordRoom.Api.Application.Services;
 public interface IFilesService
 {
     Task<PagedResult<FileDto>> ListAsync(FileQuery q, CancellationToken ct = default);
+    Task<ShelfFileSummary> ShelfSummaryAsync(int shelfId, CancellationToken ct = default);
     Task<FileDto?> GetAsync(int id, CancellationToken ct = default);
     Task<FileDto?> ByBarcodeAsync(string barcode, CancellationToken ct = default);
     Task<string[]> DepartmentsAsync(CancellationToken ct = default);
@@ -56,6 +57,24 @@ public sealed class FilesService(
     /// (int so the write is atomic without a lock).
     /// </summary>
     private static int fullTextState;
+
+    public async Task<ShelfFileSummary> ShelfSummaryAsync(int shelfId, CancellationToken ct = default)
+    {
+        var aggregate = await db.Files.AsNoTracking()
+            .Where(file => file.ShelfId == shelfId)
+            .GroupBy(_ => 1)
+            .Select(group => new
+            {
+                Total = group.Count(),
+                MinPosition = group.Min(file => (int?)file.ApproxPosition),
+                MaxPosition = group.Max(file => (int?)file.ApproxPosition),
+            })
+            .SingleOrDefaultAsync(ct);
+
+        return aggregate is null
+            ? new ShelfFileSummary(0, null, null)
+            : new ShelfFileSummary(aggregate.Total, aggregate.MinPosition, aggregate.MaxPosition);
+    }
 
     /// <summary>
     /// Whether every full-text source used by registry search has an index. SQL

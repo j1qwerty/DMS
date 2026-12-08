@@ -321,6 +321,14 @@ export interface FileScan {
   pageCount?: number;
   /** 1-based page inside a multi-page PDF that this row represents. */
   pageIndex?: number;
+  /** Immutable attachment that produced this page through a Studio PDF import. */
+  sourceAttachmentFileName?: string;
+  /** Attachment version selected for the Studio PDF import. */
+  sourceAttachmentVersion?: number;
+  /** Stable Studio import attempt that produced this page. */
+  studioPdfImportJobId?: string;
+  /** SHA-256 of the immutable source attachment selected for import. */
+  sourceSha256?: string;
   /** Composition order inside the file; the studio reorders freely. */
   orderIndex?: number;
   /** Opaque precondition for saving a changed composition order; ignores status and source edits. */

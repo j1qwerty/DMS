@@ -319,7 +319,11 @@ public sealed record FileScanPageDto(
     string? WorkspaceRevision = null,
     string? OrderRevision = null,
     int OcrRevision = 0,
-    string OcrTextSource = "legacy_unknown");
+    string OcrTextSource = "legacy_unknown",
+    string? SourceAttachmentFileName = null,
+    int? SourceAttachmentVersion = null,
+    Guid? StudioPdfImportJobId = null,
+    string? SourceSha256 = null);
 
 public sealed record ScanAddInput(string FileName, int PageNo, string? DocumentSize = null, string? Note = null);
 public sealed record PageReviewInput(

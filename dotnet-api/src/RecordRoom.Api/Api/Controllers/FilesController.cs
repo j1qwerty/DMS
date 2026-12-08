@@ -69,6 +69,11 @@ public class FilesController(IFilesService files) : ControllerBase
         Results.Ok(ApiResponse<int>.Ok(await files.CountAsync(ct)));
 
     [Authorize(Policy = "perm:files.view")]
+    [HttpGet("by-shelf/{shelfId:int}/summary")]
+    public async Task<IResult> ShelfSummary(int shelfId, CancellationToken ct) =>
+        Results.Ok(ApiResponse<ShelfFileSummary>.Ok(await files.ShelfSummaryAsync(shelfId, ct)));
+
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{id:int}")]
     public async Task<IResult> Get(int id, CancellationToken ct)
     {

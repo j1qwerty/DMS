@@ -229,7 +229,7 @@ async function resolve(
   if (subject === 'Shelf') {
     const shelf = await service.locations.findShelfByBarcode(value);
     if (!shelf) return { kind: 'unknown' };
-    const files = await service.files.byShelf(shelf.id);
+    const summary = await service.files.shelfSummary(shelf.id);
     return {
       kind: 'resolved',
       links: [{ to: '/files', label: 'Registry' }],
@@ -256,8 +256,8 @@ async function resolve(
             <div>
               <dt className="muted">Position range</dt>
               <dd className="mt-0.5 font-mono font-semibold">
-                {files.length
-                  ? `${Math.min(...files.map((f) => f.position))}–${Math.max(...files.map((f) => f.position))}`
+                {summary.total > 0 && summary.minPosition !== null && summary.maxPosition !== null
+                  ? `${summary.minPosition}–${summary.maxPosition}`
                   : '—'}
               </dd>
             </div>

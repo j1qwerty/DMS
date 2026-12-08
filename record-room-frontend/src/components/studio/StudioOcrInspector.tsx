@@ -1,10 +1,12 @@
 import { TextAa, X } from '@phosphor-icons/react';
 import { OcrRunStatus } from '../files/OcrRunStatus';
 import { Button } from '../ui/Button';
-import type { FileScan } from '../../types';
+import type { FileScan, ScanOcrJob, ScanOcrSourceVariant } from '../../types';
 
 export interface StudioOcrRunNotice {
   scanId: string;
+  sourceRevision?: string;
+  sourceVariant?: ScanOcrSourceVariant;
   label: string;
   active?: boolean;
   error?: boolean;
@@ -18,8 +20,36 @@ export interface StudioOcrInspectorProps {
   immutable: boolean;
   busy: boolean;
   notice: StudioOcrRunNotice | null;
+  sourceVariant: ScanOcrSourceVariant;
+  onSourceVariantChange: (variant: ScanOcrSourceVariant) => void;
   onRerun: () => void;
   onHide: () => void;
+}
+
+export function getCurrentStudioOcrNotice(
+  notice: StudioOcrRunNotice | null,
+  scan: FileScan,
+  sourceVariant: ScanOcrSourceVariant,
+): StudioOcrRunNotice | null {
+  return notice?.scanId === scan.id &&
+    notice.sourceRevision === (scan.sourceRevision ?? '1') &&
+    notice.sourceVariant === sourceVariant
+    ? notice
+    : null;
+}
+
+export function matchesStudioOcrJobSource(
+  job: Pick<ScanOcrJob, 'scanId' | 'sourceRevision' | 'sourceVariant'> | null,
+  scanId: string,
+  sourceRevision: string,
+  sourceVariant: ScanOcrSourceVariant,
+): boolean {
+  return Boolean(
+    job &&
+      job.scanId === scanId &&
+      job.sourceRevision === sourceRevision &&
+      job.sourceVariant === sourceVariant,
+  );
 }
 
 /** OCR inspector with persistent run status and independently scrolling text. */
@@ -28,10 +58,12 @@ export function StudioOcrInspector({
   immutable,
   busy,
   notice,
+  sourceVariant,
+  onSourceVariantChange,
   onRerun,
   onHide,
 }: StudioOcrInspectorProps) {
-  const currentNotice = notice?.scanId === scan.id ? notice : null;
+  const currentNotice = getCurrentStudioOcrNotice(notice, scan, sourceVariant);
 
   return (
     <div className="flex max-h-[34dvh] min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] xl:max-h-none xl:h-auto xl:w-96 xl:max-w-[38%]">
@@ -40,9 +72,27 @@ export function StudioOcrInspector({
           <p className="flex items-center gap-1.5 text-xs font-semibold">
             <TextAa size={13} className="text-accent" /> OCR text
           </p>
-          <p className="muted mt-0.5 text-xs">
-            {scan.hasProcessed ? 'Processed scan' : 'Original scan'}
-          </p>
+          {scan.hasProcessed ? (
+            <div className="mt-1 flex items-center gap-1" role="group" aria-label="OCR source scan">
+              {(['original', 'processed'] as const).map((variant) => (
+                <button
+                  key={variant}
+                  type="button"
+                  className={`focus-ring rounded px-2 py-1 text-xs ${
+                    sourceVariant === variant
+                      ? 'bg-accent text-white'
+                      : 'muted border border-base hover:text-[var(--rr-text)]'
+                  }`}
+                  aria-pressed={sourceVariant === variant}
+                  onClick={() => onSourceVariantChange(variant)}
+                >
+                  {variant === 'original' ? 'Original' : 'Processed'}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="muted mt-0.5 text-xs">Original scan</p>
+          )}
         </div>
         <div className="flex items-center gap-1">
           <Button

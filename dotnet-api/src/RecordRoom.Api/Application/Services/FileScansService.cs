@@ -106,11 +106,48 @@ public sealed class FileScansService(
             .OrderBy(p => p.OrderIndex).ThenBy(p => p.PageNo).ThenBy(p => p.Version)
             .ToListAsync(ct);
         var revision = ScanRevision.Workspace(rows);
-        return await fileRefs.EnrichAsync(rows.Select(p => ToPage(p, fileId) with
+        var pages = rows.Select(p => ToPage(p, fileId) with
         {
             WorkspaceRevision = revision,
             OrderRevision = ScanRevision.Order(rows),
-        }).ToArray(), ct);
+        }).ToArray();
+
+        var importJobIds = rows
+            .Where(p => p.StudioPdfImportJobId.HasValue)
+            .Select(p => p.StudioPdfImportJobId!.Value)
+            .Distinct()
+            .ToArray();
+        if (importJobIds.Length > 0)
+        {
+            var pageImportJobs = rows.ToDictionary(page => page.Id, page => page.StudioPdfImportJobId);
+            var sourceAttachments = await (
+                from job in db.StudioPdfImportJobs.AsNoTracking()
+                join document in db.FileDocuments.AsNoTracking() on job.DocumentId equals document.Id
+                where importJobIds.Contains(job.Id)
+                select new
+                {
+                    JobId = job.Id,
+                    FileName = document.OriginalFileName,
+                    Version = job.SourceVersion,
+                    SourceSha256 = job.SourceSha256,
+                }).ToDictionaryAsync(source => source.JobId, ct);
+
+            pages = pages.Select(page =>
+            {
+                var jobId = pageImportJobs[page.Id];
+                return jobId.HasValue && sourceAttachments.TryGetValue(jobId.Value, out var source)
+                    ? page with
+                    {
+                        SourceAttachmentFileName = source.FileName,
+                        SourceAttachmentVersion = source.Version,
+                        StudioPdfImportJobId = source.JobId,
+                        SourceSha256 = source.SourceSha256,
+                    }
+                    : page;
+            }).ToArray();
+        }
+
+        return await fileRefs.EnrichAsync(pages, ct);
     }
 
     public async Task<DigitizationProgressDto[]> ProgressAsync(string? search, CancellationToken ct = default)

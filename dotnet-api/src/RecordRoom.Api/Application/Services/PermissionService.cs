@@ -41,7 +41,8 @@ public sealed class PermissionService(
     ICurrentUserAccessor current,
     ICacheService cache,
     Infrastructure.Features.IFeatureFlags flags,
-    RealtimeSubscriptionRegistry realtimeSubscriptions) : IPermissionService
+    RoleRealtimePermissionReconciler realtimePermissionReconciler,
+    IRolePermissionInvalidationPublisher invalidationPublisher) : IPermissionService
 {
     /// <summary>
     /// The permission catalogue — same 21 keys as the frontend
@@ -188,16 +189,16 @@ public sealed class PermissionService(
 
         await db.SaveChangesAsync(ct);
 
-        // One grant change invalidates exactly that role's cache entry; the
-        // other three keep serving. The store is authoritative again in ≤30s
-        // on any node that missed the removal.
-        await cache.RemoveAsync(CacheKey(normalizedRole));
         // The grant is already committed, so request cancellation must not leave
-        // current SignalR memberships behind after the caller disconnects.
-        var currentGrants = (await ForRoleAsync(normalizedRole, CancellationToken.None))
-            .ToHashSet(StringComparer.Ordinal);
-        await realtimeSubscriptions.ReconcileRoleAsync(
-            normalizedRole, currentGrants, flags, CancellationToken.None);
+        // local SignalR memberships or the local role cache stale.
+        try
+        {
+            await realtimePermissionReconciler.ReconcileAsync(normalizedRole, CancellationToken.None);
+        }
+        finally
+        {
+            await invalidationPublisher.PublishAsync(normalizedRole);
+        }
         await audit.AnnounceAsync(
             RealtimeChannels.Audit, "permissions.updated", $"{normalizedRole}:{permission}",
             $"{permission} {(input.Granted ? "granted to" : "revoked from")} {normalizedRole}");
