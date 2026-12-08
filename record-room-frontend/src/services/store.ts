@@ -54,6 +54,16 @@ export interface LayoutRevision {
   actor: string;
 }
 
+/** Local-mode receipt that makes an unchanged custody return retry idempotent. */
+export interface CustodyReturnOperation {
+  actorId: string;
+  intakeId: string;
+  requestId: string;
+  fileCount: number;
+  remarks: string;
+  returnEventId: string;
+}
+
 export interface DbShape {
   areas: Area[];
   rooms: Room[];
@@ -75,6 +85,7 @@ export interface DbShape {
   derivatives: DocumentDerivative[];
   maps: MapUpload[];
   custodyEvents: CustodyEvent[];
+  custodyReturnOperations: CustodyReturnOperation[];
   departments: Department[];
   barcodeJobs: BarcodeJob[];
   bulkJobs: BulkImportJob[];
@@ -102,6 +113,7 @@ export function createSeed(): DbShape {
     derivatives: [],
     maps: structuredClone(mapUploads),
     custodyEvents: structuredClone(custodyEvents),
+    custodyReturnOperations: [],
     departments: structuredClone(departments),
     barcodeJobs: structuredClone(barcodeJobs),
     bulkJobs: structuredClone(bulkImportJobs),

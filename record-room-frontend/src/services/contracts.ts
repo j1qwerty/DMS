@@ -642,7 +642,7 @@ export interface CustodyApi {
    */
   returnAgainst(
     id: string,
-    input: { fileCount: number; remarks?: string },
+    input: { fileCount: number; requestId: string; remarks?: string },
   ): Promise<Result<CustodyEvent>>;
   /** The return events recorded against one intake batch. */
   returnsFor(id: string): Promise<CustodyEvent[]>;

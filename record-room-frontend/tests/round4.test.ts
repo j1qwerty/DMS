@@ -75,6 +75,7 @@ describe('the session actor after a refresh', () => {
     // the register's "by system" line is gone.
     const back = await custodyService.returnAgainst(intake.ok ? intake.value.id : '', {
       fileCount: 2,
+      requestId: 'round4-return-1',
     });
     expect(back.ok).toBe(true);
     if (back.ok) expect(back.value.recordedBy).toBe(SESSION_USER.displayName);

@@ -462,7 +462,7 @@ public sealed record CustodyRecordInput(
 
 public sealed record CustodyReconcileInput(int ReconciledCount, string Remarks = "");
 public sealed record CustodySignOffInput(string SignedOffBy = "");
-public sealed record CustodyReturnAgainstInput(int FileCount, string Remarks = "");
+public sealed record CustodyReturnAgainstInput(int FileCount, Guid RequestId, string Remarks = "");
 
 // Departments ------------------------------------------------------------------
 

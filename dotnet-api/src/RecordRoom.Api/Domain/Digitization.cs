@@ -283,3 +283,14 @@ public class CustodyEvent
     public DateTime? SignedOffAt { get; set; }
     public string Remarks { get; set; } = string.Empty;
 }
+
+/// <summary>Successful custody return operation receipt, scoped to actor and intake.</summary>
+public class CustodyReturnOperation
+{
+    public int ActorUserId { get; set; }
+    public long IntakeId { get; set; }
+    public Guid RequestId { get; set; }
+    public required string RequestFingerprint { get; set; }
+    public long ReturnEventId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

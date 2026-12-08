@@ -54,8 +54,15 @@ public class CustodyController(ICustodyService custody) : ControllerBase
     /// </summary>
     [Authorize(Policy = "perm:digitization.review")]
     [HttpPost("{id:long}/return")]
-    public async Task<IResult> ReturnAgainst(long id, CustodyReturnAgainstInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await custody.ReturnAgainstAsync(id, input, ct));
+    public async Task<IResult> ReturnAgainst(long id, CustodyReturnAgainstInput input, CancellationToken ct)
+    {
+        var result = await custody.ReturnAgainstAsync(id, input, ct);
+        if (result.IsSuccess) return Results.Ok(ApiResponse<CustodyEventDto>.Ok(result.Value));
+        var response = ApiResponse<CustodyEventDto>.Fail(result.Errors);
+        return result.Errors.Any(error => error.Field == "custodyReturnRequestConflict")
+            ? Results.Conflict(response)
+            : Results.BadRequest(response);
+    }
 
     /// <summary>The return events recorded against one intake batch.</summary>
     [HttpGet("{id:long}/returns")]

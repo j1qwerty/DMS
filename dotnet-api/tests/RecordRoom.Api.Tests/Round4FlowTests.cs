@@ -417,10 +417,10 @@ public sealed class Round4FlowTests
 
         // Two partial returns against the intake.
         var first = await h.Custody.ReturnAgainstAsync(intake.Value.Id,
-            new CustodyReturnAgainstInput(4, "First box back"));
+            new CustodyReturnAgainstInput(4, Guid.NewGuid(), "First box back"));
         Assert.True(first.IsSuccess);
         var second = await h.Custody.ReturnAgainstAsync(intake.Value.Id,
-            new CustodyReturnAgainstInput(5, "Remaining files back"));
+            new CustodyReturnAgainstInput(5, Guid.NewGuid(), "Remaining files back"));
         Assert.True(second.IsSuccess);
 
         var rows = await h.Db.CustodyEvents.Where(e => e.SourceCustodyId == intake.Value.Id).ToListAsync();
@@ -454,9 +454,9 @@ public sealed class Round4FlowTests
         // Equal partial counts are legitimate separate handovers; no implicit
         // retry deduplication can collapse the two rows.
         Assert.True((await h.Custody.ReturnAgainstAsync(intake.Value.Id,
-            new CustodyReturnAgainstInput(2, "First two"))).IsSuccess);
+            new CustodyReturnAgainstInput(2, Guid.NewGuid(), "First two"))).IsSuccess);
         Assert.True((await h.Custody.ReturnAgainstAsync(intake.Value.Id,
-            new CustodyReturnAgainstInput(2, "Next two"))).IsSuccess);
+            new CustodyReturnAgainstInput(2, Guid.NewGuid(), "Next two"))).IsSuccess);
         Assert.Equal(2, await h.Db.CustodyEvents.CountAsync(e => e.SourceCustodyId == intake.Value.Id));
 
         var invalidReconcile = await h.Custody.ReconcileAsync(intake.Value.Id,
@@ -480,9 +480,37 @@ public sealed class Round4FlowTests
             e.Entity == "CustodyEvent" && e.EntityId == intake.Value.Id.ToString() && e.Action == AuditAction.Approve));
 
         var lateReturn = await h.Custody.ReturnAgainstAsync(intake.Value.Id,
-            new CustodyReturnAgainstInput(1, "After sign-off"));
+            new CustodyReturnAgainstInput(1, Guid.NewGuid(), "After sign-off"));
         Assert.False(lateReturn.IsSuccess);
         Assert.Equal(2, await h.Db.CustodyEvents.CountAsync(e => e.SourceCustodyId == intake.Value.Id));
+    }
+
+    [Fact]
+    public async Task CustodyReturnRequest_ReplayReturnsOriginalAndChangedPayloadConflicts()
+    {
+        using var h = new Harness();
+        var intake = await h.Custody.RecordAsync(new CustodyRecordInput(
+            Direction: "Intake", Department: "Land Records", FileCount: 5,
+            BatchRef: "BATCH-RETURN-RETRY", Vendor: "Vendor", Remarks: "Department handover"));
+        Assert.True(intake.IsSuccess);
+
+        var requestId = Guid.NewGuid();
+        var input = new CustodyReturnAgainstInput(2, requestId, "Two folders back");
+        var first = await h.Custody.ReturnAgainstAsync(intake.Value.Id, input);
+        Assert.True(first.IsSuccess);
+
+        // Even if the original response is lost and the intake is subsequently
+        // signed off, the same operation must resolve to its committed receipt.
+        Assert.True((await h.Custody.SignOffAsync(intake.Value.Id, new CustodySignOffInput())).IsSuccess);
+        var replay = await h.Custody.ReturnAgainstAsync(intake.Value.Id, input);
+        Assert.True(replay.IsSuccess);
+        Assert.Equal(first.Value.Id, replay.Value.Id);
+        Assert.Equal(1, await h.Db.CustodyEvents.CountAsync(e => e.SourceCustodyId == intake.Value.Id));
+
+        var changed = await h.Custody.ReturnAgainstAsync(intake.Value.Id,
+            new CustodyReturnAgainstInput(3, requestId, "Two folders back"));
+        Assert.False(changed.IsSuccess);
+        Assert.Contains(changed.Errors, error => error.Field == "custodyReturnRequestConflict");
     }
 
     // ----------------------------------------------------------- issue/return

@@ -38,6 +38,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Inquiry> Inquiries => Set<Inquiry>();
     public DbSet<MediaLink> MediaLinks => Set<MediaLink>();
     public DbSet<CustodyEvent> CustodyEvents => Set<CustodyEvent>();
+    public DbSet<CustodyReturnOperation> CustodyReturnOperations => Set<CustodyReturnOperation>();
     public DbSet<Department> Departments => Set<Department>();
 
     public DbSet<FeatureSetting> FeatureSettings => Set<FeatureSetting>();
@@ -395,6 +396,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.Direction);
             // Returns point at their intake; the register renders "x of y" per batch.
             e.HasIndex(x => x.SourceCustodyId);
+        });
+
+        b.Entity<CustodyReturnOperation>(e =>
+        {
+            e.ToTable("CustodyReturnOperations");
+            e.HasKey(x => new { x.ActorUserId, x.IntakeId, x.RequestId });
+            e.Property(x => x.RequestFingerprint).HasMaxLength(64).IsRequired();
+            e.HasOne<CustodyEvent>().WithMany().HasForeignKey(x => x.IntakeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<CustodyEvent>().WithMany().HasForeignKey(x => x.ReturnEventId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => x.ReturnEventId).IsUnique();
         });
 
         b.Entity<Department>(e =>

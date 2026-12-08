@@ -356,6 +356,36 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("CustodyEvents", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReturnOperation", b =>
+                {
+                    b.Property<int>("ActorUserId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("IntakeId")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RequestFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<long>("ReturnEventId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ActorUserId", "IntakeId", "RequestId");
+
+                    b.HasIndex("ReturnEventId")
+                        .IsUnique();
+
+                    b.ToTable("CustodyReturnOperations", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.Department", b =>
                 {
                     b.Property<int>("Id")
@@ -1150,6 +1180,21 @@ namespace RecordRoom.Api.Migrations
                     b.HasIndex("IssueReceiptId");
 
                     b.ToTable("IssueCreateOperations", (string)null);
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReturnOperation", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
+                        .WithMany()
+                        .HasForeignKey("IntakeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
+                        .WithMany()
+                        .HasForeignKey("ReturnEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.IssueReceipt", b =>

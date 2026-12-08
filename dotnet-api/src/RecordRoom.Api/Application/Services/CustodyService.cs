@@ -1,5 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
@@ -245,6 +248,12 @@ public sealed class CustodyService(
     public async Task<Result<CustodyEventDto>> ReturnAgainstAsync(
         long intakeId, CustodyReturnAgainstInput input, CancellationToken ct = default)
     {
+        if (input.RequestId == Guid.Empty)
+            return Result<CustodyEventDto>.Fail("A return request ID is required.", "requestId");
+
+        var actorUserId = current.Require().Id;
+        var remarks = input.Remarks?.Trim() ?? string.Empty;
+        var fingerprint = ReturnRequestFingerprint(input.FileCount, remarks);
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (!await AcquireIntakeLockAsync(intakeId, ct))
         {
@@ -257,6 +266,31 @@ public sealed class CustodyService(
 
         if (intake.Direction != CustodyDirection.In)
             return Result<CustodyEventDto>.Fail("Returns are recorded against an intake batch.", "sourceCustodyId");
+
+        // Resolve a committed request before current-state validation. The intake
+        // may have been signed off or fully returned after the original response
+        // was lost; an exact retry still represents that original return.
+        var priorRequest = await db.CustodyReturnOperations.AsNoTracking()
+            .SingleOrDefaultAsync(operation => operation.ActorUserId == actorUserId
+                && operation.IntakeId == intakeId
+                && operation.RequestId == input.RequestId, ct);
+        if (priorRequest is not null)
+        {
+            if (!string.Equals(priorRequest.RequestFingerprint, fingerprint, StringComparison.Ordinal))
+                return Result<CustodyEventDto>.Fail(
+                    "This return request ID was already used with a different payload.",
+                    "custodyReturnRequestConflict");
+
+            var previousReturn = await db.CustodyEvents.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == priorRequest.ReturnEventId
+                    && item.SourceCustodyId == intakeId
+                    && item.Direction == CustodyDirection.Out, ct);
+            return previousReturn is null
+                ? Result<CustodyEventDto>.Fail(
+                    "The return receipt for this request could not be found.",
+                    "custodyReturnRequestConflict")
+                : Result<CustodyEventDto>.Ok(ToDto(previousReturn));
+        }
 
         if (intake.SignedOffAt is not null)
             return Result<CustodyEventDto>.Fail("This intake is already signed off and cannot accept more returns.", "sourceCustodyId");
@@ -290,7 +324,7 @@ public sealed class CustodyService(
             Department = intake.Department,
             FileCount = input.FileCount,
             RecordedBy = actor,
-            Remarks = input.Remarks.Trim(),
+            Remarks = remarks,
         };
         db.CustodyEvents.Add(handover);
         await audit.LogAsync(
@@ -299,11 +333,26 @@ public sealed class CustodyService(
             $"{actor} recorded a return of {input.FileCount} file(s) against the {intake.Department} intake ({input.FileCount + already} of {expected} back).",
             ct);
         await db.SaveChangesAsync(ct);
+        db.CustodyReturnOperations.Add(new CustodyReturnOperation
+        {
+            ActorUserId = actorUserId,
+            IntakeId = intakeId,
+            RequestId = input.RequestId,
+            RequestFingerprint = fingerprint,
+            ReturnEventId = handover.Id,
+        });
+        await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         await audit.AnnounceAsync(
             RealtimeChannels.Digitization, "custody.returned", handover.Id.ToString(),
             $"Return · {intake.Department} · {input.FileCount + already} of {expected} back");
         return Result<CustodyEventDto>.Ok(ToDto(handover));
+    }
+
+    private static string ReturnRequestFingerprint(int fileCount, string remarks)
+    {
+        var canonical = JsonSerializer.Serialize(new { fileCount, remarks });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
     public async Task<CustodyEventDto[]> ReturnsForAsync(long intakeId, CancellationToken ct = default)

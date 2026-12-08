@@ -146,11 +146,34 @@ export const custodyService: CustodyApi = {
   },
 
   async returnAgainst(id, input) {
+    if (!input.requestId.trim()) return err('A return request ID is required.', 'requestId');
     const rows = store.getState().custodyEvents;
     const intake = rows.find((event) => event.id === id);
     if (!intake) return err('Intake event not found.');
     if (intake.direction !== 'Intake') {
       return err('Returns are recorded against an intake batch.', 'sourceCustodyId');
+    }
+    const actorId = session.get()?.id ?? 'system';
+    const remarks = input.remarks?.trim() ?? '';
+    const priorRequest = store
+      .getState()
+      .custodyReturnOperations.find(
+        (operation) =>
+          operation.actorId === actorId &&
+          operation.intakeId === id &&
+          operation.requestId === input.requestId,
+      );
+    if (priorRequest) {
+      if (priorRequest.fileCount !== input.fileCount || priorRequest.remarks !== remarks) {
+        return err(
+          'This return request ID was already used with a different payload.',
+          'custodyReturnRequestConflict',
+        );
+      }
+      const previous = rows.find((event) => event.id === priorRequest.returnEventId);
+      return previous
+        ? ok(previous)
+        : err('The return receipt for this request could not be found.', 'custodyReturnRequestConflict');
     }
     if (!Number.isFinite(input.fileCount) || input.fileCount < 1) {
       return err('Returned count must be at least 1.', 'fileCount');
@@ -194,10 +217,18 @@ export const custodyService: CustodyApi = {
       recordedAt: timestamp(),
       signedOffBy: null,
       signedOffAt: null,
-      remarks: input.remarks?.trim() ?? '',
+      remarks,
     };
     store.update((draft) => {
       draft.custodyEvents.push(handover);
+      draft.custodyReturnOperations.push({
+        actorId,
+        intakeId: id,
+        requestId: input.requestId,
+        fileCount: input.fileCount,
+        remarks,
+        returnEventId: handover.id,
+      });
       log(draft, {
         action: 'Create',
         entity: 'CustodyEvent',

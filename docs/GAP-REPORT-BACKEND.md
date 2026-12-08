@@ -253,6 +253,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-08B hierarchy completion slice, commit `bcb2f5c`.** Section/almirah/shelf creation and reactivation now validate the full active ancestor chain while holding the shared hierarchy lock. Room/section/almirah/shelf deletion also serializes with creates and relocations and keeps audit writes in the same transaction. API build passed; SQL Server create/delete/reactivation/deactivation races remain manual-pending.
 
+**BE-08B custody return idempotency continuation (Batch 58).** Custody return submissions now require a request GUID and persist a SHA-256 fingerprint plus return-event receipt under the authenticated actor, intake and request key. An exact replay returns the original event before checking later sign-off/count state; changed-payload reuse returns HTTP 409. The receipt, return event and audit write share the existing per-intake SQL transaction. The frontend preserves the key for an unchanged retry and the in-memory adapter matches replay/conflict behavior. API solution and frontend production builds passed. Migration application, SQL Server simultaneous same-key calls, lost-response replay, distinct-key partial handovers and UI retry behavior remain manual-pending; tests were not run.
+
 ### [ ] BE-08C · P2 · Add missing-file investigation and recovery if approved (N10)
 
 **Observed.** `docs/PRD.md` §12.6 describes recording a missing physical file and its recovery. The status model and registry filters already include `Missing`. `FilesController` and the frontend `FilesApi` have no dedicated incident or recovery mutation. The reference legacy PHP tree named by AGENTS.md is absent in this checkout.

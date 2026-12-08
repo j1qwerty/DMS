@@ -1669,6 +1669,7 @@ export const httpCustodyService: CustodyApi = {
       `/api/custody/${toApiId(id, 'custody')}/return`,
       {
         fileCount: input.fileCount,
+        requestId: input.requestId,
         remarks: input.remarks ?? '',
       },
     );

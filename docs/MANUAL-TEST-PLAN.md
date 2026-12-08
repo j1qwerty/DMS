@@ -897,6 +897,18 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - Confirm a read-only operator can preview the payload but does not gain print/queue access.
 - Manual API/browser acceptance remains pending; build success does not verify the states above.
 
+## Batch 58 — custody return idempotency (BE-08B)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,277 modules). API solution build passed (`dotnet build`; 0 errors, 2 existing nullable warnings, API and test projects compiled). No tests, SQL Server, migration application, HTTP, browser, lint or format checks were run.
+
+- Apply migration `20261207170000_AddCustodyReturnOperations` to a disposable SQL Server database.
+- Submit a partial return and repeat the exact same request GUID, file count and remarks after simulating a lost response; confirm both responses identify the same return event and totals/audit contain only one return.
+- Reuse that key under the same actor/intake with a changed count or remarks; confirm HTTP 409 and no extra return. Reuse the same key under a different actor or intake and confirm the scope is independent.
+- Submit two intentional equal-count handovers with distinct GUIDs; confirm they remain two events and totals add both. Submit identical same-key requests concurrently through separate API connections; confirm one event/operation receipt is committed.
+- After the original request succeeds, sign off or exhaust the intake, then replay the exact request and confirm it resolves to its original event; a new request key still follows the existing current-state guards.
+- In the UI, simulate a timeout after server commit, retry unchanged inputs including after closing/reopening the form, and confirm one return. Change count or remarks, retry, and confirm a new request key is used. Confirm errors preserve the entry and confirmed success closes the form.
+- Verify unauthorized users remain denied and normal custody audit/realtime behavior remains intact. Manual SQL/API/browser acceptance remains pending; builds do not verify these outcomes.
+
 ## Batch 14 — reader context, OCR resource limits and Studio import records
 
 ### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`

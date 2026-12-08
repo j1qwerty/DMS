@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   DownloadSimple,
   Eye,
@@ -140,6 +140,7 @@ export function CustodyRegister() {
   const [signing, setSigning] = useState<CustodyEvent | null>(null);
   const [returning, setReturning] = useState<CustodyEvent | null>(null);
   const [inspecting, setInspecting] = useState<CustodyEvent | null>(null);
+  const returnRequestAttempt = useRef<{ intakeId: string; signature: string; id: string } | null>(null);
 
   const mayWrite = allowed('digitization.review');
 
@@ -164,6 +165,17 @@ export function CustodyRegister() {
     success(message);
     reload();
     return true;
+  };
+
+  const requestIdForReturn = (intakeId: string, signature: string) => {
+    if (
+      !returnRequestAttempt.current ||
+      returnRequestAttempt.current.intakeId !== intakeId ||
+      returnRequestAttempt.current.signature !== signature
+    ) {
+      returnRequestAttempt.current = { intakeId, signature, id: window.crypto.randomUUID() };
+    }
+    return returnRequestAttempt.current.id;
   };
 
   const exportCsv = () => {
@@ -439,12 +451,24 @@ export function CustodyRegister() {
         {returning && (
           <ReturnForm
             event={returning}
-            onDone={async (count, remarks) => {
+            requestIdFor={requestIdForReturn}
+            clearRequestId={() => {
+              returnRequestAttempt.current = null;
+            }}
+            onDone={async (count, remarks, requestId) => {
               const saved = await apply(
-                service.custody.returnAgainst(returning.id, { fileCount: count, remarks }),
+                service.custody.returnAgainst(returning.id, {
+                  fileCount: count,
+                  remarks,
+                  requestId,
+                }),
                 `Return of ${count} file(s) recorded for ${returning.department}.`,
               );
-              if (saved) setReturning(null);
+              if (saved) {
+                returnRequestAttempt.current = null;
+                setReturning(null);
+              }
+              return saved;
             }}
           />
         )}
@@ -638,10 +662,14 @@ function CountForm({
 
 function ReturnForm({
   event,
+  requestIdFor,
+  clearRequestId,
   onDone,
 }: {
   event: CustodyEvent;
-  onDone: (count: number, remarks: string) => Promise<void>;
+  requestIdFor: (intakeId: string, signature: string) => string;
+  clearRequestId: () => void;
+  onDone: (count: number, remarks: string, requestId: string) => Promise<boolean>;
 }) {
   const expected = expectedOf(event);
   const remaining = remainingOf(event);
@@ -659,7 +687,10 @@ function ReturnForm({
         submit.preventDefault();
         if (!valid || busy) return;
         setBusy(true);
-        void onDone(value, remarks.trim()).finally(() => setBusy(false));
+        const normalizedRemarks = remarks.trim();
+        const signature = JSON.stringify({ fileCount: value, remarks: normalizedRemarks });
+        const requestId = requestIdFor(event.id, signature);
+        void onDone(value, normalizedRemarks, requestId).finally(() => setBusy(false));
       }}
     >
       <p className="text-sm leading-6">
@@ -692,14 +723,20 @@ function ReturnForm({
           min={1}
           max={remaining}
           value={count}
-          onChange={(event) => setCount(event.target.value)}
+          onChange={(event) => {
+            clearRequestId();
+            setCount(event.target.value);
+          }}
         />
       </Field>
       <Field label="Remarks" htmlFor="custody-return-remarks">
         <TextArea
           id="custody-return-remarks"
           value={remarks}
-          onChange={(event) => setRemarks(event.target.value)}
+          onChange={(event) => {
+            clearRequestId();
+            setRemarks(event.target.value);
+          }}
           placeholder="Who received them, condition on arrival…"
           className="min-h-20"
         />

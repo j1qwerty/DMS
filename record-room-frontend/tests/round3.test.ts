@@ -7,6 +7,13 @@ import { scansService } from '../src/services/impl/scans';
 import { MATRIX_V1, PERMISSIONS } from '../src/services/permissions';
 import { suggestedBatchRef } from '../src/lib/batchRef';
 
+let returnRequestSequence = 0;
+const returnInput = (fileCount: number, remarks = '') => ({
+  fileCount,
+  remarks,
+  requestId: `round3-return-${++returnRequestSequence}`,
+});
+
 /**
  * Round-3 behaviour on the in-memory adapter: returns recorded against an
  * intake batch (partial and full), the managed department list, the audit
@@ -16,6 +23,7 @@ import { suggestedBatchRef } from '../src/lib/batchRef';
 
 beforeEach(async () => {
   await service.reset();
+  returnRequestSequence = 0;
 });
 
 describe('custody returns recorded against an intake batch', () => {
@@ -34,7 +42,7 @@ describe('custody returns recorded against an intake batch', () => {
     const event = await intake(10);
     if (!event) throw new Error('intake failed');
 
-    const part = await custodyService.returnAgainst(event.id, { fileCount: 6 });
+    const part = await custodyService.returnAgainst(event.id, returnInput(6));
     expect(part.ok).toBe(true);
     if (part.ok) {
       expect(part.value.direction).toBe('Return');
@@ -51,10 +59,10 @@ describe('custody returns recorded against an intake batch', () => {
     const event = await intake(10);
     if (!event) throw new Error('intake failed');
 
-    const tooMany = await custodyService.returnAgainst(event.id, { fileCount: 11 });
+    const tooMany = await custodyService.returnAgainst(event.id, returnInput(11));
     expect(tooMany.ok).toBe(false);
 
-    const exact = await custodyService.returnAgainst(event.id, { fileCount: 10 });
+    const exact = await custodyService.returnAgainst(event.id, returnInput(10));
     expect(exact.ok).toBe(true);
   });
 
@@ -62,13 +70,13 @@ describe('custody returns recorded against an intake batch', () => {
     const event = await intake(10);
     if (!event) throw new Error('intake failed');
 
-    expect((await custodyService.returnAgainst(event.id, { fileCount: 6 })).ok).toBe(true);
-    expect((await custodyService.returnAgainst(event.id, { fileCount: 4 })).ok).toBe(true);
+    expect((await custodyService.returnAgainst(event.id, returnInput(6))).ok).toBe(true);
+    expect((await custodyService.returnAgainst(event.id, returnInput(4))).ok).toBe(true);
 
     const page = await custodyService.list({ direction: 'Intake' });
     expect(page.items[0].returnedCount).toBe(10);
 
-    const none = await custodyService.returnAgainst(event.id, { fileCount: 1 });
+    const none = await custodyService.returnAgainst(event.id, returnInput(1));
     expect(none.ok).toBe(false);
   });
 
@@ -76,8 +84,8 @@ describe('custody returns recorded against an intake batch', () => {
     const event = await intake(5);
     if (!event) throw new Error('intake failed');
 
-    expect((await custodyService.returnAgainst(event.id, { fileCount: 2 })).ok).toBe(true);
-    expect((await custodyService.returnAgainst(event.id, { fileCount: 2 })).ok).toBe(true);
+    expect((await custodyService.returnAgainst(event.id, returnInput(2))).ok).toBe(true);
+    expect((await custodyService.returnAgainst(event.id, returnInput(2))).ok).toBe(true);
     expect(await custodyService.returnsFor(event.id)).toHaveLength(2);
 
     expect((await custodyService.reconcile(event.id, 3)).ok).toBe(false);
@@ -93,16 +101,16 @@ describe('custody returns recorded against an intake batch', () => {
       expect(replay.value.recordedBy).toBe(event.recordedBy);
     }
 
-    expect((await custodyService.returnAgainst(event.id, { fileCount: 1 })).ok).toBe(false);
+    expect((await custodyService.returnAgainst(event.id, returnInput(1))).ok).toBe(false);
   });
 
   it('refuses a return recorded against a return', async () => {
     const event = await intake(10);
     if (!event) throw new Error('intake failed');
-    const handover = await custodyService.returnAgainst(event.id, { fileCount: 5 });
+    const handover = await custodyService.returnAgainst(event.id, returnInput(5));
     if (!handover.ok) throw new Error('return failed');
 
-    const chained = await custodyService.returnAgainst(handover.value.id, { fileCount: 1 });
+    const chained = await custodyService.returnAgainst(handover.value.id, returnInput(1));
     expect(chained.ok).toBe(false);
   });
 
@@ -116,22 +124,54 @@ describe('custody returns recorded against an intake batch', () => {
 
     // Only 8 are expected back now; the 2-file shortfall is a variance story,
     // not more files to return.
-    expect((await custodyService.returnAgainst(event.id, { fileCount: 6 })).ok).toBe(true);
-    const over = await custodyService.returnAgainst(event.id, { fileCount: 3 });
+    expect((await custodyService.returnAgainst(event.id, returnInput(6))).ok).toBe(true);
+    const over = await custodyService.returnAgainst(event.id, returnInput(3));
     expect(over.ok).toBe(false);
-    expect((await custodyService.returnAgainst(event.id, { fileCount: 2 })).ok).toBe(true);
+    expect((await custodyService.returnAgainst(event.id, returnInput(2))).ok).toBe(true);
   });
 
   it('lists the returns of a batch newest first', async () => {
     const event = await intake(10);
     if (!event) throw new Error('intake failed');
-    await custodyService.returnAgainst(event.id, { fileCount: 6, remarks: 'first half' });
-    await custodyService.returnAgainst(event.id, { fileCount: 4, remarks: 'rest' });
+    await custodyService.returnAgainst(event.id, returnInput(6, 'first half'));
+    await custodyService.returnAgainst(event.id, returnInput(4, 'rest'));
 
     const returns = await custodyService.returnsFor(event.id);
     expect(returns).toHaveLength(2);
     expect(returns[0].remarks).toBe('rest');
     expect(returns.every((row) => row.sourceCustodyId === event.id)).toBe(true);
+  });
+
+  it('replays a committed return once and rejects changed payload reuse', async () => {
+    const event = await intake(5);
+    if (!event) throw new Error('intake failed');
+    const requestId = 'round3-return-replay';
+    const first = await custodyService.returnAgainst(event.id, {
+      fileCount: 2,
+      remarks: 'two folders',
+      requestId,
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error('return failed');
+    const signed = await custodyService.signOff(event.id, 'Department Secretary');
+    expect(signed.ok).toBe(true);
+
+    const replay = await custodyService.returnAgainst(event.id, {
+      fileCount: 2,
+      remarks: 'two folders',
+      requestId,
+    });
+    expect(replay.ok).toBe(true);
+    if (replay.ok) expect(replay.value.id).toBe(first.value.id);
+    expect(await custodyService.returnsFor(event.id)).toHaveLength(1);
+
+    const changed = await custodyService.returnAgainst(event.id, {
+      fileCount: 3,
+      remarks: 'two folders',
+      requestId,
+    });
+    expect(changed.ok).toBe(false);
+    if (!changed.ok) expect(changed.field).toBe('custodyReturnRequestConflict');
   });
 });
 
