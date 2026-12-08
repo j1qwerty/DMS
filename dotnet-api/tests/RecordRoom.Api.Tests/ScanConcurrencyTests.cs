@@ -150,7 +150,7 @@ public sealed class ScanConcurrencyTests
 
     private static ScanStudioService CreateStudio(AppDbContext db) => new(
         db, new NoopAudit(), new TestUser(), null!, null!, new PassthroughFileRefs(),
-        NullLogger<ScanStudioService>.Instance);
+        new StudioPdfBuildConcurrencyGate(), NullLogger<ScanStudioService>.Instance);
 
     private static FileScansService CreateFileScans(AppDbContext db) => new(
         db, new NoopAudit(), new TestUser(), null!, new PassthroughFileRefs(),

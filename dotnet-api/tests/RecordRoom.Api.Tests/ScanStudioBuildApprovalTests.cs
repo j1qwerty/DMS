@@ -140,12 +140,51 @@ public sealed class ScanStudioBuildApprovalTests
         Assert.Single(await h.Db.Derivatives.ToListAsync());
     }
 
+    [Fact]
+    public async Task Build_rejects_when_process_gate_is_busy_then_allows_retry_with_same_operation_id()
+    {
+        using var h = new Harness();
+        var file = new RecordFile { Barcode = "RR-BUILD-GATE", FileNumber = "3", Subject = "Gate test" };
+        h.Db.Files.Add(file);
+        await h.Db.SaveChangesAsync();
+        h.Db.ScanPages.Add(new FileScanPage
+        {
+            Barcode = file.Barcode,
+            FileName = "approved.png",
+            PageNo = 1,
+            Version = 1,
+            OrderIndex = 1,
+            Status = PageStatus.Approved,
+            StorageKey = await h.StorePngAsync("approved-gate.png"),
+            DocumentSize = "A4",
+        });
+        await h.Db.SaveChangesAsync();
+
+        var operationId = Guid.NewGuid();
+        using (h.PdfBuildGate.TryEnter())
+        {
+            var rejected = await h.Studio.BuildPdfAsync(file.Id,
+                new DeliverablePdfInput("gate.pdf", null, operationId), CancellationToken.None);
+
+            Assert.False(rejected.IsSuccess);
+            Assert.Contains(rejected.Errors, error => error.Field == "build");
+            Assert.Empty(await h.Db.Derivatives.ToListAsync());
+        }
+
+        var retry = await h.Studio.BuildPdfAsync(file.Id,
+            new DeliverablePdfInput("gate.pdf", null, operationId), CancellationToken.None);
+
+        Assert.True(retry.IsSuccess, string.Join("; ", retry.Errors.Select(error => error.Message)));
+        Assert.Single(await h.Db.Derivatives.ToListAsync());
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly SqliteConnection connection = new("DataSource=:memory:");
         private readonly string root = Path.Combine(Path.GetTempPath(), "rr-studio-build-" + Guid.NewGuid().ToString("N"));
         public AppDbContext Db { get; }
         public PrivateDocumentStore Store { get; }
+        public StudioPdfBuildConcurrencyGate PdfBuildGate { get; } = new();
         public ScanStudioService Studio { get; }
 
         public Harness()
@@ -160,7 +199,8 @@ public sealed class ScanStudioBuildApprovalTests
             Store = new PrivateDocumentStore(config, new TestEnvironment(root), NullLogger<PrivateDocumentStore>.Instance);
             var user = new TestUser();
             var audit = new AuditWriter(user, new NoopRealtime(), new MemoryCacheService(new MemoryCache(new MemoryCacheOptions())));
-            Studio = new ScanStudioService(Db, audit, user, Store, null!, null!, NullLogger<ScanStudioService>.Instance);
+            Studio = new ScanStudioService(Db, audit, user, Store, null!, null!, PdfBuildGate,
+                NullLogger<ScanStudioService>.Instance);
         }
 
         public async Task<string> StorePngAsync(string name)

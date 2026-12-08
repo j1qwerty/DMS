@@ -287,7 +287,7 @@ public sealed class Round4FlowTests
                 NullLogger<FileScansService>.Instance, backgroundJobs);
             Studio = new ScanStudioService(Db, audit, User, studioStore?.Invoke(store) ?? store,
                 enhancer ?? new FakeEnhancer(), fileRefs,
-                new ConsoleLogger<ScanStudioService>());
+                new StudioPdfBuildConcurrencyGate(), new ConsoleLogger<ScanStudioService>());
         }
 
         public void Dispose()

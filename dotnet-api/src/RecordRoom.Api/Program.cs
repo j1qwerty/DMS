@@ -239,6 +239,7 @@ builder.Services.AddScoped<IIssuesService, IssuesService>();
 builder.Services.AddScoped<IFileScansService, FileScansService>();
 builder.Services.AddScoped<IPdfCompressionService, PdfCompressionService>();
 builder.Services.AddSingleton<RecordRoom.Api.Infrastructure.Imaging.IScanEnhancer, RecordRoom.Api.Infrastructure.Imaging.ScanEnhancer>();
+builder.Services.AddSingleton<StudioPdfBuildConcurrencyGate>();
 builder.Services.AddScoped<IScanStudioService, ScanStudioService>();
 builder.Services.AddScoped<ICustodyService, CustodyService>();
 builder.Services.AddScoped<IFeatureSettingsService, FeatureSettingsService>();

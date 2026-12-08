@@ -646,31 +646,62 @@ function FileRecord({ fileId }: { fileId: string }) {
     studioReaderParams.set('source', selectedKey);
   }
   const returnToStudioHref = `${base}/studio?${studioReaderParams.toString()}`;
+  const readerViewLink = (destination: 'scan' | 'preview' | 'ocr', label: string) => {
+    const isActive =
+      (destination === 'scan' && tab === 'scan') ||
+      (destination === 'preview' && tab === 'preview') ||
+      (destination === 'ocr' && tab === 'ocr');
+    return (
+      <Link
+        key={destination}
+        to={versionHref(destination)}
+        aria-current={isActive ? 'page' : undefined}
+        className={cn(
+          'focus-ring inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold',
+          isActive
+            ? 'bg-[var(--rr-accent-fill)] text-white'
+            : 'text-[var(--rr-muted)] hover:bg-[var(--rr-surface-2)] hover:text-[var(--rr-text)]',
+        )}
+      >
+        {label}
+      </Link>
+    );
+  };
   const readerContext = (
-    <div className="grid min-w-0 gap-2 rounded-xl border border-base bg-[var(--rr-surface)] px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3 sm:px-4">
-      <div className="grid min-w-0 gap-2 sm:flex sm:items-center sm:gap-4">
-        <div className="min-w-0">{versionSelect}</div>
-        <p
-          className="muted min-w-0 border-t border-base pt-2 text-xs leading-5 sm:border-t-0 sm:pt-0"
-          aria-live="polite"
-        >
-          {workspaceSelected
-            ? selectedWorkspaceScan
-              ? `Studio scan · page ${selectedWorkspaceScan.pageNo}`
-              : 'Studio workspace · select a scan to set the page location'
-            : selectedVersion
-              ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel} · page ${pageNumber}`
-              : 'Choose a source to set the reader location'}
-        </p>
+    <div className="grid min-w-0 gap-2 rounded-xl border border-base bg-[var(--rr-surface)] px-3 py-2.5 sm:gap-3 sm:px-4">
+      <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
+        <div className="grid min-w-0 gap-2 sm:flex sm:items-center sm:gap-4">
+          <div className="min-w-0">{versionSelect}</div>
+          <p
+            className="muted min-w-0 border-t border-base pt-2 text-xs leading-5 sm:border-t-0 sm:pt-0"
+            aria-live="polite"
+          >
+            {workspaceSelected
+              ? selectedWorkspaceScan
+                ? `Studio scan · page ${selectedWorkspaceScan.pageNo}`
+                : 'Studio workspace · select a scan to set the page location'
+              : selectedVersion
+                ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel} · page ${pageNumber}`
+                : 'Choose a source to set the reader location'}
+          </p>
+        </div>
+        {canStudio && (
+          <Link
+            to={returnToStudioHref}
+            className="focus-ring inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-semibold text-accent hover:bg-[var(--rr-surface-2)]"
+          >
+            Return to Studio
+          </Link>
+        )}
       </div>
-      {canStudio && (
-        <Link
-          to={returnToStudioHref}
-          className="focus-ring inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-semibold text-accent hover:bg-[var(--rr-surface-2)]"
-        >
-          Return to Studio
-        </Link>
-      )}
+      <nav
+        aria-label="Reader views"
+        className="flex min-w-0 flex-wrap gap-1 border-t border-base pt-2"
+      >
+        {readerViewLink('scan', 'Document')}
+        {readerViewLink('preview', 'Full page')}
+        {readerViewLink('ocr', 'Page text')}
+      </nav>
     </div>
   );
 

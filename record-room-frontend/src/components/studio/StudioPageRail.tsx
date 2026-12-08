@@ -15,7 +15,7 @@ export function StudioPageRail({ scans, selectedScanId, railRef, onSelect }: Stu
     <nav
       ref={railRef}
       aria-label="Scan pages in composition order"
-      className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-white/10 bg-slate-900 p-2 xl:flex"
+      className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-white/10 bg-slate-900 p-2 2xl:flex"
     >
       <p className="px-2 pb-1 pt-1 text-[10px] font-bold uppercase tracking-[0.12em] text-white/55">
         Pages · {scans.length}

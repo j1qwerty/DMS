@@ -86,6 +86,7 @@ public sealed class ScanStudioService(
     IPrivateDocumentStore documentStore,
     IScanEnhancer enhancer,
     IFileRefs fileRefs,
+    StudioPdfBuildConcurrencyGate pdfBuildGate,
     ILogger<ScanStudioService> logger) : IScanStudioService
 {
     // Individual scans are capped by the document store, but a build retains every
@@ -694,6 +695,15 @@ public sealed class ScanStudioService(
             .FirstOrDefaultAsync(d => d.Barcode == file.Barcode && d.BuildOperationId == operationId, ct);
         if (replay is not null)
             return ReplayBuild(replay, file, requestHash);
+
+        // The source-byte budget is 192 MiB per build, before QuestPDF's working and
+        // output buffers. Reject competing requests immediately instead of queueing them.
+        // The singleton gate is per process; multiple API nodes each admit one build.
+        using var pdfBuildPermit = pdfBuildGate.TryEnter();
+        if (pdfBuildPermit is null)
+            return Result<DocumentDerivativeDto>.Fail(
+                "Another Studio PDF build is active on this API process. Retry with the same operation ID.",
+                "build");
 
         // PDF generation is not scan review. Use the latest approved revision of each
         // physical sheet; pending replacements remain pending and do not displace an
