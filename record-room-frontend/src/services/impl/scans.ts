@@ -703,6 +703,12 @@ export const scansService: ScanApi = {
           importsPending: 0,
           deliverables: deliverables?.total ?? 0,
           deliverablesPending: deliverables?.pending ?? 0,
+          // Local mode has no durable Studio PDF import job store.
+          studioImportsRequested: 0,
+          studioImportsQueued: 0,
+          studioImportsRunning: 0,
+          studioImportsFailed: 0,
+          studioImportsCompleted: 0,
           lastActivityAt:
             (pages?.lastActivityAt ?? '') > (deliverables?.latest ?? '')
               ? (pages?.lastActivityAt ?? null)

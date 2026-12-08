@@ -499,7 +499,12 @@ public sealed record DigitizationProgressDto(
     int ImportsPending,
     int Deliverables,
     int DeliverablesPending,
-    DateTime? LastActivityAt);
+    DateTime? LastActivityAt,
+    int StudioImportsRequested = 0,
+    int StudioImportsQueued = 0,
+    int StudioImportsRunning = 0,
+    int StudioImportsFailed = 0,
+    int StudioImportsCompleted = 0);
 
 public sealed record ScanOcrDto(
     long ScanId,

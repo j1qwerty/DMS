@@ -52,6 +52,15 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
     private readonly ILogger<PrivateDocumentStore> _logger;
     public long MaxUploadBytes { get; }
 
+    /// <summary>Returns the stable storage key for exactly one Studio import job and source page.</summary>
+    public static string ImportedPdfPageStorageKey(Guid jobId, int pageIndex)
+    {
+        if (jobId == Guid.Empty || pageIndex < 1)
+            throw new ArgumentOutOfRangeException(nameof(pageIndex), "A valid import job and source page are required.");
+        var keyMaterial = System.Text.Encoding.UTF8.GetBytes($"{jobId:N}:{pageIndex}");
+        return Convert.ToHexString(SHA256.HashData(keyMaterial).AsSpan(0, 16)).ToLowerInvariant() + ".png";
+    }
+
     /// <summary>
     /// The resolved directory every document byte is written under. Logged at
     /// startup so the effective location (default, appsettings or
@@ -252,11 +261,9 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
             return Result<StoredDocument>.Fail($"Documents must be {MaxUploadBytes / (1024 * 1024)} MiB or smaller.", "document");
 
         var contentType = "image/png";
-        var extension = ".png";
-        var keyMaterial = System.Text.Encoding.UTF8.GetBytes($"{jobId:N}:{pageIndex}");
-        var key = Convert.ToHexString(SHA256.HashData(keyMaterial).AsSpan(0, 16)).ToLowerInvariant() + extension;
+        var key = ImportedPdfPageStorageKey(jobId, pageIndex);
         var path = GetPath(key);
-        var name = SafeFileName(fileName, extension);
+        var name = SafeFileName(fileName, ".png");
         var expectedHash = Convert.ToHexString(SHA256.HashData(bytes));
         Directory.CreateDirectory(_rootPath);
 

@@ -29,6 +29,9 @@ public class ScanProcessingJobs(
     IServiceProvider services,
     ILogger<ScanProcessingJobs> logger)
 {
+    // Keep orphan reconciliation bounded even if persisted PDF metadata is invalid.
+    // This matches OcrTextExtractor's hard PDF page ceiling.
+    private const int MaxStudioImportPagesForCleanup = 100;
     private const int MaxOcrJobAttempts = 3;
     private const int OcrRecoveryBatchSize = 100;
     private const string InterruptedAttemptsExhausted = "interrupted_attempts_exhausted";
@@ -609,6 +612,7 @@ public class ScanProcessingJobs(
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var store = scope.ServiceProvider.GetRequiredService<IPrivateDocumentStore>();
         var job = await db.StudioPdfImportJobs.FirstOrDefaultAsync(row => row.Id == jobId
             && row.DocumentId == documentId, ct);
         if (job is null || job.Status is "Completed" or "Failed") return;
@@ -629,7 +633,7 @@ public class ScanProcessingJobs(
         {
             var outcome = await ProcessDocumentAsync(documentId, rerun: false, ct, jobId);
             if (outcome.FailureCode is not null)
-                await FinishStudioImportFailureAsync(db, jobId, outcome.FailureCode);
+                await FinishStudioImportFailureAsync(db, jobId, outcome.FailureCode, store);
         }
         catch (OperationCanceledException)
         {
@@ -640,18 +644,52 @@ public class ScanProcessingJobs(
         {
             var category = ClassifyOcrFailure(ex);
             logger.LogWarning("Studio PDF import job {JobId} failed with category {FailureCategory}.", jobId, category);
-            await FinishStudioImportFailureAsync(db, jobId, category);
+            await FinishStudioImportFailureAsync(db, jobId, category, store);
         }
     }
 
-    private static async Task FinishStudioImportFailureAsync(AppDbContext db, Guid jobId, string failureCode)
+    private async Task FinishStudioImportFailureAsync(
+        AppDbContext db, Guid jobId, string failureCode, IPrivateDocumentStore store)
     {
-        await db.StudioPdfImportJobs.Where(row => row.Id == jobId && row.Status == "Running")
+        var failed = await db.StudioPdfImportJobs.Where(row => row.Id == jobId && row.Status == "Running")
             .ExecuteUpdateAsync(update => update
                 .SetProperty(row => row.Status, "Failed")
                 .SetProperty(row => row.Stage, "Failed")
                 .SetProperty(row => row.FailureCode, failureCode)
                 .SetProperty(row => row.FinishedAt, DateTime.UtcNow), CancellationToken.None);
+        if (failed > 0)
+            await CleanupFailedStudioImportBlobsAsync(db, store, jobId);
+    }
+
+    /// <summary>
+    /// Removes deterministic raster keys left before a scan-row checkpoint committed.
+    /// This only runs after the durable job is Failed, and only within its known source
+    /// page bound. Every candidate is checked against all scan rows before deletion.
+    /// </summary>
+    private async Task CleanupFailedStudioImportBlobsAsync(
+        AppDbContext db, IPrivateDocumentStore store, Guid jobId)
+    {
+        var job = await db.StudioPdfImportJobs.AsNoTracking()
+            .FirstOrDefaultAsync(row => row.Id == jobId && row.Status == "Failed");
+        var totalPages = Math.Min(job?.TotalPages ?? 0, MaxStudioImportPagesForCleanup);
+        if (job is null || totalPages <= 0) return;
+
+        for (var pageIndex = 1; pageIndex <= totalPages; pageIndex++)
+        {
+            var key = PrivateDocumentStore.ImportedPdfPageStorageKey(job.Id, pageIndex);
+            var referenced = await db.ScanPages.AsNoTracking().AnyAsync(row => row.StorageKey == key);
+            if (referenced) continue;
+            try
+            {
+                await store.DeleteAsync(key, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Could not remove unreferenced Studio PDF import blob for job {JobId}, page {PageIndex}.",
+                    job.Id, pageIndex);
+            }
+        }
     }
 
     private async Task ReconcileScanOcrJobsAsync(bool startupRecovery, CancellationToken ct)
@@ -1107,6 +1145,13 @@ public class ScanProcessingJobs(
                 {
                     ct.ThrowIfCancellationRequested();
                     sourcePageCount = Math.Max(sourcePageCount, page);
+                    if (studioJob is not null && (studioJob.TotalPages is null || studioJob.TotalPages < sourcePageCount))
+                    {
+                        studioJob.TotalPages = sourcePageCount;
+                        await db.StudioPdfImportJobs.Where(row => row.Id == studioJob.Id && row.Status == "Running")
+                            .ExecuteUpdateAsync(update => update
+                                .SetProperty(row => row.TotalPages, sourcePageCount), ct);
+                    }
                     // A durable row is the checkpoint. Keep its blob and avoid
                     // rendering/storing that page again on a recovered job. If a
                     // crash happened after publication but before the row commit,

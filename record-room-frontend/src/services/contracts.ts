@@ -584,6 +584,12 @@ export interface FileDigitizationProgress {
   deliverables: number;
   deliverablesPending: number;
   lastActivityAt: string | null;
+  /** Latest durable Studio import state per attachment, separate from scan and legacy flag counts. */
+  studioImportsRequested: number;
+  studioImportsQueued: number;
+  studioImportsRunning: number;
+  studioImportsFailed: number;
+  studioImportsCompleted: number;
 }
 
 /** SQL-paged review summary. Full page/PDF rows are loaded only on file open. */

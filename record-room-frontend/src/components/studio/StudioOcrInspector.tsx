@@ -66,7 +66,7 @@ export function StudioOcrInspector({
   const currentNotice = getCurrentStudioOcrNotice(notice, scan, sourceVariant);
 
   return (
-    <div className="flex max-h-[34dvh] min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] xl:max-h-none xl:h-auto xl:w-96 xl:max-w-[38%]">
+    <div className="flex max-h-[34dvh] min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] lg:h-[min(68dvh,680px)] lg:max-h-none lg:w-[min(40%,24rem)] lg:max-w-[40%] xl:w-96 xl:max-w-[38%]">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-base px-3 py-2">
         <div>
           <p className="flex items-center gap-1.5 text-xs font-semibold">

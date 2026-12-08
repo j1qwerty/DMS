@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
@@ -15,12 +16,16 @@ namespace RecordRoom.Api.Api.Controllers;
 [Authorize]
 [Produces("application/json")]
 [Tags("Digitization")]
-public class DigitizationController(IFileScansService scans) : ControllerBase
+public class DigitizationController(IFileScansService scans, IPermissionService permissions) : ControllerBase
 {
     [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("progress")]
-    public async Task<IResult> Progress([FromQuery] string? search, CancellationToken ct) =>
-        Results.Ok(ApiResponse<DigitizationProgressDto[]>.Ok(await scans.ProgressAsync(search, ct)));
+    public async Task<IResult> Progress([FromQuery] string? search, CancellationToken ct)
+    {
+        var rows = await scans.ProgressAsync(search, ct);
+        if (!await CanViewAttachmentsAsync(ct)) rows = rows.Select(HideImportCounts).ToArray();
+        return Results.Ok(ApiResponse<DigitizationProgressDto[]>.Ok(rows));
+    }
 
     /// <summary>How many scan pages are waiting for review (dashboard badge).</summary>
     [Authorize(Policy = "perm:digitization.view")]
@@ -33,6 +38,21 @@ public class DigitizationController(IFileScansService scans) : ControllerBase
     [HttpGet("pending")]
     public async Task<IResult> Queue([FromQuery] string? search, CancellationToken ct) =>
         Results.Ok(ApiResponse<FileScanPageDto[]>.Ok(await scans.PendingAsync(search, ct)));
+
+    private async Task<bool> CanViewAttachmentsAsync(CancellationToken ct)
+    {
+        var role = User.FindFirst(ClaimTypes.Role)?.Value;
+        return role is not null && await permissions.HasAsync(role, "files.view", ct);
+    }
+
+    private static DigitizationProgressDto HideImportCounts(DigitizationProgressDto row) => row with
+    {
+        StudioImportsRequested = 0,
+        StudioImportsQueued = 0,
+        StudioImportsRunning = 0,
+        StudioImportsFailed = 0,
+        StudioImportsCompleted = 0,
+    };
 
     /// <summary>The pending deliverable PDFs across files awaiting review.</summary>
     [Authorize(Policy = "perm:digitization.view")]

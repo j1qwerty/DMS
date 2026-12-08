@@ -2757,7 +2757,12 @@ export function ScanStudioPage() {
           />
 
           {/* Body: page canvas + optional OCR panel */}
-          <div className="flex min-h-[min(68dvh,680px)] flex-1 flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">
+          <div
+            className={cn(
+              'flex min-h-[min(68dvh,680px)] flex-1 flex-col overflow-y-auto',
+              showOcr ? 'lg:flex-row lg:overflow-hidden' : 'xl:flex-row xl:overflow-hidden',
+            )}
+          >
             {/* Keep the persistent page navigator for wide workspaces. The
               header selector and stepper remain available below this width. */}
             <StudioPageRail
@@ -2772,7 +2777,9 @@ export function ScanStudioPage() {
               className={cn(
                 'relative flex min-h-[34dvh] min-w-0 flex-1 items-stretch',
                 showOcr || (compareUrl && compareScanId === lightboxScan.id)
-                  ? 'xl:flex-[1_1_0%]'
+                  ? showOcr
+                    ? 'lg:min-h-0 lg:flex-[1_1_0%] xl:flex-[1_1_0%]'
+                    : 'xl:flex-[1_1_0%]'
                   : 'flex-1',
               )}
             >

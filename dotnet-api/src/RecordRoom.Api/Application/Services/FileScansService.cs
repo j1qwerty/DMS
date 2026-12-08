@@ -79,7 +79,9 @@ public sealed class FileScansService(
     private sealed record ProgressRow(
         int FileId, string Barcode, string FileNumber, string Subject, string Department, RecordStatus Status,
         int PagesTotal, int Approved, int Processing, int Pending, int Rejected, int Duplicate,
-        int ImportsPending, int Deliverables, int DeliverablesPending, DateTime? LastActivityAt);
+        int ImportsPending, int Deliverables, int DeliverablesPending, DateTime? LastActivityAt,
+        int StudioImportsRequested, int StudioImportsQueued, int StudioImportsRunning,
+        int StudioImportsFailed, int StudioImportsCompleted);
 
     private static FileScanPageDto ToPage(FileScanPage p, int fileId) => new(
         p.Id, fileId, p.Barcode, p.FileName, p.PageNo, p.Version, p.DocumentSize,
@@ -205,7 +207,9 @@ public sealed class FileScansService(
     private static DigitizationProgressDto ToProgressDto(ProgressRow row) => new(
         row.FileId, row.Barcode, row.FileNumber, row.Subject, row.Department, Display.Record(row.Status),
         row.PagesTotal, row.Approved, row.Processing, row.Pending, row.Rejected, row.Duplicate,
-        row.ImportsPending, row.Deliverables, row.DeliverablesPending, row.LastActivityAt);
+        row.ImportsPending, row.Deliverables, row.DeliverablesPending, row.LastActivityAt,
+        row.StudioImportsRequested, row.StudioImportsQueued, row.StudioImportsRunning,
+        row.StudioImportsFailed, row.StudioImportsCompleted);
 
     private IQueryable<ProgressRow> BuildProgressQuery(string? search)
     {
@@ -242,6 +246,30 @@ public sealed class FileScansService(
                 Total = (int?)group.Count(),
                 Latest = group.Max(d => (DateTime?)d.UploadedAt),
             });
+        // Count only the latest durable request for each attachment. Historical
+        // retries remain in storage but must not inflate the current worklist.
+        var latestStudioJobs = db.StudioPdfImportJobs.AsNoTracking()
+            .GroupBy(job => new { job.RecordFileId, job.DocumentId })
+            .Select(group => group.OrderByDescending(job => job.RequestedAt)
+                .ThenByDescending(job => job.Id)
+                .Select(job => new
+                {
+                    job.RecordFileId,
+                    job.Status,
+                    ActivityAt = job.FinishedAt ?? job.StartedAt ?? job.RequestedAt,
+                })
+                .First());
+        var studioImports = latestStudioJobs.GroupBy(job => job.RecordFileId).Select(group => new
+        {
+            FileId = group.Key,
+            Total = (int?)group.Count(),
+            Requested = (int?)group.Count(job => job.Status == "Requested"),
+            Queued = (int?)group.Count(job => job.Status == "Queued"),
+            Running = (int?)group.Count(job => job.Status == "Running"),
+            Failed = (int?)group.Count(job => job.Status == "Failed"),
+            Completed = (int?)group.Count(job => job.Status == "Completed"),
+            Latest = group.Max(job => (DateTime?)job.ActivityAt),
+        });
 
         return from file in files
                join pageTotal in pageTotals on file.Barcode equals pageTotal.Barcode into pageGroup
@@ -250,7 +278,9 @@ public sealed class FileScansService(
                from pdfs in pdfGroup.DefaultIfEmpty()
                join importTotal in imports on file.Id equals importTotal.FileId into importGroup
                from import in importGroup.DefaultIfEmpty()
-               where pages.Total > 0 || pdfs.Total > 0 || import.Total > 0
+               join studioImportTotal in studioImports on file.Id equals studioImportTotal.FileId into studioImportGroup
+               from studioImport in studioImportGroup.DefaultIfEmpty()
+               where pages.Total > 0 || pdfs.Total > 0 || import.Total > 0 || studioImport.Total > 0
                    || file.Status == RecordStatus.UnderDigitization
                select new ProgressRow(
                    file.Id,
@@ -270,11 +300,22 @@ public sealed class FileScansService(
                    pdfs.Pending ?? 0,
                    pages.Latest != null
                        && (pdfs.Latest == null || pages.Latest >= pdfs.Latest)
-                       ? (import.Latest == null || pages.Latest >= import.Latest ? pages.Latest : import.Latest)
+                       && (import.Latest == null || pages.Latest >= import.Latest)
+                       && (studioImport.Latest == null || pages.Latest >= studioImport.Latest)
+                       ? pages.Latest
                        : pdfs.Latest != null
                            && (import.Latest == null || pdfs.Latest >= import.Latest)
+                           && (studioImport.Latest == null || pdfs.Latest >= studioImport.Latest)
                            ? pdfs.Latest
-                           : import.Latest);
+                           : import.Latest != null
+                               && (studioImport.Latest == null || import.Latest >= studioImport.Latest)
+                               ? import.Latest
+                               : studioImport.Latest,
+                   studioImport.Requested ?? 0,
+                   studioImport.Queued ?? 0,
+                   studioImport.Running ?? 0,
+                   studioImport.Failed ?? 0,
+                   studioImport.Completed ?? 0);
     }
 
     private IQueryable<DigitizationReviewQueueDto> BuildReviewQueueQuery(string? search)

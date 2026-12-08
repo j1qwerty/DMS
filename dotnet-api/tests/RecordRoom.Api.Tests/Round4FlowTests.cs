@@ -368,6 +368,48 @@ public sealed class Round4FlowTests
     // ------------------------------------------------------------ registration
 
     [Fact]
+    public async Task FailedStudioImportCleanup_DeletesOnlyUnreferencedPagesWithinThatJobBound()
+    {
+        using var h = new Harness();
+        var failedJobId = Guid.NewGuid();
+        var retryJobId = Guid.NewGuid();
+        var bytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3 };
+        var committed = (await h.DocumentStore.SaveImportedPdfPageAsync(
+            failedJobId, 1, bytes, "committed.png")).Value;
+        var orphan = (await h.DocumentStore.SaveImportedPdfPageAsync(
+            failedJobId, 2, bytes, "orphan.png")).Value;
+        var beyondBound = (await h.DocumentStore.SaveImportedPdfPageAsync(
+            failedJobId, 101, bytes, "beyond-bound.png")).Value;
+        var otherJobPage = (await h.DocumentStore.SaveImportedPdfPageAsync(
+            retryJobId, 1, bytes, "retry.png")).Value;
+        h.Db.StudioPdfImportJobs.AddRange(
+            new StudioPdfImportJob { Id = failedJobId, RecordFileId = 1, DocumentId = 1,
+                Status = "Failed", TotalPages = 100000 },
+            new StudioPdfImportJob { Id = retryJobId, RecordFileId = 1, DocumentId = 2,
+                Status = "Queued", TotalPages = 1 });
+        h.Db.ScanPages.Add(new FileScanPage
+        {
+            Barcode = "RF-CLEANUP", FileName = "committed.png", PageNo = 1,
+            StorageKey = committed.StorageKey, StudioPdfImportJobId = failedJobId, PageIndex = 1,
+        });
+        await h.Db.SaveChangesAsync();
+
+        var cleanup = typeof(ScanProcessingJobs).GetMethod(
+            "CleanupFailedStudioImportBlobsAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        await (Task)cleanup.Invoke(h.Jobs, [h.Db, h.DocumentStore, failedJobId])!;
+
+        await using (var committedBlob = await h.DocumentStore.OpenReadAsync(committed.StorageKey))
+            Assert.NotNull(committedBlob);
+        Assert.Null(await h.DocumentStore.OpenReadAsync(orphan.StorageKey));
+        await using (var beyondBoundBlob = await h.DocumentStore.OpenReadAsync(beyondBound.StorageKey))
+            Assert.NotNull(beyondBoundBlob);
+        await using (var retryBlob = await h.DocumentStore.OpenReadAsync(otherJobPage.StorageKey))
+            Assert.NotNull(retryBlob);
+        Assert.Equal("Queued", (await h.Db.StudioPdfImportJobs.SingleAsync(row => row.Id == retryJobId)).Status);
+    }
+
+    [Fact]
     public async Task FileRegistration_CreatesRow_Occupancy_Movement_Audit()
     {
         using var h = new Harness();
@@ -1308,6 +1350,42 @@ public sealed class Round4FlowTests
         Assert.Equal(1, progress.ImportsPending);
         Assert.Equal(2, progress.Deliverables);
         Assert.Equal(1, progress.DeliverablesPending);
+    }
+
+    [Fact]
+    public async Task DigitizationWorklist_IncludesImportOnlyFilesAndCountsLatestDurableJobState()
+    {
+        using var h = new Harness();
+        var file = await h.CreateFileAsync("RF-00001046");
+        file.Subject = "Import only worklist record";
+        var document = new RecordFileDocument
+        {
+            RecordFileId = file.Id, Version = 1, OriginalFileName = "source.pdf",
+            StorageKey = "source.pdf", ContentType = "application/pdf", SizeBytes = 100,
+            Sha256 = "source-hash", UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+            ImportToStudio = false,
+        };
+        h.Db.FileDocuments.Add(document);
+        await h.Db.SaveChangesAsync();
+        h.Db.StudioPdfImportJobs.Add(new StudioPdfImportJob
+        {
+            Id = Guid.NewGuid(), RecordFileId = file.Id, DocumentId = document.Id,
+            SourceVersion = 1, SourceSha256 = document.Sha256, Status = "Failed",
+            Stage = "Failed", RequestedAt = DateTime.UtcNow,
+        });
+        await h.Db.SaveChangesAsync();
+
+        var page = await h.Scans.ProgressPageAsync("Import only", 1, 10);
+
+        var row = Assert.Single(page.Items);
+        Assert.Equal(1, page.Total);
+        Assert.Equal(0, row.PagesTotal);
+        Assert.Equal(0, row.ImportsPending);
+        Assert.Equal(0, row.StudioImportsRequested);
+        Assert.Equal(0, row.StudioImportsQueued);
+        Assert.Equal(0, row.StudioImportsRunning);
+        Assert.Equal(1, row.StudioImportsFailed);
+        Assert.Equal(0, row.StudioImportsCompleted);
     }
 
     [Fact]
