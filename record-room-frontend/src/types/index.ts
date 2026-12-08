@@ -532,7 +532,7 @@ export type DocumentOcrJobStatus = 'Queued' | 'Running' | 'Completed' | 'Failed'
 
 export interface DocumentOcrPageOutcome {
   page: number;
-  outcome: 'success' | 'blank' | 'failure';
+  outcome: 'success' | 'blank' | 'failure' | 'skipped_correction';
   failureCode: string | null;
 }
 
@@ -555,6 +555,7 @@ export interface DocumentOcrJob {
   pagesSucceeded: number;
   pagesBlank: number;
   pagesFailed: number;
+  pagesSkippedCorrections?: number;
   pageOutcomes: DocumentOcrPageOutcome[];
   resultRevision: number | null;
   failureCode: string | null;

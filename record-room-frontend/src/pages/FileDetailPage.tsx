@@ -339,8 +339,20 @@ function FileRecord({ fileId }: { fileId: string }) {
       (previous) => {
         const next = new URLSearchParams(previous);
         next.set('v', id);
-        next.delete('p');
-        if (id !== 'workspace') next.delete('page');
+        if (id === 'workspace') {
+          next.delete('p');
+        } else {
+          const targetVersion = allVersions.find((version) => documentVersionKey(version) === id);
+          if (
+            typeof targetVersion?.pageCount === 'number' &&
+            Number.isInteger(targetVersion.pageCount) &&
+            targetVersion.pageCount > 0 &&
+            pageNumber > targetVersion.pageCount
+          ) {
+            next.delete('p');
+          }
+          next.delete('page');
+        }
         return next;
       },
       { replace: true },

@@ -518,6 +518,12 @@ export function toDocumentOcrJob(dto: Record<string, unknown>): DocumentOcrJob {
     pagesSucceeded: num(dto.pagesSucceeded),
     pagesBlank: num(dto.pagesBlank),
     pagesFailed: num(dto.pagesFailed),
+    pagesSkippedCorrections:
+      typeof dto.pagesSkippedCorrections === 'number' &&
+      Number.isInteger(dto.pagesSkippedCorrections) &&
+      dto.pagesSkippedCorrections >= 0
+        ? dto.pagesSkippedCorrections
+        : undefined,
     pageOutcomes: Array.isArray(dto.pageOutcomes)
       ? dto.pageOutcomes.flatMap((item) => {
           if (typeof item !== 'object' || item === null || Array.isArray(item)) return [];
@@ -525,7 +531,13 @@ export function toDocumentOcrJob(dto: Record<string, unknown>): DocumentOcrJob {
           const page = num(outcome.page);
           const kind = str(outcome.outcome);
           if (!Number.isInteger(page) || page <= 0) return [];
-          if (kind !== 'success' && kind !== 'blank' && kind !== 'failure') return [];
+          if (
+            kind !== 'success' &&
+            kind !== 'blank' &&
+            kind !== 'failure' &&
+            kind !== 'skipped_correction'
+          )
+            return [];
           return [
             {
               page,

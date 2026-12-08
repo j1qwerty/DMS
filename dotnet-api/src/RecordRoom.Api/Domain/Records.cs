@@ -104,6 +104,7 @@ public class DocumentOcrJob
     public int PagesSucceeded { get; set; }
     public int PagesBlank { get; set; }
     public int PagesFailed { get; set; }
+    public int PagesSkippedCorrections { get; set; }
     public string? PageOutcomesJson { get; set; }
     public int? ResultRevision { get; set; }
     public string? FailureCode { get; set; }

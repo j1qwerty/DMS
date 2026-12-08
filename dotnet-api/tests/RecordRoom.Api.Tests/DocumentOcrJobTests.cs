@@ -221,12 +221,13 @@ public sealed class DocumentOcrJobTests
     public async Task Attachment_job_saves_pages_before_completion_and_preserves_manual_corrections()
     {
         await using var h = await Harness.CreateAsync(pageCount: 3);
-        Assert.True((await h.Documents.SaveOcrPageAsync(h.FileId, h.DocumentId, 2, "", 0)).ValueOrThrow().Applied);
+        Assert.True((await h.Documents.SaveOcrPageAsync(
+            h.FileId, h.DocumentId, 2, "Operator correction", 0)).ValueOrThrow().Applied);
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         h.Engine.BeforePage = async (page, ct) =>
         {
-            if (page != 2) return;
+            if (page != 3) return;
             paused.TrySetResult();
             await release.Task.WaitAsync(ct);
         };
@@ -238,10 +239,13 @@ public sealed class DocumentOcrJobTests
             var status = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, queued.Value.Id);
             Assert.NotNull(status);
             Assert.Equal("Running", status.Status);
-            Assert.Equal(1, status.PagesCompleted);
+            Assert.Equal(2, status.PagesCompleted);
+            Assert.Equal(1, status.PagesSucceeded);
+            Assert.Equal(1, status.PagesSkippedCorrections);
             Assert.Equal(2, status.ResultRevision);
             var saved = await h.Documents.GetOcrAsync(h.FileId, h.DocumentId);
             Assert.Equal("Recognized attachment page", saved![1]);
+            Assert.Equal("Operator correction", saved[2]);
             Assert.False(saved.ContainsKey(3));
         }
         finally
@@ -249,12 +253,24 @@ public sealed class DocumentOcrJobTests
             release.TrySetResult();
             await run;
         }
+
         var final = await h.Documents.GetOcrJobAsync(h.FileId, h.DocumentId, queued.Value.Id);
         Assert.NotNull(final);
         Assert.Equal("Completed", final.Status);
         Assert.Equal(3, final.PagesCompleted);
+        Assert.Equal(2, final.PagesSucceeded);
+        Assert.Equal(0, final.PagesBlank);
+        Assert.Equal(0, final.PagesFailed);
+        Assert.Equal(1, final.PagesSkippedCorrections);
+        Assert.Equal(final.PagesCompleted,
+            final.PagesSucceeded + final.PagesBlank + final.PagesFailed + final.PagesSkippedCorrections);
+        var skipped = Assert.Single(final.PageOutcomes, outcome => outcome.Page == 2);
+        Assert.Equal("skipped_correction", skipped.Outcome);
+        Assert.Equal(2, h.Engine.Calls);
+
         var finalText = await h.Documents.GetOcrAsync(h.FileId, h.DocumentId);
-        Assert.Equal("", finalText![2]);
+        Assert.Equal("Operator correction", finalText![2]);
+        Assert.Equal(new[] { 2 }, (await h.Documents.GetOcrSnapshotAsync(h.FileId, h.DocumentId))!.CorrectedPages);
         Assert.Equal("Recognized attachment page", finalText[3]);
     }
 

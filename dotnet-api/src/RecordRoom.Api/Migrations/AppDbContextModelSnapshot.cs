@@ -588,6 +588,11 @@ namespace RecordRoom.Api.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
+                    b.Property<int>("PagesSkippedCorrections")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("PageOutcomesJson")
                         .HasColumnType("nvarchar(max)");
 

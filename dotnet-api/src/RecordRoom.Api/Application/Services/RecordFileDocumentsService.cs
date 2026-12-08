@@ -71,7 +71,7 @@ public sealed class RecordFileDocumentsService(
         new(job.Id, job.RecordFileId, job.DocumentId, job.SourceVersion, job.Engine, job.Languages,
             job.Model, job.Status, job.Stage,
             job.RequestedAt, job.StartedAt, job.FinishedAt, job.TotalPages, job.PagesCompleted,
-            job.PagesSucceeded, job.PagesBlank, job.PagesFailed,
+            job.PagesSucceeded, job.PagesBlank, job.PagesFailed, job.PagesSkippedCorrections,
             ReadPageOutcomes(job.PageOutcomesJson), job.ResultRevision, job.FailureCode);
 
     private static DocumentOcrPageOutcomeDto[] ReadPageOutcomes(string? json)

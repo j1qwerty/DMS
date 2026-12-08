@@ -837,10 +837,10 @@ public class ScanProcessingJobs(
             && job.PagesCompleted > 0)
         {
             var savedPages = await RecordFileDocumentsService.ReadSavedOcrAsync(doc, store, logger, ct);
-            var correctedPages = RecordFileDocumentsService.ReadCorrectedOcrPages(doc);
+            var legacyCorrectedPages = RecordFileDocumentsService.ReadCorrectedOcrPages(doc);
             for (var page = 1; page <= job.PagesCompleted; page++)
             {
-                var outcome = correctedPages.Contains(page)
+                var outcome = legacyCorrectedPages.Contains(page)
                     || !string.IsNullOrWhiteSpace(savedPages.GetValueOrDefault(page))
                     ? "success"
                     : "blank";
@@ -850,13 +850,40 @@ public class ScanProcessingJobs(
             job.PagesSucceeded = priorOutcomes.Values.Count(item => item.Outcome == "success");
             job.PagesBlank = priorOutcomes.Values.Count(item => item.Outcome == "blank");
             job.PagesFailed = 0;
+            job.PagesSkippedCorrections = 0;
+            job.PagesCompleted = priorOutcomes.Count;
+            await db.SaveChangesAsync(ct);
+        }
+
+        // Manual corrections are terminal pages for this extraction pass. Persist them before
+        // extraction so the extractor can omit their source pages and progress remains unique.
+        var correctedPages = RecordFileDocumentsService.ReadCorrectedOcrPages(doc);
+        var outcomesChanged = false;
+        var verifiedCorrectedPages = job.TotalPages is { } totalPages
+            ? correctedPages.Where(page => page >= 1 && page <= totalPages)
+            : Enumerable.Empty<int>();
+        foreach (var page in verifiedCorrectedPages)
+        {
+            if (priorOutcomes.GetValueOrDefault(page)?.Outcome != "skipped_correction")
+            {
+                priorOutcomes[page] = new DocumentOcrPageOutcome(page, "skipped_correction", null);
+                outcomesChanged = true;
+            }
+        }
+        if (outcomesChanged)
+        {
+            job.PageOutcomesJson = JsonSerializer.Serialize(priorOutcomes.Values.OrderBy(item => item.Page).ToArray());
+            job.PagesSucceeded = priorOutcomes.Values.Count(item => item.Outcome == "success");
+            job.PagesBlank = priorOutcomes.Values.Count(item => item.Outcome == "blank");
+            job.PagesFailed = priorOutcomes.Values.Count(item => item.Outcome == "failure");
+            job.PagesSkippedCorrections = priorOutcomes.Values.Count(item => item.Outcome == "skipped_correction");
             job.PagesCompleted = priorOutcomes.Count;
             await db.SaveChangesAsync(ct);
         }
         var completedPages = priorOutcomes.Count == 0 && string.IsNullOrWhiteSpace(job.PageOutcomesJson)
             ? null
             : priorOutcomes.Values
-                .Where(outcome => outcome.Outcome is "success" or "blank")
+                .Where(outcome => outcome.Outcome is "success" or "blank" or "skipped_correction")
                 .Select(outcome => outcome.Page).ToArray();
         var (_, error) = await extractor.ExtractPagesAsync(
             sourceBytes, doc.ContentType, ct,
@@ -890,6 +917,7 @@ public class ScanProcessingJobs(
             var previousSucceeded = job.PagesSucceeded;
             var previousBlank = job.PagesBlank;
             var previousFailed = job.PagesFailed;
+            var previousSkippedCorrections = job.PagesSkippedCorrections;
             var previousOutcomes = job.PageOutcomesJson;
             for (var attempt = 1; attempt <= 3; attempt++)
             {
@@ -897,8 +925,8 @@ public class ScanProcessingJobs(
                 if (db.Entry(doc).State == EntityState.Detached)
                     throw new IOException("The OCR source was removed before the page could be saved.");
 
-                if (!string.IsNullOrWhiteSpace(text)
-                    && !RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page))
+                var isCorrected = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page);
+                if (!string.IsNullOrWhiteSpace(text) && !isCorrected)
                 {
                     var pages = await RecordFileDocumentsService.ReadSavedOcrAsync(
                         doc, store, logger, cancellationToken);
@@ -911,11 +939,13 @@ public class ScanProcessingJobs(
                 }
 
                 var outcomes = ReadDocumentPageOutcomes(job.PageOutcomesJson);
-                outcomes[page] = new DocumentOcrPageOutcome(page, outcome, pageFailureCode);
+                outcomes[page] = new DocumentOcrPageOutcome(
+                    page, isCorrected ? "skipped_correction" : outcome, isCorrected ? null : pageFailureCode);
                 job.PageOutcomesJson = JsonSerializer.Serialize(outcomes.Values.OrderBy(item => item.Page).ToArray());
                 job.PagesSucceeded = outcomes.Values.Count(item => item.Outcome == "success");
                 job.PagesBlank = outcomes.Values.Count(item => item.Outcome == "blank");
                 job.PagesFailed = outcomes.Values.Count(item => item.Outcome == "failure");
+                job.PagesSkippedCorrections = outcomes.Values.Count(item => item.Outcome == "skipped_correction");
                 job.PagesCompleted = outcomes.Count;
                 job.ResultRevision = doc.OcrRevision;
                 job.HeartbeatAt = DateTime.UtcNow;
@@ -933,6 +963,7 @@ public class ScanProcessingJobs(
                     job.PagesSucceeded = previousSucceeded;
                     job.PagesBlank = previousBlank;
                     job.PagesFailed = previousFailed;
+                    job.PagesSkippedCorrections = previousSkippedCorrections;
                     job.PageOutcomesJson = previousOutcomes;
                     if (attempt == 3)
                     {

@@ -329,6 +329,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.PagesSucceeded).HasDefaultValue(0);
             e.Property(x => x.PagesBlank).HasDefaultValue(0);
             e.Property(x => x.PagesFailed).HasDefaultValue(0);
+            e.Property(x => x.PagesSkippedCorrections).HasDefaultValue(0);
             e.Property(x => x.PageOutcomesJson).HasColumnType("nvarchar(max)");
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId, x.RequestedAt });
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId })

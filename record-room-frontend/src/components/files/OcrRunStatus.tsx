@@ -61,6 +61,12 @@ export function DocumentOcrRunStatus({
     .map((outcome) => outcome.page)
     .sort((a, b) => a - b);
   const completedWithFailures = job.status === 'Completed' && job.pagesFailed > 0;
+  const skippedCorrections =
+    typeof job.pagesSkippedCorrections === 'number' &&
+    Number.isInteger(job.pagesSkippedCorrections) &&
+    job.pagesSkippedCorrections >= 0
+      ? job.pagesSkippedCorrections
+      : null;
   let label: string;
   if (job.status === 'Queued') label = 'Queued for OCR';
   else if (job.status === 'Running') label = 'Recognizing document…';
@@ -71,7 +77,11 @@ export function DocumentOcrRunStatus({
   else label = 'OCR failed. You can retry.';
   const pageSummary =
     job.status === 'Completed' || job.status === 'Failed'
-      ? `${job.pagesSucceeded} successful · ${job.pagesBlank} blank · ${job.pagesFailed} failed`
+      ? `${job.pagesSucceeded} successful · ${job.pagesBlank} blank · ${job.pagesFailed} failed${
+          skippedCorrections === null
+            ? ''
+            : ` · ${skippedCorrections} skipped to preserve manual corrections`
+        }`
       : null;
   const queuedStageDetail =
     job.status === 'Queued' && job.stage === 'Dispatch pending'
