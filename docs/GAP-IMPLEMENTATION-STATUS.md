@@ -25,6 +25,9 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `240b78b` `fix(api): minimize public readiness response (BE-16)` | BE-16 | Anonymous `/api/health` now exposes only aggregate status; production degraded readiness still returns 503, while bounded dependency categories remain in server logs. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, deployment, SQL, runtime or HTTP checks. | See Batch 83 in the manual plan. |
+| `c9635b9` `fix(ocr): persist upload recognition jobs (BE-02)` | BE-01/02 | Non-Studio attachment uploads now persist a source-version and OCR-engine-qualified job in the same transaction as the attachment, then dispatch through the durable worker/reconciler. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL or Hangfire/runtime checks. | See Batch 83 in the manual plan. |
+| `5ada447` `fix(studio): copy saved OCR text (FE-10)` | FE-10 | Studio OCR inspector can copy the focused scan's saved text, disables copy for blank text and announces clipboard success/failure without carrying feedback to a different source/text. Frontend `pnpm build` passed (5,285 modules; known warnings). No tests/browser checks. | See Batch 83 in the manual plan. |
 | `2d04a39` `fix(reader): ignore stale PDF find results` | FE-06 | PDF Find invalidates outstanding scans when the query changes or reader unmounts; only the active request can report result/error or navigate. Frontend `pnpm build` passed (5,285 modules; known warnings). No tests/browser/API/SQL runtime, lint or format checks. | See Batch 82 in the manual plan. |
 | `17464aa` `fix(reader): clarify selected record and scan` | FE-02; BE-07 source audit | Reader context identifies the file and shows exact Studio scan ID/version/sheet for workspace OCR while retaining source/version/page links. Frontend `pnpm build` passed (5,285 modules; known warnings). A Luna high BE-07 controller audit found no additional guard backed unambiguously by an existing permission; remaining authenticated-only surfaces need owner policy decisions. No tests, browser/API/SQL runtime, lint or format checks. | See Batch 81 in the manual plan. |
 | `ac77ec2` `fix(gaps): surface import-only work and improve Studio` | FE-14, FE-10, BE-03B | Paged Worklist includes import-only records with zero scan rows and latest durable per-attachment Requested/Queued/Running/Failed/Completed counts; counts are permission-gated, local behavior is explicit, and active jobs refresh the page. Failed Studio import cleanup removes only unreferenced deterministic page blobs within a 100-page bound. Studio OCR preview and inspector are side by side from `lg` and stacked below. Frontend build passed (5,285 modules; known warnings); API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Regression sources compiled, not run. No SQL/runtime, HTTP, browser/screenshots, lint or format checks. | See Batch 80 in the manual plan. |
@@ -118,7 +121,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | PARTIAL | `c657b80` (plus `429c8b6`, `d94dbb5`, `2afe223` and `7464786`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18` and `96fea23`) |
-| BE-02 | PARTIAL | `a0fd853` (plus `56ef388` and `bb885b3`) |
+| BE-02 | PARTIAL | `c9635b9` (plus `a0fd853`, `56ef388` and `bb885b3`) |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938` and `fdefa70`) |
 | FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762`, `e5dfc18` and `fdefa70`) |
 | FE-05 | PARTIAL | `a5a5c3f` (plus `672128d` and `1884677`) |
@@ -135,7 +138,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-11 | PARTIAL | `8c57bd7` (plus `0bb0c69`, `41464ec` and `66f1108`) |
 | FE-31 | PARTIAL | `56ef388` (plus `e3743d6` and `e5dfc18`) |
 | FE-20 | PARTIAL | `ceb5500` (plus `c657b80`, `56ef388` and `a355a7e`) |
-| BE-16 | PARTIAL | `56ef388` (plus `e5dfc18`) |
+| BE-16 | PARTIAL | `240b78b` (plus `56ef388` and `e5dfc18`) |
 | BE-18 | PARTIAL | `1f15fa0` |
 
 ## P1 — core operator workflows and scale
@@ -146,7 +149,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-04 | PARTIAL | `1847b40` (plus `67aa52c`, `32f744e`, `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
 | FE-06 | PARTIAL | `2d04a39` (plus `ceb5500`, `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
-| FE-10 | PARTIAL | `ac77ec2` (plus `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
+| FE-10 | PARTIAL | `5ada447` (plus `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `ac77ec2` (plus `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |

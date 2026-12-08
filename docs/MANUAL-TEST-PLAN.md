@@ -1199,3 +1199,13 @@ Code commit: `2d04a39` `fix(reader): ignore stale PDF find results`. Frontend `p
 - Complete the already listed large-PDF responsiveness/memory and source download-entitlement acceptance.
 
 Manual acceptance remains pending.
+
+## Batch 83 — Studio OCR copy, upload OCR durability, public health response
+
+Code commits: `5ada447` `fix(studio): copy saved OCR text (FE-10)`; `c9635b9` `fix(ocr): persist upload recognition jobs (BE-02)`; `240b78b` `fix(api): minimize public readiness response (BE-16)`. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` warnings). `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL, HTTP/API runtime, Hangfire, deployment, browser/screenshots, lint or format checks were run.
+
+- **FE-10 Studio copy text:** Copy saved OCR from a focused page and compare exact copied Unicode/spacing. Confirm blank pages disable Copy text; clipboard denial announces an accessible failure; scan switch or updated OCR does not show success for stale text.
+- **BE-02 attachment OCR intent:** Upload a PDF and image outside Studio import. Verify the attachment and exactly one durable source-version OCR job commit together, progress and text are visible, and a lost/failed dispatch leaves a recoverable queued/dispatch-pending job. Restart with queued and running jobs and inspect bounded retry/recovery and the exact source-version guard. Retry the same upload operation and verify it yields one attachment/job. Confirm `ImportToStudio` still invokes the page importer and does not create an attachment-only OCR job. Use SQL Server/Hangfire and simulate dispatch failure safely.
+- **BE-16 health privacy/readiness:** In the Production profile confirm healthy is HTTP 200 `{"status":"Healthy"}` and unavailable required database, storage, persistent worker or OCR dependency is HTTP 503 `{"status":"Degraded"}`. Inspect server logs for useful categories without secrets or OCR content; confirm Redis remains optional for single-node readiness, `/api/config` is unchanged, and operators can still observe necessary signals through protected logs/metrics. Rehearse paired SQL/document-store restore.
+
+Manual acceptance remains pending; this batch is build-verified only.
