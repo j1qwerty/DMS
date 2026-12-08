@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `a5a5c3f` `fix(gaps): harden custody and session workflows` | BE-07B, BE-08B, BE-16A, FE-05, FE-13 | Upload notifications require `MapsEnabled` and `files.view`; reconciliation has request-key idempotency with stored original outcome; account identity/access changes close and broadcast session revocations; OCR conflict recovery selects the latest revision; page review can compare Original/Processed variants without changing selection. Frontend production build passed (5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings); API solution build passed (0 warnings/errors; API/test projects compiled). Regression source added but no tests, SQL/migration, HTTP/API runtime or browser checks. | See Batch 72 in the manual plan. |
 | `ce03b5f` `fix(gaps): recover imports and normalize reader context` | BE-03B, FE-04 | Tracked PDF import pages use deterministic job/page blob keys and only reuse matching bytes after retry; import duplicate writes no longer create a new raster blob after the pre-row crash window. Workspace OCR repairs a stale scan ID after a successful nonempty read and displays unavailable instead of mismatched page content meanwhile. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 errors, 2 existing nullable warnings; test projects compiled). No tests, SQL, API/HTTP or browser checks. | See Batch 71 in the manual plan. |
 | `7464786` `fix(ocr): count pages skipped for corrections` | BE-01, FE-01, FE-02 | Attachment OCR outcomes now include skipped manual corrections and a persisted count; page completion categories remain unique and consistent. Reader source switching preserves a valid selected page across PDF versions. OCR status exposes the skip count and hides it for older DTOs. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 warnings/errors; API/test projects compiled). No tests, migrations/SQL, API/HTTP or browser checks. | See Batch 70 in the manual plan. |
 | `fdefa70` `fix(ocr): refresh page results and cover reader failures` | FE-01, BE-03, FE-03 | Added opt-in controlled OCR failure/retry and blank-page coverage to the routed reader smoke harness. Tracked OCR emits generic file-scoped page/terminal refresh hints after durable writes; reader consumers join file and attachment groups and refetch job/text snapshots. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 warnings/errors). No tests, smoke script, browser, SQL, API/HTTP runtime, lint or format checks. | See Batch 69 in the manual plan. |
@@ -109,17 +110,17 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-02 | PARTIAL | `56ef388` (plus `bb885b3`) |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938` and `fdefa70`) |
 | FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762`, `e5dfc18` and `fdefa70`) |
-| FE-05 | PARTIAL | `672128d` (plus `1884677`) |
+| FE-05 | PARTIAL | `a5a5c3f` (plus `672128d` and `1884677`) |
 | FE-19 | PARTIAL | `21a72d9` (plus `e5dfc18`) |
 | BE-07 | PARTIAL | `21a72d9` (plus `b197762` and `dec0270`) |
-| BE-07B | PARTIAL | `37d9a32` (plus `8a9f761`) |
-| BE-16A | PARTIAL | `8c0e439` (plus `e5dfc18`) |
+| BE-07B | PARTIAL | `a5a5c3f` (plus `37d9a32`, `8a9f761` and `e202fb8`) |
+| BE-16A | PARTIAL | `a5a5c3f` (plus `8c0e439` and `e5dfc18`) |
 | BE-08 | PARTIAL | `672128d` (plus `2158883`) |
-| BE-08B | PARTIAL | `bcb2f5c` |
+| BE-08B | PARTIAL | `a5a5c3f` (plus `bcb2f5c` and `bbe16f4`) |
 | BE-09 | PARTIAL | `56ef388` (plus `e5dfc18`) |
 | FE-12 | PARTIAL | `56ef388` (plus `1884677`) |
 | FE-28 | PARTIAL | `1884677` |
-| FE-13 | PARTIAL | `dcab3c9` (plus `2706f64` and `e5dfc18`) |
+| FE-13 | PARTIAL | `a5a5c3f` (plus `dcab3c9`, `2706f64` and `e5dfc18`) |
 | BE-11 | PARTIAL | `8c57bd7` (plus `0bb0c69`, `41464ec` and `66f1108`) |
 | FE-31 | PARTIAL | `56ef388` (plus `e3743d6` and `e5dfc18`) |
 | FE-20 | PARTIAL | `56ef388` (plus `a355a7e`) |

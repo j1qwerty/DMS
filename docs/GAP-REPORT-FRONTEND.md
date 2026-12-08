@@ -165,6 +165,8 @@ Keep async reads behind `useQuery` and shared services. A contract change update
 
 **FE-05 live-revision continuation (Batch 37).** The workspace OCR editor now derives a conflict when refreshed scan text/source revisions move beyond a dirty draft's captured revision, surfaces the existing copy/rebase conflict UI, and disables Save until the operator explicitly rebases or discards. The draft is retained. Build passed; cross-session conflict/rebase acceptance remains pending.
 
+**FE-05 conflict snapshot continuation (Batch 72, code commit `a5a5c3f`).** If the explicit save-conflict response and the live OCR query both provide current revisions, the attachment OCR editor consistently selects the newest revision for conflict display, reload and rebase. This avoids rebasing a draft onto a stale conflict response when a later revision has already arrived. Frontend build passed; verify two successive remote edits while a local draft is open, then inspect displayed revision/text, reload and keep-and-rebase behavior. Manual/browser acceptance remains pending.
+
 **FE-05.2 implementation.** When a newer OCR revision arrives while the current draft is dirty, the editor now keeps the draft visible and blocks a stale save. It offers explicit copy-draft, reload-latest, or keep-and-rebase actions; reload observes intentional blank markers and remains bound to the selected source/page. Build passed in Batch 18; editor conflict and reconnect behavior remains manual-pending.
 
 ### [ ] FE-06 · P1 · Make reader Find and download practical for large PDFs
@@ -333,6 +335,8 @@ After run provenance and correction persistence, compare prior saved text with a
 **FE-13 global queue failure continuation (Batch 43).** When refreshing the global review queue fails, retained stale rows, counts and pagination are hidden; the heading and error panel say the queue is unavailable and offer Retry. Successfully loaded empty queues retain their distinct empty state. Frontend build passed; stale-row and retry acceptance remain manual-pending.
 
 **FE-13 selected-version visual cue continuation (Batch 47).** In the per-file Changed-page preview, a reviewer now sees a `Selected vN` badge on each explicitly selected pending page, alongside the New/Updated state. It is permission-gated and mirrors the existing version-bound selection key; checkbox and decision behavior are unchanged. Keyboard, screen-reader and background-refresh acceptance remains pending.
+
+**FE-13 source comparison continuation (Batch 72, code commit `a5a5c3f`).** The file-page preview exposes an accessible Original/Processed toggle when both variants exist. Changing the preview variant reloads the same scan/page identity and does not clear or alter the review selection. Frontend build passed; verify original-only/processed-only/missing variants, source switching, selected review page retention, keyboard and narrow-screen behavior. Manual/browser acceptance remains pending.
 
 ### [ ] FE-14 · P1 · Page the digitization worklist and distinguish jobs from page states
 
