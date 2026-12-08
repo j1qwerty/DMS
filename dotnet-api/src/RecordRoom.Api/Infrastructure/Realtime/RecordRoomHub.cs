@@ -242,7 +242,11 @@ public sealed class RealtimePublisher(
         // Retry retained cleanup state first. Any membership that still cannot
         // be removed stays excluded from all notification group sends below.
         await subscriptions.RetryRevokedCleanupAsync();
-        var excludedConnections = subscriptions.RevokedConnectionIds();
+        await subscriptions.RetryDeniedCleanupAsync();
+        var excludedConnections = subscriptions.RevokedConnectionIds()
+            .Concat(subscriptions.DeniedConnectionIds(channel))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         var at = DateTime.UtcNow;
         var broadPayload = RealtimePayloadSanitizer.ForBroadChannel(channel, action, at);
         try
@@ -256,8 +260,12 @@ public sealed class RealtimePublisher(
                 && resourceId > 0)
             {
                 var resourcePayload = RealtimePayloadSanitizer.ForResource(channel, action, resourceId, at);
+                var resourceExcludedConnections = excludedConnections
+                    .Concat(subscriptions.DeniedConnectionIds(channel, resourceId))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
                 await hub.Clients.GroupExcept(
-                        GroupNames.Of([$"{channel}:{resourceId}"]), excludedConnections)
+                        GroupNames.Of([$"{channel}:{resourceId}"]), resourceExcludedConnections)
                     .SendAsync("notification", resourcePayload);
             }
         }

@@ -928,6 +928,17 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - Keyboard through rail items and verify current-page state, composition position, page/version, filename and review status are announced without horizontal overflow or clipped focus.
 - Capture 1280×720, 1024×768, 768 and 390 layouts in light/dark mode. Manual browser and screenshot acceptance remains pending; build success is not visual verification.
 
+## Batch 61 — fail-closed live permission revocation (BE-07B)
+
+API solution build passed (`dotnet build`; 0 errors, 2 existing nullable warnings, API and test projects compiled). No tests, live SignalR, SQL, HTTP, browser, lint or format checks were run.
+
+- With two active SignalR clients subscribed to broad `files` and resource `files:42`, revoke `files.view` for their role while the group-removal provider is made to throw.
+- Publish a `files` change that would notify both channels. Confirm the revoked connection receives neither broad nor resource notification while the other authorized connection still receives both.
+- Restore group-removal service and publish again; confirm the stale groups are removed and repeated publishes retry cleanup without delivery to the denied client.
+- Restore `files.view`, invoke the authorized Subscribe/reconnect path and confirm the same connection rejoins and receives subsequent broad/resource notifications.
+- Repeat for `digitization.view` and relevant `locations.view`/feature gates; verify denied resource IDs, authorized IDs, logout cleanup and role-specific isolation.
+- Repeat with multiple API nodes and Redis backplane configured. The same-node failure path is implemented; cross-node grant cleanup remains an open limitation pending the distributed deployment policy/verification.
+
 ## Batch 14 — reader context, OCR resource limits and Studio import records
 
 ### Frontend commit `63be29ca8dfc25cecd4f8028a022485a39a231a2`

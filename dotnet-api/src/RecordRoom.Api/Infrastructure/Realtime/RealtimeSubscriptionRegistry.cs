@@ -40,6 +40,10 @@ public sealed class RealtimeSubscriptionRegistry(
             if (entry.Revoked
                 || !string.Equals(entry.Role, role, StringComparison.OrdinalIgnoreCase)) return;
             entry.Channels.Add(channel);
+            // Add is called by the hub only after its live catalog/grant check
+            // and successful SignalR group join. A fresh authorized subscribe
+            // can therefore release a fail-closed marker left by reconciliation.
+            entry.DeniedChannels.Remove(channel);
         }
     }
 
@@ -60,7 +64,11 @@ public sealed class RealtimeSubscriptionRegistry(
     public void Remove(string connectionId, string channel)
     {
         if (!connections.TryGetValue(connectionId, out var entry)) return;
-        lock (entry.Gate) entry.Channels.Remove(channel);
+        lock (entry.Gate)
+        {
+            entry.Channels.Remove(channel);
+            entry.DeniedChannels.Remove(channel);
+        }
     }
 
     public void RemoveConnection(string connectionId) => connections.TryRemove(connectionId, out _);
@@ -132,6 +140,52 @@ public sealed class RealtimeSubscriptionRegistry(
             await RevokeSessionAsync(sessionId, ct);
     }
 
+    /// <summary>Connection IDs denied a broad channel or a specific resource under it.</summary>
+    public string[] DeniedConnectionIds(string channel, int? resourceId = null)
+    {
+        var resourceChannel = resourceId is > 0 ? $"{channel}:{resourceId.Value}" : null;
+        return connections
+            .Where(pair =>
+            {
+                lock (pair.Value.Gate)
+                    return pair.Value.DeniedChannels.Contains(channel)
+                        || (resourceChannel is not null
+                            && pair.Value.DeniedChannels.Contains(resourceChannel));
+            })
+            .Select(pair => pair.Key)
+            .ToArray();
+    }
+
+    /// <summary>Retries failed permission-revocation group removals before publish.</summary>
+    public async Task RetryDeniedCleanupAsync(CancellationToken ct = default)
+    {
+        var pending = connections
+            .Select(pair => (pair.Key, pair.Value, pair.Value.Role))
+            .ToArray();
+
+        foreach (var (connectionId, entry, role) in pending)
+        {
+            await WithRoleLockAsync(role, async () =>
+            {
+                string[] denied;
+                lock (entry.Gate)
+                {
+                    if (entry.Revoked) return;
+                    denied = entry.DeniedChannels.ToArray();
+                }
+
+                foreach (var channel in denied)
+                {
+                    if (await TryRemoveGroupAsync(
+                        connectionId, GroupNames.Of([channel]), ct))
+                    {
+                        lock (entry.Gate) entry.Channels.Remove(channel);
+                    }
+                }
+            });
+        }
+    }
+
     private async Task<bool> TryRemoveGroupAsync(string connectionId, string group, CancellationToken ct)
     {
         try
@@ -141,7 +195,7 @@ public sealed class RealtimeSubscriptionRegistry(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not remove revoked SignalR connection from {Group}.", group);
+            logger.LogWarning(ex, "Could not remove SignalR connection from {Group}.", group);
             return false;
         }
     }
@@ -160,19 +214,36 @@ public sealed class RealtimeSubscriptionRegistry(
                 var entry = pair.Value;
                 if (!string.Equals(entry.Role, role, StringComparison.OrdinalIgnoreCase)) continue;
 
-                string[] denied;
+                string[] subscribed;
                 lock (entry.Gate)
                 {
-                    denied = entry.Channels
-                        .Where(channel => !RealtimeChannelCatalog.CanRead(channel, grants, flags))
-                        .ToArray();
+                    if (entry.Revoked) continue;
+                    subscribed = entry.Channels.ToArray();
+
+                    // Mark all newly denied groups before any network cleanup
+                    // call. Publishers consult this state even if removal fails.
+                    foreach (var channel in subscribed.Where(
+                        channel => !RealtimeChannelCatalog.CanRead(channel, grants, flags)))
+                        entry.DeniedChannels.Add(channel);
+
+                    // A refreshed live grant is sufficient to clear the marker.
+                    // If cleanup already succeeded, Subscribe will rejoin later;
+                    // if cleanup failed, the current membership is now authorized.
+                    foreach (var channel in entry.DeniedChannels.Where(
+                        channel => RealtimeChannelCatalog.CanRead(channel, grants, flags)).ToArray())
+                        entry.DeniedChannels.Remove(channel);
                 }
 
+                var denied = subscribed
+                    .Where(channel => !RealtimeChannelCatalog.CanRead(channel, grants, flags))
+                    .ToArray();
                 foreach (var channel in denied)
                 {
-                    await hub.Groups.RemoveFromGroupAsync(
-                        pair.Key, GroupNames.Of([channel]), ct);
-                    lock (entry.Gate) entry.Channels.Remove(channel);
+                    if (await TryRemoveGroupAsync(
+                        pair.Key, GroupNames.Of([channel]), ct))
+                    {
+                        lock (entry.Gate) entry.Channels.Remove(channel);
+                    }
                 }
             }
         });
@@ -186,5 +257,6 @@ public sealed class RealtimeSubscriptionRegistry(
         public bool Tracked { get; set; }
         public bool Revoked { get; set; }
         public HashSet<string> Channels { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> DeniedChannels { get; } = new(StringComparer.Ordinal);
     }
 }

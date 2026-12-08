@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging.Abstractions;
 using RecordRoom.Api.Infrastructure.Auth;
+using RecordRoom.Api.Infrastructure.Features;
 using RecordRoom.Api.Infrastructure.Realtime;
 
 namespace RecordRoom.Api.Tests;
@@ -79,6 +80,82 @@ public sealed class RealtimeSessionRevocationTests
         await publisher.PublishAsync("files", "file.updated", "42", "", "");
         Assert.DoesNotContain(connectionId, hub.Groups.Members(fileGroup));
         Assert.Empty(registry.RevokedConnectionIds());
+    }
+
+    [Fact]
+    public async Task Failed_permission_removal_fails_closed_for_broad_and_resource_events_then_recovers_on_authorized_subscribe()
+    {
+        var hub = new RecordingHubContext();
+        var registry = new RealtimeSubscriptionRegistry(
+            hub, NullLogger<RealtimeSubscriptionRegistry>.Instance);
+        const string connectionId = "connection-denied";
+        const string allowedConnectionId = "connection-allowed";
+        const string broadChannel = "files";
+        const string resourceChannel = "files:42";
+        var broadGroup = GroupNames.Of([broadChannel]);
+        var resourceGroup = GroupNames.Of([resourceChannel]);
+        await hub.Groups.AddToGroupAsync(connectionId, broadGroup);
+        await hub.Groups.AddToGroupAsync(connectionId, resourceGroup);
+        await hub.Groups.AddToGroupAsync(allowedConnectionId, broadGroup);
+        await hub.Groups.AddToGroupAsync(allowedConnectionId, resourceGroup);
+        registry.TrackConnection(connectionId, Guid.NewGuid().ToString("N"), "Operator");
+        registry.Add(connectionId, "Operator", broadChannel);
+        registry.Add(connectionId, "Operator", resourceChannel);
+        hub.Groups.FailedRemovals.Add(broadGroup);
+        hub.Groups.FailedRemovals.Add(resourceGroup);
+
+        var flags = new TestFeatureFlags();
+        await registry.ReconcileRoleAsync("Operator", new HashSet<string>(), flags);
+        Assert.Contains(connectionId, hub.Groups.Members(broadGroup));
+        Assert.Contains(connectionId, hub.Groups.Members(resourceGroup));
+
+        var publisher = new RealtimePublisher(
+            hub, registry, NullLogger<RealtimePublisher>.Instance);
+        await publisher.PublishAsync(broadChannel, "file.updated", "42", "", "");
+        var deniedDeliveries = hub.Clients.Deliveries
+            .Where(delivery => delivery.Method == "notification")
+            .ToArray();
+        Assert.Contains(deniedDeliveries, delivery => delivery.Group == broadGroup);
+        Assert.Contains(deniedDeliveries, delivery => delivery.Group == resourceGroup);
+        Assert.All(deniedDeliveries, delivery =>
+        {
+            Assert.DoesNotContain(connectionId, delivery.ConnectionIds);
+            Assert.Contains(allowedConnectionId, delivery.ConnectionIds);
+        });
+
+        hub.Groups.FailedRemovals.Clear();
+        await publisher.PublishAsync(broadChannel, "file.updated", "42", "", "");
+        Assert.DoesNotContain(connectionId, hub.Groups.Members(broadGroup));
+        Assert.DoesNotContain(connectionId, hub.Groups.Members(resourceGroup));
+
+        // A fresh role reconciliation validates the grant; the following
+        // group additions model RecordRoomHub.Subscribe's successful repair.
+        await registry.ReconcileRoleAsync("Operator", new HashSet<string> { "files.view" }, flags);
+        await hub.Groups.AddToGroupAsync(connectionId, broadGroup);
+        await hub.Groups.AddToGroupAsync(connectionId, resourceGroup);
+        registry.Add(connectionId, "Operator", broadChannel);
+        registry.Add(connectionId, "Operator", resourceChannel);
+        await publisher.PublishAsync(broadChannel, "file.updated", "42", "", "");
+
+        var restoredDeliveries = hub.Clients.Deliveries
+            .Where(delivery => delivery.Method == "notification")
+            .TakeLast(2)
+            .ToArray();
+        Assert.Contains(restoredDeliveries, delivery =>
+            delivery.Group == broadGroup && delivery.ConnectionIds.Contains(connectionId));
+        Assert.Contains(restoredDeliveries, delivery =>
+            delivery.Group == resourceGroup && delivery.ConnectionIds.Contains(connectionId));
+    }
+
+    private sealed class TestFeatureFlags : IFeatureFlags
+    {
+        public bool BarcodeEnabled => false;
+        public bool RecordRoomEnabled => true;
+        public bool MapsEnabled => false;
+        public bool SupportEnabled => false;
+        public bool IsEnabled(string featureKey) => featureKey == "recordRoom";
+        public IReadOnlyDictionary<string, bool> Snapshot() => new Dictionary<string, bool>();
+        public void Apply(IReadOnlyDictionary<string, bool> overrides) { }
     }
 
     private sealed class RecordingHubContext : IHubContext<RecordRoomHub>
