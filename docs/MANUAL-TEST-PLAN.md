@@ -898,7 +898,7 @@ Message: `fix(api): claim OCR work and search attachment text`. `dotnet build -r
 - **BE-02:** Dispatch two workers for the same eligible attachment job; confirm only one conditional claim increments the attempt. Dispatch before `NextAttemptAt` and confirm no processing begins early. Stop/restart after an OCR page checkpoint with persistent Hangfire and confirm a stale attempt resumes, while a fresh heartbeat remains untouched. Simulate dispatch outage and restore it; verify reconciliation retries and saved text/manual corrections are preserved.
 - **BE-06:** On SQL Server with full-text installed, apply migrations, search an authorized record by a phrase present only in the newest standalone attachment OCR, and confirm `matchedVia` is OCR. Correct/clear that text and confirm only the new content matches. Add a newer version and confirm an older version's OCR is not a hit. Repeat with `Search__UseFullText=false`; preserve scan OCR and metadata search behavior. Check migration behavior on SQL Server without full-text installed and with the catalog/index already present.
 
-These are implementation slices; build success is not manual acceptance. BE-02 SQL contention/restart and BE-06 FTS behavior need staging evidence. BE-06 legacy sidecar-only text, snippets and permission coverage remain open; FE-11 durable reload recovery/server staging remains open; FE-17 direct-route and palette gates remain open.
+These are implementation slices; build success is not manual acceptance. BE-02 SQL contention/restart and BE-06 FTS behavior need staging evidence. BE-06 legacy sidecar-only text, snippets and permission coverage remain open; FE-11 separate import/OCR state and build preflight remain open, while stored-PDF staging/publication is implemented in Batch 87; FE-17 direct-route and palette gates remain open.
 
 ## Batch 13 — retry-safe document upload, access audit and drawer focus
 
@@ -1233,7 +1233,7 @@ Manual acceptance remains pending; this batch is build-verified only.
 Code commit: `f1ca215` `fix(reports): neutralize Unicode CSV controls (BE-15B)`. `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/API runtime, browser, Excel/LibreOffice, lint or format checks were run.
 
 - **BE-15B/FE-23 report CSV:** For authorized test data, export all eight report routes with string values beginning with `=`, `+`, `-`, `@` after BOM, ordinary/Unicode whitespace, ASCII controls and C1 controls. Open in Excel and LibreOffice: no formula may execute; text should remain readable, Hindi/delimiters/quotes/newlines remain valid, and negative numeric cells remain numeric. Verify `reports.export` denies unauthorized calls.
-- **FE-11 stored PDF replacement audit (no implementation in this batch):** The current browser path rasterizes a selected stored PDF into ordinary visible scan rows before the replacement endpoint commits. The durable attachment importer does not provide hidden staging or append/replace publication semantics. Before the next manual acceptance, implement an exact-source durable staging lifecycle: no partial replacement pages visible, append/replace intent persists across reload, replacement commits against the expected workspace revision, failed/conflicting jobs expose a safe retry/recovery path, and source PDF/page/version lineage is preserved. Then verify interrupted rasterization, a second-desk workspace change, ambiguous commit response, append, replace, reload, and cleanup.
+- **FE-11 stored-PDF replacement audit (historical state at Batch 86; superseded by Batch 87):** The original browser-rasterized path exposed scan rows before replacement. Batch 87 implemented hidden durable Append/Replace staging and revision-guarded publication. Use the current migration and acceptance scope in Batch 87; do not treat the initial audit note as the current implementation state.
 
 Manual acceptance remains pending; the code change is build-verified only. The FE-11 staging/publication implementation is now recorded in Batch 87; complete the SQL Server and UI checks there before closing the finding.
 
@@ -1258,7 +1258,8 @@ Code commit: `c3e69fb` `fix(studio): refresh failed OCR status (FE-04)`. Fronten
 - **FE-04 source binding:** Start a status refresh, switch to another page or switch Original/Processed before the response returns. Confirm the previous source's response cannot replace the selected source's status. Switch back and refresh; verify the correct qualified run is recovered. Confirm a successful “no job” response has a distinct message and removes the recovery action, while another read failure keeps it available.
 - **FE-04 accessibility/responsive:** Use Tab/Enter to activate the refresh action and verify its busy label/disabled state. Check at 1280, 768 and 390 widths in light and dark themes; the action must remain associated with the status and avoid horizontal overflow.
 
-Manual acceptance remains pending; this frontend slice is unverified.
+Manual acceptance remains pending; this frontend slice is build-verified but not browser-verified.
+
 
 ## Batch 89 — explicit report time semantics (BE-15B)
 
@@ -1268,4 +1269,25 @@ Code commit: `8d70315` `fix(reports): clarify UTC timestamps (BE-15B)`. `dotnet 
 - **Calendar due dates:** Create an issue with the date-only due-date input and confirm Issue Register and Overdue reports show `yyyy-MM-dd` only, with no `00:00` time or timezone suffix. Include a partial return and confirm its literal status remains intact.
 - **CSV and display parity:** Confirm all timestamps/date-only values match between authorized report screens and CSV, while existing Hindi text, formula neutralization, row caps, counts and barcode-off column behavior remain unchanged.
 
-Manual acceptance remains pending; this slice has not been built or runtime-verified.
+Manual acceptance remains pending; this slice is build-verified but has not been runtime-verified.
+
+
+## Batch 90 — document preview fetch and image decode recovery (FE-02)
+
+Code commit: `8d564f4` `fix(reader): recover document preview loads (FE-02)`. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` warnings). No tests, browser, lint or format checks were run.
+
+- **FE-02 fetch retry:** In a map or review preview, fail the document fetch once and confirm the alert explains that the document could not be opened and provides a keyboard-focusable Retry loading document action. Restore the request and retry; verify the same file, document version and requested page load, with Download and Open in new tab disabled until the retry succeeds.
+- **FE-02 image decode retry:** Return corrupt or unsupported image bytes with an image content type. Confirm the blank/broken image is replaced by an error and retry action, and toolbar Download/Open actions cannot expose that failed preview. Then retry with valid image bytes and confirm it renders at the existing zoom and controls work.
+- **FE-02 identity and accessibility:** Repeat for PDF, image and non-previewable file types, including switching to another document while the first request is pending. Confirm a late response cannot replace the selected document; error text is announced, keyboard focus reaches Retry, and retry does not change the selected page/version or route.
+
+Manual acceptance remains pending; this frontend slice is build-verified but not browser-verified.
+
+## Batch 91 — reject unsupported OCR engine snapshots (BE-05)
+
+Code commit: `e81007a` `fix(ocr): reject unknown engine snapshots (BE-05)`. `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/API runtime, native OCR, browser, lint or format checks were run.
+
+- **Supported snapshots:** Queue OCR jobs with Tesseract and PaddleOCR snapshots. Confirm each resolves to its matching provider and reports the matching engine/model metadata; no cross-provider fallback occurs.
+- **Unsupported snapshot:** In a disposable job row, set the captured engine to an unsupported value and execute the worker. Confirm OCR records a visible engine failure, does not invoke Tesseract, does not label the result blank/success, and preserves previously saved/corrected text.
+- **Legacy null snapshot:** Execute a pre-snapshot job with a null engine and confirm its documented configured-selector fallback still works.
+
+Manual acceptance remains pending; this slice is build-verified but has not been runtime-verified.

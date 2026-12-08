@@ -175,6 +175,8 @@ Use synthetic or explicitly approved OCR fixtures, keep OCR on local infrastruct
 
 **BE-05 baseline harness slice (Batch 40).** The opt-in native OCR source tests now emit structured per-provider records with engine, model label, language, elapsed milliseconds, recognized/blank/failed/timeout outcome and expected Hindi/English marker results. Tesseract requires `RR_TEST_TESSERACT`; Paddle requires both `RR_TEST_PADDLE_PYTHON` and `RR_TEST_PADDLE_MODELS`, so the baseline lane uses explicitly provisioned local models and does not rely on downloading them. An unset provider is reported as skipped; a configured but unavailable provider or missing expected marker fails. The marker check is a smoke baseline, not CER/WER or a corpus quality score. The recorded Paddle first-call time includes worker/model startup. This source change was not executed; model availability, emitted records and runtime remain unverified. It does not close the approved-corpus, language/scan-type, memory, or embedded-PDF comparison work.
 
+**BE-05 unsupported engine snapshot continuation (Batch 91), code commit `e81007a`.** `OcrEngineSelector` now resolves only the two supported engine names. A stale or malformed persisted engine name fails with an `OcrEngineException` instead of silently executing Tesseract while the job reports another provider. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled); no tests, SQL/runtime or native OCR checks were run. Broader BE-05 provider readiness and quality baselines remain open.
+
 ## 4. Search, access and physical integrity
 
 ### [ ] BE-06 · P1 · Index the actual stored OCR sources

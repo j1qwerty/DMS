@@ -25,6 +25,8 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `e81007a` `fix(ocr): reject unknown engine snapshots (BE-05)` | BE-05 | OCR provider selection now fails with a typed error for unsupported persisted engine names instead of silently invoking Tesseract. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/runtime or native OCR checks. Broader provider readiness and quality baselines remain open. | See Batch 91 in the manual plan. |
+| `8d564f4` `fix(reader): recover document preview loads (FE-02)` | FE-02 | Fetch and image decode failures now offer accessible retry; Download/Open remain disabled until a usable attempt exists, preserving selected document/page identity. Frontend production build passed (5,285 modules; known warnings). No tests or browser checks. | See Batch 90 in the manual plan. |
 | `8d70315` `fix(reports): clarify UTC timestamps (BE-15B)` | BE-15B | Event instants now show `UTC`; date-only due dates render without a false midnight time. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/HTTP/runtime, browser or spreadsheet checks. Broader BE-15B scope and performance work remain partial. | See Batch 89 in the manual plan. |
 | `c3e69fb` `fix(studio): refresh failed OCR status (FE-04)` | FE-04 | Studio OCR status errors now have a source-qualified Refresh action; stale responses are ignored and terminal refresh reloads saved text. Frontend production build passed (5,285 modules; known warnings). No tests or browser checks. FE-04 remains partial pending broader acceptance. | See Batch 88 in the manual plan. |
 | `2c9f880` `feat(studio): publish staged PDF replacements (BE-11)` | FE-11 | Durable Studio PDF import now accepts Append/Replace. Replace stores pages in hidden per-job staging and exact blob-key intent rows, then publishes only under a serializable workspace lock after checking source hash/version, workspace revision/membership, and current requester permission/admin role. Cleanup is bounded to 100 exact intents per pass with per-key retry backoff. Migration `20261208150000_AddStudioPdfReplacementStaging`. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/migration/runtime or browser checks. | See Batch 87 in the manual plan. |
@@ -140,11 +142,11 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-16A | PARTIAL | `a5a5c3f` (plus `8c0e439` and `e5dfc18`) |
 | BE-08 | PARTIAL | `672128d` (plus `2158883`) |
 | BE-08B | PARTIAL | `a5a5c3f` (plus `bcb2f5c` and `bbe16f4`) |
-| BE-09 | PARTIAL | `ceb5500` (plus `56ef388` and `e5dfc18`) |
+| BE-09 | PARTIAL | `2c9f880` (plus `ceb5500`, `56ef388` and `e5dfc18`) |
 | FE-12 | PARTIAL | `56ef388` (plus `1884677`) |
 | FE-28 | PARTIAL | `1884677` |
 | FE-13 | PARTIAL | `a5a5c3f` (plus `dcab3c9`, `2706f64` and `e5dfc18`) |
-| BE-11 | PARTIAL | `8c57bd7` (plus `0bb0c69`, `41464ec` and `66f1108`) |
+| BE-11 | PARTIAL | `2c9f880` (plus `8c57bd7`, `0bb0c69`, `41464ec` and `66f1108`) |
 | FE-31 | PARTIAL | `56ef388` (plus `e3743d6` and `e5dfc18`) |
 | FE-20 | PARTIAL | `ceb5500` (plus `c657b80`, `56ef388` and `a355a7e`) |
 | BE-16 | PARTIAL | `240b78b` (plus `56ef388` and `e5dfc18`) |
@@ -154,8 +156,8 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 
 | ID | Status | Latest implementation reference |
 |---|---|---|
-| FE-02 | PARTIAL | `17464aa` (plus `99cdb10`, `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
-| FE-04 | PARTIAL | `1847b40` (plus `67aa52c`, `32f744e`, `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
+| FE-02 | PARTIAL | `8d564f4` (plus `17464aa`, `99cdb10`, `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
+| FE-04 | PARTIAL | `c3e69fb` (plus `1847b40`, `67aa52c`, `32f744e`, `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
 | FE-06 | PARTIAL | `2d04a39` (plus `ceb5500`, `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `5ada447` (plus `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
@@ -167,7 +169,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-23 | PARTIAL | `a4f0c77` (plus `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `94d719b` (plus `ac77ec2`, `67aa52c`, `d61bbc7`, `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |
-| BE-05 | PARTIAL | `4ffa6d1` (plus `b4016ac`) |
+| BE-05 | PARTIAL | `e81007a` (plus `4ffa6d1` and `b4016ac`) |
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
@@ -176,7 +178,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
 | BE-15 | PARTIAL | `81e53e6` (plus `03cac89`) |
-| BE-15B | PARTIAL | `f1ca215` (plus `3888250` and `b443773`) |
+| BE-15B | PARTIAL | `8d70315` (plus `f1ca215`, `3888250` and `b443773`) |
 
 ## P2/P3 — approved existing improvements
 
