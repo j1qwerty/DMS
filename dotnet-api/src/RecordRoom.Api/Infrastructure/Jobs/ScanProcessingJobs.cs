@@ -36,6 +36,7 @@ public class ScanProcessingJobs(
     private const int MaxStudioImportCleanupAttempts = 5;
     private const int StudioImportCleanupLeaseMinutes = 30;
     private static readonly TimeSpan StudioImportCleanupInitialBackoff = TimeSpan.FromMinutes(2);
+    private const int ProcessedScanBlobCleanupLeaseMinutes = 30;
     private const int MaxOcrJobAttempts = 3;
     private const int OcrRecoveryBatchSize = 100;
     private const string InterruptedAttemptsExhausted = "interrupted_attempts_exhausted";
@@ -626,6 +627,65 @@ public class ScanProcessingJobs(
         var store = scope.ServiceProvider.GetRequiredService<IPrivateDocumentStore>();
         foreach (var cleanupJobId in cleanupJobs)
             await CleanupFailedStudioImportBlobsAsync(db, store, cleanupJobId);
+    }
+
+    /// <summary>Retries only exact processed-image keys recorded by Studio replacement or revert.</summary>
+    [DisableConcurrentExecution("recordroom-processed-scan-blob-cleanup", 1800)]
+    [AutomaticRetry(Attempts = 0)]
+    public async Task ReconcileProcessedScanBlobCleanupsAsync(CancellationToken ct = default)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var now = DateTime.UtcNow;
+        var candidate = await db.ProcessedScanBlobCleanups.AsNoTracking()
+            .Where(row => row.NextAttemptAt <= now && (row.LeaseUntil == null || row.LeaseUntil <= now))
+            .OrderBy(row => row.NextAttemptAt)
+            .ThenBy(row => row.Id)
+            .Select(row => new { row.Id, row.StorageKey, row.Attempts })
+            .FirstOrDefaultAsync(ct);
+        if (candidate is null) return;
+
+        var leaseUntil = now.AddMinutes(ProcessedScanBlobCleanupLeaseMinutes);
+        var claimed = await db.ProcessedScanBlobCleanups
+            .Where(row => row.Id == candidate.Id && row.Attempts == candidate.Attempts
+                && row.NextAttemptAt <= now && (row.LeaseUntil == null || row.LeaseUntil <= now))
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.LeaseUntil, leaseUntil), ct);
+        if (claimed == 0) return;
+
+        var referenced = await db.ScanPages.AsNoTracking().AnyAsync(row =>
+            row.StorageKey == candidate.StorageKey || row.ProcessedStorageKey == candidate.StorageKey, ct);
+        if (referenced)
+        {
+            await db.ProcessedScanBlobCleanups
+                .Where(row => row.Id == candidate.Id && row.LeaseUntil == leaseUntil)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(row => row.NextAttemptAt, DateTime.UtcNow.AddHours(1))
+                    .SetProperty(row => row.LeaseUntil, (DateTime?)null), ct);
+            return;
+        }
+
+        var store = scope.ServiceProvider.GetRequiredService<IPrivateDocumentStore>();
+        try
+        {
+            await store.DeleteAsync(candidate.StorageKey, ct);
+            await db.ProcessedScanBlobCleanups
+                .Where(row => row.Id == candidate.Id && row.LeaseUntil == leaseUntil)
+                .ExecuteDeleteAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            var attempts = candidate.Attempts == int.MaxValue ? int.MaxValue : candidate.Attempts + 1;
+            var retryMinutes = Math.Min(60, 1 << Math.Clamp(attempts - 1, 0, 6));
+            await db.ProcessedScanBlobCleanups
+                .Where(row => row.Id == candidate.Id && row.LeaseUntil == leaseUntil)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(row => row.Attempts, attempts)
+                    .SetProperty(row => row.NextAttemptAt, DateTime.UtcNow.AddMinutes(retryMinutes))
+                    .SetProperty(row => row.LeaseUntil, (DateTime?)null), ct);
+            logger.LogWarning(ex,
+                "Could not remove superseded processed scan blob for cleanup intent {CleanupId}; retry scheduled.",
+                candidate.Id);
+        }
     }
 
     [DisableConcurrentExecution("recordroom-studio-pdf-import", 1800)]

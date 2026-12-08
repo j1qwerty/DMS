@@ -482,10 +482,10 @@ public sealed class ScanStudioService(
         await audit.LogAsync(db, AuditAction.Update, "FileScanPage", page.Id.ToString(),
             previousLabel is null ? "original" : previousLabel, label,
             $"Page {page.PageNo} of {page.Barcode}: {label} (original kept)", ct);
+        if (!string.IsNullOrWhiteSpace(previousProcessed) && previousProcessed != page.ProcessedStorageKey)
+            db.ProcessedScanBlobCleanups.Add(new ProcessedScanBlobCleanup { StorageKey = previousProcessed });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        if (!string.IsNullOrWhiteSpace(previousProcessed) && previousProcessed != page.ProcessedStorageKey)
-            await TryDeleteAsync(previousProcessed);
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "studio.enhanced", page.Id.ToString(),
             $"{page.FileName}: {label}");
         return Result<FileScanPageDto>.Ok(await EnrichedAsync(page, ct));
@@ -529,9 +529,9 @@ public sealed class ScanStudioService(
         await audit.LogAsync(db, AuditAction.Update, "FileScanPage", page.Id.ToString(),
             page.Enhancement ?? "processed", "original",
             $"Page {page.PageNo} of {page.Barcode} reverted to the original scan", ct);
+        db.ProcessedScanBlobCleanups.Add(new ProcessedScanBlobCleanup { StorageKey = processedKey });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        await TryDeleteAsync(processedKey);
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "studio.reverted", page.Id.ToString(),
             $"{page.FileName}: back to the original scan");
         return Result<FileScanPageDto>.Ok(await EnrichedAsync(page, ct));

@@ -24,6 +24,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<AuditEntry> Audit => Set<AuditEntry>();
 
     public DbSet<FileScanPage> ScanPages => Set<FileScanPage>();
+    public DbSet<ProcessedScanBlobCleanup> ProcessedScanBlobCleanups => Set<ProcessedScanBlobCleanup>();
     public DbSet<FileScanUploadOperation> ScanUploadOperations => Set<FileScanUploadOperation>();
     public DbSet<ScanOcrJob> ScanOcrJobs => Set<ScanOcrJob>();
     public DbSet<MapUpload> Maps => Set<MapUpload>();
@@ -226,6 +227,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .HasPrincipalKey(x => x.Barcode).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<StudioPdfImportJob>().WithMany().HasForeignKey(x => x.StudioPdfImportJobId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<ProcessedScanBlobCleanup>(e =>
+        {
+            e.ToTable("ProcessedScanBlobCleanups");
+            e.Property(x => x.StorageKey).HasMaxLength(80).IsRequired();
+            e.HasIndex(x => new { x.NextAttemptAt, x.LeaseUntil });
         });
 
         b.Entity<FileScanUploadOperation>(e =>

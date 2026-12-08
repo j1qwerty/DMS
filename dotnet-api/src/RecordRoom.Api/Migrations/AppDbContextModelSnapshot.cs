@@ -1134,6 +1134,38 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("FileScanUploadOperations", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.ProcessedScanBlobCleanup", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("LeaseUntil")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("NextAttemptAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NextAttemptAt", "LeaseUntil");
+
+                    b.ToTable("ProcessedScanBlobCleanups", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.Inquiry", b =>
                 {
                     b.Property<long>("Id")

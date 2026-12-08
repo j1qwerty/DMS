@@ -65,6 +65,17 @@ public class FileScanPage
     public RecordFile? RecordFile { get; set; }
 }
 
+/// <summary>Durable cleanup intent for a superseded processed scan image.</summary>
+public class ProcessedScanBlobCleanup
+{
+    public long Id { get; set; }
+    public required string StorageKey { get; set; }
+    public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+    public int Attempts { get; set; }
+    public DateTime NextAttemptAt { get; set; } = DateTime.UtcNow;
+    public DateTime? LeaseUntil { get; set; }
+}
+
 /// <summary>Durable idempotency receipt for one page-scan upload operation.</summary>
 public class FileScanUploadOperation
 {
