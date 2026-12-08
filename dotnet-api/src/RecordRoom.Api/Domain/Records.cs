@@ -120,6 +120,13 @@ public class StudioPdfImportJob
     public long DocumentId { get; set; }
     public int SourceVersion { get; set; }
     public string SourceSha256 { get; set; } = string.Empty;
+    /// <summary>Append is the legacy behavior; Replace keeps its pages outside the live scan table until publication.</summary>
+    public string Mode { get; set; } = "Append";
+    public string? ExpectedWorkspaceRevision { get; set; }
+    /// <summary>Exact live scan membership captured when a replace was requested.</summary>
+    public string? CapturedScanIdsJson { get; set; }
+    public int? RequestedByUserId { get; set; }
+    public string RequestedBy { get; set; } = string.Empty;
     public string Status { get; set; } = "Queued";
     public string Stage { get; set; } = "Queued";
     public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
@@ -135,6 +142,36 @@ public class StudioPdfImportJob
     public DateTime? RasterCleanupNextAttemptAt { get; set; }
     /// <summary>Short claim lease preventing concurrent cleanup passes for the same import.</summary>
     public DateTime? RasterCleanupLeaseUntil { get; set; }
+}
+
+/// <summary>A durable private raster checkpoint for a replace import, invisible to all scan workspace readers.</summary>
+public class StudioPdfImportStagedPage
+{
+    public long Id { get; set; }
+    public Guid JobId { get; set; }
+    public int SourcePageIndex { get; set; }
+    public required string FileName { get; set; }
+    public string DocumentSize { get; set; } = "Other";
+    public string Note { get; set; } = string.Empty;
+    public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
+    public string UploadedBy { get; set; } = string.Empty;
+    public required string StorageKey { get; set; }
+    public required string ContentType { get; set; }
+    public long SizeBytes { get; set; }
+    public required string Sha256 { get; set; }
+    public string? OcrText { get; set; }
+    public string OcrTextSource { get; set; } = "legacy_unknown";
+}
+
+/// <summary>Durable ownership/cleanup intent recorded before a replacement raster blob is written.</summary>
+public class StudioPdfImportBlobKey
+{
+    public long Id { get; set; }
+    public Guid JobId { get; set; }
+    public int SourcePageIndex { get; set; }
+    public required string StorageKey { get; set; }
+    public int CleanupAttempts { get; set; }
+    public DateTime CleanupNextAttemptAt { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>

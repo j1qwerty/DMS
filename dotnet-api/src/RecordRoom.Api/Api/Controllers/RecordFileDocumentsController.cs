@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Net.Http.Headers;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
@@ -37,9 +38,10 @@ public sealed class RecordFileDocumentsController(
 
     [Authorize(Policy = "perm:digitization.upload")]
     [HttpPost("{documentId:long}/studio-import/jobs")]
-    public async Task<IResult> RequestStudioImport(int fileId, long documentId, CancellationToken ct)
+    public async Task<IResult> RequestStudioImport(int fileId, long documentId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] StudioPdfImportRequest? input, CancellationToken ct)
     {
-        var result = await studioImports.RequestAsync(fileId, documentId, ct);
+        var result = await studioImports.RequestAsync(fileId, documentId, input ?? new(), ct);
         return result.IsSuccess
             ? Results.Accepted(
                 $"/api/files/{fileId}/documents/{documentId}/studio-import/jobs/{result.Value.Id}",

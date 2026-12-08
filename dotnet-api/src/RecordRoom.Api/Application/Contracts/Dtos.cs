@@ -612,7 +612,12 @@ public sealed record StudioPdfImportJobDto(
     DateTime? FinishedAt,
     int? TotalPages,
     int PagesImported,
-    string? FailureCode);
+    string? FailureCode,
+    string Mode = "Append",
+    string? ExpectedWorkspaceRevision = null);
+
+/// <summary>Append is the backward-compatible default. Replace requires the current Studio revision.</summary>
+public sealed record StudioPdfImportRequest(string Mode = "Append", string? ExpectedWorkspaceRevision = null);
 
 // Bulk ------------------------------------------------------------------------
 

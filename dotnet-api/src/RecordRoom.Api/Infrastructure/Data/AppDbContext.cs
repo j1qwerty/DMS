@@ -32,6 +32,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<RecordFileDocument> FileDocuments => Set<RecordFileDocument>();
     public DbSet<DocumentOcrJob> DocumentOcrJobs => Set<DocumentOcrJob>();
     public DbSet<StudioPdfImportJob> StudioPdfImportJobs => Set<StudioPdfImportJob>();
+    public DbSet<StudioPdfImportStagedPage> StudioPdfImportStagedPages => Set<StudioPdfImportStagedPage>();
+    public DbSet<StudioPdfImportBlobKey> StudioPdfImportBlobKeys => Set<StudioPdfImportBlobKey>();
     public DbSet<BulkImportJob> BulkJobs => Set<BulkImportJob>();
     public DbSet<BulkImportRow> BulkRows => Set<BulkImportRow>();
     public DbSet<BarcodeJob> BarcodeJobs => Set<BarcodeJob>();
@@ -355,6 +357,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.SourceSha256).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Mode).HasMaxLength(16).IsRequired().HasDefaultValue("Append");
+            e.Property(x => x.ExpectedWorkspaceRevision).HasMaxLength(64);
+            e.Property(x => x.CapturedScanIdsJson).HasColumnType("nvarchar(max)");
+            e.Property(x => x.RequestedBy).HasMaxLength(128).IsRequired();
             e.Property(x => x.Status).HasMaxLength(24).IsRequired();
             e.Property(x => x.Stage).HasMaxLength(32).IsRequired();
             e.Property(x => x.FailureCode).HasMaxLength(64);
@@ -367,6 +373,35 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .IsUnique()
                 .HasFilter("[Status] IN ('Requested', 'Queued', 'Running')");
             e.HasOne<RecordFile>().WithMany().HasForeignKey(x => x.RecordFileId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<StudioPdfImportStagedPage>(e =>
+        {
+            e.ToTable("StudioPdfImportStagedPages");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.FileName).HasMaxLength(260).IsRequired();
+            e.Property(x => x.DocumentSize).HasMaxLength(8).IsRequired();
+            e.Property(x => x.Note).HasMaxLength(500).IsRequired();
+            e.Property(x => x.UploadedBy).HasMaxLength(128).IsRequired();
+            e.Property(x => x.StorageKey).HasMaxLength(80).IsRequired();
+            e.Property(x => x.ContentType).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Sha256).HasMaxLength(64).IsRequired();
+            e.Property(x => x.OcrTextSource).HasMaxLength(24).IsRequired();
+            e.HasIndex(x => new { x.JobId, x.SourcePageIndex }).IsUnique();
+            e.HasOne<StudioPdfImportJob>().WithMany().HasForeignKey(x => x.JobId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<StudioPdfImportBlobKey>(e =>
+        {
+            e.ToTable("StudioPdfImportBlobKeys");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.StorageKey).HasMaxLength(80).IsRequired();
+            e.Property(x => x.CleanupAttempts).HasDefaultValue(0);
+            e.HasIndex(x => new { x.JobId, x.SourcePageIndex }).IsUnique();
+            e.HasIndex(x => new { x.JobId, x.CleanupNextAttemptAt, x.Id });
+            e.HasOne<StudioPdfImportJob>().WithMany().HasForeignKey(x => x.JobId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

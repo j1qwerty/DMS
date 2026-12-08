@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Data;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using RecordRoom.Api.Application.Contracts;
@@ -615,7 +616,9 @@ public class ScanProcessingJobs(
         // failed jobs to be selected on following ticks.
         var cleanupJobs = await db.StudioPdfImportJobs.AsNoTracking()
             .Where(job => job.Status == "Failed" && job.RasterCleanupPending
-                && job.TotalPages > 0 && job.RasterCleanupAttempts < MaxStudioImportCleanupAttempts
+                && (job.TotalPages > 0 || db.StudioPdfImportStagedPages.Any(page => page.JobId == job.Id)
+                    || db.StudioPdfImportBlobKeys.Any(key => key.JobId == job.Id))
+                && job.RasterCleanupAttempts < MaxStudioImportCleanupAttempts
                 && job.RasterCleanupNextAttemptAt <= DateTime.UtcNow
                 && (job.RasterCleanupLeaseUntil == null || job.RasterCleanupLeaseUntil <= DateTime.UtcNow))
             .OrderBy(job => job.RasterCleanupNextAttemptAt)
@@ -709,6 +712,8 @@ public class ScanProcessingJobs(
                 .SetProperty(row => row.FinishedAt, (DateTime?)null)
                 .SetProperty(row => row.FailureCode, (string?)null), ct);
         if (claimed == 0) return;
+        job.Status = "Running";
+        job.Stage = "Preparing";
         db.Entry(job).State = EntityState.Detached;
 
         try
@@ -716,6 +721,16 @@ public class ScanProcessingJobs(
             var outcome = await ProcessDocumentAsync(documentId, rerun: false, ct, jobId);
             if (outcome.FailureCode is not null)
                 await FinishStudioImportFailureAsync(db, jobId, outcome.FailureCode, store);
+            else if (job.Mode == "Replace")
+            {
+                var publicationJob = await db.StudioPdfImportJobs.AsNoTracking()
+                    .FirstOrDefaultAsync(row => row.Id == jobId, ct);
+                var failure = publicationJob is null
+                    ? "job_missing"
+                    : await PublishStagedStudioReplacementAsync(db, publicationJob, store, ct);
+                if (failure is not null)
+                    await FinishStudioImportFailureAsync(db, jobId, failure, store);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -733,6 +748,10 @@ public class ScanProcessingJobs(
     private async Task FinishStudioImportFailureAsync(
         AppDbContext db, Guid jobId, string failureCode, IPrivateDocumentStore store)
     {
+        var hasStagedKeys = await db.StudioPdfImportStagedPages.AsNoTracking()
+            .AnyAsync(row => row.JobId == jobId, CancellationToken.None)
+            || await db.StudioPdfImportBlobKeys.AsNoTracking()
+                .AnyAsync(row => row.JobId == jobId, CancellationToken.None);
         var failed = await db.StudioPdfImportJobs.Where(row => row.Id == jobId && row.Status == "Running")
             .ExecuteUpdateAsync(update => update
                 .SetProperty(row => row.Status, "Failed")
@@ -740,10 +759,10 @@ public class ScanProcessingJobs(
                 .SetProperty(row => row.FailureCode, failureCode)
                 .SetProperty(row => row.FinishedAt, DateTime.UtcNow)
                 .SetProperty(row => row.RasterCleanupPending,
-                    row => row.TotalPages.HasValue && row.TotalPages.Value > 0)
+                    row => hasStagedKeys || row.TotalPages.HasValue && row.TotalPages.Value > 0)
                 .SetProperty(row => row.RasterCleanupAttempts, 0)
                 .SetProperty(row => row.RasterCleanupNextAttemptAt,
-                    row => row.TotalPages.HasValue && row.TotalPages.Value > 0
+                    row => hasStagedKeys || row.TotalPages.HasValue && row.TotalPages.Value > 0
                         ? DateTime.UtcNow : (DateTime?)null)
                 .SetProperty(row => row.RasterCleanupLeaseUntil, (DateTime?)null), CancellationToken.None);
         if (failed > 0)
@@ -761,10 +780,12 @@ public class ScanProcessingJobs(
         var now = DateTime.UtcNow;
         var candidate = await db.StudioPdfImportJobs.AsNoTracking()
             .Where(row => row.Id == jobId && row.Status == "Failed" && row.RasterCleanupPending
-                && row.TotalPages > 0 && row.RasterCleanupAttempts < MaxStudioImportCleanupAttempts
+                && (row.TotalPages > 0 || db.StudioPdfImportStagedPages.Any(page => page.JobId == row.Id)
+                    || db.StudioPdfImportBlobKeys.Any(key => key.JobId == row.Id))
+                && row.RasterCleanupAttempts < MaxStudioImportCleanupAttempts
                 && row.RasterCleanupNextAttemptAt <= now
                 && (row.RasterCleanupLeaseUntil == null || row.RasterCleanupLeaseUntil <= now))
-            .Select(row => new { row.Id, row.RasterCleanupAttempts, row.TotalPages })
+            .Select(row => new { row.Id, row.RasterCleanupAttempts, row.TotalPages, row.Mode })
             .FirstOrDefaultAsync();
         if (candidate is null) return;
 
@@ -778,42 +799,281 @@ public class ScanProcessingJobs(
                 .SetProperty(row => row.RasterCleanupLeaseUntil, leaseUntil));
         if (claimed == 0) return;
 
-        var totalPages = Math.Min(candidate.TotalPages ?? 0, MaxStudioImportPagesForCleanup);
-        var allDeletesSucceeded = true;
-
-        for (var pageIndex = 1; pageIndex <= totalPages; pageIndex++)
+        if (await db.StudioPdfImportBlobKeys.AsNoTracking().AnyAsync(row => row.JobId == candidate.Id))
         {
-            var key = PrivateDocumentStore.ImportedPdfPageStorageKey(candidate.Id, pageIndex);
-            var referenced = await db.ScanPages.AsNoTracking().AnyAsync(row => row.StorageKey == key);
-            if (referenced) continue;
+            await CleanupFailedStudioImportKeysAsync(db, store, candidate.Id, leaseUntil);
+            return;
+        }
+
+        var totalPages = Math.Min(candidate.TotalPages ?? 0, MaxStudioImportPagesForCleanup);
+        List<string> candidateKeys = [];
+        if (candidate.Mode == "Replace")
+            candidateKeys = await db.StudioPdfImportStagedPages.AsNoTracking()
+                .Where(page => page.JobId == candidate.Id).OrderBy(page => page.Id)
+                .Select(page => page.StorageKey)
+                .Take(MaxStudioImportPagesForCleanup).ToListAsync();
+        var deterministicKeys = Enumerable.Range(1, totalPages)
+            .Select(pageIndex => PrivateDocumentStore.ImportedPdfPageStorageKey(candidate.Id, pageIndex));
+        var keysToClean = candidateKeys.Concat(deterministicKeys)
+            .Distinct(StringComparer.Ordinal).Take(MaxStudioImportPagesForCleanup);
+        var deleteFailed = false;
+        foreach (var (key, index) in keysToClean.Select((key, index) => (key, index)))
+        {
+            var referenced = await db.ScanPages.AsNoTracking().AnyAsync(row =>
+                    row.StorageKey == key || row.ProcessedStorageKey == key)
+                || await db.FileDocuments.AsNoTracking().AnyAsync(row => row.StorageKey == key)
+                || await db.Maps.AsNoTracking().AnyAsync(row => row.StorageKey == key)
+                || await db.Derivatives.AsNoTracking().AnyAsync(row => row.StorageKey == key)
+                || await db.StudioPdfImportStagedPages.AsNoTracking().AnyAsync(row =>
+                    row.JobId != candidate.Id && row.StorageKey == key);
+            if (referenced)
+            {
+                await db.StudioPdfImportStagedPages
+                    .Where(row => row.JobId == candidate.Id && row.StorageKey == key).ExecuteDeleteAsync();
+                continue;
+            }
             try
             {
                 await store.DeleteAsync(key, CancellationToken.None);
+                await db.StudioPdfImportStagedPages
+                    .Where(row => row.JobId == candidate.Id && row.StorageKey == key).ExecuteDeleteAsync();
             }
             catch (Exception ex)
             {
-                allDeletesSucceeded = false;
+                deleteFailed = true;
                 logger.LogWarning(ex,
-                    "Could not remove unreferenced Studio PDF import blob for job {JobId}, page {PageIndex}.",
-                    candidate.Id, pageIndex);
+                    "Could not remove unreferenced Studio PDF import blob for job {JobId}, cleanup item {CleanupIndex}.",
+                    candidate.Id, index + 1);
             }
         }
 
-        var attemptsAfterPass = candidate.RasterCleanupAttempts + (allDeletesSucceeded ? 0 : 1);
-        var exhausted = !allDeletesSucceeded && attemptsAfterPass >= MaxStudioImportCleanupAttempts;
-        var nextAttemptAt = allDeletesSucceeded || exhausted
+        var remainingStagedPages = candidate.Mode == "Replace"
+            && await db.StudioPdfImportStagedPages.AsNoTracking()
+                .AnyAsync(page => page.JobId == candidate.Id);
+        var attemptsAfterPass = candidate.RasterCleanupAttempts + (deleteFailed ? 1 : 0);
+        var exhausted = deleteFailed && attemptsAfterPass >= MaxStudioImportCleanupAttempts;
+        var pendingMore = remainingStagedPages || deleteFailed && !exhausted;
+        var nextAttemptAt = !pendingMore
             ? (DateTime?)null
-            : DateTime.UtcNow.Add(StudioImportCleanupBackoff(attemptsAfterPass));
+            : DateTime.UtcNow.Add(deleteFailed
+                ? StudioImportCleanupBackoff(attemptsAfterPass)
+                : TimeSpan.FromSeconds(1));
         await db.StudioPdfImportJobs
             .Where(row => row.Id == candidate.Id && row.Status == "Failed" && row.RasterCleanupPending
                 && row.RasterCleanupLeaseUntil == leaseUntil)
             .ExecuteUpdateAsync(update => update
-                .SetProperty(row => row.RasterCleanupPending, !allDeletesSucceeded && !exhausted)
+                .SetProperty(row => row.RasterCleanupPending, pendingMore)
                 .SetProperty(row => row.RasterCleanupAttempts, attemptsAfterPass)
                 .SetProperty(row => row.RasterCleanupNextAttemptAt, nextAttemptAt)
                 .SetProperty(row => row.RasterCleanupLeaseUntil, (DateTime?)null));
         if (exhausted)
             logger.LogError("Studio PDF import raster cleanup exhausted retries for job {JobId}.", candidate.Id);
+    }
+
+    private async Task CleanupFailedStudioImportKeysAsync(
+        AppDbContext db, IPrivateDocumentStore store, Guid jobId, DateTime leaseUntil)
+    {
+        var now = DateTime.UtcNow;
+        var candidates = await db.StudioPdfImportBlobKeys.AsNoTracking()
+            .Where(row => row.JobId == jobId && row.CleanupAttempts < MaxStudioImportCleanupAttempts
+                && row.CleanupNextAttemptAt <= now)
+            .OrderBy(row => row.CleanupNextAttemptAt).ThenBy(row => row.Id)
+            .Take(MaxStudioImportPagesForCleanup)
+            .ToListAsync();
+        foreach (var candidate in candidates)
+        {
+            var referenced = await db.ScanPages.AsNoTracking().AnyAsync(row =>
+                    row.StorageKey == candidate.StorageKey || row.ProcessedStorageKey == candidate.StorageKey)
+                || await db.FileDocuments.AsNoTracking().AnyAsync(row => row.StorageKey == candidate.StorageKey)
+                || await db.Maps.AsNoTracking().AnyAsync(row => row.StorageKey == candidate.StorageKey)
+                || await db.Derivatives.AsNoTracking().AnyAsync(row => row.StorageKey == candidate.StorageKey)
+                || await db.StudioPdfImportStagedPages.AsNoTracking().AnyAsync(row =>
+                    row.JobId != jobId && row.StorageKey == candidate.StorageKey)
+                || await db.StudioPdfImportBlobKeys.AsNoTracking().AnyAsync(row =>
+                    row.JobId != jobId && row.StorageKey == candidate.StorageKey);
+            if (referenced)
+            {
+                await db.StudioPdfImportStagedPages
+                    .Where(row => row.JobId == jobId && row.StorageKey == candidate.StorageKey).ExecuteDeleteAsync();
+                await db.StudioPdfImportBlobKeys.Where(row => row.Id == candidate.Id).ExecuteDeleteAsync();
+                continue;
+            }
+
+            try
+            {
+                await store.DeleteAsync(candidate.StorageKey, CancellationToken.None);
+                await db.StudioPdfImportStagedPages
+                    .Where(row => row.JobId == jobId && row.StorageKey == candidate.StorageKey).ExecuteDeleteAsync();
+                await db.StudioPdfImportBlobKeys.Where(row => row.Id == candidate.Id).ExecuteDeleteAsync();
+            }
+            catch (Exception ex)
+            {
+                var attempts = candidate.CleanupAttempts + 1;
+                var nextAttemptAt = attempts >= MaxStudioImportCleanupAttempts
+                    ? DateTime.MaxValue
+                    : DateTime.UtcNow.Add(StudioImportCleanupBackoff(attempts));
+                await db.StudioPdfImportBlobKeys.Where(row => row.Id == candidate.Id)
+                    .ExecuteUpdateAsync(update => update
+                        .SetProperty(row => row.CleanupAttempts, attempts)
+                        .SetProperty(row => row.CleanupNextAttemptAt, nextAttemptAt));
+                logger.LogWarning(ex,
+                    "Could not remove unreferenced staged PDF key for job {JobId}, page {PageIndex}; retry scheduled.",
+                    jobId, candidate.SourcePageIndex);
+            }
+        }
+
+        var retryable = db.StudioPdfImportBlobKeys.AsNoTracking()
+            .Where(row => row.JobId == jobId && row.CleanupAttempts < MaxStudioImportCleanupAttempts);
+        var nextEligible = await retryable.MinAsync(row => (DateTime?)row.CleanupNextAttemptAt);
+        var pending = nextEligible is not null;
+        var nextAttempt = nextEligible is null
+            ? (DateTime?)null
+            : nextEligible <= DateTime.UtcNow
+                ? DateTime.UtcNow.AddSeconds(1)
+                : nextEligible;
+        await db.StudioPdfImportJobs
+            .Where(row => row.Id == jobId && row.Status == "Failed" && row.RasterCleanupLeaseUntil == leaseUntil)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(row => row.RasterCleanupPending, pending)
+                .SetProperty(row => row.RasterCleanupNextAttemptAt, nextAttempt)
+                .SetProperty(row => row.RasterCleanupLeaseUntil, (DateTime?)null));
+        if (!pending && await db.StudioPdfImportBlobKeys.AsNoTracking().AnyAsync(row => row.JobId == jobId))
+            logger.LogError("Studio PDF replacement cleanup exhausted retries for job {JobId}; keys remain recorded.", jobId);
+    }
+
+    /// <summary>Publishes a fully checkpointed replacement under the same lock used by Studio mutations.</summary>
+    private async Task<string?> PublishStagedStudioReplacementAsync(
+        AppDbContext db, StudioPdfImportJob job, IPrivateDocumentStore store, CancellationToken ct)
+    {
+        using var scope = services.CreateScope();
+        if (job.Status != "Running" || job.Mode != "Replace") return "job_state_invalid";
+        if (string.IsNullOrWhiteSpace(job.ExpectedWorkspaceRevision)
+            || string.IsNullOrWhiteSpace(job.CapturedScanIdsJson)
+            || job.RequestedByUserId is null)
+            return "replace_snapshot_missing";
+
+        long[] capturedIds;
+        try { capturedIds = JsonSerializer.Deserialize<long[]>(job.CapturedScanIdsJson) ?? []; }
+        catch (JsonException) { return "replace_snapshot_invalid"; }
+        if (capturedIds.Distinct().Count() != capturedIds.Length) return "replace_snapshot_invalid";
+
+        var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(row => row.Id == job.RecordFileId, ct);
+        if (file is null) return "source_missing";
+        var sourceDocument = await db.FileDocuments.AsNoTracking()
+            .FirstOrDefaultAsync(row => row.Id == job.DocumentId && row.RecordFileId == job.RecordFileId, ct);
+        if (sourceDocument is null || sourceDocument.Version != job.SourceVersion
+            || !string.Equals(sourceDocument.Sha256, job.SourceSha256, StringComparison.OrdinalIgnoreCase))
+            return "source_changed";
+        var staged = await db.StudioPdfImportStagedPages.AsNoTracking()
+            .Where(row => row.JobId == job.Id).OrderBy(row => row.SourcePageIndex).ToListAsync(ct);
+        if (staged.Count == 0 || job.TotalPages != staged.Count
+            || !staged.Select(row => row.SourcePageIndex).SequenceEqual(Enumerable.Range(1, staged.Count)))
+            return "staged_pages_incomplete";
+
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (!await ScanRevision.LockWorkspaceAsync(db, job.RecordFileId, ct))
+            return "workspace_lock_timeout";
+        var currentPages = await db.ScanPages.Where(page => page.Barcode == file.Barcode)
+            .OrderBy(page => page.OrderIndex).ThenBy(page => page.Id).ToListAsync(ct);
+        var revision = ScanRevision.Workspace(currentPages);
+        if (!string.Equals(revision, job.ExpectedWorkspaceRevision, StringComparison.Ordinal)
+            || !currentPages.Select(page => page.Id).ToHashSet().SetEquals(capturedIds))
+            return "workspace_conflict";
+
+        var requester = await db.Users.AsNoTracking()
+            .FirstOrDefaultAsync(user => user.Id == job.RequestedByUserId && user.Active, ct);
+        if (requester is null) return "requester_inactive";
+        var permissions = scope.ServiceProvider.GetRequiredService<IPermissionService>();
+        if (!await permissions.HasAsync(requester.Role.ToString(), "digitization.upload", ct))
+            return "requester_permission_revoked";
+        if (currentPages.Any(page => page.Status == PageStatus.Approved) && requester.Role != Role.Admin)
+            return "approved_pages_require_admin";
+
+        foreach (var page in staged)
+        {
+            if (string.IsNullOrWhiteSpace(page.StorageKey) || page.SizeBytes <= 0)
+                return "staged_content_missing";
+            await using var content = await store.OpenReadAsync(page.StorageKey, ct);
+            if (content is null) return "staged_content_missing";
+            var hash = Convert.ToHexString(await SHA256.HashDataAsync(content, ct)).ToLowerInvariant();
+            if (!string.Equals(hash, page.Sha256, StringComparison.OrdinalIgnoreCase))
+                return "staged_content_changed";
+        }
+
+        var nextPage = currentPages.Select(page => page.PageNo).DefaultIfEmpty(0).Max();
+        var oldCount = currentPages.Count;
+        var obsoleteKeys = currentPages
+            .SelectMany(page => new[] { page.StorageKey, page.ProcessedStorageKey })
+            .Where(key => !string.IsNullOrWhiteSpace(key)).Cast<string>()
+            .Distinct(StringComparer.Ordinal).ToArray();
+        foreach (var page in staged)
+        {
+            db.ScanPages.Add(new FileScanPage
+            {
+                Barcode = file.Barcode,
+                FileName = page.FileName,
+                PageNo = ++nextPage,
+                Version = 1,
+                OrderIndex = page.SourcePageIndex,
+                DocumentSize = page.DocumentSize,
+                PageCount = staged.Count,
+                PageIndex = page.SourcePageIndex,
+                StudioPdfImportJobId = job.Id,
+                Status = PageStatus.PendingReview,
+                Note = page.Note,
+                UploadedAt = page.UploadedAt,
+                UploadedBy = page.UploadedBy,
+                StorageKey = page.StorageKey,
+                ContentType = page.ContentType,
+                SizeBytes = page.SizeBytes,
+                Sha256 = page.Sha256,
+                OcrText = page.OcrText,
+                OcrTextSource = page.OcrTextSource,
+            });
+        }
+        db.ScanPages.RemoveRange(currentPages);
+        await db.StudioPdfImportStagedPages.Where(row => row.JobId == job.Id).ExecuteDeleteAsync(ct);
+        await db.StudioPdfImportBlobKeys.Where(row => row.JobId == job.Id).ExecuteDeleteAsync(ct);
+        var runningJob = await db.StudioPdfImportJobs.FirstAsync(row => row.Id == job.Id, ct);
+        runningJob.Status = "Completed";
+        runningJob.Stage = "Completed";
+        runningJob.PagesImported = staged.Count;
+        runningJob.FailureCode = null;
+        runningJob.FinishedAt = DateTime.UtcNow;
+        var audit = scope.ServiceProvider.GetRequiredService<IAuditWriter>();
+        await audit.LogAsync(db, AuditAction.Update, "StudioPdfImportJob", job.Id.ToString(),
+            $"{oldCount} workspace pages", $"{staged.Count} replacement pages",
+            $"Studio workspace replaced for {file.Barcode} from document {job.DocumentId} v{job.SourceVersion} by {job.RequestedBy}", ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        foreach (var key in obsoleteKeys)
+        {
+            var stillReferenced = await db.ScanPages.AsNoTracking().AnyAsync(row =>
+                    row.StorageKey == key || row.ProcessedStorageKey == key)
+                || await db.FileDocuments.AsNoTracking().AnyAsync(row => row.StorageKey == key)
+                || await db.Maps.AsNoTracking().AnyAsync(row => row.StorageKey == key)
+                || await db.Derivatives.AsNoTracking().AnyAsync(row => row.StorageKey == key)
+                || await db.StudioPdfImportStagedPages.AsNoTracking().AnyAsync(row => row.StorageKey == key)
+                || await db.StudioPdfImportBlobKeys.AsNoTracking().AnyAsync(row => row.StorageKey == key);
+            if (stillReferenced) continue;
+            try { await store.DeleteAsync(key, ct); }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Could not remove unreferenced scan blob {StorageKey} after Studio replacement job {JobId}.",
+                    key, job.Id);
+            }
+        }
+        try
+        {
+            await audit.AnnounceAsync(RealtimeChannels.Digitization, "studio.workspace.replaced",
+                file.Id.ToString(), $"{file.Barcode}: replacement published from stored PDF v{job.SourceVersion}");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not announce Studio PDF replacement for job {JobId}.", job.Id);
+        }
+        return null;
     }
 
     private static TimeSpan StudioImportCleanupBackoff(int failedPasses)
@@ -1258,10 +1518,13 @@ public class ScanProcessingJobs(
             {
                 var importedPageIndexes = studioJob is null
                     ? new HashSet<int>()
-                    : await db.ScanPages.AsNoTracking()
-                        .Where(page => page.StudioPdfImportJobId == studioJob.Id && page.PageIndex != null)
-                        .Select(page => page.PageIndex!.Value)
-                        .ToHashSetAsync(ct);
+                    : studioJob.Mode == "Replace"
+                        ? await db.StudioPdfImportStagedPages.AsNoTracking()
+                            .Where(page => page.JobId == studioJob.Id)
+                            .Select(page => page.SourcePageIndex).ToHashSetAsync(ct)
+                        : await db.ScanPages.AsNoTracking()
+                            .Where(page => page.StudioPdfImportJobId == studioJob.Id && page.PageIndex != null)
+                            .Select(page => page.PageIndex!.Value).ToHashSetAsync(ct);
                 sourcePageCount = importedPageIndexes.DefaultIfEmpty(0).Max();
                 if (studioJob is not null)
                     studioJob.PagesImported = importedPageIndexes.Count;
@@ -1287,10 +1550,34 @@ public class ScanProcessingJobs(
                     // crash happened after publication but before the row commit,
                     // the durable job/page key lets the retry safely reuse its blob.
                     var name = $"{Path.GetFileNameWithoutExtension(doc.OriginalFileName)}-page-{page}.png";
+                    string? plannedImportKey = null;
+                    if (studioJob is not null)
+                    {
+                        plannedImportKey = PrivateDocumentStore.ImportedPdfPageStorageKey(studioJob.Id, page);
+                        var keyIntent = await db.StudioPdfImportBlobKeys.FirstOrDefaultAsync(row =>
+                            row.JobId == studioJob.Id && row.SourcePageIndex == page, ct);
+                        if (keyIntent is null)
+                        {
+                            db.StudioPdfImportBlobKeys.Add(new StudioPdfImportBlobKey
+                            {
+                                JobId = studioJob.Id,
+                                SourcePageIndex = page,
+                                StorageKey = plannedImportKey,
+                            });
+                            await db.SaveChangesAsync(ct);
+                        }
+                        else if (!string.Equals(keyIntent.StorageKey, plannedImportKey, StringComparison.Ordinal))
+                        {
+                            throw new IOException($"The staged blob key for source page {page} changed.");
+                        }
+                    }
                     var result = studioJob is null
                         ? await store.SaveBytesAsync(image, name, "image/png", ct)
                         : await store.SaveImportedPdfPageAsync(studioJob.Id, page, image, name, ct);
                     if (!result.IsSuccess) throw new IOException($"Could not store page {page} of document {documentId}.");
+                    if (plannedImportKey is not null
+                        && !string.Equals(result.Value.StorageKey, plannedImportKey, StringComparison.Ordinal))
+                        throw new IOException($"The stored key for source page {page} did not match its cleanup intent.");
                     studioPages.Add((page, result.Value));
                 }
                 if (studioPages.Count == 0 && importedPageIndexes.Count == 0)
@@ -1314,7 +1601,7 @@ public class ScanProcessingJobs(
                     var pendingStudioPages = studioPages
                         .Where(item => !committedStudioPageKeys.Contains(item.Document.StorageKey))
                         .ToList();
-                    if (pendingStudioPages.Count > 0)
+                    if (pendingStudioPages.Count > 0 && studioJob?.Mode != "Replace")
                     {
                         var siblings = db.ScanPages.Where(d => d.Barcode == file.Barcode);
                         var nextPage = await siblings.MaxAsync(row => (int?)row.PageNo, ct) ?? 0;
@@ -1348,9 +1635,36 @@ public class ScanProcessingJobs(
                             }
                         }
                     }
+                    else if (pendingStudioPages.Count > 0 && studioJob?.Mode == "Replace")
+                    {
+                        foreach (var (page, stored) in pendingStudioPages)
+                        {
+                            db.StudioPdfImportStagedPages.Add(new StudioPdfImportStagedPage
+                            {
+                                JobId = studioJob.Id,
+                                SourcePageIndex = page,
+                                FileName = stored.OriginalFileName,
+                                DocumentSize = file.DocumentSize,
+                                Note = $"Imported from {doc.OriginalFileName}",
+                                UploadedAt = doc.UploadedAt,
+                                UploadedBy = doc.UploadedBy,
+                                StorageKey = stored.StorageKey,
+                                ContentType = stored.ContentType,
+                                SizeBytes = stored.SizeBytes,
+                                Sha256 = stored.Sha256,
+                                OcrText = pages.GetValueOrDefault(page),
+                                OcrTextSource = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
+                                    ? "manual"
+                                    : pages.ContainsKey(page) ? "machine" : "legacy_unknown",
+                            });
+                            studioJob.PagesImported++;
+                            await db.SaveChangesAsync(ct);
+                            committedStudioPageKeys.Add(stored.StorageKey);
+                        }
+                    }
                     await audit.LogAsync(db, AuditAction.Create, "FileScanPage", doc.Id.ToString(),
                         "-", $"{(studioJob is null ? studioPages.Count : committedStudioPageKeys.Count)} pages from {doc.OriginalFileName}",
-                        $"Imported PDF pages uploaded by {doc.UploadedBy} into Studio for {file.Barcode}", ct);
+                        $"{(studioJob?.Mode == "Replace" ? "Staged" : "Imported")} PDF pages uploaded by {doc.UploadedBy} for Studio on {file.Barcode}", ct);
                     if (doc.ImportToStudio) doc.ImportToStudio = false;
                 }
 
@@ -1359,13 +1673,27 @@ public class ScanProcessingJobs(
                 doc.OcrRevision++;
                 if (studioJob is not null)
                 {
-                    studioJob.Status = "Completed";
-                    studioJob.Stage = extractionError is null ? "Completed" : "Imported; OCR failed";
-                    studioJob.PagesImported = await db.ScanPages.CountAsync(
-                        row => row.StudioPdfImportJobId == studioJob.Id, ct);
+                    if (studioJob.Mode == "Replace")
+                    {
+                        studioJob.Stage = "Publishing replacement";
+                        studioJob.PagesImported = await db.StudioPdfImportStagedPages.CountAsync(
+                            row => row.JobId == studioJob.Id, ct);
+                    }
+                    else
+                    {
+                        studioJob.Status = "Completed";
+                        studioJob.Stage = extractionError is null ? "Completed" : "Imported; OCR failed";
+                        studioJob.PagesImported = await db.ScanPages.CountAsync(
+                            row => row.StudioPdfImportJobId == studioJob.Id, ct);
+                        await db.StudioPdfImportBlobKeys.Where(row => row.JobId == studioJob.Id)
+                            .ExecuteDeleteAsync(ct);
+                    }
                     studioJob.TotalPages = doc.PageCount ?? sourcePageCount;
-                    studioJob.FailureCode = null;
-                    studioJob.FinishedAt = DateTime.UtcNow;
+                    if (studioJob.Mode != "Replace")
+                    {
+                        studioJob.FailureCode = null;
+                        studioJob.FinishedAt = DateTime.UtcNow;
+                    }
                 }
                 try
                 {
