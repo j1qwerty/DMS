@@ -676,13 +676,21 @@ function FileRecord({ fileId }: { fileId: string }) {
             className="muted min-w-0 border-t border-base pt-2 text-xs leading-5 sm:border-t-0 sm:pt-0"
             aria-live="polite"
           >
-            {workspaceSelected
-              ? selectedWorkspaceScan
-                ? `Studio scan · page ${selectedWorkspaceScan.pageNo}`
-                : 'Studio workspace · select a scan to set the page location'
-              : selectedVersion
-                ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel} · page ${pageNumber}`
-                : 'Choose a source to set the reader location'}
+            <span className="block">
+              Record{' '}
+              <span className="font-semibold text-[var(--rr-text)]">
+                {barcode ? file.fileBarcode : file.fileNumber}
+              </span>
+            </span>
+            <span className="block pt-0.5">
+              {workspaceSelected
+                ? selectedWorkspaceScan
+                  ? `Studio scan #${selectedWorkspaceScan.id} · v${selectedWorkspaceScan.version} · sheet ${selectedWorkspaceScan.pageNo}`
+                  : 'Studio workspace · select a scan to set the page location'
+                : selectedVersion
+                  ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel} · page ${pageNumber}`
+                  : 'Choose a source to set the reader location'}
+            </span>
           </p>
         </div>
         {canStudio && (
