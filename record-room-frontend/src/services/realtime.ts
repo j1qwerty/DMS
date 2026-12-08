@@ -94,7 +94,7 @@ class RealtimeClient {
   /** Explicit joins persist for the session; retained groups follow mounted queries. */
   private readonly permanent = new Set<RealtimeGroup>();
   private readonly retained = new Map<RealtimeGroup, number>();
-  private syncTask: Promise<void> | null = null;
+  private syncTask: Promise<boolean> | null = null;
   private desiredRevision = 0;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectNotificationVersion = 0;
@@ -198,9 +198,9 @@ class RealtimeClient {
     return [...groups].slice(0, MAX_CLIENT_GROUPS);
   }
 
-  private async syncGroups(): Promise<void> {
+  private async syncGroups(): Promise<boolean> {
     const connection = this.connection;
-    if (!connection || connection.state !== 'Connected') return;
+    if (!connection || connection.state !== 'Connected') return false;
     if (this.syncTask) return this.syncTask;
 
     const revision = this.desiredRevision;
@@ -217,7 +217,7 @@ class RealtimeClient {
       }
 
       const wanted = this.desiredGroups().filter((group) => !this.joined.has(group));
-      if (wanted.length === 0) return;
+      if (wanted.length === 0) return true;
 
       try {
         // Keep one request below the server's per-request and per-connection cap.
@@ -225,18 +225,30 @@ class RealtimeClient {
         if (this.connection === connection) {
           for (const group of wanted.slice(0, MAX_CLIENT_GROUPS)) this.joined.add(group);
         }
+        return true;
       } catch {
-        // A failed subscribe is recoverable on reconnect or a later retain.
+        // The caller can retry before announcing a recovered connection.
+        return false;
       }
     })();
     this.syncTask = task;
+    let synced = false;
     try {
-      await task;
+      synced = await task;
     } finally {
       if (this.syncTask === task) this.syncTask = null;
-      if (this.connection === connection && this.desiredRevision !== revision)
-        void this.syncGroups();
     }
+    if (this.connection !== connection) return false;
+    if (this.desiredRevision !== revision) return this.syncGroups();
+    return synced;
+  }
+
+  private async syncGroupsWithRetry(): Promise<boolean> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (await this.syncGroups()) return true;
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+    return false;
   }
 
   private async ensure(): Promise<void> {
@@ -277,8 +289,8 @@ class RealtimeClient {
           this.joined.clear();
           this.syncTask = null;
           this.desiredRevision += 1;
-          void this.syncGroups().finally(() => {
-            if (this.connection !== connection) return;
+          void this.syncGroupsWithRetry().then((synced) => {
+            if (!synced || this.connection !== connection) return;
             this.notifyReconnectListeners();
           });
         });
@@ -297,13 +309,13 @@ class RealtimeClient {
         try {
           await connection.start();
           if (this.connection === connection) {
-            await this.syncGroups();
+            const groupsSynced = await this.syncGroupsWithRetry();
             const recovered = this.everConnected;
             this.everConnected = true;
             // Automatic reconnect calls onreconnected above. This covers the
             // separate case where SignalR exhausts retries, onclose clears the
             // connection, then a later focus/wake creates a fresh connection.
-            if (recovered && this.connection === connection)
+            if (recovered && groupsSynced && this.connection === connection)
               this.notifyReconnectListeners();
           }
         } catch {

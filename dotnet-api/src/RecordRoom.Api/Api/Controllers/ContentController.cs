@@ -352,9 +352,10 @@ public class ScansController(IFileScansService scans, IScanStudioService studio,
 
     [Authorize(Policy = "perm:digitization.view")]
     [HttpGet("{scanId:long}/ocr/jobs/latest")]
-    public async Task<IResult> LatestScanOcrJob(long scanId, CancellationToken ct)
+    public async Task<IResult> LatestScanOcrJob(long scanId, [FromQuery] string? sourceRevision = null,
+        [FromQuery] string? sourceVariant = null, CancellationToken ct = default)
     {
-        var job = await scanOcrJobs.LatestAsync(scanId, ct);
+        var job = await scanOcrJobs.LatestAsync(scanId, sourceRevision, sourceVariant, ct);
         return Results.Ok(ApiResponse<ScanOcrJobDto?>.Ok(job));
     }
 

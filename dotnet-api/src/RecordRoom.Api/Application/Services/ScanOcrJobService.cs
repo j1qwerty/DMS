@@ -13,7 +13,8 @@ namespace RecordRoom.Api.Application.Services;
 public interface IScanOcrJobService
 {
     Task<Result<ScanOcrJobDto>> QueueAsync(long scanId, ScanOcrJobInput input, CancellationToken ct = default);
-    Task<ScanOcrJobDto?> LatestAsync(long scanId, CancellationToken ct = default);
+    Task<ScanOcrJobDto?> LatestAsync(long scanId, string? sourceRevision = null,
+        string? sourceVariant = null, CancellationToken ct = default);
     Task<ScanOcrJobDto?> GetAsync(long scanId, Guid jobId, CancellationToken ct = default);
 }
 
@@ -122,11 +123,18 @@ public sealed class ScanOcrJobService(
         return Result<ScanOcrJobDto>.Ok(ToDto(job));
     }
 
-    public async Task<ScanOcrJobDto?> LatestAsync(long scanId, CancellationToken ct = default)
+    public async Task<ScanOcrJobDto?> LatestAsync(
+        long scanId, string? sourceRevision = null, string? sourceVariant = null, CancellationToken ct = default)
     {
         if (!await db.ScanPages.AsNoTracking().AnyAsync(page => page.Id == scanId, ct)) return null;
-        var job = await db.ScanOcrJobs.AsNoTracking().Where(candidate => candidate.ScanId == scanId)
-            .OrderByDescending(candidate => candidate.RequestedAt).FirstOrDefaultAsync(ct);
+        var jobs = db.ScanOcrJobs.AsNoTracking().Where(candidate => candidate.ScanId == scanId);
+        if (!string.IsNullOrWhiteSpace(sourceRevision) && !string.IsNullOrWhiteSpace(sourceVariant))
+            jobs = jobs.Where(candidate => candidate.SourceRevision == sourceRevision
+                && candidate.SourceVariant == sourceVariant.Trim().ToLowerInvariant());
+        else if (!string.IsNullOrWhiteSpace(sourceRevision) || !string.IsNullOrWhiteSpace(sourceVariant))
+            return null;
+        var job = await jobs.OrderByDescending(candidate => candidate.RequestedAt)
+            .ThenByDescending(candidate => candidate.Id).FirstOrDefaultAsync(ct);
         return job is null ? null : ToDto(job);
     }
 

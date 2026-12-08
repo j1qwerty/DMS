@@ -250,6 +250,7 @@ export function ScanStudioPage() {
   const [previewErrors, setPreviewErrors] = useState<Record<string, boolean>>({});
   const previewCache = useRef<Record<string, StudioPreview>>({});
   const previewGridRef = useRef<HTMLDivElement>(null);
+  const versionPanelRef = useRef<HTMLDivElement>(null);
   const pageRailRef = useRef<HTMLElement>(null);
   const previewQueue = useRef(new Map<string, FileScan>());
   const previewInFlight = useRef(new Set<string>());
@@ -1094,7 +1095,9 @@ export function ScanStudioPage() {
   useEffect(() => {
     let cancelled = false;
     if (!lightboxScan) return () => { cancelled = true; };
-    void service.digitization.latestOcrJob(lightboxScan.id).then((job) => {
+    const sourceRevision = lightboxScan.sourceRevision ?? '1';
+    const sourceVariant = lightboxScan.hasProcessed ? 'processed' : 'original';
+    void service.digitization.latestOcrJob(lightboxScan.id, sourceRevision, sourceVariant).then((job) => {
       if (cancelled) return;
       if (!job) {
         setOcrJobId(null);
@@ -1118,7 +1121,7 @@ export function ScanStudioPage() {
       if (!cancelled) setOcrNotice({ scanId: lightboxScan.id, label: 'OCR job status is unavailable.', error: true });
     });
     return () => { cancelled = true; };
-  }, [lightboxScan?.id]);
+  }, [lightboxScan?.id, lightboxScan?.sourceRevision, lightboxScan?.hasProcessed]);
 
   useEffect(() => {
     if (!ocrJobId || !lightboxScan || ocrJobScanId !== lightboxScan.id) return;
@@ -1982,6 +1985,18 @@ export function ScanStudioPage() {
                     Add pages
                   </Button>
                 )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="lg:hidden"
+                  onClick={() => {
+                    versionPanelRef.current?.focus({ preventScroll: true });
+                    versionPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  aria-label="Jump to document versions and stored PDF imports"
+                >
+                  Document versions
+                </Button>
                 {scans.length > 1 && (
                   <Button
                     size="sm"
@@ -2292,7 +2307,12 @@ export function ScanStudioPage() {
           </div>
 
           {/* ------------------------------------------------- versions sidebar */}
-          <div className="space-y-4 lg:sticky lg:top-3 lg:self-start">
+          <div
+            ref={versionPanelRef}
+            tabIndex={-1}
+            aria-label="Document versions and stored PDF imports"
+            className="scroll-mt-4 space-y-4 outline-none lg:sticky lg:top-3 lg:self-start"
+          >
             <Card>
               <div className="mb-3 flex items-center justify-between border-b border-base pb-3">
                 <div>

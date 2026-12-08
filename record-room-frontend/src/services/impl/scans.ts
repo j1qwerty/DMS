@@ -1012,12 +1012,18 @@ export const scansService: ScanApi = {
     return ok(job);
   },
 
-  async latestOcrJob(scanId) {
+  async latestOcrJob(scanId, sourceRevision, sourceVariant) {
     return (
       store
         .getState()
-        .scanOcrJobs.filter((job) => job.scanId === scanId)
-        .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0] ?? null
+        .scanOcrJobs.filter(
+          (job) =>
+            job.scanId === scanId &&
+            job.sourceRevision === sourceRevision &&
+            job.sourceVariant === sourceVariant,
+        )
+        .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt) || b.id.localeCompare(a.id))[0] ??
+        null
     );
   },
 

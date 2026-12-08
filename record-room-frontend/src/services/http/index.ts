@@ -1179,9 +1179,12 @@ export const httpDigitizationService: ScanApi = {
     return result.ok ? ok(toScanOcrJob(result.value)) : result;
   },
 
-  async latestOcrJob(scanId) {
+  async latestOcrJob(scanId, sourceRevision, sourceVariant) {
     const result = await get<Dto | null>(
-      `/api/scans/${toApiId(scanId, 'scan')}/ocr/jobs/latest`,
+      `/api/scans/${toApiId(scanId, 'scan')}/ocr/jobs/latest?${new URLSearchParams({
+        sourceRevision,
+        sourceVariant,
+      })}`,
     );
     return result === null ? null : toScanOcrJob(result);
   },

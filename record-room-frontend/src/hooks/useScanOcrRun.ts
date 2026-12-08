@@ -25,7 +25,10 @@ export function useScanOcrRun(
     error,
     reload,
   } = useQuery(
-    () => (supported ? service.digitization.latestOcrJob(scanId) : Promise.resolve(null)),
+    () =>
+      supported
+        ? service.digitization.latestOcrJob(scanId, sourceRevision, sourceVariant)
+        : Promise.resolve(null),
     [supported, scanId, sourceRevision, sourceVariant],
     null as ScanOcrJob | null,
   );

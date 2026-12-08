@@ -471,7 +471,11 @@ export interface ScanApi {
     expectedSourceRevision: string,
     sourceVariant: ScanOcrSourceVariant,
   ): Promise<Result<ScanOcrJob>>;
-  latestOcrJob(scanId: string): Promise<ScanOcrJob | null>;
+  latestOcrJob(
+    scanId: string,
+    sourceRevision: string,
+    sourceVariant: ScanOcrSourceVariant,
+  ): Promise<ScanOcrJob | null>;
   ocrJob(scanId: string, jobId: string): Promise<ScanOcrJob | null>;
   /** The stored bytes; `processed` serves the enhanced copy when one exists. */
   scanBlob(scanId: string, variant?: 'original' | 'processed'): Promise<Blob>;

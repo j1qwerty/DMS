@@ -21,6 +21,7 @@ import { EmployeeCombobox } from '../components/EmployeeCombobox';
 import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
 import { useScanAutoSubmit } from '../hooks/useScanAutoSubmit';
 import { useFeatures } from '../lib/features';
+import { exactFileNumberMatches } from '../lib/file-lookup';
 import { cn } from '../lib/utils';
 import type { Employee, IssueRecord, RecordFile } from '../types';
 import type { BorrowerRow, Page } from '../services/contracts';
@@ -320,11 +321,17 @@ function IssueSection({
     if (!query) return;
     try {
       const file = barcode ? await service.files.byBarcode(query) : null;
-      const match = barcode
-        ? file
-        : (await service.files.list({ search: query, pageSize: 1 })).items[0];
+      const search = barcode ? null : await service.files.list({ search: query, pageSize: 100 });
+      const exactMatches = search ? exactFileNumberMatches(search.items, query) : [];
+      const match = barcode ? file : exactMatches.length === 1 ? exactMatches[0] : null;
       if (!match) {
-        setError(`No registry file matches “${query}”.`);
+        setError(
+          barcode
+            ? `No registry file matches barcode “${query}”.`
+            : exactMatches.length > 1
+            ? `More than one file has the file number “${query}”. Choose the correct file from search results.`
+            : `No exact file-number match for “${query}”. Choose the correct file from search results.`,
+        );
         return;
       }
       if (cart.some((row) => row.id === match.id)) {
