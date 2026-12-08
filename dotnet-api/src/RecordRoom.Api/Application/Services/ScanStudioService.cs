@@ -771,8 +771,19 @@ public sealed class ScanStudioService(
             // report it honestly instead of claiming a searchable PDF.
             logger.LogWarning(ex,
                 "OCR text could not be shaped for {Barcode}; building without the text layer.", file.Barcode);
+            try
+            {
+                pdf = Compose(sheets, includeText: false);
+            }
+            catch (Exception fallbackException)
+            {
+                logger.LogError(fallbackException,
+                    "PDF composition failed for {Barcode}.", file.Barcode);
+                return Result<DocumentDerivativeDto>.Fail(
+                    "The deliverable PDF could not be composed.", "fileId");
+            }
+
             includesOcr = false;
-            pdf = Compose(sheets, includeText: false);
             provenancePages = provenancePages.Select(page => page with
             {
                 TextOutcome = page.TextSource == "none" ? "no_text" : "glyph_fallback",
