@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 71 — PDF import blob recovery and stale workspace deep link (BE-03B, FE-04)
+
+Frontend production build passed (`pnpm build`, 5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API solution `dotnet build` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). `git diff --check` passed. No tests, SQL Server, migrations, API/HTTP runtime, browser/screenshots, lint or format checks were run. Regression test source was compiled but not executed.
+
+- On a disposable document store, run the imported-page storage operation twice for the same import job/source page and exact raster bytes. Confirm the same deterministic storage key is returned and only one file exists. Retry with different bytes for the same key and confirm an explicit error and that the existing file content is unchanged.
+- Exercise an import interrupted after page-blob publication but before scan-row commit, then allow the durable job to recover. Confirm the same page key is reused and the eventual page row points to it without duplicate page rows or duplicate blobs. Also check interruption on more than one page and a deliberate second import under a different job ID.
+- Confirm ordinary upload/derivative `SaveBytesAsync` continues generating random keys. Verify a terminally abandoned import's unreferenced deterministic blob is observable; general orphan cleanup remains a separate open gap.
+- Open a workspace OCR URL with a valid scan ID and confirm it remains selected. Open with a deleted/foreign scan ID and confirm the page list first loads, then URL selection normalizes to an available scan without showing mismatched first-page text under the stale URL. During loading, request failure and empty results, confirm the URL is retained and the panel reports the correct unavailable/empty state. Check Studio deep link, browser history and keyboard navigation.
+
 ## Batch 70 — correction outcome counts and source page context (BE-01, FE-01, FE-02)
 
 Frontend production build passed (`pnpm build`, 5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API solution `dotnet build` passed with 0 warnings and 0 errors; API and test projects compiled. The first API build caught and fixed one local-name conflict; a later build caught and fixed an xUnit analyzer warning in source. No test was executed, no SQL Server/migration, HTTP/API runtime, browser, lint or format checks were run. `git diff --check` passed.

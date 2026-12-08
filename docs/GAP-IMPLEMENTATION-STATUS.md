@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `ce03b5f` `fix(gaps): recover imports and normalize reader context` | BE-03B, FE-04 | Tracked PDF import pages use deterministic job/page blob keys and only reuse matching bytes after retry; import duplicate writes no longer create a new raster blob after the pre-row crash window. Workspace OCR repairs a stale scan ID after a successful nonempty read and displays unavailable instead of mismatched page content meanwhile. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 errors, 2 existing nullable warnings; test projects compiled). No tests, SQL, API/HTTP or browser checks. | See Batch 71 in the manual plan. |
 | `7464786` `fix(ocr): count pages skipped for corrections` | BE-01, FE-01, FE-02 | Attachment OCR outcomes now include skipped manual corrections and a persisted count; page completion categories remain unique and consistent. Reader source switching preserves a valid selected page across PDF versions. OCR status exposes the skip count and hides it for older DTOs. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 warnings/errors; API/test projects compiled). No tests, migrations/SQL, API/HTTP or browser checks. | See Batch 70 in the manual plan. |
 | `fdefa70` `fix(ocr): refresh page results and cover reader failures` | FE-01, BE-03, FE-03 | Added opt-in controlled OCR failure/retry and blank-page coverage to the routed reader smoke harness. Tracked OCR emits generic file-scoped page/terminal refresh hints after durable writes; reader consumers join file and attachment groups and refetch job/text snapshots. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 warnings/errors). No tests, smoke script, browser, SQL, API/HTTP runtime, lint or format checks. | See Batch 69 in the manual plan. |
 | `96fea23` `fix(gaps): validate OCR pages and link Studio blockers` | BE-04, FE-10 | Unknown-count PDF OCR corrections now inspect the stored source with PDFium within the upload-size bound; an out-of-range source page is rejected, and unreadable sources retain the prior conservative 100-page fallback. Studio build errors link to loaded scans only when scan ID, page and version match. Frontend and API production builds passed (API 0 errors, 2 existing nullable warnings). No tests, browser, SQL, HTTP/API, lint or format checks. | See Batch 68 in the manual plan. |
@@ -130,7 +131,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | ID | Status | Latest implementation reference |
 |---|---|---|
 | FE-02 | PARTIAL | `99cdb10` (plus `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
-| FE-04 | PARTIAL | `32f744e` (plus `2706f64`, `69dc127`, `8401071`, `dd2450b` and `a5942d2`) |
+| FE-04 | PARTIAL | `32f744e` (plus `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
 | FE-06 | PARTIAL | `4ffa6d1` (plus `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `a4f0c77` (plus `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
@@ -141,7 +142,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-21 | PARTIAL | `6339163` (plus `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `a4f0c77` (plus `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
-| BE-03B | PARTIAL | `d61bbc7` (plus `e4a24c9`, `8401071`, `e3743d6` and `ba6ed3b`) |
+| BE-03B | PARTIAL | `d61bbc7` (plus `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |
 | BE-05 | PARTIAL | `4ffa6d1` (plus `b4016ac`) |
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
