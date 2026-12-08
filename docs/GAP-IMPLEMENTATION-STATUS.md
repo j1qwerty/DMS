@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `2d04a39` `fix(reader): ignore stale PDF find results` | FE-06 | PDF Find invalidates outstanding scans when the query changes or reader unmounts; only the active request can report result/error or navigate. Frontend `pnpm build` passed (5,285 modules; known warnings). No tests/browser/API/SQL runtime, lint or format checks. | See Batch 82 in the manual plan. |
 | `17464aa` `fix(reader): clarify selected record and scan` | FE-02; BE-07 source audit | Reader context identifies the file and shows exact Studio scan ID/version/sheet for workspace OCR while retaining source/version/page links. Frontend `pnpm build` passed (5,285 modules; known warnings). A Luna high BE-07 controller audit found no additional guard backed unambiguously by an existing permission; remaining authenticated-only surfaces need owner policy decisions. No tests, browser/API/SQL runtime, lint or format checks. | See Batch 81 in the manual plan. |
 | `ac77ec2` `fix(gaps): surface import-only work and improve Studio` | FE-14, FE-10, BE-03B | Paged Worklist includes import-only records with zero scan rows and latest durable per-attachment Requested/Queued/Running/Failed/Completed counts; counts are permission-gated, local behavior is explicit, and active jobs refresh the page. Failed Studio import cleanup removes only unreferenced deterministic page blobs within a 100-page bound. Studio OCR preview and inspector are side by side from `lg` and stacked below. Frontend build passed (5,285 modules; known warnings); API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Regression sources compiled, not run. No SQL/runtime, HTTP, browser/screenshots, lint or format checks. | See Batch 80 in the manual plan. |
 | `1847b40` `fix(studio): clarify shared OCR text` | FE-04 | The Studio source selector now explains that the chosen Original/Processed image is the rerun input while saved OCR text is one shared value for the scan page. The help text is programmatically associated with the source group. Frontend `pnpm build` passed (5,285 modules; recurring SignalR annotation and empty `pretext` warnings). No tests or browser checks. | See Batch 79 in the manual plan. |
@@ -143,7 +144,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 |---|---|---|
 | FE-02 | PARTIAL | `17464aa` (plus `99cdb10`, `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
 | FE-04 | PARTIAL | `1847b40` (plus `67aa52c`, `32f744e`, `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
-| FE-06 | PARTIAL | `ceb5500` (plus `4ffa6d1` and `c51f2e9`) |
+| FE-06 | PARTIAL | `2d04a39` (plus `ceb5500`, `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `ac77ec2` (plus `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |

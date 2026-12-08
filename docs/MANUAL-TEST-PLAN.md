@@ -1190,3 +1190,12 @@ Code commit: `17464aa` `fix(reader): clarify selected record and scan`. Frontend
 - **BE-07 policy audit:** No additional code gap was identified. At final acceptance, decide the read policy for authenticated-only issue, custody, movement list, dashboard, inquiry and media-link surfaces before adding or substituting permissions, then run the direct API role matrix. Do not infer authorization requirements from UI visibility.
 
 Manual acceptance remains pending; no BE-07 code was changed in this source review.
+
+## Batch 82 — stale PDF Find cancellation
+
+Code commit: `2d04a39` `fix(reader): ignore stale PDF find results`. Frontend `pnpm build` passed (5,285 modules; known SignalR annotation and empty `pretext` warnings). No tests, browser, API/SQL runtime, lint or format checks were run.
+
+- **FE-06 Find race:** In a long PDF, start a slow term, replace it and start a different term. Confirm old page/text extraction cannot replace status, clear the new search's busy state, or navigate after its result becomes stale. Navigate away during a search, then reopen and verify no stale feedback. Cover no-match, extraction failure, saved OCR plus PDF text, wraparound, and rapid repeated queries.
+- Complete the already listed large-PDF responsiveness/memory and source download-entitlement acceptance.
+
+Manual acceptance remains pending.
