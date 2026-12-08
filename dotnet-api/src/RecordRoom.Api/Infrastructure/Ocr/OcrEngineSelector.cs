@@ -27,8 +27,12 @@ public sealed class OcrEngineSelector(
     public async Task<IOcrEngine> GetAsync(CancellationToken ct = default) =>
         await GetAsync(await settings.GetOcrEngineAsync(ct), ct);
 
-    public Task<IOcrEngine> GetAsync(string engineName, CancellationToken ct = default) =>
-        Task.FromResult(engineName == OcrEngineNames.Paddle ? (IOcrEngine)paddle : tesseract);
+    public Task<IOcrEngine> GetAsync(string engineName, CancellationToken ct = default) => engineName switch
+    {
+        OcrEngineNames.Paddle => Task.FromResult((IOcrEngine)paddle),
+        OcrEngineNames.Tesseract => Task.FromResult(tesseract),
+        _ => Task.FromException<IOcrEngine>(new OcrEngineException("The requested OCR engine is unsupported.")),
+    };
 }
 
 public class OcrEngineException(string message, Exception? inner = null) : Exception(message, inner);
