@@ -73,22 +73,32 @@ export function StudioOcrInspector({
             <TextAa size={13} className="text-accent" /> OCR text
           </p>
           {scan.hasProcessed ? (
-            <div className="mt-1 flex items-center gap-1" role="group" aria-label="OCR source scan">
-              {(['original', 'processed'] as const).map((variant) => (
-                <button
-                  key={variant}
-                  type="button"
-                  className={`focus-ring rounded px-2 py-1 text-xs ${
-                    sourceVariant === variant
-                      ? 'bg-accent text-white'
-                      : 'muted border border-base hover:text-[var(--rr-text)]'
-                  }`}
-                  aria-pressed={sourceVariant === variant}
-                  onClick={() => onSourceVariantChange(variant)}
-                >
-                  {variant === 'original' ? 'Original' : 'Processed'}
-                </button>
-              ))}
+            <div className="mt-1">
+              <div
+                className="flex items-center gap-1"
+                role="group"
+                aria-label="OCR source scan"
+                aria-describedby="studio-ocr-source-help"
+              >
+                {(['original', 'processed'] as const).map((variant) => (
+                  <button
+                    key={variant}
+                    type="button"
+                    className={`focus-ring rounded px-2 py-1 text-xs ${
+                      sourceVariant === variant
+                        ? 'bg-accent text-white'
+                        : 'muted border border-base hover:text-[var(--rr-text)]'
+                    }`}
+                    aria-pressed={sourceVariant === variant}
+                    onClick={() => onSourceVariantChange(variant)}
+                  >
+                    {variant === 'original' ? 'Original' : 'Processed'}
+                  </button>
+                ))}
+              </div>
+              <p id="studio-ocr-source-help" className="muted mt-1 max-w-64 text-[11px] leading-4">
+                Re-run uses this image; saved OCR text is shared for this page.
+              </p>
             </div>
           ) : (
             <p className="muted mt-0.5 text-xs">Original scan</p>
