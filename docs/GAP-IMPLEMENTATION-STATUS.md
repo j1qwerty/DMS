@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `fdefa70` `fix(ocr): refresh page results and cover reader failures` | FE-01, BE-03, FE-03 | Added opt-in controlled OCR failure/retry and blank-page coverage to the routed reader smoke harness. Tracked OCR emits generic file-scoped page/terminal refresh hints after durable writes; reader consumers join file and attachment groups and refetch job/text snapshots. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 warnings/errors). No tests, smoke script, browser, SQL, API/HTTP runtime, lint or format checks. | See Batch 69 in the manual plan. |
 | `96fea23` `fix(gaps): validate OCR pages and link Studio blockers` | BE-04, FE-10 | Unknown-count PDF OCR corrections now inspect the stored source with PDFium within the upload-size bound; an out-of-range source page is rejected, and unreadable sources retain the prior conservative 100-page fallback. Studio build errors link to loaded scans only when scan ID, page and version match. Frontend and API production builds passed (API 0 errors, 2 existing nullable warnings). No tests, browser, SQL, HTTP/API, lint or format checks. | See Batch 68 in the manual plan. |
 | `66f1108` `fix(studio): handle PDF text fallback failures` | BE-11 | If the glyph-safe image-only PDF composition also fails, the build now logs the barcode-scoped failure and returns the existing safe composition error; it does not update fallback lineage or continue toward derivative persistence. API solution build passed with 0 errors and 2 existing nullable warnings. No tests, SQL, HTTP/API runtime, browser, lint or format checks. | See Batch 67 in the manual plan. |
 | `93e0cec` `feat(studio): show persisted PDF import status (FE-11)` | FE-11 | Studio reads persisted import jobs for the selected file's PDF attachments with ≤4 concurrent requests; status separates requested/queued/running/completed/failed, polls active jobs only, and offers retry for status-read failures. Local mode explains its limitation. Frontend production build passed (5,282 modules; existing Rollup warnings). No tests, browser/screenshots, API, SQL, lint or format checks. | See Batch 66 in the manual plan. |
@@ -99,13 +100,13 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 |---|---|---|
 | FE-29 | DONE | `e7681be` |
 | BE-00B | DONE | `885a97e` |
-| FE-01 | PARTIAL | `21a72d9` (plus `4887f00`) |
+| FE-01 | PARTIAL | `21a72d9` (plus `4887f00` and `fdefa70`) |
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | PARTIAL | `429c8b6` (plus `d94dbb5` and `2afe223`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18` and `96fea23`) |
 | BE-02 | PARTIAL | `56ef388` (plus `bb885b3`) |
-| BE-03 | PARTIAL | `dd2450b` (plus `ef43938`) |
-| FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762` and `e5dfc18`) |
+| BE-03 | PARTIAL | `dd2450b` (plus `ef43938` and `fdefa70`) |
+| FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762`, `e5dfc18` and `fdefa70`) |
 | FE-05 | PARTIAL | `672128d` (plus `1884677`) |
 | FE-19 | PARTIAL | `21a72d9` (plus `e5dfc18`) |
 | BE-07 | PARTIAL | `21a72d9` (plus `b197762` and `dec0270`) |

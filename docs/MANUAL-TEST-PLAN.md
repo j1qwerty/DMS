@@ -2,6 +2,15 @@
 
 This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
 
+## Batch 69 — routed OCR failure/blank coverage and persisted page refresh (FE-01, BE-03, FE-03)
+
+Frontend production build passed (`pnpm build`, 5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API solution `dotnet build` passed (0 warnings, 0 errors; API and test projects compiled). `git diff --check` passed. No tests, reader-smoke script, browser, SQL Server, HTTP/API runtime, lint or format checks were run.
+
+- Run `pnpm test:reader-smoke` against the selected local API/frontend fixture. Confirm the generated v2 PDF has three pages, page 3 is intentionally blank, and OCR reports one blank outcome while page 2's unique marker is persisted and remains visible after reader reload.
+- With `RR_SMOKE_OCR_FAILURE=1`, confirm one intercepted OCR submission displays `OCR failed. You can retry.`, leaves Re-run OCR available, and allows page 2 → page 3 → page 2 navigation. Confirm interception is removed before the subsequent real API rerun, which completes and persists expected text.
+- With realtime connected, run a multi-page attachment OCR job. Confirm each committed page refreshes its saved-text snapshot and updates progress, terminal success/partial/failure refreshes status, and a lost event or reconnect recovers via existing status polling/refetch.
+- Open a different attachment on the same record during page notifications and a different record. Confirm file-scoped events refresh only the current record's job; legacy completion remains scoped to the exact document. Check reconnect group joins include both record and attachment IDs. Manual acceptance remains pending; builds alone do not exercise the smoke script or SignalR.
+
 ## Batch 68 — OCR source-page bounds and Studio blocker navigation (BE-04, FE-10)
 
 Frontend production build passed (`pnpm build`, 5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API solution `dotnet build` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). `git diff --check` passed. No tests, SQL Server, migrations, HTTP/API runtime, browser/screenshots, lint or format checks were run.
