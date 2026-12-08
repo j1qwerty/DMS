@@ -102,7 +102,10 @@ public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IRepo
     }
 
     private static string Stamp(DateTime value) =>
-        value.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        value.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    private static string CalendarDate(DateTime value) =>
+        DateOnly.FromDateTime(value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static object[][] Rows(string key, AppDbContext db) => key switch
     {
@@ -117,7 +120,7 @@ public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IRepo
             .Select(i => new object[]
             {
                 i.ReceiptNumber, Stamp(i.IssuedAt), i.BorrowerName, i.BorrowerEmployeeCode,
-                i.Department, i.Purpose, Stamp(i.DueAt), i.Status.ToString(), i.OpenFiles,
+                i.Department, i.Purpose, CalendarDate(i.DueAt), i.Status.ToString(), i.OpenFiles,
             }).ToArray(),
 
         "return-register" => db.Issues.AsNoTracking()
@@ -213,7 +216,7 @@ public sealed class ReportsService(AppDbContext db, IFeatureFlags flags) : IRepo
             .Select(i => new object[]
             {
                 i.ReceiptNumber, i.BorrowerName, i.BorrowerEmployeeCode, i.Department,
-                Stamp(i.DueAt),
+                CalendarDate(i.DueAt),
                 Math.Max(0, (int)(DateTime.UtcNow - i.DueAt).TotalDays),
                 i.OpenFiles, i.IssuedBy,
             }).ToArray(),
