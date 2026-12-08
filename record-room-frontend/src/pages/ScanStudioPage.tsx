@@ -37,7 +37,7 @@ import { PageImageViewer } from '../components/files/PageImageViewer';
 import { StudioPageTools } from '../components/studio/StudioPageTools';
 import { StudioPageRail } from '../components/studio/StudioPageRail';
 import { BuildDeliverablePdfForm, RejectPdfForm } from '../components/studio/StudioBuildForms';
-import { OcrRunStatus } from '../components/files/OcrRunStatus';
+import { StudioOcrInspector, type StudioOcrRunNotice } from '../components/studio/StudioOcrInspector';
 import { describeScanOcrJob } from '../components/files/scanOcrJobStatus';
 import { service } from '../services';
 import { useFlash, useSession } from '../hooks/useService';
@@ -404,15 +404,7 @@ export function ScanStudioPage() {
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrJobId, setOcrJobId] = useState<string | null>(null);
   const [ocrJobScanId, setOcrJobScanId] = useState<string | null>(null);
-  const [ocrNotice, setOcrNotice] = useState<{
-    scanId: string;
-    label: string;
-    active?: boolean;
-    error?: boolean;
-    done?: number;
-    total?: number | null;
-    detail?: string;
-  } | null>(null);
+  const [ocrNotice, setOcrNotice] = useState<StudioOcrRunNotice | null>(null);
   const [compareUrl, setCompareUrl] = useState<string | null>(null);
   const [compareScanId, setCompareScanId] = useState<string | null>(null);
 
@@ -2549,53 +2541,14 @@ export function ScanStudioPage() {
 
             {/* OCR on demand — only when asked for */}
             {showOcr && (
-              <div className="flex max-h-[34dvh] min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden border border-base bg-[var(--rr-surface)] text-[var(--rr-text)] xl:max-h-none xl:h-auto xl:w-96 xl:max-w-[38%]">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-base px-3 py-2">
-                  <div>
-                    <p className="flex items-center gap-1.5 text-xs font-semibold">
-                      <TextAa size={13} className="text-accent" /> OCR text
-                    </p>
-                    <p className="muted mt-0.5 text-xs">
-                      {lightboxScan.hasProcessed ? 'Processed scan' : 'Original scan'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {!lightboxScanImmutable && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={ocrBusy || !lightboxScan.hasDocument}
-                        onClick={() => void lightboxOcr()}
-                      >
-                        Re-run page OCR
-                      </Button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowOcr(false)}
-                      className="focus-ring muted rounded p-2 hover:text-[var(--rr-text)]"
-                      aria-label="Hide OCR"
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                </div>
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-                  {ocrNotice?.scanId === lightboxScan.id && <OcrRunStatus {...ocrNotice} />}
-                  {lightboxScan.ocrText?.trim() ? (
-                    <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                      {lightboxScan.ocrText}
-                    </p>
-                  ) : (
-                    <p className="muted py-6 text-center text-xs leading-5">
-                      No OCR text yet.
-                      {lightboxScan.status === 'Processing'
-                        ? ' The background pass is running — it will appear on its own.'
-                        : ''}
-                    </p>
-                  )}
-                </div>
-              </div>
+              <StudioOcrInspector
+                scan={lightboxScan}
+                immutable={lightboxScanImmutable}
+                busy={ocrBusy}
+                notice={ocrNotice}
+                onRerun={() => void lightboxOcr()}
+                onHide={() => setShowOcr(false)}
+              />
             )}
 
             {/* original-vs-processed compare */}

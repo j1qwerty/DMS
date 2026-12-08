@@ -948,6 +948,16 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - Check keyboard focus entry/return, field labels, validation announcement and narrow 390px layout; capture both modals at desktop and phone widths in light/dark mode.
 - Confirm authorization, build idempotency and review actions remain owned by ScanStudioPage and unchanged. Manual interaction/screenshots remain pending.
 
+## Batch 64 — persistent Studio OCR progress (FE-03/FE-10)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,281 modules). No tests, lint, format, API, SQL or browser checks were run.
+
+- Start page OCR for a document-backed editable scan. Confirm the persisted stage/page counters and last outcome remain visible in the fixed inspector status region while the OCR text is independently scrolled.
+- Confirm source label identifies Original vs Processed scan and the shown text updates from the saved current scan after successful or partial OCR; failed/blank runs preserve their distinct outcomes and prior saved text as applicable.
+- Switch pages while a run is active. Confirm status is shown only for the matching scan and cannot appear against another page; return to the original page and confirm its current persisted text/status.
+- Confirm Re-run remains disabled during active OCR, without source bytes, and for immutable Approved/Active pages; Hide OCR leaves the background job intact.
+- Capture 1280×720, 1024×768, 768 and 390 layouts in light/dark, with long OCR text and active/error status. Manual browser/reconnect, permission and screenshot acceptance remains pending.
+
 ## Batch 63 — bounded staged stream validation (BE-12)
 
 API solution build passed (`dotnet build`; 0 errors, 2 existing nullable warnings, API and test projects compiled). No tests, SQL, migration, HTTP/API, browser, lint or format checks were run.
