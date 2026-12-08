@@ -958,6 +958,15 @@ Frontend production build passed (`pnpm build`; TypeScript and Vite production b
 - Confirm Re-run remains disabled during active OCR, without source bytes, and for immutable Approved/Active pages; Hide OCR leaves the background job intact.
 - Capture 1280×720, 1024×768, 768 and 390 layouts in light/dark, with long OCR text and active/error status. Manual browser/reconnect, permission and screenshot acceptance remains pending.
 
+## Batch 65 — Studio original/processed compare pane (FE-10)
+
+Frontend production build passed (`pnpm build`; TypeScript and Vite production build, 5,282 modules). No tests, lint, format, API, SQL or browser checks were run.
+
+- Select a page with an original and processed version and open Compare. Confirm the source identity remains the current lightbox page and the correct URLs are shown under Original and Processed.
+- Confirm a missing processed preview presents the existing fallback, Close compare restores the single-page canvas and does not alter the selected page or Studio route state.
+- At 1280×720, 1024×768, 768 and 390, check that both panes remain reachable, labels and image alt text are clear, images are contained without distortion, and scrolling/overflow remain usable in light/dark modes.
+- Manual browser and screenshot acceptance remains pending; build success does not verify image alignment or pane layout.
+
 ## Batch 63 — bounded staged stream validation (BE-12)
 
 API solution build passed (`dotnet build`; 0 errors, 2 existing nullable warnings, API and test projects compiled). No tests, SQL, migration, HTTP/API, browser, lint or format checks were run.
