@@ -1096,3 +1096,13 @@ Code commit: `a5a5c3f` `fix(gaps): harden custody and session workflows`. Fronte
 - **FE-13 source toggle:** On a scan with both original and processed images, switch each way at desktop and narrow widths. Confirm scan/page identity and selected review decision remain unchanged. Verify accessible toggle labels/state and behavior when one/both variants are missing or loading fails.
 
 Manual and SQL Server acceptance remains pending; the code batch is build-verified only.
+
+## Batch 73 — OCR missing-source retry, Studio build memory and review back navigation
+
+Code commit: `a0fd853` `fix(gaps): cap studio builds and recover missing OCR`. Frontend `pnpm build` passed (5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings). API `dotnet build RecordRoom.slnx --no-restore` passed with 0 warnings and 0 errors; API and test projects compiled. `git diff --check` passed. Regression test source was added but not run. No tests, SQL, Hangfire/API runtime, browser, lint or format checks were run.
+
+- **BE-02 legacy OCR missing source:** For an initial extraction and explicit rerun, make the database row or storage blob unavailable between enqueue and execution. Confirm the job no longer succeeds silently and receives exactly the configured two automatic retries. Restore the source before retry exhaustion and confirm processing can succeed; leave it absent and confirm Hangfire records a terminal failure after the bounded attempts. Verify this legacy path still lacks durable app-level job status after exhaustion; do not mistake Hangfire state for a user-visible recovery UI.
+- **BE-12 Studio aggregate input limit:** Compose selected scans whose combined retained source bytes are below 192 MiB and just above 192 MiB, with each individual source under its existing 48 MiB cap. Confirm the below-cap build proceeds. Above the cap, confirm a source-specific blocker, no partial derivative, no changed scan/source rows and no provenance write. Repeat with more than four pages and verify deterministic cutoff. Measure multiple simultaneous near-cap builds and QuestPDF's additional memory; these remain unbounded by this change.
+- **FE-17 review back target:** Open `/review/:fileId` directly and by reloading; use the shell back control and confirm it returns to `/review`. Repeat from a queue row, use browser Back and Forward, and check an optional trailing slash. Confirm `/review` itself does not show an unnecessary parent back action. Registry scroll restoration and permission parity remain separate open checks.
+
+Manual acceptance remains pending; this slice is build-verified only.

@@ -25,6 +25,7 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `a0fd853` `fix(gaps): cap studio builds and recover missing OCR` | BE-02, BE-12, FE-17 | Legacy OCR now retries `source_missing` through its existing bounded Hangfire policy; Studio PDF build limits one build's retained scan source bytes to 192 MiB; shell back navigation resolves review detail deep links to the review queue. API solution build passed (0 warnings/errors; API/test projects compiled); frontend production build passed (5,283 modules; existing SignalR annotation and empty `pretext` chunk warnings). Regression source added for retry policy and navigation but not executed. No tests, SQL, API runtime or browser checks. | See Batch 73 in the manual plan. |
 | `a5a5c3f` `fix(gaps): harden custody and session workflows` | BE-07B, BE-08B, BE-16A, FE-05, FE-13 | Upload notifications require `MapsEnabled` and `files.view`; reconciliation has request-key idempotency with stored original outcome; account identity/access changes close and broadcast session revocations; OCR conflict recovery selects the latest revision; page review can compare Original/Processed variants without changing selection. Frontend production build passed (5,283 modules; existing SignalR Rollup annotation and empty `pretext` chunk warnings); API solution build passed (0 warnings/errors; API/test projects compiled). Regression source added but no tests, SQL/migration, HTTP/API runtime or browser checks. | See Batch 72 in the manual plan. |
 | `ce03b5f` `fix(gaps): recover imports and normalize reader context` | BE-03B, FE-04 | Tracked PDF import pages use deterministic job/page blob keys and only reuse matching bytes after retry; import duplicate writes no longer create a new raster blob after the pre-row crash window. Workspace OCR repairs a stale scan ID after a successful nonempty read and displays unavailable instead of mismatched page content meanwhile. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 errors, 2 existing nullable warnings; test projects compiled). No tests, SQL, API/HTTP or browser checks. | See Batch 71 in the manual plan. |
 | `7464786` `fix(ocr): count pages skipped for corrections` | BE-01, FE-01, FE-02 | Attachment OCR outcomes now include skipped manual corrections and a persisted count; page completion categories remain unique and consistent. Reader source switching preserves a valid selected page across PDF versions. OCR status exposes the skip count and hides it for older DTOs. Frontend build passed (5,283 modules; existing Rollup warnings); API solution build passed (0 warnings/errors; API/test projects compiled). No tests, migrations/SQL, API/HTTP or browser checks. | See Batch 70 in the manual plan. |
@@ -107,7 +108,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | PARTIAL | `429c8b6` (plus `d94dbb5`, `2afe223` and `7464786`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18` and `96fea23`) |
-| BE-02 | PARTIAL | `56ef388` (plus `bb885b3`) |
+| BE-02 | PARTIAL | `a0fd853` (plus `56ef388` and `bb885b3`) |
 | BE-03 | PARTIAL | `dd2450b` (plus `ef43938` and `fdefa70`) |
 | FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762`, `e5dfc18` and `fdefa70`) |
 | FE-05 | PARTIAL | `a5a5c3f` (plus `672128d` and `1884677`) |
@@ -139,7 +140,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-11 | PARTIAL | `dcab3c9` (plus `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `9be9ec2` (plus `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
-| FE-17 | PARTIAL | `5aab0a6` (plus `dd2450b` and `655633c`) |
+| FE-17 | PARTIAL | `a0fd853` (plus `5aab0a6`, `dd2450b` and `655633c`) |
 | FE-21 | PARTIAL | `6339163` (plus `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `a4f0c77` (plus `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
@@ -148,7 +149,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `b439e57` (plus `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
+| BE-12 | PARTIAL | `a0fd853` (plus `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
 | BE-13 | PARTIAL | `a83d60d` |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |

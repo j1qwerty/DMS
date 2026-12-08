@@ -396,6 +396,8 @@ Base the queue on measurable signals such as engine error, blank OCR on a confir
 
 **FE-17 sidebar permission continuation (Batch 51).** The Administration sidebar entry no longer treats `audit.fileViews` alone as sufficient to reveal the administration route; that route and its Audit tab require `audit.view`. The narrower existing route guard is unchanged. Verify representative permission combinations and direct-route denial manually.
 
+**FE-17 review-detail parent continuation (Batch 73, code commit `a0fd853`).** The shell back target now maps a direct/reloaded `/review/:fileId` route (including an optional trailing slash) to `/review` when there is no in-app history. The review queue itself remains a root route with no parent. Regression source covers detail, trailing slash and root; frontend production build passed, but tests/browser checks were not run. Verify deep-link/reload, queue-to-detail, browser Back/Forward and shell back behavior manually. Direct-route permission parity and registry scroll restoration remain open.
+
 ### [ ] FE-18 · P3 · Optional N6 saved search filters
 
 After FE-17, allow a named filter to reopen its exact bounded query. Scope state to the account and deployment, or keep it server-side if approved. Confirm shared-terminal storage policy and test incompatible saved-filter versions.
