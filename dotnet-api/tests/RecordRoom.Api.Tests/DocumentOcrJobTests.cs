@@ -192,7 +192,7 @@ public sealed class DocumentOcrJobTests
     }
 
     [Fact]
-    public async Task Attachment_correction_bounds_unknown_pdf_page_count_and_preserves_known_count_validation()
+    public async Task Attachment_correction_checks_source_pdf_when_stored_page_count_is_unknown()
     {
         await using var known = await Harness.CreateAsync(pageCount: 2);
         var outsideKnownCount = await known.Documents.SaveOcrPageAsync(
@@ -201,20 +201,20 @@ public sealed class DocumentOcrJobTests
         Assert.Contains(outsideKnownCount.Errors, error => error.Field == "pageNo");
 
         await using var unknown = await Harness.CreateAsync(pageCount: 2, unknownPageCount: true);
-        var atHardLimit = await unknown.Documents.SaveOcrPageAsync(
-            unknown.FileId, unknown.DocumentId, 100, "bounded correction", 0);
-        Assert.True(atHardLimit.ValueOrThrow().Applied);
+        var inSourceRange = await unknown.Documents.SaveOcrPageAsync(
+            unknown.FileId, unknown.DocumentId, 2, "page two", 0);
+        Assert.True(inSourceRange.ValueOrThrow().Applied);
 
-        var beyondHardLimit = await unknown.Documents.SaveOcrPageAsync(
-            unknown.FileId, unknown.DocumentId, 101, "must not be saved", 1);
-        Assert.False(beyondHardLimit.IsSuccess);
-        Assert.Contains(beyondHardLimit.Errors, error => error.Field == "pageNo");
+        var beyondSourceCount = await unknown.Documents.SaveOcrPageAsync(
+            unknown.FileId, unknown.DocumentId, 3, "must not be saved", 1);
+        Assert.False(beyondSourceCount.IsSuccess);
+        Assert.Contains(beyondSourceCount.Errors, error => error.Field == "pageNo");
 
         var saved = await unknown.Documents.GetOcrSnapshotAsync(unknown.FileId, unknown.DocumentId);
         Assert.NotNull(saved);
         Assert.Equal(1, saved.Revision);
-        Assert.Equal("bounded correction", saved.Pages[100]);
-        Assert.DoesNotContain(101, saved.Pages.Keys);
+        Assert.Equal("page two", saved.Pages[2]);
+        Assert.DoesNotContain(3, saved.Pages.Keys);
     }
 
     [Fact]

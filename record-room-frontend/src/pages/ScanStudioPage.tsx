@@ -37,6 +37,7 @@ import { PageImageViewer } from '../components/files/PageImageViewer';
 import { StudioPageTools } from '../components/studio/StudioPageTools';
 import { StudioPageRail } from '../components/studio/StudioPageRail';
 import { BuildDeliverablePdfForm, RejectPdfForm } from '../components/studio/StudioBuildForms';
+import { StudioBuildBlockerLinks } from '../components/studio/StudioBuildBlockerLinks';
 import { StudioOcrInspector, type StudioOcrRunNotice } from '../components/studio/StudioOcrInspector';
 import { StudioCompareInspector } from '../components/studio/StudioCompareInspector';
 import { describeScanOcrJob } from '../components/files/scanOcrJobStatus';
@@ -502,6 +503,7 @@ export function ScanStudioPage() {
   const [resetNeedsRefresh, setResetNeedsRefresh] = useState(false);
   const [rejectingPdf, setRejectingPdf] = useState<DocumentDerivative | null>(null);
   const [buildingPdf, setBuildingPdf] = useState(false);
+  const [buildBlockerError, setBuildBlockerError] = useState<string | null>(null);
   const [buildOperationId, setBuildOperationId] = useState<string | null>(null);
   const [buildSubmittedPayload, setBuildSubmittedPayload] = useState<{
     fileName: string;
@@ -1012,6 +1014,7 @@ export function ScanStudioPage() {
     saveStoredBuildOperation(buildOperationStorageKey, { operationId, ...submittedPayload });
     setBusy(true);
     setError('');
+    setBuildBlockerError(null);
     try {
       const result = await service.digitization.buildPdf(
         fileId,
@@ -1036,6 +1039,7 @@ export function ScanStudioPage() {
         }
       } else {
         setError(result.error ?? 'The PDF could not be built.');
+        setBuildBlockerError(result.error ?? null);
       }
     } catch (cause) {
       setError(
@@ -1883,6 +1887,13 @@ export function ScanStudioPage() {
       {error && (
         <div className="rounded-xl border border-[color-mix(in_srgb,var(--rr-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)] p-3 text-xs font-medium text-[var(--rr-danger)]">
           {error}
+          {buildBlockerError === error && (
+            <StudioBuildBlockerLinks
+              message={error}
+              scans={scans}
+              onOpenPage={setLightboxId}
+            />
+          )}
         </div>
       )}
 

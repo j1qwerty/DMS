@@ -1,4 +1,6 @@
 using Hangfire;
+using Docnet.Core;
+using Docnet.Core.Models;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -497,9 +499,11 @@ public sealed class RecordFileDocumentsService(
         if (row is null) return Result<DocumentOcrCorrectionOutcome>.Fail("Document not found.", "documentId");
         if (expectedRevision < 0)
             return Result<DocumentOcrCorrectionOutcome>.Fail("An OCR revision is required.", "expectedRevision");
-        var maxPage = row.PageCount ?? (row.ContentType == "application/pdf"
-            ? MaxOcrPageWhenPdfPageCountUnknown
-            : 1);
+        var maxPage = row.PageCount;
+        if (maxPage is null && row.ContentType == "application/pdf")
+            maxPage = await TryReadPdfPageCountAsync(row, documentStore, ct)
+                ?? MaxOcrPageWhenPdfPageCountUnknown;
+        maxPage ??= 1;
         if (pageNo < 1 || pageNo > maxPage)
             return Result<DocumentOcrCorrectionOutcome>.Fail("Page is outside this document.", "pageNo");
         if (row.OcrRevision != expectedRevision)
@@ -536,6 +540,39 @@ public sealed class RecordFileDocumentsService(
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "document.ocr.updated",
             row.Id.ToString(), "An attachment OCR correction was saved.");
         return Result<DocumentOcrCorrectionOutcome>.Ok(new(true, row.OcrRevision));
+    }
+
+    private static async Task<int?> TryReadPdfPageCountAsync(
+        RecordFileDocument row, IPrivateDocumentStore store, CancellationToken ct)
+    {
+        if (row.SizeBytes <= 0 || row.SizeBytes > store.MaxUploadBytes || row.SizeBytes > int.MaxValue)
+            return null;
+
+        await using var source = await store.OpenReadAsync(row.StorageKey, ct);
+        if (source is null) return null;
+
+        var content = new byte[(int)row.SizeBytes];
+        var offset = 0;
+        while (offset < content.Length)
+        {
+            var read = await source.ReadAsync(content.AsMemory(offset), ct);
+            if (read == 0) return null;
+            offset += read;
+        }
+        if (await source.ReadAsync(new byte[1].AsMemory(), ct) != 0) return null;
+
+        try
+        {
+            using var document = DocLib.Instance.GetDocReader(
+                content, new PageDimensions(1, 1));
+            var pageCount = document.GetPageCount();
+            return pageCount > 0 ? pageCount : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Retain the existing bounded fallback for PDFs PDFium cannot inspect.
+            return null;
+        }
     }
 
     internal static async Task<Dictionary<int, string>> ReadSavedOcrAsync(
