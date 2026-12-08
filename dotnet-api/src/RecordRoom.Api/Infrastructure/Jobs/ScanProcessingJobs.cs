@@ -32,6 +32,10 @@ public class ScanProcessingJobs(
     // Keep orphan reconciliation bounded even if persisted PDF metadata is invalid.
     // This matches OcrTextExtractor's hard PDF page ceiling.
     private const int MaxStudioImportPagesForCleanup = 100;
+    private const int StudioImportCleanupJobsPerReconcile = 1;
+    private const int MaxStudioImportCleanupAttempts = 5;
+    private const int StudioImportCleanupLeaseMinutes = 30;
+    private static readonly TimeSpan StudioImportCleanupInitialBackoff = TimeSpan.FromMinutes(2);
     private const int MaxOcrJobAttempts = 3;
     private const int OcrRecoveryBatchSize = 100;
     private const string InterruptedAttemptsExhausted = "interrupted_attempts_exhausted";
@@ -604,6 +608,24 @@ public class ScanProcessingJobs(
                 logger.LogWarning(ex, "Could not redispatch Studio PDF import job {JobId}.", job.Id);
             }
         }
+
+        // Reconcile one ordered failed job per tick so no pass checks more than 100
+        // deterministic keys. Failed attempts move into the future, allowing later
+        // failed jobs to be selected on following ticks.
+        var cleanupJobs = await db.StudioPdfImportJobs.AsNoTracking()
+            .Where(job => job.Status == "Failed" && job.RasterCleanupPending
+                && job.TotalPages > 0 && job.RasterCleanupAttempts < MaxStudioImportCleanupAttempts
+                && job.RasterCleanupNextAttemptAt <= DateTime.UtcNow
+                && (job.RasterCleanupLeaseUntil == null || job.RasterCleanupLeaseUntil <= DateTime.UtcNow))
+            .OrderBy(job => job.RasterCleanupNextAttemptAt)
+            .ThenBy(job => job.FinishedAt)
+            .ThenBy(job => job.Id)
+            .Take(StudioImportCleanupJobsPerReconcile)
+            .Select(job => job.Id)
+            .ToArrayAsync(ct);
+        var store = scope.ServiceProvider.GetRequiredService<IPrivateDocumentStore>();
+        foreach (var cleanupJobId in cleanupJobs)
+            await CleanupFailedStudioImportBlobsAsync(db, store, cleanupJobId);
     }
 
     [DisableConcurrentExecution("recordroom-studio-pdf-import", 1800)]
@@ -656,7 +678,14 @@ public class ScanProcessingJobs(
                 .SetProperty(row => row.Status, "Failed")
                 .SetProperty(row => row.Stage, "Failed")
                 .SetProperty(row => row.FailureCode, failureCode)
-                .SetProperty(row => row.FinishedAt, DateTime.UtcNow), CancellationToken.None);
+                .SetProperty(row => row.FinishedAt, DateTime.UtcNow)
+                .SetProperty(row => row.RasterCleanupPending,
+                    row => row.TotalPages.HasValue && row.TotalPages.Value > 0)
+                .SetProperty(row => row.RasterCleanupAttempts, 0)
+                .SetProperty(row => row.RasterCleanupNextAttemptAt,
+                    row => row.TotalPages.HasValue && row.TotalPages.Value > 0
+                        ? DateTime.UtcNow : (DateTime?)null)
+                .SetProperty(row => row.RasterCleanupLeaseUntil, (DateTime?)null), CancellationToken.None);
         if (failed > 0)
             await CleanupFailedStudioImportBlobsAsync(db, store, jobId);
     }
@@ -669,14 +698,32 @@ public class ScanProcessingJobs(
     private async Task CleanupFailedStudioImportBlobsAsync(
         AppDbContext db, IPrivateDocumentStore store, Guid jobId)
     {
-        var job = await db.StudioPdfImportJobs.AsNoTracking()
-            .FirstOrDefaultAsync(row => row.Id == jobId && row.Status == "Failed");
-        var totalPages = Math.Min(job?.TotalPages ?? 0, MaxStudioImportPagesForCleanup);
-        if (job is null || totalPages <= 0) return;
+        var now = DateTime.UtcNow;
+        var candidate = await db.StudioPdfImportJobs.AsNoTracking()
+            .Where(row => row.Id == jobId && row.Status == "Failed" && row.RasterCleanupPending
+                && row.TotalPages > 0 && row.RasterCleanupAttempts < MaxStudioImportCleanupAttempts
+                && row.RasterCleanupNextAttemptAt <= now
+                && (row.RasterCleanupLeaseUntil == null || row.RasterCleanupLeaseUntil <= now))
+            .Select(row => new { row.Id, row.RasterCleanupAttempts, row.TotalPages })
+            .FirstOrDefaultAsync();
+        if (candidate is null) return;
+
+        var leaseUntil = now.AddMinutes(StudioImportCleanupLeaseMinutes);
+        var claimed = await db.StudioPdfImportJobs
+            .Where(row => row.Id == candidate.Id && row.Status == "Failed" && row.RasterCleanupPending
+                && row.RasterCleanupAttempts == candidate.RasterCleanupAttempts
+                && row.RasterCleanupNextAttemptAt <= now
+                && (row.RasterCleanupLeaseUntil == null || row.RasterCleanupLeaseUntil <= now))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(row => row.RasterCleanupLeaseUntil, leaseUntil));
+        if (claimed == 0) return;
+
+        var totalPages = Math.Min(candidate.TotalPages ?? 0, MaxStudioImportPagesForCleanup);
+        var allDeletesSucceeded = true;
 
         for (var pageIndex = 1; pageIndex <= totalPages; pageIndex++)
         {
-            var key = PrivateDocumentStore.ImportedPdfPageStorageKey(job.Id, pageIndex);
+            var key = PrivateDocumentStore.ImportedPdfPageStorageKey(candidate.Id, pageIndex);
             var referenced = await db.ScanPages.AsNoTracking().AnyAsync(row => row.StorageKey == key);
             if (referenced) continue;
             try
@@ -685,11 +732,34 @@ public class ScanProcessingJobs(
             }
             catch (Exception ex)
             {
+                allDeletesSucceeded = false;
                 logger.LogWarning(ex,
                     "Could not remove unreferenced Studio PDF import blob for job {JobId}, page {PageIndex}.",
-                    job.Id, pageIndex);
+                    candidate.Id, pageIndex);
             }
         }
+
+        var attemptsAfterPass = candidate.RasterCleanupAttempts + (allDeletesSucceeded ? 0 : 1);
+        var exhausted = !allDeletesSucceeded && attemptsAfterPass >= MaxStudioImportCleanupAttempts;
+        var nextAttemptAt = allDeletesSucceeded || exhausted
+            ? (DateTime?)null
+            : DateTime.UtcNow.Add(StudioImportCleanupBackoff(attemptsAfterPass));
+        await db.StudioPdfImportJobs
+            .Where(row => row.Id == candidate.Id && row.Status == "Failed" && row.RasterCleanupPending
+                && row.RasterCleanupLeaseUntil == leaseUntil)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(row => row.RasterCleanupPending, !allDeletesSucceeded && !exhausted)
+                .SetProperty(row => row.RasterCleanupAttempts, attemptsAfterPass)
+                .SetProperty(row => row.RasterCleanupNextAttemptAt, nextAttemptAt)
+                .SetProperty(row => row.RasterCleanupLeaseUntil, (DateTime?)null));
+        if (exhausted)
+            logger.LogError("Studio PDF import raster cleanup exhausted retries for job {JobId}.", candidate.Id);
+    }
+
+    private static TimeSpan StudioImportCleanupBackoff(int failedPasses)
+    {
+        var multiplier = 1 << Math.Clamp(failedPasses - 1, 0, 4);
+        return TimeSpan.FromTicks(StudioImportCleanupInitialBackoff.Ticks * multiplier);
     }
 
     private async Task ReconcileScanOcrJobsAsync(bool startupRecovery, CancellationToken ct)

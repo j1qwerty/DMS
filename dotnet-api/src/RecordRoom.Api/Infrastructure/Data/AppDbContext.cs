@@ -350,7 +350,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Status).HasMaxLength(24).IsRequired();
             e.Property(x => x.Stage).HasMaxLength(32).IsRequired();
             e.Property(x => x.FailureCode).HasMaxLength(64);
+            e.Property(x => x.RasterCleanupPending).HasDefaultValue(false);
+            e.Property(x => x.RasterCleanupAttempts).HasDefaultValue(0);
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId, x.RequestedAt });
+            e.HasIndex(x => new { x.RasterCleanupPending, x.RasterCleanupNextAttemptAt })
+                .HasFilter("[RasterCleanupPending] = 1");
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId })
                 .IsUnique()
                 .HasFilter("[Status] IN ('Requested', 'Queued', 'Running')");

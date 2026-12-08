@@ -128,6 +128,13 @@ public class StudioPdfImportJob
     public int? TotalPages { get; set; }
     public int PagesImported { get; set; }
     public string? FailureCode { get; set; }
+    /// <summary>Whether deterministic raster keys from a failed import still need cleanup.</summary>
+    public bool RasterCleanupPending { get; set; }
+    /// <summary>Count of completed cleanup passes that encountered a storage delete failure.</summary>
+    public int RasterCleanupAttempts { get; set; }
+    public DateTime? RasterCleanupNextAttemptAt { get; set; }
+    /// <summary>Short claim lease preventing concurrent cleanup passes for the same import.</summary>
+    public DateTime? RasterCleanupLeaseUntil { get; set; }
 }
 
 /// <summary>

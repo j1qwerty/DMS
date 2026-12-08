@@ -797,6 +797,22 @@ namespace RecordRoom.Api.Migrations
                     b.Property<DateTime?>("FinishedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<bool>("RasterCleanupPending")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("RasterCleanupAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("RasterCleanupLeaseUntil")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("RasterCleanupNextAttemptAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<int>("PagesImported")
                         .HasColumnType("int");
 
@@ -837,6 +853,9 @@ namespace RecordRoom.Api.Migrations
                         .HasFilter("[Status] IN ('Requested', 'Queued', 'Running')");
 
                     b.HasIndex("RecordFileId", "DocumentId", "RequestedAt");
+
+                    b.HasIndex("RasterCleanupPending", "RasterCleanupNextAttemptAt")
+                        .HasFilter("[RasterCleanupPending] = 1");
 
                     b.ToTable("StudioPdfImportJobs", (string)null);
                 });
