@@ -578,6 +578,8 @@ export interface StudioPdfImportJob {
   documentId: string;
   sourceVersion: number;
   sourceSha256: string;
+  mode: 'Append' | 'Replace';
+  expectedWorkspaceRevision: string | null;
   status: StudioPdfImportJobStatus;
   stage: string;
   requestedAt: string;

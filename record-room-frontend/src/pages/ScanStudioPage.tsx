@@ -141,6 +141,12 @@ function isActiveStudioImport(job: StudioPdfImportJob | null): boolean {
   return job?.status === 'Requested' || job?.status === 'Queued' || job?.status === 'Running';
 }
 
+function isStudioImportConflict(job: StudioPdfImportJob | null): boolean {
+  if (job?.status !== 'Failed' || !job.failureCode) return false;
+  const code = job.failureCode.toLowerCase();
+  return code.includes('conflict') || code.includes('revision');
+}
+
 function studioImportProgress(job: StudioPdfImportJob): string {
   if (job.totalPages !== null) return `${job.pagesImported} / ${job.totalPages} pages imported`;
   return job.pagesImported > 0
@@ -152,10 +158,12 @@ function studioImportDetail(row: StudioPdfImportStatusRow): string {
   const { document, job } = row;
   if (!job) return '';
   const progress = job.status === 'Running' ? studioImportProgress(job) : '';
+  const conflict = isStudioImportConflict(job);
+  const state = conflict ? 'Conflict' : job.status;
   const failure = job.status === 'Failed' && job.failureCode ? ` · ${job.failureCode}` : '';
   const stage = job.status === 'Requested' || job.status === 'Queued' ? ` · ${job.stage}` : '';
   const detail = progress ? ` · ${progress}` : '';
-  return `${document.filename} v${job.sourceVersion}: ${job.status}${stage}${detail}${failure}`;
+  return `${document.filename} v${job.sourceVersion}: ${job.mode} ${state}${stage}${detail}${failure}`;
 }
 
 function getReaderReturnPath(candidate: string | null, fileId: string | undefined): string | null {
@@ -251,6 +259,7 @@ export function ScanStudioPage() {
   const [previews, setPreviews] = useState<Record<string, StudioPreview>>({});
   const [previewErrors, setPreviewErrors] = useState<Record<string, boolean>>({});
   const previewCache = useRef<Record<string, StudioPreview>>({});
+  const pendingStudioImportRefreshes = useRef(new Set<string>());
   const previewGridRef = useRef<HTMLDivElement>(null);
   const versionPanelRef = useRef<HTMLDivElement>(null);
   const pageRailRef = useRef<HTMLElement>(null);
@@ -712,6 +721,32 @@ export function ScanStudioPage() {
     const timer = window.setInterval(() => reloadStudioPdfImportStatuses(), 3000);
     return () => window.clearInterval(timer);
   }, [hasActiveStudioPdfImports, reloadStudioPdfImportStatuses]);
+  useEffect(() => {
+    if (dataSource !== 'api') return;
+    studioPdfImportRows.forEach(({ job }) => {
+      if (job?.status === 'Failed') pendingStudioImportRefreshes.current.delete(job.id);
+    });
+    const completed = studioPdfImportRows.flatMap(({ document, job }) =>
+      job && pendingStudioImportRefreshes.current.has(job.id) && job.status === 'Completed'
+        ? [{ document, job }]
+        : [],
+    );
+    if (completed.length === 0) return;
+    completed.forEach(({ document, job }) => {
+      pendingStudioImportRefreshes.current.delete(job.id);
+      const newDraft: StudioDraftState = {
+        sourceVersionId: documentVersionKey({ source: 'document', id: document.id }),
+        sourceFilename: document.filename,
+        draftFilename: computeNextVersionName(document.filename, derivatives, documents),
+        pageCount:
+          job.mode === 'Append' ? scans.length + job.pagesImported : job.pagesImported,
+        updatedAt: new Date().toISOString(),
+      };
+      setDraft(newDraft);
+      if (fileId) setStudioDraft(fileId, newDraft);
+    });
+    void reload();
+  }, [studioPdfImportRows, derivatives, documents, scans.length, fileId, reload]);
 
   // Revoke the compare blob when its page changes or the lightbox closes.
   useEffect(() => {
@@ -905,6 +940,42 @@ export function ScanStudioPage() {
 
     setBusy(true);
     setError('');
+    if (dataSource === 'api' && version.source === 'document') {
+      try {
+        const expectedWorkspaceRevision = scans[0]?.workspaceRevision;
+        if (mode === 'replace' && scans.length > 0 && !expectedWorkspaceRevision) {
+          throw new Error(
+            'The current workspace revision is unavailable. Refresh Studio before requesting replacement.',
+          );
+        }
+        const requested = await service.files.requestStudioPdfImportJob(
+          fileId,
+          version.id,
+          mode === 'replace' ? 'Replace' : 'Append',
+          expectedWorkspaceRevision ?? undefined,
+        );
+        if (!requested.ok) {
+          const conflict = requested.field === 'expectedWorkspaceRevision';
+          throw new Error(
+            conflict
+              ? `${requested.error} No replacement was published. Refresh Studio and review the current pages before retrying.`
+              : requested.error ?? 'The stored PDF import could not be queued.',
+          );
+        }
+        success(
+          `${mode === 'replace' ? 'Replace' : 'Append'} import queued for ${version.filename} v${requested.value.sourceVersion}. Studio will refresh after publication.`,
+        );
+        pendingStudioImportRefreshes.current.add(requested.value.id);
+        await reloadStudioPdfImportStatuses();
+      } catch (e) {
+        const reason =
+          e instanceof Error ? e.message : 'Could not queue the stored PDF import.';
+        setError(reason);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const stagedIds: string[] = [];
     let replacementStarted = false;
     let replacementCompleted = false;
@@ -966,10 +1037,14 @@ export function ScanStudioPage() {
       };
       setDraft(newDraft);
       setStudioDraft(fileId, newDraft);
-      success(
+      const importedMessage =
         mode === 'append'
           ? `Appended ${extracted.length} page(s) from ${version.filename} to the workspace.`
-          : `Loaded ${extracted.length} page(s) from ${version.filename} into the workspace.`,
+          : `Loaded ${extracted.length} page(s) from ${version.filename} into the workspace.`;
+      success(
+        dataSource === 'local'
+          ? `Local demo import: ${importedMessage} This session does not use durable staging.`
+          : importedMessage,
       );
       await reload();
     } catch (e) {
@@ -1594,13 +1669,17 @@ export function ScanStudioPage() {
   const requestedImportCount = studioPdfJobs.filter((row) => row.job?.status === 'Requested').length;
   const queuedImportCount = studioPdfJobs.filter((row) => row.job?.status === 'Queued').length;
   const runningImportRows = studioPdfJobs.filter((row) => row.job?.status === 'Running');
-  const failedImportRows = studioPdfJobs.filter((row) => row.job?.status === 'Failed');
+  const conflictImportRows = studioPdfJobs.filter((row) => isStudioImportConflict(row.job));
+  const failedImportRows = studioPdfJobs.filter(
+    (row) => row.job?.status === 'Failed' && !isStudioImportConflict(row.job),
+  );
   const completedImportCount = studioPdfJobs.filter((row) => row.job?.status === 'Completed').length;
-  const hasStudioImportFailure = failedImportRows.length > 0;
+  const hasStudioImportFailure = failedImportRows.length > 0 || conflictImportRows.length > 0;
   const importCountsSummary = [
     requestedImportCount > 0 ? `${requestedImportCount} requested` : null,
     queuedImportCount > 0 ? `${queuedImportCount} queued` : null,
     runningImportRows.length > 0 ? `${runningImportRows.length} running` : null,
+    conflictImportRows.length > 0 ? `${conflictImportRows.length} conflict` : null,
     failedImportRows.length > 0 ? `${failedImportRows.length} failed` : null,
     completedImportCount > 0 ? `${completedImportCount} completed` : null,
   ]
@@ -1636,13 +1715,15 @@ export function ScanStudioPage() {
             ? 'Checking PDF imports'
             : requestedImportCount > 0 || queuedImportCount > 0 || runningImportRows.length > 0
               ? `${requestedImportCount + queuedImportCount + runningImportRows.length} import(s) active`
-              : failedImportRows.length > 0
-                ? `${failedImportRows.length} import(s) failed`
-                : completedImportCount > 0
-                  ? `${completedImportCount} import(s) completed`
-                  : scans.length > 0
-                    ? `${scans.length} page(s) loaded`
-                    : 'No pages loaded';
+              : conflictImportRows.length > 0
+                ? `${conflictImportRows.length} import(s) conflicted`
+                : failedImportRows.length > 0
+                  ? `${failedImportRows.length} import(s) failed`
+                  : completedImportCount > 0
+                    ? `${completedImportCount} import(s) completed`
+                    : scans.length > 0
+                      ? `${scans.length} page(s) loaded`
+                      : 'No pages loaded';
   const importStepDetail =
     importStatusSummary ??
     (scans.length > 0

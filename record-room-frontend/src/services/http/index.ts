@@ -657,6 +657,20 @@ export const httpFilesService: FilesApi = {
     return result === null ? null : toStudioPdfImportJob(result);
   },
 
+  async requestStudioPdfImportJob(fileId, documentId, mode = 'Append', expectedWorkspaceRevision) {
+    const result = await attempt<Dto>(
+      'POST',
+      `/api/files/${fileId}/documents/${documentId}/studio-import/jobs`,
+      {
+        mode,
+        ...(mode === 'Replace' && expectedWorkspaceRevision
+          ? { expectedWorkspaceRevision }
+          : {}),
+      },
+    );
+    return result.ok ? ok(toStudioPdfImportJob(result.value)) : result;
+  },
+
   async documentOcrJob(fileId, documentId, jobId) {
     const result = await get<Dto | null>(
       `/api/files/${fileId}/documents/${documentId}/ocr/jobs/${jobId}`,

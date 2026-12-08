@@ -565,6 +565,9 @@ export function toStudioPdfImportJob(dto: Record<string, unknown>): StudioPdfImp
     documentId: toId(dto.documentId as number),
     sourceVersion: num(dto.sourceVersion),
     sourceSha256: str(dto.sourceSha256),
+    mode: str(dto.mode) === 'Replace' ? 'Replace' : 'Append',
+    expectedWorkspaceRevision:
+      dto.expectedWorkspaceRevision == null ? null : str(dto.expectedWorkspaceRevision),
     status:
       status === 'Requested' ||
       status === 'Queued' ||

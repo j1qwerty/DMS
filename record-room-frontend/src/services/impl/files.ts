@@ -534,6 +534,10 @@ export const filesService: FilesApi = {
     return null;
   },
 
+  async requestStudioPdfImportJob() {
+    return err('Durable PDF import jobs require the API; local demo mode does not stage stored versions.');
+  },
+
   async documentOcrJob() {
     throw new Error('OCR job tracking requires the API.');
   },

@@ -272,6 +272,13 @@ export interface FilesApi {
   latestDocumentOcrJob(fileId: string, documentId: string): Promise<DocumentOcrJob | null>;
   /** Latest durable Studio page-import request for a PDF attachment; local mode returns null. */
   latestStudioPdfImportJob(fileId: string, documentId: string): Promise<StudioPdfImportJob | null>;
+  /** Requests durable publication of the exact stored PDF attachment version into Studio. */
+  requestStudioPdfImportJob(
+    fileId: string,
+    documentId: string,
+    mode?: 'Append' | 'Replace',
+    expectedWorkspaceRevision?: string,
+  ): Promise<Result<StudioPdfImportJob>>;
   documentOcrJob(fileId: string, documentId: string, jobId: string): Promise<DocumentOcrJob | null>;
   saveDocumentOcr(
     fileId: string,
