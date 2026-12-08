@@ -29,6 +29,9 @@ public interface IPrivateDocumentStore
     Task<Result<StoredDocument>> SaveAsync(IFormFile? upload, CancellationToken ct = default);
     /// <summary>Stores bytes the API itself produced (generated deliverables), under the same rules as uploads.</summary>
     Task<Result<StoredDocument>> SaveBytesAsync(byte[] bytes, string fileName, string contentType, CancellationToken ct = default);
+    /// <summary>Stores or reuses a raster page for a durable Studio PDF import checkpoint.</summary>
+    Task<Result<StoredDocument>> SaveImportedPdfPageAsync(
+        Guid jobId, int pageIndex, byte[] bytes, string fileName, CancellationToken ct = default);
     Task<Stream?> OpenReadAsync(string storageKey, CancellationToken ct = default);
     Task DeleteAsync(string storageKey, CancellationToken ct = default);
     Task<string?> ReadOcrAsync(string storageKey, CancellationToken ct = default);
@@ -236,6 +239,67 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
             TryRemove(pendingPath);
             throw;
         }
+    }
+
+    public async Task<Result<StoredDocument>> SaveImportedPdfPageAsync(
+        Guid jobId, int pageIndex, byte[] bytes, string fileName, CancellationToken ct = default)
+    {
+        if (jobId == Guid.Empty || pageIndex < 1)
+            return Result<StoredDocument>.Fail("A valid import job and source page are required.", "pageIndex");
+        if (bytes.Length == 0)
+            return Result<StoredDocument>.Fail("Nothing to store.", "document");
+        if (bytes.Length > MaxUploadBytes)
+            return Result<StoredDocument>.Fail($"Documents must be {MaxUploadBytes / (1024 * 1024)} MiB or smaller.", "document");
+
+        var contentType = "image/png";
+        var extension = ".png";
+        var keyMaterial = System.Text.Encoding.UTF8.GetBytes($"{jobId:N}:{pageIndex}");
+        var key = Convert.ToHexString(SHA256.HashData(keyMaterial).AsSpan(0, 16)).ToLowerInvariant() + extension;
+        var path = GetPath(key);
+        var name = SafeFileName(fileName, extension);
+        var expectedHash = Convert.ToHexString(SHA256.HashData(bytes));
+        Directory.CreateDirectory(_rootPath);
+
+        if (File.Exists(path))
+            return await ResolveExistingImportedPageAsync(path, bytes, name, contentType, expectedHash, ct);
+
+        var pendingPath = Path.Combine(_rootPath, $".recordroom-write-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await File.WriteAllBytesAsync(pendingPath, bytes, ct);
+            try
+            {
+                // File.Move without overwrite makes publication atomic and prevents
+                // a retry from changing content that a committed row already names.
+                File.Move(pendingPath, path);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                TryRemove(pendingPath);
+                return await ResolveExistingImportedPageAsync(path, bytes, name, contentType, expectedHash, ct);
+            }
+
+            return Result<StoredDocument>.Ok(new StoredDocument(
+                key, name, contentType, bytes.Length, expectedHash));
+        }
+        catch
+        {
+            TryRemove(pendingPath);
+            throw;
+        }
+    }
+
+    private static async Task<Result<StoredDocument>> ResolveExistingImportedPageAsync(
+        string path, byte[] expectedBytes, string name, string contentType, string expectedHash,
+        CancellationToken ct)
+    {
+        var existing = await File.ReadAllBytesAsync(path, ct);
+        if (!existing.AsSpan().SequenceEqual(expectedBytes))
+            return Result<StoredDocument>.Fail(
+                "This import page key already contains different content; the page was not overwritten.", "document");
+        var key = Path.GetFileName(path);
+        return Result<StoredDocument>.Ok(new StoredDocument(
+            key, name, contentType, existing.LongLength, expectedHash));
     }
 
     public Task<Stream?> OpenReadAsync(string storageKey, CancellationToken ct = default)

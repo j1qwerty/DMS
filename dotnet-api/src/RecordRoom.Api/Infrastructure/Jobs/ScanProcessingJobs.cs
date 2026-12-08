@@ -1108,9 +1108,13 @@ public class ScanProcessingJobs(
                     ct.ThrowIfCancellationRequested();
                     sourcePageCount = Math.Max(sourcePageCount, page);
                     // A durable row is the checkpoint. Keep its blob and avoid
-                    // rendering/storing that page again on a recovered job.
+                    // rendering/storing that page again on a recovered job. If a
+                    // crash happened after publication but before the row commit,
+                    // the durable job/page key lets the retry safely reuse its blob.
                     var name = $"{Path.GetFileNameWithoutExtension(doc.OriginalFileName)}-page-{page}.png";
-                    var result = await store.SaveBytesAsync(image, name, "image/png", ct);
+                    var result = studioJob is null
+                        ? await store.SaveBytesAsync(image, name, "image/png", ct)
+                        : await store.SaveImportedPdfPageAsync(studioJob.Id, page, image, name, ct);
                     if (!result.IsSuccess) throw new IOException($"Could not store page {page} of document {documentId}.");
                     studioPages.Add((page, result.Value));
                 }

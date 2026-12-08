@@ -60,7 +60,7 @@ export function OcrPanel({
   const selectedId = selectedScanId ?? localSelectedId;
   const selectedIndex = scans.findIndex((scan) => scan.id === selectedId);
   const index = selectedIndex < 0 ? 0 : selectedIndex;
-  const page = scans[index];
+  const page = selectedScanId !== undefined && selectedIndex < 0 ? undefined : scans[index];
   const editing = page?.id === editingId;
   const select = (position: number) => {
     const next = scans[position - 1];
@@ -74,8 +74,16 @@ export function OcrPanel({
   if (!page)
     return (
       <EmptyState
-        title="No pages to read"
-        description="Pages with a scan or saved text appear here."
+        title={
+          selectedScanId !== undefined && scans.length > 0
+            ? 'Selected scan is unavailable'
+            : 'No pages to read'
+        }
+        description={
+          selectedScanId !== undefined && scans.length > 0
+            ? 'This scan is no longer available. The workspace will select an available scan.'
+            : 'Pages with a scan or saved text appear here.'
+        }
       />
     );
 

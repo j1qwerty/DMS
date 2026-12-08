@@ -161,6 +161,9 @@ public sealed class Round4FlowTests
         public Task<Result<StoredDocument>> SaveBytesAsync(
             byte[] bytes, string fileName, string contentType, CancellationToken ct = default) =>
             inner.SaveBytesAsync(bytes, fileName, contentType, ct);
+        public Task<Result<StoredDocument>> SaveImportedPdfPageAsync(
+            Guid jobId, int pageIndex, byte[] bytes, string fileName, CancellationToken ct = default) =>
+            inner.SaveImportedPdfPageAsync(jobId, pageIndex, bytes, fileName, ct);
         public Task<Stream?> OpenReadAsync(string storageKey, CancellationToken ct = default) =>
             Task.FromResult<Stream?>(new NonSeekableStream(content));
         public Task DeleteAsync(string storageKey, CancellationToken ct = default) => inner.DeleteAsync(storageKey, ct);

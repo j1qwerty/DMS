@@ -78,6 +78,39 @@ public sealed class PrivateDocumentStoreTests
         }
     }
 
+    [Fact]
+    public async Task ImportedPdfPageRetryReusesOnlyIdenticalContent()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "recordroom-doc-tests", Guid.NewGuid().ToString("N"));
+        var store = CreateStore(root);
+        var jobId = Guid.NewGuid();
+        var bytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3 };
+
+        try
+        {
+            var first = await store.SaveImportedPdfPageAsync(jobId, 3, bytes, "source-page.png");
+            var retry = await store.SaveImportedPdfPageAsync(jobId, 3, bytes, "source-page.png");
+            var conflict = await store.SaveImportedPdfPageAsync(
+                jobId, 3, [0x89, 0x50, 0x4E, 0x47, 9], "source-page.png");
+
+            Assert.True(first.IsSuccess);
+            Assert.True(retry.IsSuccess);
+            Assert.Equal(first.Value.StorageKey, retry.Value.StorageKey);
+            Assert.False(conflict.IsSuccess);
+            Assert.Contains(conflict.Errors, error => error.Message.Contains("different content", StringComparison.Ordinal));
+
+            await using var opened = await store.OpenReadAsync(first.Value.StorageKey);
+            Assert.NotNull(opened);
+            using var copy = new MemoryStream();
+            await opened!.CopyToAsync(copy);
+            Assert.Equal(bytes, copy.ToArray());
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static PrivateDocumentStore CreateStore(string root)
     {
         var configuration = new ConfigurationBuilder()

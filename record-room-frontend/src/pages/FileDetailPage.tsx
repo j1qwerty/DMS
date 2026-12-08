@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, type ReactNode } from 'react';
+import { useState, useEffect, useMemo, useCallback, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowsLeftRight,
@@ -196,13 +196,56 @@ function FileRecord({ fileId }: { fileId: string }) {
     [fileId],
   );
 
-  const { data: scanPages, reload: reloadScanPages } = useQuery(
+  const {
+    data: scanPages,
+    loading: scanPagesLoading,
+    error: scanPagesError,
+    reload: reloadScanPages,
+  } = useQuery(
     () => (tab === 'ocr' ? service.digitization.list(fileId) : Promise.resolve([])),
     [fileId, tab === 'ocr'],
     [] as Awaited<ReturnType<typeof service.digitization.list>>,
     ['digitization'],
     [fileId],
   );
+
+  const selectWorkspaceScan = useCallback(
+    (scanId: string) =>
+      setParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.set('v', 'workspace');
+          next.set('page', scanId);
+          next.delete('p');
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const hasRequestedWorkspacePage = params.has('page');
+  const requestedWorkspacePage = params.get('page');
+  useEffect(() => {
+    if (
+      tab !== 'ocr' ||
+      !hasRequestedWorkspacePage ||
+      scanPagesLoading ||
+      scanPagesError ||
+      scanPages.length === 0 ||
+      scanPages.some((page) => page.id === requestedWorkspacePage)
+    )
+      return;
+    selectWorkspaceScan(scanPages[0].id);
+  }, [
+    tab,
+    hasRequestedWorkspacePage,
+    requestedWorkspacePage,
+    scanPagesLoading,
+    scanPagesError,
+    scanPages,
+    selectWorkspaceScan,
+  ]);
 
   const fileBarcode = file?.fileBarcode ?? '';
   const { data: maps, reload: reloadMaps } = useQuery(
@@ -353,18 +396,6 @@ function FileRecord({ fileId }: { fileId: string }) {
           }
           next.delete('page');
         }
-        return next;
-      },
-      { replace: true },
-    );
-
-  const selectWorkspaceScan = (scanId: string) =>
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        next.set('v', 'workspace');
-        next.set('page', scanId);
-        next.delete('p');
         return next;
       },
       { replace: true },
