@@ -17,7 +17,6 @@ import type { MovementKind, MovementEvent, IssueRecord } from '../types';
 const EMPTY_MOVEMENTS: MovementEvent[] = [];
 const EMPTY_ISSUES: IssueRecord[] = [];
 const DEFAULT_PAGE_SIZE = 10;
-const MOVEMENT_WINDOW = import.meta.env.VITE_API_MODE === 'http' ? 1_000 : 300;
 
 const KINDS: Array<MovementKind | 'All'> = [
   'All',
@@ -54,14 +53,14 @@ export function MovementPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
-  const { data: rows, loading } = useQuery(
-    () => service.movements.list({ search, kind, limit: MOVEMENT_WINDOW }),
-    [search, kind],
-    EMPTY_MOVEMENTS,
+  const { data: result, loading } = useQuery(
+    () => service.movements.page({ search, kind, page, pageSize }),
+    [search, kind, page, pageSize],
+    { items: EMPTY_MOVEMENTS, total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE },
     // Any write produces a movement event; this is the live log.
     ['movements'],
   );
-  const pagedRows = rows.slice((page - 1) * pageSize, page * pageSize);
+  const rows = result.items;
   // Overdue receipts and the unfiltered total do not depend on the filters above,
   // so they are asked for once rather than on every keystroke.
   const { data: overdue } = useQuery(() => service.issues.overdue(), [], EMPTY_ISSUES, ['issues']);
@@ -77,21 +76,21 @@ export function MovementPage() {
     <div className="space-y-6">
       <PageHeader
         title="Movement log"
-        description="Issue, return, relocation and digitization events, newest first. Counts and pages cover the returned event window only."
+        description="Issue, return, relocation and digitization events, newest first. Search and kind filters cover the full movement history."
       />
 
       <section className="grid gap-4 md:grid-cols-3">
         <Mini
           icon={<Scan />}
-          label="Events in view"
-          value={formatNumber(rows.length)}
+          label="Matching events"
+          value={formatNumber(result.total)}
           note="Filtered"
         />
         <Mini
           icon={<ArrowsClockwise />}
           label="Events today"
           value={formatNumber(todayCount)}
-          note="Since midnight"
+          note="Current page since midnight"
         />
         <Mini
           icon={<Clock />}
@@ -140,12 +139,6 @@ export function MovementPage() {
           </SelectInput>
         </div>
 
-        <p className="border-b border-base px-4 py-3 text-xs muted">
-          Showing at most the latest {MOVEMENT_WINDOW.toLocaleString('en-IN')} matching events (
-          {import.meta.env.VITE_API_MODE === 'http' ? 'API' : 'demo'} window). Search, counts and
-          pages apply only to this returned set.
-        </p>
-
         {loading && rows.length === 0 ? (
           <RowSkeleton rows={7} />
         ) : rows.length === 0 ? (
@@ -157,7 +150,7 @@ export function MovementPage() {
           </div>
         ) : (
           <div className="divide-y divide-[var(--rr-border)]">
-            {pagedRows.map((row) => (
+            {rows.map((row) => (
               <div
                 key={row.id}
                 className="grid gap-4 p-5 lg:grid-cols-[1.1fr_.9fr_1fr_auto] lg:items-center"
@@ -188,11 +181,11 @@ export function MovementPage() {
             ))}
           </div>
         )}
-        {rows.length > 0 && (
+        {result.total > 0 && (
           <Pagination
             page={page}
             pageSize={pageSize}
-            total={rows.length}
+            total={result.total}
             onPage={setPage}
             onPageSize={(nextPageSize) => {
               setPage(1);

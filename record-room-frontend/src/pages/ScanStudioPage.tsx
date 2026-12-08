@@ -64,6 +64,7 @@ import {
   documentVersionKey,
 } from '../lib/studioDraft';
 import { reconcileStudioPages } from '../lib/studioOrder';
+import { isImmutableStudioScan, studioResetKeptPages } from '../lib/studioReset';
 
 const ENHANCEMENTS = ['deskew', 'despeckle', 'binarize', 'crop', 'contrast'] as const;
 
@@ -75,10 +76,6 @@ const STATUS_DOT: Record<string, string> = {
   Duplicate: 'bg-slate-400',
   Active: 'bg-emerald-500',
 };
-
-function isImmutableScan(scan: FileScan | null | undefined): boolean {
-  return scan?.status === 'Approved' || scan?.status === 'Active';
-}
 
 type StudioPreview = { signature: string; url: string };
 type StudioResetSnapshot = {
@@ -214,8 +211,8 @@ export function ScanStudioPage() {
       ].join(' ').toLowerCase();
       return searchable.includes(normalizedPageSearch);
     });
-  const resetEligiblePages = scans.filter((scan) => isAdmin || !isImmutableScan(scan));
-  const resetApprovedKeptPages = scans.filter((scan) => !isAdmin && isImmutableScan(scan));
+  const resetEligiblePages = scans.filter((scan) => isAdmin || !isImmutableStudioScan(scan));
+  const resetApprovedKeptPages = studioResetKeptPages(scans, isAdmin);
   const [derivatives, setDerivatives] = useState<DocumentDerivative[]>([]);
   const [documents, setDocuments] = useState<RecordFileDocument[]>([]);
   const pdfDocuments = useMemo(
@@ -778,7 +775,7 @@ export function ScanStudioPage() {
   const requestedVersion = unifiedVersions.find(
     (version) => documentVersionKey(version) === requestedSource,
   );
-  const canReplaceWorkspace = isAdmin || !scans.some(isImmutableScan);
+  const canReplaceWorkspace = isAdmin || !scans.some(isImmutableStudioScan);
   useEffect(() => {
     if (!canUploadPages || !requestedSource || !requestedVersion) return;
     if (promptedSource.current === requestedSource) {
@@ -1076,7 +1073,7 @@ export function ScanStudioPage() {
   // ---------------------------------------------------------------- lightbox
   const lightboxIndex = lightboxId ? scans.findIndex((scan) => scan.id === lightboxId) : -1;
   const lightboxScan = lightboxIndex >= 0 ? scans[lightboxIndex] : null;
-  const lightboxScanImmutable = isImmutableScan(lightboxScan);
+  const lightboxScanImmutable = isImmutableStudioScan(lightboxScan);
   const lightboxPreview = lightboxScan ? previews[lightboxScan.id] : undefined;
   const lightboxPreviewUrl =
     lightboxScan && lightboxPreview?.signature === getPreviewSignature(lightboxScan)
@@ -1188,7 +1185,7 @@ export function ScanStudioPage() {
   }, [lightboxScan, setLightboxId]);
 
   const lightboxRotate = async (degrees: 90 | 270) => {
-    if (!lightboxScan || isImmutableScan(lightboxScan)) return;
+    if (!lightboxScan || isImmutableStudioScan(lightboxScan)) return;
     const result = await service.digitization.rotate(
       lightboxScan.id,
       degrees,
@@ -1202,7 +1199,7 @@ export function ScanStudioPage() {
   };
 
   const lightboxEnhance = async (operation: string) => {
-    if (!lightboxScan || isImmutableScan(lightboxScan)) return;
+    if (!lightboxScan || isImmutableStudioScan(lightboxScan)) return;
     const result = await service.digitization.enhance(
       lightboxScan.id,
       operation,
@@ -1216,7 +1213,7 @@ export function ScanStudioPage() {
   };
 
   const lightboxOcr = async () => {
-    if (!lightboxScan || isImmutableScan(lightboxScan) || ocrBusy) return;
+    if (!lightboxScan || isImmutableStudioScan(lightboxScan) || ocrBusy) return;
     const scanId = lightboxScan.id;
     setOcrBusy(true);
     showOcrInspector();
@@ -1270,7 +1267,7 @@ export function ScanStudioPage() {
   };
 
   const lightboxDuplicate = async () => {
-    if (!lightboxScan || isImmutableScan(lightboxScan)) return;
+    if (!lightboxScan || isImmutableStudioScan(lightboxScan)) return;
     const result = await service.digitization.duplicate(lightboxScan.id);
     if (result.ok) {
       success('Page duplicated.');
@@ -1279,7 +1276,7 @@ export function ScanStudioPage() {
   };
 
   const lightboxRevert = async () => {
-    if (!lightboxScan || isImmutableScan(lightboxScan)) return;
+    if (!lightboxScan || isImmutableStudioScan(lightboxScan)) return;
     const result = await service.digitization.revert(
       lightboxScan.id,
       lightboxScan.sourceRevision ?? '',
@@ -1294,7 +1291,7 @@ export function ScanStudioPage() {
   const deletePage = async () => {
     if (!deleteTarget) return;
     const currentTarget = scans.find((scan) => scan.id === deleteTarget.id) ?? deleteTarget;
-    if (isImmutableScan(currentTarget)) {
+    if (isImmutableStudioScan(currentTarget)) {
       setDeleteTarget(null);
       danger('Approved and active scan pages are immutable. An Admin must replace them.');
       return;
@@ -1394,15 +1391,13 @@ export function ScanStudioPage() {
         const eligibleRemain = remaining.some((page) => snapshot.eligibleIds.includes(page.id));
         if (!eligibleRemain) {
           clearResetDraft(fileId);
-          const keptApproved = remaining.filter(
-            (page) => !snapshot.isAdmin && page.status === 'Approved',
-          );
+          const keptProtectedPages = studioResetKeptPages(remaining, snapshot.isAdmin);
           const newPages = remaining.filter((page) => !snapshot.pageIds.includes(page.id));
           const addedPagesNote = newPages.length
             ? ` ${newPages.length} page(s) were added during reset and remain in the workspace.`
             : '';
           success(
-            `${keptApproved.length > 0 ? `Studio workspace reset. ${keptApproved.length} approved page(s) were kept.` : 'Studio workspace reset.'}${addedPagesNote} Stored document attachments and built PDFs were left unchanged.`,
+            `${keptProtectedPages.length > 0 ? `Studio workspace reset. ${keptProtectedPages.length} approved or active page(s) were kept.` : 'Studio workspace reset.'}${addedPagesNote} Stored document attachments and built PDFs were left unchanged.`,
           );
         } else {
           setResetNotice(

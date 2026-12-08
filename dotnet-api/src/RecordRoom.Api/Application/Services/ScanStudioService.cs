@@ -861,12 +861,13 @@ public sealed class ScanStudioService(
             }
 
             var currentSources = await ApprovedBuildSourcesAsync(file.Barcode, ct);
-            if (!SameBuildSources(sources, currentSources))
+            if (!SameBuildSources(sources, currentSources)
+                || !await BuildSourceContentMatchesAsync(currentSources, provenancePages, ct))
             {
                 await tx.RollbackAsync(ct);
                 await TryDeleteAsync(stored.Value.StorageKey);
                 return Result<DocumentDerivativeDto>.Fail(
-                    "Approved Studio pages changed during PDF generation. Review the latest source set and retry.", "fileId");
+                    "Approved Studio pages or their stored bytes changed during PDF generation. Review the latest source set and retry.", "fileId");
             }
 
             derivative = new DocumentDerivative
@@ -966,6 +967,39 @@ public sealed class ScanStudioService(
             && pair.First.Dpi == pair.Second.Dpi
             && pair.First.Enhancement == pair.Second.Enhancement
             && pair.First.DocumentSize == pair.Second.DocumentSize);
+
+    private async Task<bool> BuildSourceContentMatchesAsync(
+        IReadOnlyList<FileScanPage> sources,
+        IReadOnlyList<PdfPageProvenanceDto> provenancePages,
+        CancellationToken ct)
+    {
+        var hashesByScanId = provenancePages
+            .Where(page => page.ScanId.HasValue && !string.IsNullOrWhiteSpace(page.SourceSha256))
+            .ToDictionary(page => page.ScanId!.Value, page => page.SourceSha256!, EqualityComparer<long>.Default);
+        foreach (var page in sources)
+        {
+            if (!hashesByScanId.TryGetValue(page.Id, out var expectedHash)) return false;
+            var key = page.ProcessedStorageKey ?? page.StorageKey;
+            if (string.IsNullOrWhiteSpace(key)) return false;
+            try
+            {
+                await using var stream = await documentStore.OpenReadAsync(key, ct);
+                if (stream is null) return false;
+                var bytes = await ReadStoredContentAsync(stream, ct);
+                var currentHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+                if (!string.Equals(currentHash, expectedHash, StringComparison.Ordinal)) return false;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex,
+                    "Could not revalidate approved Studio source {ScanId} for {Barcode} before PDF registration.",
+                    page.Id, page.Barcode);
+                return false;
+            }
+        }
+
+        return sources.Count == hashesByScanId.Count;
+    }
 
     private static string BuildSourceBlocker(FileScanPage page, string blocker) =>
         $"Cannot build PDF: approved scan #{page.Id} (sheet {page.PageNo}, version {page.Version}) {blocker}";

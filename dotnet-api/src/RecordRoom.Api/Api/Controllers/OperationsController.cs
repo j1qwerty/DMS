@@ -86,6 +86,16 @@ public class MovementsController(IReadService read) : ControllerBase
         CancellationToken ct = default) =>
         Results.Ok(ApiResponse<MovementDto[]>.Ok(await read.MovementsAsync(kind, search, limit, ct)));
 
+    [HttpGet("page")]
+    public async Task<IResult> Page(
+        [FromQuery] string? kind,
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default) =>
+        Results.Ok(ApiResponse<PagedResult<MovementDto>>.Ok(
+            await read.MovementsPageAsync(kind, search, page, pageSize, ct)));
+
     [HttpGet("file/{fileId:int}")]
     [Authorize(Policy = "perm:files.view")]
     public async Task<IResult> ForFile(int fileId, CancellationToken ct) =>

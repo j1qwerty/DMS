@@ -16,6 +16,8 @@ namespace RecordRoom.Api.Application.Services;
 public interface IReadService
 {
     Task<MovementDto[]> MovementsAsync(string? kind, string? search, int limit, CancellationToken ct = default);
+    Task<PagedResult<MovementDto>> MovementsPageAsync(
+        string? kind, string? search, int page, int pageSize, CancellationToken ct = default);
     Task<MovementDto[]> FileMovementsAsync(int fileId, CancellationToken ct = default);
     Task<AuditEntry[]> AuditAsync(string? action, string? actor, string? entity, string? group, string? search, int limit, CancellationToken ct = default);
     /// <summary>The "who opened which file" trail (§ round 3); gated by audit.fileViews.</summary>
@@ -61,15 +63,53 @@ public sealed class ReadService(AppDbContext db, ICacheService cache, IFileRefs 
                 || m.Detail.ToLower().Contains(needle));
         }
 
-        var rows = (await query.OrderByDescending(m => m.At)
+        var rows = (await query.OrderByDescending(m => m.At).ThenByDescending(m => m.Id)
             .Take(Math.Clamp(limit, 1, 1000)).ToListAsync(ct)).ToArray();
         return await fileRefs.EnrichAsync(rows.Select(ToMovement).ToArray(), ct);
+    }
+
+    public async Task<PagedResult<MovementDto>> MovementsPageAsync(
+        string? kind, string? search, int page, int pageSize, CancellationToken ct)
+    {
+        var query = db.Movements.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(kind) && kind != "All")
+        {
+            var parsed = Display.ParseMovement(kind);
+            if (parsed is not null)
+            {
+                var target = parsed.Value;
+                query = query.Where(m => m.Kind == target);
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var needle = search.Trim().ToLower();
+            var byNumber = db.Files.Where(f => f.FileNumber.ToLower().Contains(needle)).Select(f => f.Id);
+            query = query.Where(m =>
+                m.Barcode.ToLower().Contains(needle)
+                || byNumber.Contains(m.RecordFileId)
+                || m.Subject.ToLower().Contains(needle)
+                || m.Actor.ToLower().Contains(needle)
+                || m.From.ToLower().Contains(needle)
+                || m.To.ToLower().Contains(needle)
+                || m.Detail.ToLower().Contains(needle));
+        }
+
+        var total = await query.CountAsync(ct);
+        var size = Math.Clamp(pageSize, 1, 100);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)size));
+        var p = Math.Clamp(page, 1, lastPage);
+        var rows = await query.OrderByDescending(m => m.At).ThenByDescending(m => m.Id)
+            .Skip((p - 1) * size).Take(size).ToListAsync(ct);
+        var items = await fileRefs.EnrichAsync(rows.Select(ToMovement).ToArray(), ct);
+        var collectionTotal = await db.Movements.CountAsync(ct);
+        return new PagedResult<MovementDto>(items, total, p, size, collectionTotal);
     }
 
     public async Task<MovementDto[]> FileMovementsAsync(int fileId, CancellationToken ct)
     {
         var rows = await db.Movements.AsNoTracking().Where(m => m.RecordFileId == fileId)
-            .OrderByDescending(m => m.At).ToListAsync(ct);
+            .OrderByDescending(m => m.At).ThenByDescending(m => m.Id).ToListAsync(ct);
         return await fileRefs.EnrichAsync(rows.Select(ToMovement).ToArray(), ct);
     }
 

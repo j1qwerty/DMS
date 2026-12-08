@@ -345,8 +345,16 @@ export interface MovementQuery {
   limit?: number;
 }
 
+export interface MovementPageQuery {
+  kind?: MovementKind | 'All';
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}
+
 export interface MovementApi {
   list(query?: MovementQuery): Promise<MovementEvent[]>;
+  page(query?: MovementPageQuery): Promise<Page<MovementEvent>>;
   recent(limit?: number): Promise<MovementEvent[]>;
 }
 

@@ -238,6 +238,26 @@ describe('files.create', () => {
   });
 });
 
+describe('movements.page', () => {
+  it('returns a filtered total and only the requested stable newest-first page', async () => {
+    const all = await service.movements.list({ limit: 1_000 });
+    const matching = all.filter((event) => event.kind === 'Issue');
+    const first = await service.movements.page({ kind: 'Issue', page: 1, pageSize: 2 });
+    const second = await service.movements.page({ kind: 'Issue', page: 2, pageSize: 2 });
+
+    expect(first.total).toBe(matching.length);
+    expect(first.items).toEqual(matching.slice(0, 2));
+    expect(second.items).toEqual(matching.slice(2, 4));
+    expect(first.items.length).toBeLessThanOrEqual(2);
+  });
+
+  it('keeps list, file-specific reads, and recent helper returning arrays', async () => {
+    const latest = (await service.movements.list({ limit: 1 }))[0];
+    expect(Array.isArray(await service.movements.list({ fileId: latest.fileId }))).toBe(true);
+    expect(Array.isArray(await service.movements.recent(1))).toBe(true);
+  });
+});
+
 describe('issues.issueFiles', () => {
   const availableFiles = async (count: number) =>
     (await service.files.list({ status: 'Available', pageSize: 10 })).items.slice(0, count);

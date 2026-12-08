@@ -26,6 +26,7 @@ import type {
   LocationsApi,
   MediaApi,
   MovementApi,
+  MovementPageQuery,
   ReportsApi,
   ReportExportResult,
   ScanOcrSaveResult,
@@ -775,6 +776,23 @@ export const httpMovementsService: MovementApi = {
 
   async recent(limit = 10) {
     return httpMovementsService.list({ limit });
+  },
+
+  async page(query: MovementPageQuery = {}) {
+    const result = await get<Dto>(`/api/movements/page${qs({
+      kind: query.kind,
+      search: query.search,
+      page: query.page,
+      pageSize: query.pageSize,
+    })}`);
+    return {
+      items: list(result.items, toMovement),
+      total: num(result.total),
+      page: num(result.page),
+      pageSize: num(result.pageSize),
+      collectionTotal: num(result.collectionTotal),
+      collectionTotalKind: 'measured',
+    };
   },
 };
 
