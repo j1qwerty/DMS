@@ -1207,19 +1207,14 @@ public sealed class ScanStudioService(
         var storageKey = row.StorageKey;
         var label = $"{row.FileName} ({row.Status}) for {row.Barcode}";
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Derivatives.Remove(row);
+        if (!string.IsNullOrWhiteSpace(storageKey))
+            db.ProcessedScanBlobCleanups.Add(new ProcessedScanBlobCleanup { StorageKey = storageKey });
         await audit.LogAsync(db, AuditAction.Delete, "DocumentDerivative", row.Id.ToString(),
             row.Status.ToLowerInvariant(), "deleted", $"Removed deliverable build {label}", ct);
         await db.SaveChangesAsync(ct);
-
-        if (storageKey is not null)
-        {
-            try { await documentStore.DeleteAsync(storageKey, CancellationToken.None); }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Could not remove deliverable content {StorageKey}; the row is gone.", storageKey);
-            }
-        }
+        await tx.CommitAsync(ct);
 
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "deliverable.deleted", row.Id.ToString(),
             $"Deliverable build {row.FileName} removed for {row.Barcode}");
