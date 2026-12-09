@@ -72,6 +72,7 @@ public class RecordFileDocument
     public int? PageCount { get; set; }
     public string? OcrPagesJson { get; set; }
     public string? OcrCorrectedPagesJson { get; set; }
+    public string? OcrPageSourcesJson { get; set; }
     public DateTime? OcrProcessedAt { get; set; }
     public int OcrRevision { get; set; }
     public bool ImportToStudio { get; set; }
@@ -105,6 +106,7 @@ public class DocumentOcrJob
     public int PagesBlank { get; set; }
     public int PagesFailed { get; set; }
     public int PagesSkippedCorrections { get; set; }
+    public int PagesPreservedLegacy { get; set; }
     public string? PageOutcomesJson { get; set; }
     public int? ResultRevision { get; set; }
     public string? FailureCode { get; set; }

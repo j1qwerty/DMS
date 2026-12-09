@@ -72,7 +72,8 @@ public sealed class RecordFileDocumentsService(
             job.Model, job.Status, job.Stage,
             job.RequestedAt, job.StartedAt, job.FinishedAt, job.TotalPages, job.PagesCompleted,
             job.PagesSucceeded, job.PagesBlank, job.PagesFailed, job.PagesSkippedCorrections,
-            ReadPageOutcomes(job.PageOutcomesJson), job.ResultRevision, job.FailureCode);
+            ReadPageOutcomes(job.PageOutcomesJson), job.ResultRevision, job.FailureCode,
+            job.PagesPreservedLegacy);
 
     private static DocumentOcrPageOutcomeDto[] ReadPageOutcomes(string? json)
     {
@@ -579,12 +580,15 @@ public sealed class RecordFileDocumentsService(
 
         var pages = await ReadSavedOcrAsync(row, documentStore, logger, ct);
         var corrected = ReadCorrectedOcrPages(row);
+        var sources = ReadPageSources(row, pages);
         var hadText = pages.TryGetValue(pageNo, out var previous);
         var before = $"page={pageNo}; revision={row.OcrRevision}; saved={hadText}; manual={corrected.Contains(pageNo)}; characters={previous?.Length ?? 0}";
         pages[pageNo] = text;
         corrected.Add(pageNo);
+        sources[pageNo] = "manual";
         row.OcrPagesJson = JsonSerializer.Serialize(pages);
         row.OcrCorrectedPagesJson = JsonSerializer.Serialize(corrected);
+        row.OcrPageSourcesJson = JsonSerializer.Serialize(sources);
         row.OcrRevision++;
 
         await audit.LogAsync(db, AuditAction.Update, "RecordFileDocument", row.Id.ToString(), before,
@@ -665,6 +669,36 @@ public sealed class RecordFileDocumentsService(
         document.OcrCorrectedPagesJson is { } json
             ? JsonSerializer.Deserialize<HashSet<int>>(json) ?? []
             : [];
+
+    internal static Dictionary<int, string> ReadPageSources(
+        RecordFileDocument document, IReadOnlyDictionary<int, string> pages)
+    {
+        Dictionary<int, string> sources = [];
+        if (document.OcrPageSourcesJson is { } json)
+        {
+            try
+            {
+                sources = JsonSerializer.Deserialize<Dictionary<int, string>>(json) ?? [];
+            }
+            catch (JsonException)
+            {
+                sources = [];
+            }
+        }
+
+        var corrected = ReadCorrectedOcrPages(document);
+        foreach (var page in pages.Keys)
+        {
+            // Corrected markers remain authoritative for pre-provenance manual edits.
+            if (corrected.Contains(page)) sources[page] = "manual";
+            else if (!sources.TryGetValue(page, out var source)
+                || source is not ("machine" or "manual" or "legacy_unknown"))
+                sources[page] = "legacy_unknown";
+        }
+        foreach (var page in corrected)
+            sources[page] = "manual";
+        return sources;
+    }
 
     public async Task<PrivateDocumentContent?> OpenAsync(int fileId, long documentId, CancellationToken ct = default)
     {

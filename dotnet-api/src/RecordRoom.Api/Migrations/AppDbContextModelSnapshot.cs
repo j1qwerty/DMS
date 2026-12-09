@@ -622,6 +622,11 @@ namespace RecordRoom.Api.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
+                    b.Property<int>("PagesPreservedLegacy")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("PageOutcomesJson")
                         .HasColumnType("nvarchar(max)");
 
@@ -1898,6 +1903,9 @@ namespace RecordRoom.Api.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("OcrPagesJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("OcrPageSourcesJson")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime?>("OcrProcessedAt")

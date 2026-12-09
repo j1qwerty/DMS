@@ -313,6 +313,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.ToTable("RecordFileDocuments");
             e.Property(x => x.OcrRevision).IsConcurrencyToken();
+            e.Property(x => x.OcrPageSourcesJson).HasColumnType("nvarchar(max)");
             e.Property(x => x.OriginalFileName).HasMaxLength(255);
             e.Property(x => x.StorageKey).HasMaxLength(80);
             e.Property(x => x.ContentType).HasMaxLength(100);
@@ -342,6 +343,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.PagesBlank).HasDefaultValue(0);
             e.Property(x => x.PagesFailed).HasDefaultValue(0);
             e.Property(x => x.PagesSkippedCorrections).HasDefaultValue(0);
+            e.Property(x => x.PagesPreservedLegacy).HasDefaultValue(0);
             e.Property(x => x.PageOutcomesJson).HasColumnType("nvarchar(max)");
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId, x.RequestedAt });
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId })

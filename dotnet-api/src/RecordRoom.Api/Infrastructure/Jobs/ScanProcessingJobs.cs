@@ -1373,35 +1373,53 @@ public class ScanProcessingJobs(
         {
             var savedPages = await RecordFileDocumentsService.ReadSavedOcrAsync(doc, store, logger, ct);
             var legacyCorrectedPages = RecordFileDocumentsService.ReadCorrectedOcrPages(doc);
+            var legacySources = RecordFileDocumentsService.ReadPageSources(doc, savedPages);
             for (var page = 1; page <= job.PagesCompleted; page++)
             {
-                var outcome = legacyCorrectedPages.Contains(page)
-                    || !string.IsNullOrWhiteSpace(savedPages.GetValueOrDefault(page))
-                    ? "success"
-                    : "blank";
+                var outcome = legacyCorrectedPages.Contains(page) || legacySources.GetValueOrDefault(page) == "manual"
+                    ? "skipped_correction"
+                    : legacySources.GetValueOrDefault(page) == "legacy_unknown"
+                        ? "preserved_legacy"
+                        : !string.IsNullOrWhiteSpace(savedPages.GetValueOrDefault(page)) ? "success" : "blank";
                 priorOutcomes[page] = new DocumentOcrPageOutcome(page, outcome, null);
             }
             job.PageOutcomesJson = JsonSerializer.Serialize(priorOutcomes.Values.OrderBy(item => item.Page).ToArray());
             job.PagesSucceeded = priorOutcomes.Values.Count(item => item.Outcome == "success");
             job.PagesBlank = priorOutcomes.Values.Count(item => item.Outcome == "blank");
             job.PagesFailed = 0;
-            job.PagesSkippedCorrections = 0;
+            job.PagesSkippedCorrections = priorOutcomes.Values.Count(item => item.Outcome == "skipped_correction");
+            job.PagesPreservedLegacy = priorOutcomes.Values.Count(item => item.Outcome == "preserved_legacy");
             job.PagesCompleted = priorOutcomes.Count;
             await db.SaveChangesAsync(ct);
         }
 
-        // Manual corrections are terminal pages for this extraction pass. Persist them before
-        // extraction so the extractor can omit their source pages and progress remains unique.
+        // Existing manual and unknown-provenance pages are terminal for this pass.
+        // Persist outcomes before extraction so no old text (including blanks) is rewritten.
         var correctedPages = RecordFileDocumentsService.ReadCorrectedOcrPages(doc);
+        var savedOcrPages = await RecordFileDocumentsService.ReadSavedOcrAsync(doc, store, logger, ct);
+        var pageSources = RecordFileDocumentsService.ReadPageSources(doc, savedOcrPages);
         var outcomesChanged = false;
         var verifiedCorrectedPages = job.TotalPages is { } totalPages
             ? correctedPages.Where(page => page >= 1 && page <= totalPages)
-            : Enumerable.Empty<int>();
+            : correctedPages.Where(page => page > 0);
         foreach (var page in verifiedCorrectedPages)
         {
             if (priorOutcomes.GetValueOrDefault(page)?.Outcome != "skipped_correction")
             {
                 priorOutcomes[page] = new DocumentOcrPageOutcome(page, "skipped_correction", null);
+                outcomesChanged = true;
+            }
+        }
+        var verifiedLegacyPages = job.TotalPages is { } legacyTotalPages
+            ? savedOcrPages.Keys.Where(page => page >= 1 && page <= legacyTotalPages
+                && pageSources.GetValueOrDefault(page) == "legacy_unknown")
+            : savedOcrPages.Keys.Where(page => page > 0
+                && pageSources.GetValueOrDefault(page) == "legacy_unknown");
+        foreach (var page in verifiedLegacyPages)
+        {
+            if (priorOutcomes.GetValueOrDefault(page)?.Outcome != "preserved_legacy")
+            {
+                priorOutcomes[page] = new DocumentOcrPageOutcome(page, "preserved_legacy", null);
                 outcomesChanged = true;
             }
         }
@@ -1412,13 +1430,14 @@ public class ScanProcessingJobs(
             job.PagesBlank = priorOutcomes.Values.Count(item => item.Outcome == "blank");
             job.PagesFailed = priorOutcomes.Values.Count(item => item.Outcome == "failure");
             job.PagesSkippedCorrections = priorOutcomes.Values.Count(item => item.Outcome == "skipped_correction");
+            job.PagesPreservedLegacy = priorOutcomes.Values.Count(item => item.Outcome == "preserved_legacy");
             job.PagesCompleted = priorOutcomes.Count;
             await db.SaveChangesAsync(ct);
         }
         var completedPages = priorOutcomes.Count == 0 && string.IsNullOrWhiteSpace(job.PageOutcomesJson)
             ? null
             : priorOutcomes.Values
-                .Where(outcome => outcome.Outcome is "success" or "blank" or "skipped_correction")
+                .Where(outcome => outcome.Outcome is "success" or "blank" or "skipped_correction" or "preserved_legacy")
                 .Select(outcome => outcome.Page).ToArray();
         var (_, error) = await extractor.ExtractPagesAsync(
             sourceBytes, doc.ContentType, ct,
@@ -1455,6 +1474,7 @@ public class ScanProcessingJobs(
             var previousBlank = job.PagesBlank;
             var previousFailed = job.PagesFailed;
             var previousSkippedCorrections = job.PagesSkippedCorrections;
+            var previousPreservedLegacy = job.PagesPreservedLegacy;
             var previousOutcomes = job.PageOutcomesJson;
             for (var attempt = 1; attempt <= 3; attempt++)
             {
@@ -1462,27 +1482,34 @@ public class ScanProcessingJobs(
                 if (db.Entry(doc).State == EntityState.Detached)
                     throw new IOException("The OCR source was removed before the page could be saved.");
 
-                var isCorrected = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page);
-                if (!string.IsNullOrWhiteSpace(text) && !isCorrected)
+                var pages = await RecordFileDocumentsService.ReadSavedOcrAsync(doc, store, logger, cancellationToken);
+                var sources = RecordFileDocumentsService.ReadPageSources(doc, pages);
+                var source = sources.GetValueOrDefault(page);
+                var isCorrected = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
+                    || source == "manual";
+                var isLegacy = pages.ContainsKey(page) && source == "legacy_unknown";
+                if (!string.IsNullOrWhiteSpace(text) && !isCorrected && !isLegacy)
                 {
-                    var pages = await RecordFileDocumentsService.ReadSavedOcrAsync(
-                        doc, store, logger, cancellationToken);
                     if (pages.GetValueOrDefault(page) != text)
                     {
                         pages[page] = text!;
+                        sources[page] = "machine";
                         doc.OcrPagesJson = JsonSerializer.Serialize(pages);
+                        doc.OcrPageSourcesJson = JsonSerializer.Serialize(sources);
                         doc.OcrRevision++;
                     }
                 }
 
                 var outcomes = ReadDocumentPageOutcomes(job.PageOutcomesJson);
                 outcomes[page] = new DocumentOcrPageOutcome(
-                    page, isCorrected ? "skipped_correction" : outcome, isCorrected ? null : pageFailureCode);
+                    page, isCorrected ? "skipped_correction" : isLegacy ? "preserved_legacy" : outcome,
+                    isCorrected || isLegacy ? null : pageFailureCode);
                 job.PageOutcomesJson = JsonSerializer.Serialize(outcomes.Values.OrderBy(item => item.Page).ToArray());
                 job.PagesSucceeded = outcomes.Values.Count(item => item.Outcome == "success");
                 job.PagesBlank = outcomes.Values.Count(item => item.Outcome == "blank");
                 job.PagesFailed = outcomes.Values.Count(item => item.Outcome == "failure");
                 job.PagesSkippedCorrections = outcomes.Values.Count(item => item.Outcome == "skipped_correction");
+                job.PagesPreservedLegacy = outcomes.Values.Count(item => item.Outcome == "preserved_legacy");
                 job.PagesCompleted = outcomes.Count;
                 job.ResultRevision = doc.OcrRevision;
                 job.HeartbeatAt = DateTime.UtcNow;
@@ -1501,6 +1528,7 @@ public class ScanProcessingJobs(
                     job.PagesBlank = previousBlank;
                     job.PagesFailed = previousFailed;
                     job.PagesSkippedCorrections = previousSkippedCorrections;
+                    job.PagesPreservedLegacy = previousPreservedLegacy;
                     job.PageOutcomesJson = previousOutcomes;
                     if (attempt == 3)
                     {
@@ -1707,13 +1735,22 @@ public class ScanProcessingJobs(
             while (db.Entry(doc).State != EntityState.Detached)
             {
                 var pages = await RecordFileDocumentsService.ReadSavedOcrAsync(doc, store, logger, ct);
+                var sources = RecordFileDocumentsService.ReadPageSources(doc, pages);
                 if (extracted is not null)
                     foreach (var (page, text) in extracted)
                     {
-                        if (!pages.TryAdd(page, text) && rerun && !string.IsNullOrWhiteSpace(text)
-                            && !RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
-                            && pages[page] == saved.GetValueOrDefault(page))
+                        var source = sources.GetValueOrDefault(page);
+                        var isManual = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
+                            || source == "manual";
+                        var isLegacy = pages.ContainsKey(page) && source == "legacy_unknown";
+                        var hasPriorText = pages.TryGetValue(page, out var priorText);
+                        if (!isManual && !isLegacy && ((!hasPriorText)
+                            || (!string.IsNullOrWhiteSpace(text) && rerun && source == "machine"
+                                && priorText == saved.GetValueOrDefault(page))))
+                        {
                             pages[page] = text;
+                            sources[page] = "machine";
+                        }
                     }
 
                 if (importToStudio && studioPages.Count > 0)
@@ -1739,9 +1776,7 @@ public class ScanProcessingJobs(
                                 StorageKey = stored.StorageKey, ContentType = stored.ContentType,
                                 SizeBytes = stored.SizeBytes, Sha256 = stored.Sha256,
                                 OcrText = pages.GetValueOrDefault(page),
-                                OcrTextSource = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
-                                    ? "manual"
-                                    : pages.ContainsKey(page) ? "machine" : "legacy_unknown",
+                                OcrTextSource = sources.GetValueOrDefault(page) ?? "legacy_unknown",
                             };
                             db.ScanPages.Add(importedPage);
                             if (studioJob is not null)
@@ -1773,9 +1808,7 @@ public class ScanProcessingJobs(
                                 SizeBytes = stored.SizeBytes,
                                 Sha256 = stored.Sha256,
                                 OcrText = pages.GetValueOrDefault(page),
-                                OcrTextSource = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
-                                    ? "manual"
-                                    : pages.ContainsKey(page) ? "machine" : "legacy_unknown",
+                                OcrTextSource = sources.GetValueOrDefault(page) ?? "legacy_unknown",
                             });
                             studioJob.PagesImported++;
                             await db.SaveChangesAsync(ct);
@@ -1789,6 +1822,7 @@ public class ScanProcessingJobs(
                 }
 
                 doc.OcrPagesJson = JsonSerializer.Serialize(pages);
+                doc.OcrPageSourcesJson = JsonSerializer.Serialize(sources);
                 if (extracted is not null && extractionError is null) doc.OcrProcessedAt = DateTime.UtcNow;
                 doc.OcrRevision++;
                 if (studioJob is not null)

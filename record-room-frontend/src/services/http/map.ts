@@ -529,6 +529,12 @@ export function toDocumentOcrJob(dto: Record<string, unknown>): DocumentOcrJob {
       dto.pagesSkippedCorrections >= 0
         ? dto.pagesSkippedCorrections
         : undefined,
+    pagesPreservedLegacy:
+      typeof dto.pagesPreservedLegacy === 'number' &&
+      Number.isInteger(dto.pagesPreservedLegacy) &&
+      dto.pagesPreservedLegacy >= 0
+        ? dto.pagesPreservedLegacy
+        : undefined,
     pageOutcomes: Array.isArray(dto.pageOutcomes)
       ? dto.pageOutcomes.flatMap((item) => {
           if (typeof item !== 'object' || item === null || Array.isArray(item)) return [];
@@ -540,7 +546,8 @@ export function toDocumentOcrJob(dto: Record<string, unknown>): DocumentOcrJob {
             kind !== 'success' &&
             kind !== 'blank' &&
             kind !== 'failure' &&
-            kind !== 'skipped_correction'
+            kind !== 'skipped_correction' &&
+            kind !== 'preserved_legacy'
           )
             return [];
           return [

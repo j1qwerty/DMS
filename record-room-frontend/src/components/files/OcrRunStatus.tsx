@@ -67,6 +67,12 @@ export function DocumentOcrRunStatus({
     job.pagesSkippedCorrections >= 0
       ? job.pagesSkippedCorrections
       : null;
+  const preservedLegacy =
+    typeof job.pagesPreservedLegacy === 'number' &&
+    Number.isInteger(job.pagesPreservedLegacy) &&
+    job.pagesPreservedLegacy >= 0
+      ? job.pagesPreservedLegacy
+      : null;
   let label: string;
   if (job.status === 'Queued') label = 'Queued for OCR';
   else if (job.status === 'Running') label = 'Recognizing document…';
@@ -81,6 +87,10 @@ export function DocumentOcrRunStatus({
           skippedCorrections === null
             ? ''
             : ` · ${skippedCorrections} skipped to preserve manual corrections`
+        }${
+          preservedLegacy === null
+            ? ''
+            : ` · ${preservedLegacy} preserved because prior origin is unknown`
         }`
       : null;
   const queuedStageDetail =

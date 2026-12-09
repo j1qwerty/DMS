@@ -594,7 +594,8 @@ public sealed record DocumentOcrJobDto(
     int PagesSkippedCorrections,
     DocumentOcrPageOutcomeDto[] PageOutcomes,
     int? ResultRevision,
-    string? FailureCode);
+    string? FailureCode,
+    int PagesPreservedLegacy = 0);
 
 public sealed record DocumentOcrPageOutcomeDto(int Page, string Outcome, string? FailureCode);
 
