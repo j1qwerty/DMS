@@ -1281,9 +1281,9 @@ Code change: SQL Server paged Worklist and Review search predicates explicitly c
 
 Manual acceptance remains pending; this slice has not been built or runtime-verified.
 
-## Batch 95 — bound attachment PDF OCR source memory (BE-03)
+## Batch 95 — bound legacy/import PDF OCR source memory (BE-03)
 
-Code change: attachment and Studio-import PDF processing copies the source stream to a GUID-named temporary PDF inside the private document root, enforcing the 48 MiB cap and calculating SHA-256 in the same streaming pass. Docnet/PDFium opens the temp path and renders one page at a time. The source stream closes before PDFium opens the temp artifact. Normal, exception and cancellation paths delete it; periodic cleanup removes only old GUID-matched OCR temp files after the 24-hour age and exclusive-open checks. Images retain the existing bounded byte-array path. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, OCR/SQL/runtime checks were run.
+Code change: the shared `ProcessDocumentAsync` path used by legacy attachment processing and Studio imports copies PDFs to a GUID-named temporary PDF inside the private document root, enforcing the 48 MiB cap and calculating SHA-256 in the same streaming pass. Docnet/PDFium opens the temp path and renders one page at a time. The source stream closes before PDFium opens the temp artifact. Normal, exception and cancellation paths delete it; periodic cleanup removes only old GUID-matched OCR temp files after the 24-hour age and exclusive-open checks. Images retain the existing bounded byte-array path. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, OCR/SQL/runtime checks were run. Durable tracked attachment jobs are covered in Batch 96.
 
 - **PDF limits and page memory:** Process a valid one-page, multi-page and configured-maximum PDF; confirm source SHA-256 stays identical and each page's saved OCR/outcome/revision becomes visible as it commits. Confirm a PDF above the page cap fails with the existing resource-limit result, and a source above 48 MiB fails without blank/success outcomes or source mutation. Include a PDF with already committed pages and resume; verify completed pages are skipped and missing/failed pages follow existing retry rules.
 - **Correction and Studio import compatibility:** Rerun a source containing a manually corrected page and confirm corrected text remains unchanged. Start stored-PDF Studio import with a matching source hash, interrupt between durable page checkpoints, resume, and confirm no duplicate rows/blobs. Change source bytes/hash before publication and confirm the job fails safely.
@@ -1291,6 +1291,17 @@ Code change: attachment and Studio-import PDF processing copies the source strea
 - **Image compatibility and platform:** Process a supported image below and above the 25M pixel limit; confirm image processing remains byte-array based and the pixel/48 MiB limits are unchanged. Repeat PDF OCR and cleanup on Windows and the Linux deployment target, including shutdown/cancellation while PDFium is active.
 
 Manual acceptance remains pending; BE-03 remains partial until the full finding and image-path/memory/runtime acceptance are complete.
+
+## Batch 96 — bound durable attachment PDF job memory (BE-03)
+
+Code change: `ProcessTrackedDocumentOcrAsync` now stages source PDFs to the same bounded temp file under the private document root used by Batch 95. It passes `pdfPath`/`pdfLength` to `ExtractPagesAsync`, then Docnet/PDFium renders one page at a time. The 48 MiB limit, incremental-copy semantics, temp disposal and stale-file sweep are shared. Image jobs still use the existing capped byte-array path. Per-page `RecordPageAsync` persistence, outcome counts, refresh hints, engine/language snapshots, correction guards, revision checks, resume selection and terminal mapping are unchanged. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Independent Luna high source review found no blocker. No tests, SQL Server, Hangfire or OCR runtime checks were run.
+
+- **Durable job progress/resume:** Queue a multi-page attachment OCR job and observe persisted per-page outcomes and saved text after each commit. Interrupt after one committed page, restart/retry, and confirm completed/blank/correction-skipped pages are not rerun while failed/incomplete pages follow existing retry behavior. Verify refreshed page text remains exact and the job's result revision/counters match persisted data.
+- **Source bounds and identity:** Verify a PDF at the 48 MiB cap hashes to the exact original bytes and is processed; an over-limit source reports `resource_limit` without changing saved text or falsely incrementing page outcomes. Change/deactivate the source version during a queued job and confirm existing source-version guards reject stale work.
+- **Temp lifetime:** Observe the PDF temp inside the private root only while the job runs. Confirm cleanup after success, page/provider failure, timeout and cancellation. Verify interrupted leftovers are removed only after 24 hours and exclusive access; active/recent files remain. Repeat the queued/running path on Windows and Linux deployment storage.
+- **Correction/image regression:** Rerun a manually corrected page and confirm its saved correction remains and the job reports `skipped_correction`. Process one supported image and verify it uses the bounded byte path with unchanged 25M pixel and 48 MiB limits.
+
+Manual acceptance remains pending; BE-03 remains partial until these OCR/SQL and broader end-to-end scenarios pass.
 
 ## Batch 92 — direct Studio page positioning (FE-10)
 
