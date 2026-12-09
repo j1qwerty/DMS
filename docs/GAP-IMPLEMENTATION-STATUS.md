@@ -25,6 +25,7 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `60f2de5` `feat(ocr): backfill legacy docs to durable jobs (BE-02)` | BE-02 | Startup keyset sweep creates stable-ID durable OCR jobs for unprocessed non-Studio legacy attachments with exact source/engine snapshots and dispatch recovery; Studio-import rows stay on their importer path. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Luna high source review found no blocker. No tests/SQL/Hangfire runtime checks. | See Batch 97; verify 100-row paging, stable restart/backfill, dispatch recovery, prior terminal job skip, import isolation, manual retry and legacy Hangfire overlap. |
 | `e2973bb` `fix(ocr): bound tracked PDF job memory (BE-03)` | BE-03, BE-12 | Durable tracked attachment OCR now uses the bounded private temp PDF path; per-page persistence/outcomes, resume and correction checks remain unchanged. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled); Luna high source review found no blocker. No tests/OCR/SQL runtime checks. | See Batch 96 for SQL Server/Hangfire page-progress, restart, correction, source-cap and temp-file cleanup scenarios. |
 | `6aa6477` `fix(ocr): stage attachment PDFs off heap (BE-03)` | BE-03, BE-12 | Attachment/Studio-import PDFs are copied to a generated temp PDF in private storage with a streaming 48 MiB cap and SHA-256; PDFium uses a file path and rasterizes one page at a time. Temp cleanup covers success/failure/cancellation and stale-file sweep. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Luna high source review found no blocker. No tests or OCR/SQL runtime checks. | See Batch 95; verify byte/page caps, hash parity, resume/correction, cancellation/cleanup, image path and Windows/Linux file semantics. |
 | `e372092` `fix(storage): retry replaced Studio scan cleanup (BE-11/12)` | BE-11, BE-12 | Successful Studio Replace now inserts exact intents for superseded original/processed scan blobs in the same transaction as publication. Reconciler checks all durable references and active scan OCR jobs, then defers/retries safely. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests or SQL/runtime checks. | See Batch 94 in the manual plan; verify transaction rollback, durable retry, every reference type and lease/backoff. |
@@ -137,7 +138,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | PARTIAL | `c657b80` (plus `429c8b6`, `d94dbb5`, `2afe223` and `7464786`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18` and `96fea23`) |
-| BE-02 | PARTIAL | `c9635b9` (plus `a0fd853`, `56ef388` and `bb885b3`) |
+| BE-02 | PARTIAL | `60f2de5` (plus `c9635b9`, `a0fd853`, `56ef388` and `bb885b3`) |
 | BE-03 | PARTIAL | `e2973bb` (plus `6aa6477`, `dd2450b`, `ef43938` and `fdefa70`) |
 | FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762`, `e5dfc18` and `fdefa70`) |
 | FE-05 | PARTIAL | `a5a5c3f` (plus `672128d` and `1884677`) |

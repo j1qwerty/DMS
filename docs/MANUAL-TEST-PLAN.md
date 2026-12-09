@@ -1271,6 +1271,19 @@ Code commit: `8d70315` `fix(reports): clarify UTC timestamps (BE-15B)`. `dotnet 
 
 Manual acceptance remains pending; this slice is build-verified but has not been runtime-verified.
 
+## Batch 97 — backfill legacy attachments into durable OCR jobs (BE-02)
+
+Code change: the startup `QueueUnprocessedDocumentsAsync` keyset now sends only unprocessed non-Studio attachments without any OCR job history through durable `DocumentOcrJob` creation. Each job snapshots document and record IDs, immutable source version, engine/language/model (or leaves legacy-null snapshot when selector resolution fails), request timestamp and known page count. A stable SHA-256-derived job GUID makes repeated startup scans idempotent after completion. Job creation is capped at the existing 100-row keyset page and dispatch uses the existing conditional worker claim and minutely reconciler. `ImportToStudio` rows remain on the existing page-import worker. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Luna high source review found no blocker. No tests, SQL/Hangfire/API runtime checks were run.
+
+- **Legacy non-Studio records:** Seed more than 100 pre-upgrade attachments with `OcrProcessedAt == null` and no `DocumentOcrJob`; verify the first sweep materializes at most 100 jobs and advances by stable ID, and every eligible record eventually receives one durable job with exact source version and engine snapshot. Include PDFs with unknown page count and images with one page.
+- **Idempotency and history:** Restart/resubmit the sweep from ID 0 after a backfill job is Queued, Running, Completed and Failed. Confirm no duplicate history/job is created for each document and the deterministic backfill ID remains stable. Confirm a terminal failed backfill remains visible and is retried only through the existing explicit owner action.
+- **Dispatch/recovery:** Force job enqueue outage after durable row commit and restart/reconcile; verify `LastEnqueuedAt` allows recovery, worker claims only once, attempts/heartbeat progress and page outcomes/text survive restart. Race two startup sweep invocations and verify one stable row wins.
+- **Importer isolation:** For `ImportToStudio` attachments, confirm the legacy/import worker still creates scan pages and does not create an attachment-only backfill OCR job; verify page counts, OCR text and existing import recovery behavior remain unchanged.
+- **Legacy worker overlap:** Leave a pre-upgrade legacy Hangfire extraction queued while the backfill sweep runs. Observe whether the legacy and durable workers serialize on the shared OCR lock; verify the saved result/corrections stay valid. A one-off redundant OCR pass remains possible if the old job completes just after the final source recheck and before durable job insertion; record actual outcome and ensure no duplicate pages or overwritten manual corrections.
+- **Retry semantics:** For a record with an existing terminal `DocumentOcrJob`, verify startup does not create a new job. Trigger retry explicitly in the owner-facing workflow and confirm it creates/reuses the intended active job and exposes progress.
+
+Manual acceptance remains pending; BE-02 remains partial pending SQL Server/Hangfire and legacy-upgrade acceptance.
+
 ## Batch 93 — remove per-row case conversion from worklist search (BE-13)
 
 Code change: SQL Server paged Worklist and Review search predicates explicitly collate the same four fields to `Latin1_General_100_CI_AS` rather than applying `LOWER()` to each searched column. This keeps matching case-insensitive even if the database default is case-sensitive, and accent-sensitive like the selected collation. Other providers retain explicit case folding. Matching remains substring-based. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests or SQL/API runtime checks were run.
