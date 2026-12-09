@@ -1371,3 +1371,14 @@ Code commit: `fc4dcbd` `fix(ocr): preserve unknown attachment text (BE-04)`. Mig
 - **Studio import and UI:** Import an attachment into Studio and confirm imported scan text/source remains consistent with attachment provenance. Verify old clients tolerate the additive DTO counter and the OCR status shows a distinct preserved-legacy count without mislabeling it as a correction or OCR success.
 
 Manual acceptance remains pending. BE-04 is build-verified only; do not mark the finding fully accepted before SQL Server migration, durable-job and legacy-worker scenarios are completed.
+
+## Batch 99 — durable blob cleanup after Studio reset (FE-28)
+
+Code commit: `c695e61` `fix(studio): retry reset blob cleanup (FE-28)`. No migration was needed; it uses the existing `ProcessedScanBlobCleanups` table and reconciler. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). No tests, SQL/API/storage runtime or browser checks were run.
+
+- **Reset transaction and rollback:** Reset a workspace with multiple original/processed scan blobs. Confirm each distinct exact storage key receives one cleanup intent in the same transaction that removes selected scan rows and writes audit events. Force an exception before commit; verify scan rows remain and no cleanup intents from that reset persist.
+- **Retry and idempotency:** Force storage deletion to fail after a successful reset. Verify the intent remains with retry/backoff state and a later reconciler pass deletes/completes it. Simulate worker interruption after blob deletion but before intent completion; verify a retry safely handles an already absent blob. Run two reconciler workers against one cleanup-intent row and confirm only the lease owner processes it.
+- **Reference protection:** Before reconciliation, attach an intent key to a current scan reference or active OCR source and confirm it is retained/deferred; remove the reference and confirm a later pass deletes it. Verify unrelated keys are never considered.
+- **Data isolation:** Confirm reset cleanup never deletes original attachment documents, maps, derivatives, staged/import PDFs or built deliverable PDFs. Verify workspace revision, approved-page guard, returned remaining membership and audit records are unchanged.
+
+Manual acceptance remains pending. FE-28 is build-verified only; do not mark reset fully accepted before SQL-backed transaction/retry and UI conflict scenarios are completed.
