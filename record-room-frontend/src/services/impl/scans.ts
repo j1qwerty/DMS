@@ -10,7 +10,15 @@
  * `Duplicate`.
  */
 
-import { err, ok, type ScanApi, type CompressionTarget } from '../contracts';
+import {
+  err,
+  ok,
+  type Result,
+  type ScanApi,
+  type CompressionTarget,
+  type PdfBuildPreflight,
+  type PdfBuildSource,
+} from '../contracts';
 import { newId, store, timestamp } from '../store';
 import type { FileScan } from '../../types';
 import { log } from './audit';
@@ -30,6 +38,26 @@ import { groupPendingByFile } from '../../lib/reviewGroup';
 import { buildLevelEstimates, COMPRESSION_LEVELS } from '../../lib/compression-levels';
 
 const DOCUMENT_SIZES = ['A0', 'A1', 'A2', 'A3', 'A4', 'Other'];
+
+function approvedBuildPages(rows: FileScan[]): FileScan[] {
+  const latestApproved = new Map<number, FileScan>();
+  for (const row of rows.filter((scan) => scan.status === 'Approved')) {
+    const current = latestApproved.get(row.pageNo);
+    if (
+      !current ||
+      row.version > current.version ||
+      (row.version === current.version && row.id.localeCompare(current.id) > 0)
+    ) {
+      latestApproved.set(row.pageNo, row);
+    }
+  }
+  return [...latestApproved.values()].sort(
+    (a, b) =>
+      (a.orderIndex ?? a.pageNo) - (b.orderIndex ?? b.pageNo) ||
+      a.pageNo - b.pageNo ||
+      a.version - b.version,
+  );
+}
 
 function decorate(row: FileScan, fileId: string, fileNumber?: string): FileScan {
   return { ...row, fileId, fileNumber: fileNumber ?? row.fileNumber };
@@ -1217,6 +1245,45 @@ export const scansService: ScanApi = {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
   },
 
+  async pdfBuildPreflight(fileId): Promise<Result<PdfBuildPreflight>> {
+    const file = await filesService.get(fileId);
+    if (!file) return err('File not found.', 'fileId');
+    const pages = approvedBuildPages(await scansService.list(fileId));
+    const blockers = pages.length === 0
+      ? ['No approved scan pages are available to build from.']
+      : [];
+    const sources: PdfBuildSource[] = pages.map((page, index) => {
+      const blocker = page.hasDocument ? null : 'No stored scan bytes are registered for this page.';
+      if (blocker) blockers.push(`Page ${page.pageNo}, version ${page.version}: ${blocker}`);
+      return {
+        scanId: page.id,
+        outputPage: index + 1,
+        sheetNumber: page.pageNo,
+        version: page.version,
+        filename: page.filename,
+        sourceVariant: page.hasProcessed ? 'processed' : 'original',
+        sourceBytesAvailable: page.hasDocument === true,
+        sizeBytes: page.sizeBytes ?? null,
+        hasSavedOcrText: Boolean(page.ocrText?.trim()),
+        blocker,
+      };
+    });
+    const checkedSourceBytes = sources.reduce(
+      (total, source) => total + (source.sourceBytesAvailable ? (source.sizeBytes ?? 0) : 0),
+      0,
+    );
+    return ok({
+      source: 'local-demo',
+      approvedPageCount: pages.length,
+      canBuild: pages.length > 0 && sources.every((source) => source.sourceBytesAvailable),
+      checkedSourceBytes,
+      notice:
+        'Local demo checks registered scan-byte state only. The API verifies stored bytes and build limits again when you build.',
+      blockers,
+      sources,
+    });
+  },
+
   async buildPdf(fileId, filename, remarks, operationId) {
     const file = await filesService.get(fileId);
     if (!file) return err('File not found.', 'fileId');
@@ -1237,24 +1304,7 @@ export const scansService: ScanApi = {
             );
       }
     }
-    const approved = (await scansService.list(fileId)).filter((row) => row.status === 'Approved');
-    const latestApproved = new Map<number, FileScan>();
-    for (const row of approved) {
-      const current = latestApproved.get(row.pageNo);
-      if (
-        !current ||
-        row.version > current.version ||
-        (row.version === current.version && row.id.localeCompare(current.id) > 0)
-      ) {
-        latestApproved.set(row.pageNo, row);
-      }
-    }
-    const pages = [...latestApproved.values()].sort(
-      (a, b) =>
-        (a.orderIndex ?? a.pageNo) - (b.orderIndex ?? b.pageNo) ||
-        a.pageNo - b.pageNo ||
-        a.version - b.version,
-    );
+    const pages = approvedBuildPages(await scansService.list(fileId));
     if (pages.length === 0) {
       return err(
         'No approved scan pages are available to build from. Review the Studio pages first.',

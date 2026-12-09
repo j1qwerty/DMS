@@ -533,6 +533,22 @@ export function ScanStudioPage() {
     fileName: string;
     remarks: string;
   } | null>(null);
+  const {
+    data: buildPreflight,
+    loading: buildPreflightLoading,
+    error: buildPreflightError,
+    reload: reloadBuildPreflight,
+  } = useQuery(
+    async () => {
+      if (!buildingPdf || !fileId) return null;
+      const result = await service.digitization.pdfBuildPreflight(fileId);
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    },
+    [buildingPdf, fileId],
+    null,
+    ['digitization'],
+  );
   const buildOperationStorageKey =
     fileId && user
       ? `recordroom:studio:pdf-build:${user.id}:${fileId}`
@@ -1130,6 +1146,7 @@ export function ScanStudioPage() {
       } else {
         setError(result.error ?? 'The PDF could not be built.');
         setBuildBlockerError(result.error ?? null);
+        reloadBuildPreflight();
       }
     } catch (cause) {
       setError(
@@ -1137,6 +1154,7 @@ export function ScanStudioPage() {
           ? `The build response could not be confirmed: ${cause.message}. Retry this same request to safely recover the result.`
           : 'The build response could not be confirmed. Retry this same request to safely recover the result.',
       );
+      reloadBuildPreflight();
     } finally {
       setBusy(false);
     }
@@ -3099,6 +3117,117 @@ export function ScanStudioPage() {
         title="Save as Deliverable PDF"
         description={`Compile a deliverable PDF from ${buildablePageCount} latest approved scan page(s). Pending pages remain pending until separately reviewed.`}
       >
+        {buildingPdf && (
+          <section
+            aria-labelledby="studio-build-preflight-title"
+            className="mb-5 space-y-3 rounded-xl border border-base bg-[var(--rr-bg)] p-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 id="studio-build-preflight-title" className="text-sm font-semibold">
+                  Build readiness
+                </h2>
+                <p className="muted mt-1 text-xs">
+                  Check the server-selected approved-page order and source availability before building.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={buildPreflightLoading || busy}
+                onClick={() => reloadBuildPreflight()}
+              >
+                {buildPreflightLoading ? 'Checking…' : 'Refresh readiness'}
+              </Button>
+            </div>
+            {buildPreflightLoading ? (
+              <p className="muted text-xs" role="status">Checking approved pages and stored bytes…</p>
+            ) : buildPreflightError ? (
+              <p className="text-xs text-[var(--rr-danger)]" role="alert">
+                Readiness could not be checked: {buildPreflightError} Build PDF will still recheck
+                eligibility and bytes when submitted.
+              </p>
+            ) : buildPreflight ? (
+              <div className="space-y-3" role="status" aria-live="polite">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                  <p className="font-semibold">
+                    {buildPreflight.source === 'local-demo' ? 'Local demo check' : 'Server check'}
+                    {' · '}
+                    {buildPreflight.canBuild
+                      ? `${buildPreflight.approvedPageCount} approved source page(s) currently pass availability checks.`
+                      : `${buildPreflight.blockers.length} blocker(s) found.`}
+                  </p>
+                  {buildPreflight.checkedSourceBytes > 0 && (
+                    <span className="muted tabular-nums">
+                      {Math.ceil(buildPreflight.checkedSourceBytes / (1024 * 1024))} MiB checked
+                    </span>
+                  )}
+                </div>
+                <p className="muted text-xs">{buildPreflight.notice}</p>
+                {buildPreflight.blockers.length > 0 && (
+                  <ul className="list-disc space-y-1 pl-5 text-xs text-[var(--rr-danger)]">
+                    {buildPreflight.blockers.map((blocker, index) => (
+                      <li key={`${index}:${blocker}`}>{blocker}</li>
+                    ))}
+                  </ul>
+                )}
+                {buildPreflight.sources.length > 0 && (
+                  <ol className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-base p-2">
+                    {buildPreflight.sources.map((source) => {
+                      const matchingScan = scans.find(
+                        (scan) =>
+                          scan.id === source.scanId &&
+                          scan.pageNo === source.sheetNumber &&
+                          scan.version === source.version,
+                      );
+                      return (
+                        <li
+                          key={source.scanId}
+                          className="flex flex-wrap items-center justify-between gap-2 border-b border-base py-1.5 last:border-b-0"
+                        >
+                          <span className="min-w-0 flex-1 text-xs">
+                            <span className="font-semibold">
+                              Output {source.outputPage} · Sheet {source.sheetNumber} · v{source.version}
+                            </span>
+                            <span className="muted ml-1">
+                              {source.sourceVariant} · {source.filename}
+                              {source.hasSavedOcrText ? ' · saved OCR' : ' · no saved OCR'}
+                            </span>
+                            {source.blocker && (
+                              <span className="mt-0.5 block text-[var(--rr-danger)]">
+                                {source.blocker}
+                              </span>
+                            )}
+                          </span>
+                          <span className="flex items-center gap-2">
+                            <span className={source.sourceBytesAvailable ? 'text-emerald-700 dark:text-emerald-300' : 'text-[var(--rr-danger)]'}>
+                              {source.sourceBytesAvailable ? 'Bytes available' : 'Blocked'}
+                            </span>
+                            {matchingScan && (
+                              <button
+                                type="button"
+                                className="focus-ring rounded px-1.5 py-1 font-semibold underline underline-offset-2"
+                                onClick={() => setLightboxId(matchingScan.id)}
+                                aria-label={`Open Studio sheet ${source.sheetNumber}, version ${source.version}`}
+                              >
+                                Open page
+                              </button>
+                            )}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                <p className="muted text-[11px]">
+                  This snapshot is advisory. The build reselects approved pages and rechecks current
+                  bytes, source order and size limits; it can still fail if the workspace changes.
+                </p>
+              </div>
+            ) : null}
+          </section>
+        )}
         {buildingPdf && (
           <BuildDeliverablePdfForm
             defaultName={buildSubmittedPayload?.fileName ?? defaultBuildName}

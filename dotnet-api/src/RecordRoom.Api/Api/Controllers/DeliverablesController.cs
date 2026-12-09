@@ -31,6 +31,11 @@ public class DeliverablesController(IScanStudioService studio, AppDbContext? db 
         Results.Ok(ApiResponse<DocumentDerivativeDto[]>.Ok(await studio.ListPdfsAsync(fileId, ct)));
 
     [Authorize(Policy = "perm:studio.use")]
+    [HttpGet("preflight")]
+    public async Task<IResult> Preflight(int fileId, CancellationToken ct) =>
+        ApiResults.FromResult(await studio.PdfBuildPreflightAsync(fileId, ct));
+
+    [Authorize(Policy = "perm:studio.use")]
     [HttpPost]
     public async Task<IResult> Build(int fileId, DeliverablePdfInput input, CancellationToken ct) =>
         ApiResults.FromResult(await studio.BuildPdfAsync(fileId, input, ct));

@@ -385,6 +385,28 @@ public sealed record DocumentDerivativeDto(
     string? TextLayerOutcome = null,
     Guid? BuildOperationId = null);
 
+/// <summary>Advisory source-byte readiness snapshot for a Studio PDF build.</summary>
+public sealed record DeliverablePdfBuildPreflightDto(
+    int FileId,
+    int ApprovedPageCount,
+    bool CanBuild,
+    long CheckedSourceBytes,
+    string Notice,
+    string[] Blockers,
+    DeliverablePdfBuildSourceDto[] Sources);
+
+public sealed record DeliverablePdfBuildSourceDto(
+    long ScanId,
+    int OutputPage,
+    int SheetNumber,
+    int Version,
+    string FileName,
+    string SourceVariant,
+    bool SourceBytesAvailable,
+    long? SizeBytes,
+    bool HasSavedOcrText,
+    string? Blocker);
+
 /// <summary>One file-scoped snapshot of scan pages and generated PDF deliverables for review.</summary>
 public sealed record FileReviewStateDto(
     FileScanPageDto[] Scans,

@@ -512,6 +512,8 @@ export interface ScanApi {
   scanBlob(scanId: string, variant?: 'original' | 'processed'): Promise<Blob>;
   /** Generated PDF deliverables of one file, newest first. */
   listPdfs(fileId: string): Promise<DocumentDerivative[]>;
+  /** Advisory check of the ordered approved pages and stored source bytes. */
+  pdfBuildPreflight(fileId: string): Promise<Result<PdfBuildPreflight>>;
   /** Builds from approved pages; reuse operationId when retrying the same build. */
   buildPdf(
     fileId: string,
@@ -539,6 +541,29 @@ export interface ScanApi {
 export interface FileReviewState {
   scans: FileScan[];
   pdfs: DocumentDerivative[];
+}
+
+export interface PdfBuildPreflight {
+  source: 'api' | 'local-demo';
+  approvedPageCount: number;
+  canBuild: boolean;
+  checkedSourceBytes: number;
+  notice: string;
+  blockers: string[];
+  sources: PdfBuildSource[];
+}
+
+export interface PdfBuildSource {
+  scanId: string;
+  outputPage: number;
+  sheetNumber: number;
+  version: number;
+  filename: string;
+  sourceVariant: 'original' | 'processed';
+  sourceBytesAvailable: boolean;
+  sizeBytes: number | null;
+  hasSavedOcrText: boolean;
+  blocker: string | null;
 }
 
 /** What one OCR pass produced, and how. */

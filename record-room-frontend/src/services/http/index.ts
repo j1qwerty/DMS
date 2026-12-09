@@ -31,6 +31,7 @@ import type {
   ReportExportResult,
   ScanOcrSaveResult,
   FileDigitizationProgress,
+  PdfBuildPreflight,
   UploadsApi,
   UsersApi,
   AuditApi,
@@ -292,6 +293,27 @@ export const httpAuthService: AuthApi = {
 
 const str = (value: unknown): string =>
   value === null || value === undefined ? '' : String(value);
+
+const toPdfBuildPreflight = (dto: Dto): PdfBuildPreflight => ({
+  source: 'api',
+  approvedPageCount: num(dto.approvedPageCount),
+  canBuild: dto.canBuild === true,
+  checkedSourceBytes: num(dto.checkedSourceBytes),
+  notice: str(dto.notice),
+  blockers: Array.isArray(dto.blockers) ? dto.blockers.map(str) : [],
+  sources: list(dto.sources, (source) => ({
+    scanId: toId(num(source.scanId)),
+    outputPage: num(source.outputPage),
+    sheetNumber: num(source.sheetNumber),
+    version: num(source.version),
+    filename: str(source.fileName),
+    sourceVariant: source.sourceVariant === 'processed' ? 'processed' : 'original',
+    sourceBytesAvailable: source.sourceBytesAvailable === true,
+    sizeBytes: source.sizeBytes == null ? null : num(source.sizeBytes),
+    hasSavedOcrText: source.hasSavedOcrText === true,
+    blocker: typeof source.blocker === 'string' ? source.blocker : null,
+  })),
+});
 
 // -------------------------------------------------------------- locations
 
@@ -1297,6 +1319,15 @@ export const httpDigitizationService: ScanApi = {
   async listPdfs(fileId) {
     const dtos = await get<Dto[]>(`/api/files/${toApiId(fileId, 'file')}/pdf`);
     return dtos.map((dto) => toDerivative(dto));
+  },
+
+  async pdfBuildPreflight(fileId) {
+    try {
+      const dto = await get<Dto>(`/api/files/${toApiId(fileId, 'file')}/pdf/preflight`);
+      return ok(toPdfBuildPreflight(dto));
+    } catch (cause) {
+      return err(cause instanceof Error ? cause.message : 'Could not check PDF build readiness.');
+    }
   },
 
   async buildPdf(fileId, filename, remarks, operationId) {

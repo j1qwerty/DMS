@@ -53,6 +53,9 @@ public interface IScanStudioService
     /// <summary>Generated PDF deliverables of one file, newest first.</summary>
     Task<DocumentDerivativeDto[]> ListPdfsAsync(int fileId, CancellationToken ct = default);
 
+    /// <summary>Checks the current approved source order and byte availability before a build.</summary>
+    Task<Result<DeliverablePdfBuildPreflightDto>> PdfBuildPreflightAsync(int fileId, CancellationToken ct = default);
+
     /// <summary>Builds the PDF from the file's approved pages, in composition order.</summary>
     Task<Result<DocumentDerivativeDto>> BuildPdfAsync(int fileId, DeliverablePdfInput input, CancellationToken ct = default);
 
@@ -636,6 +639,113 @@ public sealed class ScanStudioService(
             .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
             .ToListAsync(ct);
         return rows.Select(d => ToDto(d, file)).ToArray();
+    }
+
+    public async Task<Result<DeliverablePdfBuildPreflightDto>> PdfBuildPreflightAsync(
+        int fileId, CancellationToken ct)
+    {
+        var file = await FileByIdAsync(fileId, ct);
+        if (file is null)
+            return Result<DeliverablePdfBuildPreflightDto>.Fail("File not found.", "fileId");
+
+        var sources = await ApprovedBuildSourcesAsync(file.Barcode, ct);
+        var blockers = sources.Count == 0
+            ? new List<string> { "No approved scan pages are available to build from." }
+            : new List<string>();
+        var sourceResults = new List<DeliverablePdfBuildSourceDto>(sources.Count);
+        long checkedSourceBytes = 0;
+
+        for (var index = 0; index < sources.Count; index++)
+        {
+            var page = sources[index];
+            var key = page.ProcessedStorageKey ?? page.StorageKey;
+            var sourceVariant = !string.IsNullOrWhiteSpace(page.ProcessedStorageKey)
+                && string.Equals(key, page.ProcessedStorageKey, StringComparison.Ordinal)
+                    ? "processed"
+                    : "original";
+            string? blocker = null;
+            long? sizeBytes = null;
+
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                blocker = "No stored scan is registered.";
+            }
+            else
+            {
+                var remainingBudget = MaxPdfBuildSourceBytes - checkedSourceBytes;
+                if (remainingBudget <= 0)
+                {
+                    blocker = $"The ordered source set exceeds the {MaxPdfBuildSourceBytes / (1024 * 1024)} MiB build limit.";
+                }
+                else
+                {
+                    var countLimit = Math.Min(documentStore.MaxUploadBytes, remainingBudget);
+                    try
+                    {
+                        await using var stream = await documentStore.OpenReadAsync(key, ct);
+                        if (stream is null)
+                        {
+                            blocker = "Stored scan bytes are missing.";
+                        }
+                        else
+                        {
+                            var countedBytes = await CountStagedContentAsync(stream, countLimit, ct);
+                            if (countedBytes == 0)
+                            {
+                                sizeBytes = 0;
+                                blocker = "Stored scan bytes are empty.";
+                            }
+                            else if (countedBytes > countLimit && countLimit == documentStore.MaxUploadBytes)
+                            {
+                                sizeBytes = countedBytes;
+                                blocker = $"This scan exceeds the {documentStore.MaxUploadBytes / (1024 * 1024)} MiB per-file limit.";
+                            }
+                            else if (countedBytes > countLimit)
+                            {
+                                sizeBytes = countedBytes;
+                                blocker = $"The ordered source set exceeds the {MaxPdfBuildSourceBytes / (1024 * 1024)} MiB build limit.";
+                            }
+                            else
+                            {
+                                sizeBytes = countedBytes;
+                                checkedSourceBytes += countedBytes;
+                            }
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        logger.LogWarning(ex,
+                            "Could not inspect approved Studio source {ScanId} for {Barcode} preflight.",
+                            page.Id, page.Barcode);
+                        blocker = "Stored scan bytes could not be read.";
+                    }
+                }
+            }
+
+            if (blocker is not null)
+                blockers.Add($"Page {page.PageNo}, version {page.Version}: {blocker}");
+
+            sourceResults.Add(new DeliverablePdfBuildSourceDto(
+                page.Id,
+                index + 1,
+                page.PageNo,
+                page.Version,
+                page.FileName,
+                sourceVariant,
+                blocker is null,
+                sizeBytes,
+                !string.IsNullOrWhiteSpace(page.OcrText),
+                blocker));
+        }
+
+        return Result<DeliverablePdfBuildPreflightDto>.Ok(new(
+            fileId,
+            sources.Count,
+            sources.Count > 0 && sourceResults.All(source => source.SourceBytesAvailable),
+            checkedSourceBytes,
+            "This is an advisory storage and size check. The build will reselect approved pages and revalidate bytes.",
+            blockers.ToArray(),
+            sourceResults.ToArray()));
     }
 
     public async Task<DocumentDerivativeDto[]> PendingPdfsAsync(string? search = null, CancellationToken ct = default)
