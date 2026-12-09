@@ -106,6 +106,18 @@ const guarded = (
   </RequirePermission>
 );
 
+const guardedFeature = (
+  Page: ComponentType,
+  permission: Parameters<typeof RequirePermission>[0]['permission'],
+  feature: Parameters<typeof RequireFeature>[0]['feature'],
+) => (
+  <RequirePermission permission={permission}>
+    <RequireFeature feature={feature}>
+      <Page />
+    </RequireFeature>
+  </RequirePermission>
+);
+
 export function App() {
   // In http mode the API says which features are on; the build-time flag is the fallback.
   useEffect(() => {
@@ -151,19 +163,11 @@ export function App() {
             <Route path="/search" element={guarded(KeyedSearchPage, 'files.view')} />
             <Route
               path="/rooms"
-              element={
-                <RequireFeature feature="recordRoom">
-                  {guarded(RoomsPage, 'locations.view')}
-                </RequireFeature>
-              }
+              element={guardedFeature(RoomsPage, 'locations.view', 'recordRoom')}
             />
             <Route
               path="/rooms/:roomId"
-              element={
-                <RequireFeature feature="recordRoom">
-                  {guarded(RoomDetailPage, 'locations.view')}
-                </RequireFeature>
-              }
+              element={guardedFeature(RoomDetailPage, 'locations.view', 'recordRoom')}
             />
             <Route path="/files" element={guarded(FilesPage, 'files.view')} />
             <Route path="/files/new" element={guarded(NewFilePage, 'files.create')} />
@@ -185,16 +189,16 @@ export function App() {
             <Route
               path="/files/:fileId/map"
               element={
-                <RequireFeature feature="maps">
-                  {guarded(FileDetailPage, 'files.view')}
-                </RequireFeature>
+                <RequirePermission permission="files.view">
+                  <RequireFeature feature="maps" disabledContent={<FileDetailPage />}>
+                    <FileDetailPage />
+                  </RequireFeature>
+                </RequirePermission>
               }
             />
             <Route
               path="/maps"
-              element={
-                <RequireFeature feature="maps">{guarded(MapsPage, 'files.view')}</RequireFeature>
-              }
+              element={guardedFeature(MapsPage, 'files.view', 'maps')}
             />
             {/* Round 6: one desk — the receipt log on the page, issue/return sections expand on demand. */}
             <Route path="/issue" element={guarded(IssueReturnDeskPage, 'issue.issue')} />
@@ -216,19 +220,11 @@ export function App() {
             />
             <Route
               path="/barcodes"
-              element={
-                <RequireFeature feature="barcode">
-                  {guarded(BarcodesPage, 'barcodes.print')}
-                </RequireFeature>
-              }
+              element={guardedFeature(BarcodesPage, 'barcodes.print', 'barcode')}
             />
             <Route
               path="/scan"
-              element={
-                <RequireFeature feature="barcode">
-                  {guarded(ScanPage, 'digitization.upload')}
-                </RequireFeature>
-              }
+              element={guardedFeature(ScanPage, 'digitization.upload', 'barcode')}
             />
             <Route path="/digitization" element={guarded(DigitizationPage, 'digitization.view')} />
             {/* The register moved under Digitization as a tab; old links follow. */}
@@ -255,18 +251,12 @@ export function App() {
               <Route path="departments" element={guarded(DepartmentsPage, 'employees.view')} />
               <Route
                 path="locations"
-                element={
-                  <RequireFeature feature="recordRoom">
-                    {guarded(LocationsPage, 'locations.view')}
-                  </RequireFeature>
-                }
+                element={guardedFeature(LocationsPage, 'locations.view', 'recordRoom')}
               />
               <Route path="bulk-import" element={guarded(BulkImportPage, 'files.bulkImport')} />
               <Route
                 path="maps"
-                element={
-                  <RequireFeature feature="maps">{guarded(MapsPage, 'files.view')}</RequireFeature>
-                }
+                element={guardedFeature(MapsPage, 'files.view', 'maps')}
               />
               <Route path="audit" element={guarded(AuditPage, 'audit.view')} />
             </Route>
