@@ -83,6 +83,34 @@ public sealed class RealtimeSubscriptionRegistry(
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
 
+    /// <summary>Active authenticated connections for one role, for private direct notifications.</summary>
+    public string[] TrackedConnectionIds(string role) => connections
+        .Where(pair => string.Equals(pair.Value.Role, role, StringComparison.OrdinalIgnoreCase))
+        .Where(pair =>
+        {
+            lock (pair.Value.Gate) return pair.Value.Tracked && !pair.Value.Revoked;
+        })
+        .Select(pair => pair.Key)
+        .ToArray();
+
+    /// <summary>Notifies only this node's active connections for the reconciled role.</summary>
+    public async Task NotifyRolePermissionsChangedAsync(string role)
+    {
+        var connectionIds = TrackedConnectionIds(role);
+        if (connectionIds.Length == 0) return;
+
+        try
+        {
+            // The event carries no role, grant, or user data. Clients reload
+            // their own capabilities using their authenticated HTTP session.
+            await hub.Clients.Clients(connectionIds).SendAsync("permissions.changed");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not notify active connections after permission reconciliation for role {Role}.", role);
+        }
+    }
+
     /// <summary>
     /// Removes all session and subscribed group memberships known to this API
     /// node. The role lock serializes cleanup against subscribe/unsubscribe and

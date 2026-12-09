@@ -58,6 +58,7 @@ public sealed class RoleRealtimePermissionReconciler(
             flags.Apply(featureSettings);
 
             await subscriptions.ReconcileRoleAsync(normalizedRole, grants, flags, ct);
+            await subscriptions.NotifyRolePermissionsChangedAsync(normalizedRole);
         });
     }
 }

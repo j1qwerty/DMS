@@ -1464,3 +1464,15 @@ Code commit: `7f678cb` `fix(auth): reconcile role permissions across nodes (BE-0
 - Restart a node after a revision change; confirm startup reads the persisted revisions, reconciles local state, and later changes are detected. Stop SQL briefly or induce a poll failure; confirm passes remain sequential, failures are logged/retried, and the next successful poll converges. Check the configured poll interval at minimum, default and clamped maximum values.
 
 Manual acceptance remains pending. Cross-node convergence is eventual when Redis delivery is unavailable: allow the configured poll interval plus the time to read grants and reconcile active memberships.
+
+## Batch 107 — refresh active caller capabilities (FE-31)
+
+Code commit: pending. Frontend `pnpm build` passed (5,285 modules; known SignalR annotation and empty `pretext` warnings); API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Luna high independent source review found no blocker. No tests, browser, Redis/multi-node, HTTP runtime or SQL checks were run.
+
+- Open an authenticated session for each role that can be granted/revoked. Include one account without `audit.view`. Revoke a permission from an admin session and confirm the affected user's visible routes/actions refresh promptly through the capability endpoint without waiting for focus or the 60-second fallback. Restore the grant and confirm actions return.
+- Use two API nodes with Redis available, then repeat with Redis invalidation unavailable/missed so the role revision poller reconciles each node. Confirm every affected active session refreshes; sessions for other roles are not unnecessarily refreshed. Include newly connected, disconnected, revoked and reconnecting sessions.
+- Inspect the `permissions.changed` SignalR frame: it must have no payload or grant/role/user details. Confirm it targets only tracked, non-revoked connections for the reconciled role, and is delivered only after that node's cache/group reconciliation.
+- Confirm HTTP mode calls `/api/auth/me` after the event and updates the caller's capability state. Revoke a permission while its protected page is open; verify controls disappear and a direct protected API request is still denied even before the UI update. Local/demo adapter behavior must remain unchanged.
+- Disconnect SignalR during the grant change, reconnect, and confirm existing reconnect/focus/visibility/60-second refresh paths converge. Sign out or switch accounts while an event/request is in flight; confirm no previous caller's capability result is applied to the new session and listeners/timers are removed on unmount/StrictMode effect cleanup.
+
+Manual acceptance remains pending. FE-31 remains partial for capability readiness/guard states, recent-history privacy, deployment-specific sign-in and protected deep-link acceptance.

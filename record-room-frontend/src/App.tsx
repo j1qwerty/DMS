@@ -12,6 +12,7 @@ import { loadRuntimeFeatures } from './lib/features';
 import { apiBase } from './services/http/client';
 import { service } from './services';
 import { session } from './services/impl/session';
+import { realtime } from './services/realtime';
 
 /**
  * Routes are code-split so an operator opening the issue desk does not
@@ -133,12 +134,16 @@ export function App() {
     const refreshForTokenChange = () => {
       if (session.get()) void service.auth.refreshCapabilities();
     };
+    const unsubscribePermissionsChanged = realtime.onPermissionsChanged(() => {
+      if (session.get()) void service.auth.refreshCapabilities();
+    });
     const timer = window.setInterval(refresh, 60_000);
     window.addEventListener('focus', refresh);
     window.addEventListener('rr-auth-token-change', refreshForTokenChange);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
       window.clearInterval(timer);
+      unsubscribePermissionsChanged();
       window.removeEventListener('focus', refresh);
       window.removeEventListener('rr-auth-token-change', refreshForTokenChange);
       document.removeEventListener('visibilitychange', refreshWhenVisible);

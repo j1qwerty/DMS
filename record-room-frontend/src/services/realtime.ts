@@ -82,6 +82,7 @@ function normalizeResourceId(value: string | number): string | null {
 type Listener = (notification: Notification) => void;
 type ReconnectListener = () => void;
 type SessionRevokedListener = () => void;
+type PermissionsChangedListener = () => void;
 
 class RealtimeClient {
   private accessToken: string | null = null;
@@ -93,6 +94,7 @@ class RealtimeClient {
   private readonly listenerGroups = new Map<Listener, ReadonlySet<RealtimeGroup> | null>();
   private readonly reconnectListeners = new Set<ReconnectListener>();
   private readonly sessionRevokedListeners = new Set<SessionRevokedListener>();
+  private readonly permissionsChangedListeners = new Set<PermissionsChangedListener>();
   /** True after any successful connection, so a later wake/restart is a recovery. */
   private everConnected = false;
   /** Groups currently on the connection, so repeated joins are idempotent. */
@@ -203,10 +205,21 @@ class RealtimeClient {
     };
   }
 
+  /** Runs after the API reconciles live permissions for this connection's role. */
+  onPermissionsChanged(listener: PermissionsChangedListener): () => void {
+    this.permissionsChangedListeners.add(listener);
+    if (isHttpMode() && this.accessToken) void this.ensure();
+    return () => {
+      this.permissionsChangedListeners.delete(listener);
+      this.cancelRetryIfInactive();
+    };
+  }
+
   private hasActiveConsumers(): boolean {
     return (
       this.listeners.size > 0 ||
       this.reconnectListeners.size > 0 ||
+      this.permissionsChangedListeners.size > 0 ||
       this.desiredGroups().length > 0
     );
   }
@@ -539,6 +552,11 @@ class RealtimeClient {
           for (const listener of this.sessionRevokedListeners) listener();
         });
 
+        connection.on('permissions.changed', () => {
+          if (this.connection !== connection) return;
+          for (const listener of this.permissionsChangedListeners) listener();
+        });
+
         connection.onreconnected(() => {
           if (this.connection !== connection) return;
           this.refreshOverflowReconciliation();
@@ -624,6 +642,7 @@ class RealtimeClient {
     this.listenerGroups.clear();
     this.reconnectListeners.clear();
     this.sessionRevokedListeners.clear();
+    this.permissionsChangedListeners.clear();
     this.everConnected = false;
     this.tokenRevision += 1;
     this.clearRetryTimer();
