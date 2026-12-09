@@ -1479,7 +1479,7 @@ Manual acceptance remains pending. FE-31 remains partial for capability readines
 
 ## Batch 108 — reconcile feature settings across API nodes (BE-16)
 
-Code commit: pending. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL, multi-node, HTTP, SignalR, browser or deployment checks were run.
+Code commit: `697305c` `fix(config): reconcile feature switches across nodes (BE-16)`. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL, multi-node, HTTP, SignalR, browser or deployment checks were run.
 
 - Start two API nodes against one disposable SQL Server database. Change each feature switch through the Settings API on node A. Confirm node A's `/api/config`, gated routes and active subscription cleanup update immediately, then node B converges within `Permissions:RevisionPollIntervalSeconds` plus query/reconciliation time even if it misses the `features.updated` notification.
 - Test all four known keys (`barcode`, `recordRoom`, `maps`, `support`) individually and in one multi-key update. Confirm each snapshot is applied atomically, unrelated keys retain their values, disabled feature routes return the established response, and a restored switch re-admits only currently authorized subscriptions.
