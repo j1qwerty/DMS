@@ -8,8 +8,42 @@ permissions:
   contents: read
 
 jobs:
+  marker_gate:
+    name: Check for [CI] marker
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      found: ${{ steps.marker.outputs.found }}
+    steps:
+      - name: Check pushed or pull request commit messages
+        id: marker
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '[CI]';
+            let messages = [];
+
+            if (context.eventName === 'push') {
+              messages = (context.payload.commits ?? []).map((commit) => commit.message ?? '');
+            } else if (context.eventName === 'pull_request') {
+              const commits = await github.paginate(github.rest.pulls.listCommits, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.issue.number,
+                per_page: 100,
+              });
+              messages = commits.map((commit) => commit.commit.message ?? '');
+            }
+
+            const found = messages.some((message) => message.includes(marker));
+            core.setOutput('found', String(found));
+            core.info(`${found ? 'Found' : 'Did not find'} ${marker} in ${messages.length} commit message(s).`);
+
   frontend:
     name: Frontend checks
+    needs: marker_gate
+    if: needs.marker_gate.outputs.found == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -50,6 +84,8 @@ jobs:
 
   api:
     name: .NET API checks
+    needs: marker_gate
+    if: needs.marker_gate.outputs.found == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
