@@ -1382,3 +1382,14 @@ Code commit: `c695e61` `fix(studio): retry reset blob cleanup (FE-28)`. No migra
 - **Data isolation:** Confirm reset cleanup never deletes original attachment documents, maps, derivatives, staged/import PDFs or built deliverable PDFs. Verify workspace revision, approved-page guard, returned remaining membership and audit records are unchanged.
 
 Manual acceptance remains pending. FE-28 is build-verified only; do not mark reset fully accepted before SQL-backed transaction/retry and UI conflict scenarios are completed.
+
+## Batch 100 — durable cleanup after Studio workspace replacement (BE-12)
+
+Code commit: `ad3cdb2` `fix(studio): retry replaced workspace cleanup (BE-12)`. No migration was needed; the endpoint now records exact cleanup intents in the existing table and uses the existing reconciler. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). No tests, SQL Server/storage/API runtime, HTTP or browser checks were run.
+
+- **Rollback/publication:** Replace a workspace and verify superseded original/processed scan keys are recorded as exact cleanup intents in the same transaction as removing old membership and auditing. Force a transaction failure and confirm old membership remains and no cleanup intent from the failed replacement commits. Confirm staged membership becomes visible only according to the existing atomic replacement flow.
+- **Retry/recovery:** Force private-store delete failure and confirm the exact old-key intent remains retryable with lease/backoff; later success completes it. Interrupt after deletion but before intent completion and confirm retry tolerates an already absent blob. Run two reconciler workers against one intent row and confirm only the lease owner processes it.
+- **Reference safety:** Keep a cleanup key referenced by a staged/current scan row or active OCR job and confirm it is retained/deferred; remove the reference and confirm a later reconciliation can delete it. Confirm staged page blobs still open after replacement publication and are never included as superseded keys.
+- **Scope/compatibility:** Verify only distinct old original/processed scan keys are enqueued. Attachments, maps, derivatives, staged PDF imports and built deliverable PDFs remain readable. Check workspace revision, permission guard, response membership and audit history are unchanged.
+
+Manual acceptance remains pending. BE-12 is build-verified only; do not mark the broader finding fully accepted before SQL Server transaction/retry and Studio UI conflict scenarios are completed.
