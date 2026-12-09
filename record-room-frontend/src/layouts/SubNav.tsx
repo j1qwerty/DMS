@@ -44,7 +44,12 @@ const GROUPS: Group[] = [
     match: ['/rooms', '/barcodes'],
     tabs: [
       { label: 'Rooms', to: '/rooms', permission: 'locations.view', feature: 'recordRoom' },
-      { label: 'Barcode labels', to: '/barcodes', permission: 'barcodes.print', barcode: true },
+      {
+        label: 'Barcode labels',
+        to: '/barcodes',
+        permission: ['barcodes.print', 'files.view'],
+        barcode: true,
+      },
     ],
   },
 ];

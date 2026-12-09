@@ -244,6 +244,8 @@ export interface FileQuery {
 export interface FilesApi {
   list(query?: FileQuery): Promise<Page<RecordFile>>;
   get(id: string): Promise<RecordFile | null>;
+  /** Read the barcode payload for one file without exposing print queue access. */
+  filePreview(fileId: string): Promise<BarcodePayload | null>;
   byBarcode(barcode: string): Promise<RecordFile | null>;
   byShelf(shelfId: string): Promise<RecordFile[]>;
   shelfSummary(shelfId: string): Promise<ShelfFileSummary>;

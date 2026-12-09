@@ -52,22 +52,35 @@ export function BarcodesPage() {
   const [quantity, setQuantity] = useState(1);
   const { success, danger } = useFlash();
 
-  // Every read on this page crosses the network now: the location tree for the
-  // non-file subjects, the registry for file subjects, and the subject list for
-  // the picker. The picker resets the target on change, so no default is seeded.
-  const { data: subjects } = useQuery(() => service.barcodes.subjects(), [], EMPTY_SUBJECTS);
-  const availableSubjects = recordRoom ? subjects : subjects.filter((item) => item === 'File');
-  const activeSubject = availableSubjects.includes(subject)
-    ? subject
-    : (availableSubjects[0] ?? 'File');
+  // Preview-only access reads the searchable file registry and one exact file
+  // payload. Subject, location and print-job reads stay inside the print path.
+  const { data: subjects } = useQuery(
+    () => (canQueuePrint ? service.barcodes.subjects() : Promise.resolve(EMPTY_SUBJECTS)),
+    [canQueuePrint],
+    EMPTY_SUBJECTS,
+  );
+  const availableSubjects = canQueuePrint
+    ? recordRoom
+      ? subjects
+      : subjects.filter((item) => item === 'File')
+    : (['File'] as BarcodeSubject[]);
+  const activeSubject = canQueuePrint
+    ? availableSubjects.includes(subject)
+      ? subject
+      : (availableSubjects[0] ?? 'File')
+    : 'File';
   const { data: rooms } = useQuery(
-    () => (recordRoom ? service.locations.listRooms() : Promise.resolve(EMPTY_ROOMS)),
-    [recordRoom],
+    () =>
+      canQueuePrint && recordRoom
+        ? service.locations.listRooms()
+        : Promise.resolve(EMPTY_ROOMS),
+    [canQueuePrint, recordRoom],
     EMPTY_ROOMS,
   );
   const { data: areas } = useQuery(
-    () => (recordRoom ? service.locations.areas() : Promise.resolve(EMPTY_AREAS)),
-    [recordRoom],
+    () =>
+      canQueuePrint && recordRoom ? service.locations.areas() : Promise.resolve(EMPTY_AREAS),
+    [canQueuePrint, recordRoom],
     EMPTY_AREAS,
   );
   const {
@@ -84,8 +97,8 @@ export function BarcodesPage() {
     { ...EMPTY_FILES, pageSize: BARCODE_FILE_PAGE_SIZE },
   );
   const { data: jobs, reload: reloadJobs } = useQuery(
-    () => service.barcodes.jobs(),
-    [],
+    () => (canQueuePrint ? service.barcodes.jobs() : Promise.resolve(EMPTY_JOBS)),
+    [canQueuePrint],
     EMPTY_JOBS,
   );
 
@@ -128,9 +141,11 @@ export function BarcodesPage() {
   } = useQuery(
     () =>
       targetId
-        ? service.barcodes.payloadFor(activeSubject, targetId)
+        ? canQueuePrint
+          ? service.barcodes.payloadFor(activeSubject, targetId)
+          : service.files.filePreview(targetId)
         : Promise.resolve(EMPTY_PAYLOADS),
-    [activeSubject, targetId],
+    [activeSubject, targetId, canQueuePrint],
     EMPTY_PAYLOADS,
   );
   const payloadReady = Boolean(targetId && payload && !loadingPayload && !payloadError);
@@ -155,13 +170,23 @@ export function BarcodesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Generate, print and validate labels"
-        description="Print Code 128 labels and QR stickers."
-        actions={canQueuePrint ? (
-          <Button icon={<Printer size={17} />} onClick={print} disabled={!payloadReady || !canQueuePrint}>
-            Print label sheet
-          </Button>
-        ) : undefined}
+        title={canQueuePrint ? 'Generate, print and validate labels' : 'Preview file labels'}
+        description={
+          canQueuePrint
+            ? 'Print Code 128 labels and QR stickers.'
+            : 'Search for a file and preview its Code 128 label and QR payload.'
+        }
+        actions={
+          canQueuePrint ? (
+            <Button
+              icon={<Printer size={17} />}
+              onClick={print}
+              disabled={!payloadReady || !canQueuePrint}
+            >
+              Print label sheet
+            </Button>
+          ) : undefined
+        }
       />
 
       <div className="grid gap-5 xl:grid-cols-[.9fr_1.1fr]">
@@ -169,31 +194,39 @@ export function BarcodesPage() {
           <div className="flex items-center gap-3">
             <Barcode size={22} className="text-accent" />
             <div>
-              <p className="text-sm font-semibold">Build a print job</p>
-              <p className="muted text-xs">Pick a target and queue the labels.</p>
+              <p className="text-sm font-semibold">
+                {canQueuePrint ? 'Build a print job' : 'Find a file label'}
+              </p>
+              <p className="muted text-xs">
+                {canQueuePrint
+                  ? 'Pick a target and queue the labels.'
+                  : 'Choose a file to preview its label.'}
+              </p>
             </div>
           </div>
 
           <div className="mt-5 space-y-4">
-            <Field label="Label subject" htmlFor="barcode-subject">
-              <SelectInput
-                id="barcode-subject"
-                value={activeSubject}
-                onChange={(event) => {
-                  const next = event.target.value as BarcodeSubject;
-                  setSubject(next);
-                  setTargetId('');
-                  setFileSearch('');
-                  setFilePage(1);
-                }}
-              >
-                {availableSubjects.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </SelectInput>
-            </Field>
+            {canQueuePrint && (
+              <Field label="Label subject" htmlFor="barcode-subject">
+                <SelectInput
+                  id="barcode-subject"
+                  value={activeSubject}
+                  onChange={(event) => {
+                    const next = event.target.value as BarcodeSubject;
+                    setSubject(next);
+                    setTargetId('');
+                    setFileSearch('');
+                    setFilePage(1);
+                  }}
+                >
+                  {availableSubjects.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </SelectInput>
+              </Field>
+            )}
 
             {activeSubject === 'File' && (
               <>
@@ -275,16 +308,18 @@ export function BarcodesPage() {
               </SelectInput>
             </Field>
 
-            <Field label="Quantity" htmlFor="barcode-qty" hint="1 to 500.">
-              <TextInput
-                id="barcode-qty"
-                type="number"
-                min={1}
-                max={500}
-                value={quantity}
-                onChange={(event) => setQuantity(Number(event.target.value))}
-              />
-            </Field>
+            {canQueuePrint && (
+              <Field label="Quantity" htmlFor="barcode-qty" hint="1 to 500.">
+                <TextInput
+                  id="barcode-qty"
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={quantity}
+                  onChange={(event) => setQuantity(Number(event.target.value))}
+                />
+              </Field>
+            )}
 
             {targetId && loadingPayload && (
               <p className="muted rounded-xl border border-base p-3 text-xs" role="status">
@@ -439,9 +474,11 @@ export function BarcodesPage() {
         </div>
       </Card>
 
-      <p className="muted text-xs">
-        {rooms.length} rooms, {files.total} registry rows loaded.
-      </p>
+      {canQueuePrint && (
+        <p className="muted text-xs">
+          {rooms.length} rooms, {files.total} registry rows loaded.
+        </p>
+      )}
     </div>
   );
 }

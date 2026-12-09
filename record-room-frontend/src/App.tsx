@@ -232,7 +232,13 @@ export function App() {
             />
             <Route
               path="/barcodes"
-              element={guardedFeature(BarcodesPage, 'barcodes.print', 'barcode')}
+              element={
+                <RequirePermission anyOf={['barcodes.print', 'files.view']}>
+                  <RequireFeature feature="barcode">
+                    <BarcodesPage />
+                  </RequireFeature>
+                </RequirePermission>
+              }
             />
             <Route
               path="/scan"

@@ -542,6 +542,15 @@ export const httpFilesService: FilesApi = {
     }
   },
 
+  async filePreview(fileId) {
+    try {
+      return toPayload(await get<Dto>(`/api/files/${fileId}/barcode/payload`));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  },
+
   async byBarcode(barcode) {
     try {
       return toFile(await get<Dto>(`/api/files/by-barcode/${encodeURIComponent(barcode)}`));

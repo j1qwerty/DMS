@@ -22,6 +22,7 @@ import type { FileCreateInput, RecordFile, Room, Section, Shelf, StorageUnit } f
 import { log } from './audit';
 import { locationsService } from './locations';
 import { session } from './session';
+import { buildPayload } from '../../lib/barcode';
 import {
   addLocalRecordDocument,
   deleteLocalRecordDocument,
@@ -139,6 +140,11 @@ export const filesService: FilesApi = {
 
   async get(id) {
     return store.getState().files.find((file) => file.id === id) ?? null;
+  },
+
+  async filePreview(fileId) {
+    const file = store.getState().files.find((item) => item.id === fileId);
+    return file ? buildPayload('File', file.fileBarcode, file.fileNumber) : null;
   },
 
   async byBarcode(barcode) {

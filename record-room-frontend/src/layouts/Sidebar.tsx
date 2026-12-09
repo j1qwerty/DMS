@@ -1,6 +1,7 @@
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   Archive,
+  Barcode,
   ChartBar,
   ClipboardText,
   Files,
@@ -60,9 +61,15 @@ const groups: Array<{ title: string; items: NavItem[] }> = [
         label: 'Rooms & shelves',
         to: '/rooms',
         icon: Stack,
-        also: ['/barcodes'],
         permission: 'locations.view',
         feature: 'recordRoom',
+      },
+      {
+        label: 'Barcode labels',
+        to: '/barcodes',
+        icon: Barcode,
+        anyOf: ['barcodes.print', 'files.view'],
+        feature: 'barcode',
       },
       { label: 'Reports', to: '/reports', icon: ChartBar, permission: 'reports.view' },
     ],
