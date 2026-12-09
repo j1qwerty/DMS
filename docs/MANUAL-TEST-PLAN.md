@@ -1500,3 +1500,27 @@ Code commit: `bf7e4aa` `fix(ocr): share reader and studio feedback (FE-04)`. Fro
 - Use keyboard-only navigation and a narrow viewport in both views. Confirm feedback wraps without obscuring OCR text, status remains a live announcement, progress is labeled, action names are clear and focus can reach retry/refresh controls.
 
 Manual/browser acceptance remains pending. FE-04 remains partial for visual review, cross-view live refresh, built-PDF snapshot/source handling, full Studio redesign and related OCR workflow criteria.
+
+## Batch 110 — recover missed cross-node session revocations (BE-16A)
+
+Code commit: `8e14f90` `fix(auth): recover missed session revocations (BE-16A)`. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high independent source review found no identity, retry or logging blocker. No tests, SQL, Redis, HTTP, multi-node or live SignalR checks were run.
+
+- Run two API nodes against one disposable SQL Server and Redis. Connect one session to both nodes and subscribe both to dashboard and a file-resource group; keep a separate session active. Revoke the first session through node A while node B misses the Redis event (disconnect B's subscriber or suppress delivery). Confirm node A cleans immediately and node B stops sending notifications/removes the session and resource groups within `Permissions:RevisionPollIntervalSeconds` plus pass time. Confirm the separate session remains connected.
+- Immediately after logout, before the fallback poll runs, replay the closed token against protected HTTP and a Hub invocation on node B. Both must fail closed through the existing validator even while a stale outbound membership is awaiting cleanup.
+- Repeat for username change, role change and deactivation on one node while the other misses Pub/Sub. Confirm active local sessions for that account are removed, while sessions belonging to other users/roles remain.
+- Force SignalR group removal to fail on the receiving node. Confirm the connection is marked revoked and excluded from subsequent sends even though physical cleanup failed; restore group operations and verify a later poll retries and removes the retained groups. Check repeated Redis + fallback revoke delivery is idempotent.
+- Verify the poller only checks distinct sessions with tracked authenticated connections on its own node, passes the same session/user identity fields to the shared validator, and does not log session IDs or claims. Check poll interval minimum/default/clamped maximum, no overlapping passes, cancellation, database failure logging and recovery.
+
+Manual SQL/multi-node/realtime acceptance remains pending. Logout/revocation notification delivery is bounded by the configured interval when Redis delivery is missed; HTTP and Hub invocation validation remains immediate.
+
+## Batch 111 — window the Studio composition rail (FE-10)
+
+Code commit: `7918b7d` `perf(studio): window composition page rail (FE-10)`. Frontend `pnpm build` passed (5,286 modules; existing SignalR annotation and empty `pretext` chunk warnings). Luna high independent source review caught and closed selected-row visibility after same-ID reorder; no tests or browser/screenshots were run.
+
+- Open a 150+ page Studio workspace at the first, middle and last pages. Confirm the selected scan remains in view and the rail renders no more than 23 buttons (22-window rows plus a selected row outside that window); composition position, scan ID selection, page/version, filename and status remain correct.
+- Open a deep link to a page outside the initial window. Confirm its selected button is present and visible, URL selection is preserved, and scrolling through the rail updates the bounded window without jumping the main workspace.
+- Reorder pages and add/remove pages while the selected scan ID stays the same. Confirm the selected composition position updates and the row scrolls into view after movement; first/last and membership boundaries remain correct.
+- Navigate using Arrow Up/Down, Home/End and Page Up/Down. Confirm the URL-backed selected scan, focus and scroll position move together, with clear focus styling and no selection outside the available range. Verify keyboard-only access and screen-reader names/positions.
+- At the 2xl breakpoint, inspect the rail's independent scrolling, fixed row spacing and long filename truncation. At narrower widths confirm the rail stays hidden and the existing direct selector/stepper remains usable. Capture desktop and mobile screenshots after implementation testing is authorized.
+
+Manual/browser acceptance remains pending. FE-10 remains partial for large-workspace end-to-end behavior, accessibility/layout review and the remaining Studio visual redesign.
