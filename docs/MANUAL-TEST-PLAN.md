@@ -1524,3 +1524,27 @@ Code commit: `7918b7d` `perf(studio): window composition page rail (FE-10)`. Fro
 - At the 2xl breakpoint, inspect the rail's independent scrolling, fixed row spacing and long filename truncation. At narrower widths confirm the rail stays hidden and the existing direct selector/stepper remains usable. Capture desktop and mobile screenshots after implementation testing is authorized.
 
 Manual/browser acceptance remains pending. FE-10 remains partial for large-workspace end-to-end behavior, accessibility/layout review and the remaining Studio visual redesign.
+
+## Batch 112 — preview Studio PDF build eligibility (FE-11)
+
+Code commit: `f10b69a` `feat(studio): preview PDF build eligibility (FE-11)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled); frontend `pnpm build` passed (5,286 modules; existing SignalR annotation and empty `pretext` chunk warnings). Luna high independent source review found no authorization, ordering, race or operation-ID blocker. No tests, SQL, HTTP/API runtime, browser or screenshot checks were run.
+
+- Open the Studio PDF build form for a file with no approved pages. Confirm the preflight has an explicit no-source blocker and no misleading `Can build` state; submit anyway only for the manual race case and confirm the build endpoint remains authoritative.
+- Test mixed approved sources: readable original, readable processed, missing file, empty file, unreadable/corrupt file, one source over the per-file limit and a set over the aggregate limit. Confirm the API summary reflects the exact selected/latest-approved sources in output order, records source variant/size and identifies the page-specific blocker without exposing storage keys or filesystem paths.
+- Reorder pages, approve a newer page version, or remove/replace a source after preflight and before submission. Confirm the preflight is labeled advisory and BuildPdf reselects/revalidates current order, membership and bytes; it must not compose stale preflight sources. Retry an ambiguous build with the same operation ID and confirm no duplicate derivative is created.
+- Refresh readiness after fixing a missing/empty source. Force a preflight request failure and confirm the error is separate from a failed build, refresh recovers, and the existing Build action still uses authoritative server checks. Confirm `studio.use` denies both the preflight route and build route; a caller with access to list PDFs only must not gain preflight access.
+- Compare local/demo mode and verify the panel says its registered-byte checks are demo-only, does not claim actual storage readability or server size enforcement, and preserves deterministic local build selection/order.
+- Confirm links open only a matching loaded scan by scan ID, page, and version, and long ordered lists remain scrollable and readable at narrow widths and with keyboard/screen reader navigation.
+
+Manual SQL/API/browser acceptance remains pending. FE-11 remains partial for source-change races, upload/import recovery, endpoint authorization and visual acceptance.
+
+## Batch 113 — persist deleted-attachment blob cleanup (BE-12)
+
+Code commit: `0187bf4` `fix(storage): persist attachment cleanup intent (BE-12)`. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high independent source review confirmed row removal, exact-key cleanup intent and audit share one transaction and the existing worker protects references and retries. No tests, SQL, storage, HTTP or runtime checks were run.
+
+- In a disposable SQL Server/store environment, delete an attachment and confirm the `FileDocument` row, delete audit entry and exact-key cleanup intent commit together. Force a failure before transaction commit and confirm all three remain unchanged/no cleanup intent exists.
+- Force `IPrivateDocumentStore.DeleteAsync` to fail after deletion; confirm the durable intent remains and attempts/backoff update. Restore storage and wait for the existing recurring worker; confirm the exact unreferenced key is removed and the intent is cleared.
+- Create another durable reference to the same key (attachment, scan original/processed, map, derivative, staged import page/blob key or active scan OCR job). Confirm the worker defers deletion and schedules another check. Remove that reference and confirm later cleanup succeeds.
+- Delete one attachment version while other versions and generated derivatives remain. Confirm each unrelated row/content remains readable and only the deleted attachment's exact key becomes eligible. Confirm retries are idempotent after worker restart and lease expiry.
+
+Manual SQL/storage/runtime acceptance remains pending. BE-12 remains partial for remaining orphan reconciliation, low-storage, ACL, restore, lease/platform and concurrency checks.

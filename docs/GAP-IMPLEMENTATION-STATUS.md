@@ -26,6 +26,8 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `f10b69a` `feat(studio): preview PDF build eligibility (FE-11)` | FE-11 | Authorized advisory PDF preflight now spans API service/route, shared async contract, HTTP/local adapters and Studio UI. It shows server-selected approved order, source variant, OCR presence, byte readiness/size and page blockers. Build remains authoritative and revalidates sources; same-operation retry remains intact. Luna high independent review found no blocker. API build passed (0 errors; 2 existing nullable warnings); frontend build passed (5,286 modules; known warnings). No tests, SQL, HTTP or browser checks. | See Batch 112; verify empty/mixed sources, byte limits, stale preflight, permission, retry/idempotency and local-demo labels. |
+| `0187bf4` `fix(storage): persist attachment cleanup intent (BE-12)` | BE-12 | Attachment deletion now persists an exact-key cleanup intent with the row delete and audit in the same transaction. Existing worker checks references, defers shared keys and retries failures. Luna high independent review found no blocker. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL or runtime checks. | See Batch 113; verify rollback, storage retry, shared-key protection and other versions. |
 | `7918b7d` `perf(studio): window composition page rail (FE-10)` | FE-10 | Studio lightbox composition rail now renders a bounded 22-row window plus selected row, preserves original positions/scan identity, scrolls after selected-page movement, and supports arrow/Home/End/PageUp/PageDown navigation. Luna high independent review found and closed the selected-scan reorder visibility edge case. Frontend build passed (5,286 modules; existing SignalR annotation/empty-chunk warnings). No tests or browser/screenshot checks. | See Batch 111; verify 150+ pages, deep links, order/membership changes, keyboard/screen reader and responsive layout. |
 | `8e14f90` `fix(auth): recover missed session revocations (BE-16A)` | BE-16A | Each node polls only currently tracked authenticated session IDs, revalidates the exact `jti`/user ID/username/role through the existing validator, and removes stale session/group memberships. Retained failed group cleanup retries on later passes; Redis remains the fast path. Luna high independent review found no blocker. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL, Redis, multi-node, HTTP or SignalR runtime checks. | See Batch 110; verify missed Pub/Sub revocation, separate-session isolation, account identity changes, poll bounds/recovery and failed group cleanup. |
 | `20f477c` `fix(auth): refresh live caller capabilities (FE-31)` | FE-31 | Reconciled permission changes now send payload-free `permissions.changed` directly to tracked, non-revoked connections of the affected role. HTTP frontend refreshes caller capabilities through `/api/auth/me`; local mode unchanged and API authorization remains authoritative. Luna high independent review found no blocker. Frontend production build passed (5,285 modules; known SignalR annotation/empty-chunk warnings); API solution build passed (0 errors; 2 existing nullable warnings). No tests/browser/live SignalR/multi-node/SQL checks. | See Batch 107; verify active sessions without `audit.view`, role-scoped recipient isolation, revocation/re-grant on multiple nodes, failure recovery and API 403 enforcement. |
@@ -182,7 +184,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-06 | PARTIAL | `2d04a39` (plus `ceb5500`, `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `7918b7d` (plus `284b988`, `5ada447`, `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
-| FE-11 | BUILD PASS | `5bbb026`, `2c9f880` (plus `dcab3c9`, `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
+| FE-11 | PARTIAL | `f10b69a` (plus `5bbb026`, `2c9f880`, `dcab3c9`, `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `cf09723` (plus `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
@@ -194,7 +196,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `ad3cdb2` (plus `e372092`, `ec6e76e`, `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
+| BE-12 | PARTIAL | `0187bf4` (plus `ad3cdb2`, `e372092`, `ec6e76e`, `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
 | BE-13 | PARTIAL | `8363cf9` (plus `781057a`, `a83d60d`) |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
