@@ -300,8 +300,11 @@ public sealed class ScanStudioService(
         }
 
         var oldKeys = oldPages.SelectMany(page => new[] { page.StorageKey, page.ProcessedStorageKey })
-            .Where(key => !string.IsNullOrWhiteSpace(key)).Cast<string>().Distinct().ToArray();
+            .Where(key => !string.IsNullOrWhiteSpace(key)).Cast<string>()
+            .Distinct(StringComparer.Ordinal).ToArray();
         db.ScanPages.RemoveRange(oldPages);
+        db.ProcessedScanBlobCleanups.AddRange(oldKeys.Select(key =>
+            new ProcessedScanBlobCleanup { StorageKey = key }));
         await audit.LogAsync(db, AuditAction.Delete, "FileScanPage", file.Id.ToString(),
             $"{oldPages.Length} existing page(s)", $"replaced with {stagedPages.Length} staged page(s)",
             $"Studio workspace replaced for {file.Barcode}; removed {oldPages.Length} page(s), kept {stagedPages.Length} staged page(s)", ct);
@@ -316,7 +319,6 @@ public sealed class ScanStudioService(
             throw;
         }
 
-        foreach (var key in oldKeys) await TryDeleteAsync(key);
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "studio.workspace.replaced", file.Id.ToString(),
             $"{file.Barcode}: workspace replaced with {stagedPages.Length} page(s)");
 
