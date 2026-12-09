@@ -1583,3 +1583,68 @@ Code commit: `e71ff79` `feat(worklist): identify failed Studio imports (FE-14)`.
 - Verify safe failure-code mapping and generic fallback for unknown codes; filenames and operator messages render as text. In local mode confirm the UI explicitly reports that durable import tracking is unsupported and does not fabricate jobs.
 
 Manual/API acceptance remains pending. FE-14 remains partial for aggregate batching, retry/reopen controls, paging/query scale and visual/accessibility acceptance.
+
+## Batch 119 — unify routed reader source context (FE-02)
+
+Code commit: `fb26a0a` `refactor(reader): share routed source context (FE-02)`. Frontend production build passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). No tests, browser, screenshots, keyboard or zoom checks were run.
+
+- Open Document, Full page, stored-PDF Page text and workspace OCR for a record. Confirm all views show the same source selector, record and selected page/scan context, with the active view highlighted.
+- Open an older attachment at a non-first page, switch among views, then use Back/Forward and reload. Confirm the same source/version/page returns and no neighboring version is substituted.
+- Open workspace OCR from Studio with an exact scan ID, reorder scans, return to the reader and confirm the selected scan identity remains exact. Confirm Return to Studio is absent without `studio.use` and preserves context when present.
+- Use keyboard-only navigation, 390px and 1280px widths, and browser zoom at 200%. Confirm controls remain reachable, context wraps, the page/text panels scroll independently and the viewer remains visible.
+
+Manual/browser acceptance remains pending; FE-02 is partial for responsive, keyboard, cross-browser, bookmark and 200% zoom review.
+
+## Batch 120 — expose and cancel PDF Find progress (FE-06)
+
+Code commit: `31e87eb` `fix(reader): expose PDF search progress (FE-06)`. Frontend production build passed (5,287 modules; existing warnings). No tests, browser or performance measurements were run.
+
+- Search a long PDF from page 1 and from a later page. Confirm the live status reports checked pages, updates at a bounded cadence and the found page navigates correctly with case-insensitive matching.
+- Cancel a running search, edit the query, clear it and switch sources during extraction. Confirm progress disappears, no stale result navigates to another page, and Cancel/Find recover correctly.
+- Search a no-match term and a mixed-script term. Confirm completion feedback is accurate and clear; confirm the screen reader announces progress/results without flooding announcements.
+- At 100+ pages, inspect responsiveness and PDF worker/object URL cleanup after closing the reader. Verify source-specific download entitlement separately; this change does not alter download behavior.
+
+Manual/browser acceptance remains pending; FE-06 is partial for large-document measurement, download entitlement and lifecycle checks.
+
+## Batch 117 — retry an exact failed Studio import (FE-14)
+
+Code commit: `b8f2914` `feat(studio): retry exact failed imports (FE-14)`. Frontend production build passed (5,287 modules; existing warnings). No tests, browser or API checks were run.
+
+- For two PDF versions on one record, fail an import for one exact source. Confirm Retry appears only for the matching attachment ID/version/SHA-256 and never for an older or different current attachment.
+- Confirm failed Append exposes Retry Append. Confirm failed Replace exposes Retry Replace only with review and replacement capability; a changed workspace revision must use the existing confirmation and fail stale checks safely.
+- Start retry and confirm existing confirmation, upload permission, active-job dedupe and progress result are reused. Attempt to retry while a matching job is active and confirm no duplicate.
+
+Manual/API acceptance remains pending; FE-14 is partial for aggregate scale, retry behavior and accessible visual acceptance.
+
+## Batch 118 — page bulk-import job rows (BE-13)
+
+Code commit: `25d321c` `perf(import): page bulk job details (BE-13)`. API solution and frontend production builds passed (API: 0 errors, 2 existing nullable warnings; frontend: 5,287 modules with existing warnings). No tests, SQL or HTTP runtime checks were run.
+
+- Validate a bulk file with fewer than, exactly, and more than 100 rows. Confirm the selected job initially loads one bounded page, stable row order, correct total/range, and Previous/Next boundaries. Repeat with 201+ rows and confirm API pages never exceed 200.
+- Confirm job summaries and validate/commit responses omit row arrays while server-side validation and commit still process every row and report the same accepted/rejected/duplicate counts.
+- Verify `files.bulkImport` authorization on job summary and detail endpoints. Test HTTP 403/404/network errors, retry, page changes, changing jobs during a pending page request, and local-demo paging.
+- Export CSV for a multi-page job. Confirm all rows and fields are present in row order. Change row results between the two reads and confirm export is refused with retry guidance; switch jobs during export and confirm no stale download. Confirm Commit is disabled for the exported job until preparation completes.
+
+Manual/API/SQL acceptance remains pending; BE-13 is partial for bulk history paging and representative database query/load evidence.
+
+## Batch 121 — serialize registry deletion with attachment cleanup (BE-12)
+
+Code commit: `1a9140d` `fix(storage): serialize registry blob cleanup (BE-12)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no lock-order or reference blocker. No tests, SQL concurrency or storage runtime checks were run.
+
+- In a disposable SQL Server database, race attachment upload against registry deletion for the same file. Confirm both operations use the same transaction-owned per-file lock, and deletion either observes the committed attachment and queues its exact key or loses safely before cascading metadata. Confirm no committed attachment blob is left without an intent.
+- Repeat upload/delete contention with SQLite-backed service flows. Confirm serializable transaction behavior prevents a stale child-key snapshot from cascading an unrecorded attachment; a losing transaction may fail/retry but cannot silently lose the cleanup intent.
+- Delete a file with multiple attachment versions and confirm distinct nonblank exact keys, registry row, child rows, audit and cleanup intents commit together. Force rollback and confirm no deletion/intent/audit side effect commits.
+- Verify existing issued-file, issue-line, scan, map/copy, authorization and location guards remain unchanged. Force storage failure and confirm retry; preserve a key still referenced elsewhere until its final reference is removed; confirm the post-commit event only follows a committed delete.
+
+Manual SQL/concurrency/storage acceptance remains pending. BE-12 is partial for broad orphan reconciliation, backup/restore, ACL, low-storage and cross-platform acceptance.
+
+## Batch 122 — save legacy and Studio-import OCR page results incrementally (BE-03)
+
+Code commit: `8e9354e` `fix(ocr): persist imported document pages incrementally (BE-03)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no correction, concurrency, import-completion or event-order blocker. No tests, SQL, OCR engine or realtime runtime checks were run.
+
+- Use a deterministic eight-page PDF and pause extraction after page 1. Through the existing saved-text read, confirm page 1 and its new revision are committed and the page-update hint was emitted before page 2–8 finish. Verify legacy OCR rerun and Studio PDF import/ImportToStudio upload paths separately.
+- Fail page 4 while pages 1–3 and 5–8 extract. Confirm each successful page persists before completion, prior text for the failed page remains, final OCR/import state reports the actual outcome, and refresh hints contain only authorized record identifiers and no OCR content.
+- During a rerun, edit or clear a page manually between extraction and save. Confirm the callback reloads the latest provenance and preserves manual/legacy-unknown text; confirm machine text changes only when the existing rerun guard permits it. Simulate a concurrent OCR revision conflict and confirm safe retry or explicit failure after the retry bound.
+- Remove the source during extraction and confirm no later page is reported saved. Confirm a failed extraction leaves already committed pages visible, terminal completion occurs only after the aggregate save, and no extra revision increment is added when per-page saves already advanced it.
+
+Manual SQL/OCR/realtime acceptance remains pending. BE-03 remains partial for worker interruption/recovery, page-failure behavior and final live progress/reload verification.

@@ -26,6 +26,12 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `8e9354e` `fix(ocr): persist imported document pages incrementally (BE-03)` | BE-03 | Legacy attachment OCR and Studio PDF import now save each guarded page result/revision before publishing a safe refresh hint; concurrency retries and manual/legacy provenance checks are preserved. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no blocker. No tests/OCR/SQL/realtime checks. | See Batch 122; verify page-one-before-page-eight, partial failure, concurrent correction/revision, deleted source and final import completion. |
+| `1a9140d` `fix(storage): serialize registry blob cleanup (BE-12)` | BE-12 | Registry deletion now shares the per-file attachment upload lock and reads exact child keys inside the serializable cleanup/delete/audit transaction. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high review found no blocker. No SQL/storage runtime check. | See Batch 121; verify SQL Server and SQLite upload/delete races, rollback, exact keys, retry and reference protection. |
+| `25d321c` `perf(import): page bulk job details (BE-13)` | BE-13 | Job summaries and validate/commit responses no longer send every row. Added permission-protected stable bounded row paging; UI loads 100 rows, while CSV export fetches bounded pages and verifies two full snapshots before download. API/frontend production builds passed (0 errors; 2 existing API nullable warnings; frontend 5,287 modules with known warnings). No tests or runtime checks. | See Batch 118; verify bounded pages, authorization, full server validation/commit, page/job switching, full export and concurrent row-state refusal. |
+| `b8f2914` `feat(studio): retry exact failed imports (FE-14)` | FE-14 | Retry is offered only when latest failed job exactly matches selected document/version/hash. Append/Replace paths reuse existing confirmation, permission, revision and review guards. Frontend build passed (5,287 modules; existing warnings). No tests/browser/API checks. | See Batch 117; verify exact source, mode eligibility, stale revision and active-job dedupe. |
+| `31e87eb` `fix(reader): expose PDF search progress (FE-06)` | FE-06 | PDF Find reports bounded page progress and supports cancellation; query edits, clear and cancel invalidate stale search work. Frontend build passed (5,287 modules; existing warnings). No tests/browser/performance checks. | See Batch 120; verify 100+ page search, cancellation, source changes, assistive announcements and cleanup. |
+| `fb26a0a` `refactor(reader): share routed source context (FE-02)` | FE-02 | Document, Full page, workspace OCR and stored-PDF OCR share source/context navigation with source-aware URLs and permission-gated Studio return. Frontend build passed (5,287 modules; existing warnings). No browser/screenshots/keyboard checks. | See Batch 119; verify exact source/page/scan, history/deep links, permissions and narrow/200%-zoom layouts. |
 | `e71ff79` `feat(worklist): identify failed Studio imports (FE-14)` | FE-14 | Worklist expands a failed-import row to load one file-scoped list of latest failed jobs per current attachment. Safe failure-code messages, status/time/page counts and exact Studio source links (only with `studio.use`) are shown; reads require `files.view`. Search/paging/filter changes close detail; local demo says tracking unsupported. Luna high review found no blocker. API and frontend builds passed (0 errors; 2 existing API warnings; frontend 5,286 modules with known warnings). No tests, SQL, HTTP or browser checks. | See Batch 116; verify no-scan failure, permission combinations, latest-job replacement, safe codes and exact source link. |
 | `ea5274b` `fix(storage): persist deliverable PDF cleanup (BE-12)` | BE-12 | Deliverable-PDF deletion now commits an exact-key cleanup intent with derivative removal and audit. Existing worker checks surviving references and retries storage failure. Luna high independent review found no blocker. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL or storage runtime checks. | See Batch 115; verify rollback, shared-key defer, retry and unrelated derivative readability. |
 | `986b5e8` `fix(storage): persist scan blob cleanup intents (BE-12)` | BE-12 | Direct scan removal now queues distinct exact original and processed blob-key cleanup intents transactionally with scan-row deletion and audit. Existing worker reference checks and retry/backoff handle both keys. Luna high independent review found no authorization, atomicity or reference-protection regression. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL/storage or runtime checks. | See Batch 114; verify both-key deletion/retry, shared-key deferral, rollback and unrelated content. |
@@ -159,7 +165,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-01 | PARTIAL | `c657b80` (plus `429c8b6`, `d94dbb5`, `2afe223` and `7464786`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18` and `96fea23`) |
 | BE-02 | PARTIAL | `60f2de5` (plus `c9635b9`, `a0fd853`, `56ef388` and `bb885b3`) |
-| BE-03 | PARTIAL | `e2973bb` (plus `6aa6477`, `dd2450b`, `ef43938` and `fdefa70`) |
+| BE-03 | PARTIAL | `8e9354e` (plus `e2973bb`, `6aa6477`, `dd2450b`, `ef43938` and `fdefa70`) |
 | FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762`, `e5dfc18` and `fdefa70`) |
 | FE-05 | PARTIAL | `a5a5c3f` (plus `672128d` and `1884677`) |
 | FE-19 | PARTIAL | `1878d0f` (plus `9eb4b1d`, `781057a`, `c657b80`, `21a72d9`, `e5dfc18`, `8004185` and `0ebf27c`) |
@@ -182,13 +188,13 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 
 | ID | Status | Latest implementation reference |
 |---|---|---|
-| FE-02 | PARTIAL | `8d564f4` (plus `17464aa`, `99cdb10`, `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
+| FE-02 | PARTIAL | `fb26a0a` (plus `8d564f4`, `17464aa`, `99cdb10`, `b197762`, `cf2e5b4`, `63be29c` and `7464786`) |
 | FE-04 | PARTIAL | `bf7e4aa` (plus `c3e69fb`, `1847b40`, `67aa52c`, `32f744e`, `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
-| FE-06 | PARTIAL | `2d04a39` (plus `ceb5500`, `4ffa6d1` and `c51f2e9`) |
+| FE-06 | PARTIAL | `31e87eb` (plus `2d04a39`, `ceb5500`, `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `7918b7d` (plus `284b988`, `5ada447`, `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | PARTIAL | `f10b69a` (plus `5bbb026`, `2c9f880`, `dcab3c9`, `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
-| FE-14 | PARTIAL | `e71ff79` (plus `cf09723`, `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
+| FE-14 | PARTIAL | `b8f2914` (plus `e71ff79`, `cf09723`, `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
 | FE-21 | PARTIAL | `7e31159` (plus `d6966e1`, `67aa52c`, `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
@@ -199,8 +205,8 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `ea5274b` (plus `986b5e8`, `0187bf4`, `ad3cdb2`, `e372092`, `ec6e76e`, `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
-| BE-13 | PARTIAL | `8363cf9` (plus `781057a`, `a83d60d`) |
+| BE-12 | PARTIAL | `1a9140d` (plus `ea5274b`, `986b5e8`, `0187bf4`, `ad3cdb2`, `e372092`, `ec6e76e`, `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
+| BE-13 | PARTIAL | `25d321c` (plus `8363cf9`, `781057a`, `a83d60d`) |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
 | BE-15 | PARTIAL | `81e53e6` (plus `03cac89`) |
