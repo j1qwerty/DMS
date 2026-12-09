@@ -1477,10 +1477,14 @@ public class ScanProcessingJobs(
             logger.LogWarning("Stored content is missing for document {DocumentId}.", documentId);
             return new(doc.PageCount, 0, doc.OcrRevision, "source_missing");
         }
-        byte[] bytes;
+        TemporaryOcrInput? tempPdf = null;
+        byte[] bytes = [];
         try
         {
-            bytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
+            if (doc.ContentType == "application/pdf")
+                tempPdf = await OcrTextExtractor.CopyBoundedInputToTempFileAsync(stream, store.RootPath, ct);
+            else
+                bytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
         }
         catch (OcrResourceLimitException ex)
         {
@@ -1488,9 +1492,11 @@ public class ScanProcessingJobs(
                 documentId, ClassifyOcrFailure(ex));
             return new(doc.PageCount, 0, doc.OcrRevision, "resource_limit");
         }
+        await using var cleanupTempPdf = tempPdf;
+        await stream.DisposeAsync();
         if (studioJob is not null)
         {
-            var contentHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            var contentHash = tempPdf?.Sha256 ?? Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
             if (!string.Equals(contentHash, studioJob.SourceSha256, StringComparison.OrdinalIgnoreCase))
                 return new(doc.PageCount, 0, doc.OcrRevision, "source_hash_mismatch");
         }
@@ -1500,7 +1506,8 @@ public class ScanProcessingJobs(
         if (rerun || doc.OcrProcessedAt is null)
         {
             (extracted, extractionError) = await extractor.ExtractPagesAsync(
-                bytes, doc.ContentType, ct, rerun ? null : saved);
+                bytes, doc.ContentType, ct, rerun ? null : saved,
+                pdfPath: tempPdf?.Path, pdfLength: tempPdf?.Length);
             if (extractionError is not null)
                 logger.LogWarning("OCR failed for document {DocumentId} with category {FailureCategory}.",
                     documentId, ClassifyOcrFailure(extractionError));
@@ -1531,8 +1538,12 @@ public class ScanProcessingJobs(
                         .ExecuteUpdateAsync(update => update
                             .SetProperty(row => row.Stage, "Importing pages")
                             .SetProperty(row => row.PagesImported, importedPageIndexes.Count), ct);
-                foreach (var (page, image) in OcrTextExtractor.RasterizePdf(
-                    bytes, skip: page => studioJob is not null && importedPageIndexes.Contains(page)))
+                var renderedPages = tempPdf is null
+                    ? OcrTextExtractor.RasterizePdf(
+                        bytes, skip: page => studioJob is not null && importedPageIndexes.Contains(page))
+                    : OcrTextExtractor.RasterizePdf(
+                        tempPdf.Path, skip: page => studioJob is not null && importedPageIndexes.Contains(page));
+                foreach (var (page, image) in renderedPages)
                 {
                     ct.ThrowIfCancellationRequested();
                     sourcePageCount = Math.Max(sourcePageCount, page);

@@ -408,6 +408,48 @@ public sealed class PrivateDocumentStore : IPrivateDocumentStore
             }
         }
 
+        IEnumerable<string> pendingOcrFiles;
+        try
+        {
+            pendingOcrFiles = Directory.EnumerateFiles(
+                _rootPath, ".recordroom-ocr-*.pdf", SearchOption.TopDirectoryOnly).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not enumerate abandoned OCR files under {RootPath}.", _rootPath);
+            return removed;
+        }
+
+        foreach (var path in pendingOcrFiles)
+        {
+            var name = Path.GetFileName(path);
+            const string prefix = ".recordroom-ocr-";
+            const string suffix = ".pdf";
+            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal)) continue;
+
+            var id = name[prefix.Length..^suffix.Length];
+            if (!Guid.TryParseExact(id, "N", out _)) continue;
+
+            try
+            {
+                if (File.GetLastWriteTimeUtc(path) > cutoffUtc) continue;
+
+                // OCR jobs hold the PDFium source open while a document is active.
+                // The exclusive open protects those files from a concurrent sweep.
+                using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    if (File.GetLastWriteTimeUtc(path) > cutoffUtc) continue;
+                }
+
+                File.Delete(path);
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not remove abandoned OCR file {PendingPath}.", path);
+            }
+        }
+
         return removed;
     }
 

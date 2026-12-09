@@ -14,6 +14,21 @@ public sealed record OcrExtraction(string Text, string Method)
     public bool Found => !string.IsNullOrWhiteSpace(Text);
 }
 
+internal sealed class TemporaryOcrInput(string path, long length, string sha256) : IAsyncDisposable
+{
+    public string Path { get; } = path;
+    public long Length { get; } = length;
+    public string Sha256 { get; } = sha256;
+
+    public ValueTask DisposeAsync()
+    {
+        try { File.Delete(Path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return ValueTask.CompletedTask;
+    }
+}
+
 /// <summary>
 /// Renders PDFs with PDFium and reads each image with the selected OCR engine.
 /// </summary>
@@ -64,6 +79,51 @@ public sealed class OcrTextExtractor(
             }
 
             return memory.ToArray();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>Copies a bounded source to disk so PDFium can open it without retaining source bytes in memory.</summary>
+    internal static async Task<TemporaryOcrInput> CopyBoundedInputToTempFileAsync(
+        Stream stream, string privateRootPath, CancellationToken ct)
+    {
+        Directory.CreateDirectory(privateRootPath);
+        var path = Path.Combine(privateRootPath, $".recordroom-ocr-{Guid.NewGuid():N}.pdf");
+        var buffer = ArrayPool<byte>.Shared.Rent(81920);
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(
+            System.Security.Cryptography.HashAlgorithmName.SHA256);
+        long total = 0;
+        try
+        {
+            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                while (true)
+                {
+                    var remaining = MaxInputBytes - total;
+                    var read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining + 1)), ct);
+                    if (read == 0) break;
+                    if (read > remaining)
+                        throw new OcrResourceLimitException(
+                            $"OCR input exceeds the {MaxInputBytes / (1024 * 1024)} MiB processing limit.");
+                    hash.AppendData(buffer.AsSpan(0, read));
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct);
+                    total += read;
+                }
+                await output.FlushAsync(ct);
+            }
+
+            return new TemporaryOcrInput(path, total, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+        }
+        catch
+        {
+            try { File.Delete(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
         }
         finally
         {
@@ -130,16 +190,18 @@ public sealed class OcrTextExtractor(
         IReadOnlyCollection<int>? completedPages = null,
         Func<int, string?, string, string?, CancellationToken, Task>? recordPageOutcome = null,
         string? engineName = null,
-        string? languages = null)
+        string? languages = null,
+        string? pdfPath = null,
+        long? pdfLength = null)
     {
         var result = new Dictionary<int, string>();
         if (!Enabled) return (result, new OcrEngineDisabledException("OCR is disabled by configuration."));
-        if (blob.Length == 0) return (result, new OcrFormatException("OCR input is empty."));
-        if (blob.LongLength > MaxInputBytes)
+        if (blob.Length == 0 && pdfPath is null) return (result, new OcrFormatException("OCR input is empty."));
+        if (blob.LongLength > MaxInputBytes || (pdfLength is { } length && length > MaxInputBytes))
             return (result, new OcrResourceLimitException($"OCR input exceeds the {MaxInputBytes / (1024 * 1024)} MiB processing limit."));
         try
         {
-            EnsureImagePixelLimit(blob, contentType);
+            if (pdfPath is null) EnsureImagePixelLimit(blob, contentType);
             if (contentType != "application/pdf" && !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
                 throw new OcrFormatException("OCR supports PDF and image input only.");
         }
@@ -159,11 +221,16 @@ public sealed class OcrTextExtractor(
             var selectedLanguages = languages ?? engine.Languages;
             if (contentType == "application/pdf")
             {
-                var pageCount = GetPdfPageCount(blob);
+                var pageCount = pdfPath is null ? GetPdfPageCount(blob) : GetPdfPageCount(pdfPath);
                 if (pageCount == 0) throw new OcrFormatException("The PDF contains no pages.");
-                foreach (var (pageNo, image) in RasterizePdf(blob, MaxPdfPages, page =>
+                var pages = pdfPath is null
+                    ? RasterizePdf(blob, MaxPdfPages, page =>
                     completedPages?.Contains(page)
-                        ?? (page <= resumeAfterPage || saved?.ContainsKey(page) == true)))
+                        ?? (page <= resumeAfterPage || saved?.ContainsKey(page) == true))
+                    : RasterizePdf(pdfPath, MaxPdfPages, page =>
+                    completedPages?.Contains(page)
+                        ?? (page <= resumeAfterPage || saved?.ContainsKey(page) == true));
+                foreach (var (pageNo, image) in pages)
                 {
                     ThrowIfProcessingTimedOut(timeout, callerCancellation, engine.Name);
                     await ReadAndRecordPageAsync(pageNo, image);
@@ -282,11 +349,49 @@ public sealed class OcrTextExtractor(
         }
     }
 
+    internal static int GetPdfPageCount(string pdfPath)
+    {
+        try
+        {
+            using var doc = DocLib.Instance.GetDocReader(
+                pdfPath, new Docnet.Core.Models.PageDimensions(RenderWidth, RenderHeight));
+            return Math.Max(0, doc.GetPageCount());
+        }
+        catch (Exception ex)
+        {
+            throw new OcrFormatException("PDF could not be opened for OCR.", ex);
+        }
+    }
+
     internal static IEnumerable<(int PageNo, byte[] Image)> RasterizePdf(
         byte[] pdf, int limit = DefaultMaxPdfPages, Func<int, bool>? skip = null)
     {
         using var doc = DocLib.Instance.GetDocReader(
             pdf, new Docnet.Core.Models.PageDimensions(RenderWidth, RenderHeight));
+        if (doc.GetPageCount() > limit)
+            throw new OcrResourceLimitException($"PDF has more than the configured {limit}-page OCR limit.");
+        for (var i = 0; i < Math.Min(doc.GetPageCount(), limit); i++)
+        {
+            if (skip?.Invoke(i + 1) == true) continue;
+            byte[] bytes;
+            using (var reader = doc.GetPageReader(i))
+            {
+                var raw = reader.GetImage();
+                var width = reader.GetPageWidth();
+                var height = reader.GetPageHeight();
+                var bgrPixels = PdfiumRasterizer.CompositeWhiteBackground(raw, width, height);
+                using var wrapped = Mat.FromPixelData(height, width, MatType.CV_8UC3, bgrPixels);
+                Cv2.ImEncode(".png", wrapped, out bytes);
+            }
+            yield return (i + 1, bytes);
+        }
+    }
+
+    internal static IEnumerable<(int PageNo, byte[] Image)> RasterizePdf(
+        string pdfPath, int limit = DefaultMaxPdfPages, Func<int, bool>? skip = null)
+    {
+        using var doc = DocLib.Instance.GetDocReader(
+            pdfPath, new Docnet.Core.Models.PageDimensions(RenderWidth, RenderHeight));
         if (doc.GetPageCount() > limit)
             throw new OcrResourceLimitException($"PDF has more than the configured {limit}-page OCR limit.");
         for (var i = 0; i < Math.Min(doc.GetPageCount(), limit); i++)
