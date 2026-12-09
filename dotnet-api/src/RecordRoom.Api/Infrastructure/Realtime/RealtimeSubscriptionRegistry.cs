@@ -34,7 +34,8 @@ public sealed class RealtimeSubscriptionRegistry(
 
     public void Add(string connectionId, string role, string channel)
     {
-        var entry = connections.GetOrAdd(connectionId, _ => new ConnectionSubscriptions(string.Empty, role));
+        var entry = connections.GetOrAdd(
+            connectionId, _ => new ConnectionSubscriptions(string.Empty, string.Empty, string.Empty, role));
         lock (entry.Gate)
         {
             if (entry.Revoked
@@ -47,19 +48,37 @@ public sealed class RealtimeSubscriptionRegistry(
         }
     }
 
-    public void TrackConnection(string connectionId, string sessionId, string role)
+    public void TrackConnection(
+        string connectionId,
+        string sessionId,
+        string userId,
+        string userName,
+        string role)
     {
         var entry = connections.GetOrAdd(
-            connectionId, _ => new ConnectionSubscriptions(sessionId, role));
+            connectionId, _ => new ConnectionSubscriptions(sessionId, userId, userName, role));
         lock (entry.Gate)
         {
             if (!string.Equals(entry.SessionId, sessionId, StringComparison.Ordinal)
+                || !string.Equals(entry.UserId, userId, StringComparison.Ordinal)
+                || !string.Equals(entry.UserName, userName, StringComparison.Ordinal)
                 || entry.Revoked
                 || !string.Equals(entry.Role, role, StringComparison.OrdinalIgnoreCase))
                 return;
             entry.Tracked = true;
         }
     }
+
+    /// <summary>Current session identities for authenticated connections on this node.</summary>
+    public TrackedRealtimeSession[] TrackedSessions() => connections.Values
+        .Where(entry =>
+        {
+            lock (entry.Gate) return entry.Tracked && !entry.Revoked;
+        })
+        .Select(entry => new TrackedRealtimeSession(
+            entry.SessionId, entry.UserId, entry.UserName, entry.Role))
+        .DistinctBy(session => session.SessionId, StringComparer.Ordinal)
+        .ToArray();
 
     public void Remove(string connectionId, string channel)
     {
@@ -287,10 +306,16 @@ public sealed class RealtimeSubscriptionRegistry(
         });
     }
 
-    private sealed class ConnectionSubscriptions(string sessionId, string role)
+    private sealed class ConnectionSubscriptions(
+        string sessionId,
+        string userId,
+        string userName,
+        string role)
     {
         public object Gate { get; } = new();
         public string SessionId { get; } = sessionId;
+        public string UserId { get; } = userId;
+        public string UserName { get; } = userName;
         public string Role { get; } = role;
         public bool Tracked { get; set; }
         public bool Revoked { get; set; }
@@ -298,3 +323,9 @@ public sealed class RealtimeSubscriptionRegistry(
         public HashSet<string> DeniedChannels { get; } = new(StringComparer.Ordinal);
     }
 }
+
+public sealed record TrackedRealtimeSession(
+    string SessionId,
+    string UserId,
+    string UserName,
+    string Role);

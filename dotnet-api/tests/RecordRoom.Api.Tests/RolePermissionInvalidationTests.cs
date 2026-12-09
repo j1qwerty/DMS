@@ -72,8 +72,8 @@ public sealed class RolePermissionInvalidationTests
     {
         var registry = new RealtimeSubscriptionRegistry(
             null!, NullLogger<RealtimeSubscriptionRegistry>.Instance);
-        registry.TrackConnection("one", Guid.NewGuid().ToString("N"), "Operator");
-        registry.TrackConnection("two", Guid.NewGuid().ToString("N"), "operator");
+        registry.TrackConnection("one", Guid.NewGuid().ToString("N"), "1", "operator", "Operator");
+        registry.TrackConnection("two", Guid.NewGuid().ToString("N"), "1", "operator", "Operator");
         registry.Add("untracked", "Supervisor", "files");
 
         Assert.Equal(new[] { "Operator" }, registry.TrackedRoles());

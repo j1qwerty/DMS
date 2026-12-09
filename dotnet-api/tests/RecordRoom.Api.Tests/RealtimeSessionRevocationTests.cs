@@ -23,7 +23,7 @@ public sealed class RealtimeSessionRevocationTests
         await hub.Groups.AddToGroupAsync(connectionId, sessionGroup);
         await hub.Groups.AddToGroupAsync(connectionId, dashboardGroup);
         await hub.Groups.AddToGroupAsync(connectionId, fileGroup);
-        registry.TrackConnection(connectionId, sessionId, "Operator");
+        registry.TrackConnection(connectionId, sessionId, "1", "operator", "Operator");
         registry.Add(connectionId, "Operator", RealtimeChannels.Dashboard);
         registry.Add(connectionId, "Operator", "files:42");
 
@@ -59,7 +59,7 @@ public sealed class RealtimeSessionRevocationTests
         await hub.Groups.AddToGroupAsync(connectionId, sessionGroup);
         await hub.Groups.AddToGroupAsync(connectionId, dashboardGroup);
         await hub.Groups.AddToGroupAsync(connectionId, fileGroup);
-        registry.TrackConnection(connectionId, sessionId, "Operator");
+        registry.TrackConnection(connectionId, sessionId, "1", "operator", "Operator");
         registry.Add(connectionId, "Operator", RealtimeChannels.Dashboard);
         registry.Add(connectionId, "Operator", "files:42");
         hub.Groups.FailedRemovals.Add(fileGroup);
@@ -98,7 +98,7 @@ public sealed class RealtimeSessionRevocationTests
         await hub.Groups.AddToGroupAsync(connectionId, resourceGroup);
         await hub.Groups.AddToGroupAsync(allowedConnectionId, broadGroup);
         await hub.Groups.AddToGroupAsync(allowedConnectionId, resourceGroup);
-        registry.TrackConnection(connectionId, Guid.NewGuid().ToString("N"), "Operator");
+        registry.TrackConnection(connectionId, Guid.NewGuid().ToString("N"), "1", "operator", "Operator");
         registry.Add(connectionId, "Operator", broadChannel);
         registry.Add(connectionId, "Operator", resourceChannel);
         hub.Groups.FailedRemovals.Add(broadGroup);

@@ -277,6 +277,7 @@ builder.Services.AddSingleton<RealtimeSubscriptionRegistry>();
 builder.Services.AddSingleton<RolePermissionGate>();
 builder.Services.AddSingleton<SessionRevocationRelay>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SessionRevocationRelay>());
+builder.Services.AddHostedService<SessionRevocationFallbackPoller>();
 builder.Services.AddSingleton<RolePermissionInvalidationRelay>();
 builder.Services.AddSingleton<IRolePermissionInvalidationPublisher>(sp =>
     sp.GetRequiredService<RolePermissionInvalidationRelay>());

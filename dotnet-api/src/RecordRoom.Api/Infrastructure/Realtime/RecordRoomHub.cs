@@ -91,8 +91,12 @@ public class RecordRoomHub(
         // about logout without exposing the session identifier in the event.
         var sessionId = Context.User?.FindFirst("jti")?.Value;
         var sessionGroup = SessionGroupNames.For(sessionId);
+        var userId = Context.User?.FindFirst("sub")?.Value;
+        var userName = Context.User?.FindFirst("preferred_username")?.Value;
         var role = Context.User?.FindFirst(ClaimTypes.Role)?.Value;
         if (sessionGroup is null || string.IsNullOrWhiteSpace(sessionId)
+            || string.IsNullOrWhiteSpace(userId)
+            || string.IsNullOrWhiteSpace(userName)
             || string.IsNullOrWhiteSpace(role))
         {
             Context.Abort();
@@ -114,7 +118,8 @@ public class RecordRoomHub(
                     return;
                 }
 
-                subscriptionRegistry.TrackConnection(Context.ConnectionId, sessionId, role);
+                subscriptionRegistry.TrackConnection(
+                    Context.ConnectionId, sessionId, userId, userName, role);
                 await Groups.AddToGroupAsync(
                     Context.ConnectionId, GroupNames.Of([RealtimeChannels.Dashboard]));
                 GetSubscriptions().Add(RealtimeChannels.Dashboard);
