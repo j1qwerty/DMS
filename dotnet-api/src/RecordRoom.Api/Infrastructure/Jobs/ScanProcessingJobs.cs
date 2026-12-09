@@ -632,7 +632,7 @@ public class ScanProcessingJobs(
             await CleanupFailedStudioImportBlobsAsync(db, store, cleanupJobId);
     }
 
-    /// <summary>Retries only exact processed-image keys recorded by Studio replacement or revert.</summary>
+    /// <summary>Retries exact superseded scan-blob keys recorded by Studio replacement or revert.</summary>
     [DisableConcurrentExecution("recordroom-processed-scan-blob-cleanup", 1800)]
     [AutomaticRetry(Attempts = 0)]
     public async Task ReconcileProcessedScanBlobCleanupsAsync(CancellationToken ct = default)
@@ -656,7 +656,17 @@ public class ScanProcessingJobs(
         if (claimed == 0) return;
 
         var referenced = await db.ScanPages.AsNoTracking().AnyAsync(row =>
-            row.StorageKey == candidate.StorageKey || row.ProcessedStorageKey == candidate.StorageKey, ct);
+                row.StorageKey == candidate.StorageKey || row.ProcessedStorageKey == candidate.StorageKey, ct)
+            || await db.FileDocuments.AsNoTracking().AnyAsync(row => row.StorageKey == candidate.StorageKey, ct)
+            || await db.Maps.AsNoTracking().AnyAsync(row => row.StorageKey == candidate.StorageKey, ct)
+            || await db.Derivatives.AsNoTracking().AnyAsync(row => row.StorageKey == candidate.StorageKey, ct)
+            || await db.StudioPdfImportStagedPages.AsNoTracking()
+                .AnyAsync(row => row.StorageKey == candidate.StorageKey, ct)
+            || await db.StudioPdfImportBlobKeys.AsNoTracking()
+                .AnyAsync(row => row.StorageKey == candidate.StorageKey, ct)
+            // Active OCR jobs pin their immutable source until processing is terminal.
+            || await db.ScanOcrJobs.AsNoTracking().AnyAsync(row =>
+                row.SourceStorageKey == candidate.StorageKey && row.Status != "Completed" && row.Status != "Failed", ct);
         if (referenced)
         {
             await db.ProcessedScanBlobCleanups
@@ -1006,6 +1016,12 @@ public class ScanProcessingJobs(
             .SelectMany(page => new[] { page.StorageKey, page.ProcessedStorageKey })
             .Where(key => !string.IsNullOrWhiteSpace(key)).Cast<string>()
             .Distinct(StringComparer.Ordinal).ToArray();
+        // Delete attempts must survive a worker/process crash after the replacement commits.
+        // The reconciler waits until every durable file-reference table releases the exact key.
+        db.ProcessedScanBlobCleanups.AddRange(obsoleteKeys.Select(key => new ProcessedScanBlobCleanup
+        {
+            StorageKey = key,
+        }));
         foreach (var page in staged)
         {
             db.ScanPages.Add(new FileScanPage
@@ -1046,24 +1062,6 @@ public class ScanProcessingJobs(
             $"Studio workspace replaced for {file.Barcode} from document {job.DocumentId} v{job.SourceVersion} by {job.RequestedBy}", ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        foreach (var key in obsoleteKeys)
-        {
-            var stillReferenced = await db.ScanPages.AsNoTracking().AnyAsync(row =>
-                    row.StorageKey == key || row.ProcessedStorageKey == key)
-                || await db.FileDocuments.AsNoTracking().AnyAsync(row => row.StorageKey == key)
-                || await db.Maps.AsNoTracking().AnyAsync(row => row.StorageKey == key)
-                || await db.Derivatives.AsNoTracking().AnyAsync(row => row.StorageKey == key)
-                || await db.StudioPdfImportStagedPages.AsNoTracking().AnyAsync(row => row.StorageKey == key)
-                || await db.StudioPdfImportBlobKeys.AsNoTracking().AnyAsync(row => row.StorageKey == key);
-            if (stillReferenced) continue;
-            try { await store.DeleteAsync(key, ct); }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "Could not remove unreferenced scan blob {StorageKey} after Studio replacement job {JobId}.",
-                    key, job.Id);
-            }
-        }
         try
         {
             await audit.AnnounceAsync(RealtimeChannels.Digitization, "studio.workspace.replaced",

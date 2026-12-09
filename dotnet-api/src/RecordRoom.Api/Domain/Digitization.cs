@@ -65,7 +65,7 @@ public class FileScanPage
     public RecordFile? RecordFile { get; set; }
 }
 
-/// <summary>Durable cleanup intent for a superseded processed scan image.</summary>
+/// <summary>Durable cleanup intent for a superseded scan blob.</summary>
 public class ProcessedScanBlobCleanup
 {
     public long Id { get; set; }
