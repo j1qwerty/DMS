@@ -1488,3 +1488,15 @@ Code commit: `697305c` `fix(config): reconcile feature switches across nodes (BE
 - Race a local settings update with the local poller and perform a concurrent update through the other node. Confirm a stale same-node read is serialized with the write; any cross-node race converges to the latest committed database snapshot at the next pass. Confirm active subscription reconciliation removes disabled-feature groups without touching unrelated roles/resources.
 
 Manual SQL/multi-node/runtime acceptance remains pending. This source change addresses only feature-setting propagation; BE-16 remains partial for production readiness, least-privilege database access, backup/restore rehearsal and deployment evidence.
+
+## Batch 109 — share scan OCR feedback in Reader and Studio (FE-04)
+
+Code commit: pending. Frontend `pnpm build` passed (5,286 modules; existing SignalR annotation and empty `pretext` chunk warnings). Luna high independent source review found no permission or source-scoping regression. No tests, browser or screenshot checks were run.
+
+- Queue OCR in Reader, open the same scan in Studio, and confirm both show consistent stage, progress, source revision/variant, detail and terminal/partial outcome. Repeat by starting in Studio and reopening Reader.
+- Confirm blank recognition, preserved correction, completed-with-failures and failed-with-saved-pages states use the shared status presentation without changing or hiding the latest saved text. Confirm status-read failure exposes the correct refresh action and submit errors remain visibly announced.
+- Check retry eligibility: only a failed/partial failed job with a document, an authorized user and no active/submitting run exposes an enabled retry. The immutable/unauthorized Studio action remains unavailable; direct API authorization continues to govern the server.
+- Navigate between scans, switch original/processed source and reopen after a delayed status response. Confirm a result or status cannot appear under a different scan, source revision or variant. Confirm job progress stays separate from review status.
+- Use keyboard-only navigation and a narrow viewport in both views. Confirm feedback wraps without obscuring OCR text, status remains a live announcement, progress is labeled, action names are clear and focus can reach retry/refresh controls.
+
+Manual/browser acceptance remains pending. FE-04 remains partial for visual review, cross-view live refresh, built-PDF snapshot/source handling, full Studio redesign and related OCR workflow criteria.

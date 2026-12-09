@@ -4,6 +4,7 @@ import { Document, Page } from 'react-pdf';
 import { usePageKeys } from '../../hooks/usePageKeys';
 import { useScanOcrRun } from '../../hooks/useScanOcrRun';
 import { OcrRunStatus } from './OcrRunStatus';
+import { ScanOcrRunFeedback } from './ScanOcrRunFeedback';
 import { describeScanOcrJob } from './scanOcrJobStatus';
 import { useFlash, useService, useSession } from '../../hooks/useService';
 import { useReaderWidth } from '../../hooks/useReaderWidth';
@@ -591,27 +592,40 @@ function WorkspacePage({
           ) : ocrRun.loading && !job ? (
             <OcrRunStatus label="Checking saved OCR job…" active />
           ) : runStatus ? (
-            <OcrRunStatus
-              {...runStatus}
-              done={job?.pagesCompleted}
-              total={job?.totalPages}
+            <ScanOcrRunFeedback
+              presentation={runStatus}
+              layout="inline"
+              context={
+                job && (ocrRun.active || job.status === 'Failed')
+                  ? `Page ${page.pageNo}, v${page.version} · source revision ${job.sourceRevision}. OCR job status is separate from page review status.`
+                  : undefined
+              }
+              retry={
+                job &&
+                (job.status === 'Failed' || job.failedPages > 0) &&
+                allowed('studio.use') &&
+                page.hasDocument
+                  ? {
+                      label: ocrRun.submitting ? 'Queueing…' : 'Retry OCR',
+                      disabled: ocrRun.submitting || ocrRun.active,
+                      onClick: () => void ocrRun.start(),
+                    }
+                  : undefined
+              }
+              submitError={ocrRun.submitError}
             />
           ) : isProcessing ? (
             <OcrRunStatus label="OCR is processing this page…" active />
+          ) : ocrRun.submitError ? (
+            <ScanOcrRunFeedback
+              presentation={{ label: ocrRun.submitError, error: true }}
+              layout="inline"
+            />
           ) : null}
-          {job && (ocrRun.active || job.status === 'Failed') && (
-            <p className="muted text-xs">
-              Page {page.pageNo}, v{page.version} · source revision {job.sourceRevision}. OCR job
-              status is separate from page review status.
-            </p>
-          )}
           {ocrRun.error && (
             <p className="text-xs text-[var(--rr-danger)]" role="alert">
               Saved OCR job status could not be refreshed. The last saved page text remains shown.
             </p>
-          )}
-          {ocrRun.submitError && (
-            <OcrRunStatus label={ocrRun.submitError} error />
           )}
           {ocrRun.localDemo && (
             <p className="muted text-xs">

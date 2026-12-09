@@ -1,6 +1,6 @@
 import { Copy, TextAa, X } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { OcrRunStatus } from '../files/OcrRunStatus';
+import { ScanOcrRunFeedback } from '../files/ScanOcrRunFeedback';
 import { Button } from '../ui/Button';
 import type { FileScan, ScanOcrJob, ScanOcrSourceVariant } from '../../types';
 
@@ -144,26 +144,14 @@ export function StudioOcrInspector({
       </div>
       {currentNotice && (
         <div className="shrink-0 px-3 pt-3">
-          <OcrRunStatus
-            label={currentNotice.label}
-            active={currentNotice.active}
-            error={currentNotice.error}
-            done={currentNotice.done}
-            total={currentNotice.total}
-            detail={currentNotice.detail}
+          <ScanOcrRunFeedback
+            presentation={currentNotice}
+            refresh={currentNotice.error ? {
+              label: statusRefreshing ? 'Refreshing status…' : 'Refresh OCR status',
+              disabled: statusRefreshing,
+              onClick: onRefreshStatus,
+            } : undefined}
           />
-          {currentNotice.error && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="mt-2"
-              disabled={statusRefreshing}
-              onClick={onRefreshStatus}
-            >
-              {statusRefreshing ? 'Refreshing status…' : 'Refresh OCR status'}
-            </Button>
-          )}
         </div>
       )}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
