@@ -82,6 +82,8 @@ type SessionRevokedListener = () => void;
 
 class RealtimeClient {
   private accessToken: string | null = null;
+  private tokenRevision = 0;
+  private connectionGeneration = 0;
   private connection: HubConnection | null = null;
   private starting: Promise<void> | null = null;
   private readonly listeners = new Set<Listener>();
@@ -97,6 +99,11 @@ class RealtimeClient {
   private syncTask: Promise<boolean> | null = null;
   private desiredRevision = 0;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryAttempt = 0;
+  private groupSyncRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private groupSyncRetryAttempt = 0;
+  private pendingRecovery: HubConnection | null = null;
   private reconnectNotificationVersion = 0;
 
   constructor() {
@@ -108,11 +115,12 @@ class RealtimeClient {
           this.wakeTimer = null;
           const wasConnected = this.connected;
           const notificationVersion = this.reconnectNotificationVersion;
-          void this.ensure().then(() => this.syncGroups()).then(() => {
+          void this.ensure().then(() => this.syncGroups()).then((groupsSynced) => {
             // A reconnect/fresh start already notifies listeners. If the live
             // connection survived the wake, refresh them once here instead.
             if (
               wasConnected &&
+              groupsSynced &&
               this.connected &&
               this.reconnectNotificationVersion === notificationVersion
             )
@@ -124,6 +132,18 @@ class RealtimeClient {
       document.addEventListener('visibilitychange', handleWake);
       window.addEventListener('pageshow', handleWake);
       document.addEventListener('resume', handleWake);
+
+      window.addEventListener('online', () => {
+        if (this.retryTimer !== null) {
+          this.clearRetryTimer();
+          this.scheduleFreshRetry(0);
+        }
+        if (this.groupSyncRetryTimer !== null && this.connection) {
+          const connection = this.connection;
+          this.clearGroupSyncRetryTimer();
+          void this.syncGroupsAndScheduleRetry(connection, 0);
+        }
+      });
     }
   }
 
@@ -134,30 +154,107 @@ class RealtimeClient {
   setAccessToken(token: string | null): void {
     if (this.accessToken === token) return;
     this.accessToken = token;
+    this.tokenRevision += 1;
+    this.clearRetryTimer();
+    this.retryAttempt = 0;
+    this.clearGroupSyncRetryTimer();
+    this.groupSyncRetryAttempt = 0;
+    this.pendingRecovery = null;
     void this.disconnect();
-    if (this.listeners.size > 0) void this.ensure();
+    if (this.hasActiveConsumers()) void this.ensure();
   }
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    if (isHttpMode() && this.accessToken) void this.ensure();
+    return () => {
+      this.listeners.delete(listener);
+      this.cancelRetryIfInactive();
+    };
   }
 
   /** Runs after an automatic reconnect has restored the joined groups. */
   onReconnect(listener: ReconnectListener): () => void {
     this.reconnectListeners.add(listener);
-    return () => this.reconnectListeners.delete(listener);
+    if (isHttpMode() && this.accessToken) void this.ensure();
+    return () => {
+      this.reconnectListeners.delete(listener);
+      this.cancelRetryIfInactive();
+    };
   }
 
   /** Runs when the server revokes this exact authenticated session. */
   onSessionRevoked(listener: SessionRevokedListener): () => void {
     this.sessionRevokedListeners.add(listener);
-    return () => this.sessionRevokedListeners.delete(listener);
+    return () => {
+      this.sessionRevokedListeners.delete(listener);
+      this.cancelRetryIfInactive();
+    };
+  }
+
+  private hasActiveConsumers(): boolean {
+    return (
+      this.listeners.size > 0 ||
+      this.reconnectListeners.size > 0 ||
+      this.desiredGroups().length > 0
+    );
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  private clearGroupSyncRetryTimer(): void {
+    if (this.groupSyncRetryTimer !== null) clearTimeout(this.groupSyncRetryTimer);
+    this.groupSyncRetryTimer = null;
+  }
+
+  private desiredGroupsChanged(): void {
+    this.clearGroupSyncRetryTimer();
+    this.groupSyncRetryAttempt = 0;
+  }
+
+  private cancelRetryIfInactive(): void {
+    if (!this.hasActiveConsumers()) {
+      this.clearRetryTimer();
+      this.clearGroupSyncRetryTimer();
+      this.groupSyncRetryAttempt = 0;
+      this.pendingRecovery = null;
+    }
+  }
+
+  private scheduleFreshRetry(delayMs?: number): void {
+    if (!isHttpMode() || !this.accessToken || !this.hasActiveConsumers()) return;
+    if (this.connection || this.retryTimer !== null) return;
+    const tokenRevision = this.tokenRevision;
+    const delay = delayMs ?? Math.min(30_000, 1_000 * 2 ** Math.min(this.retryAttempt, 5));
+    this.retryAttempt += 1;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (
+        tokenRevision !== this.tokenRevision ||
+        !this.accessToken ||
+        !this.hasActiveConsumers() ||
+        this.connection
+      ) return;
+      void this.ensure();
+    }, delay);
   }
 
   private notifyReconnectListeners(): void {
     this.reconnectNotificationVersion += 1;
     for (const listener of this.reconnectListeners) listener();
+  }
+
+  private completeRecoveryIfReady(connection: HubConnection, revision: number): void {
+    if (
+      this.connection !== connection ||
+      this.desiredRevision !== revision ||
+      this.pendingRecovery !== connection
+    ) return;
+    this.pendingRecovery = null;
+    this.notifyReconnectListeners();
   }
 
   /**
@@ -169,10 +266,13 @@ class RealtimeClient {
       if (!this.permanent.has(group)) {
         this.permanent.add(group);
         this.desiredRevision += 1;
+        this.desiredGroupsChanged();
       }
     }
+    this.cancelRetryIfInactive();
     await this.ensure();
-    await this.syncGroups();
+    const synced = await this.syncGroups();
+    if (!synced && this.connection) void this.syncGroupsAndScheduleRetry(this.connection);
   }
 
   /** Retains groups for a mounted query and releases them on cleanup. */
@@ -180,16 +280,25 @@ class RealtimeClient {
     for (const group of groups) {
       this.retained.set(group, (this.retained.get(group) ?? 0) + 1);
       this.desiredRevision += 1;
+      this.desiredGroupsChanged();
     }
-    if (isHttpMode()) void this.ensure().then(() => this.syncGroups());
+    if (isHttpMode())
+      void this.ensure().then(async () => {
+        const synced = await this.syncGroups();
+        if (!synced && this.connection) await this.syncGroupsAndScheduleRetry(this.connection);
+      });
     return () => {
       for (const group of groups) {
         const count = this.retained.get(group) ?? 0;
         if (count <= 1) this.retained.delete(group);
         else this.retained.set(group, count - 1);
         this.desiredRevision += 1;
+        this.desiredGroupsChanged();
       }
-      void this.syncGroups();
+      this.cancelRetryIfInactive();
+      void this.syncGroups().then((synced) => {
+        if (!synced && this.connection) void this.syncGroupsAndScheduleRetry(this.connection);
+      });
     };
   }
 
@@ -203,6 +312,7 @@ class RealtimeClient {
     if (!connection || connection.state !== 'Connected') return false;
     if (this.syncTask) return this.syncTask;
 
+    const generation = this.connectionGeneration;
     const revision = this.desiredRevision;
     const task = (async () => {
       const desired = new Set(this.desiredGroups());
@@ -210,7 +320,8 @@ class RealtimeClient {
       if (leaving.length > 0) {
         try {
           await connection.invoke('Unsubscribe', leaving);
-          if (this.connection === connection) for (const group of leaving) this.joined.delete(group);
+          if (this.connection === connection && this.connectionGeneration === generation)
+            for (const group of leaving) this.joined.delete(group);
         } catch {
           // The group expires with the connection if it cannot be removed now.
         }
@@ -222,7 +333,7 @@ class RealtimeClient {
       try {
         // Keep one request below the server's per-request and per-connection cap.
         await connection.invoke('Subscribe', wanted.slice(0, MAX_CLIENT_GROUPS));
-        if (this.connection === connection) {
+        if (this.connection === connection && this.connectionGeneration === generation) {
           for (const group of wanted.slice(0, MAX_CLIENT_GROUPS)) this.joined.add(group);
         }
         return true;
@@ -238,8 +349,9 @@ class RealtimeClient {
     } finally {
       if (this.syncTask === task) this.syncTask = null;
     }
-    if (this.connection !== connection) return false;
+    if (this.connection !== connection || this.connectionGeneration !== generation) return false;
     if (this.desiredRevision !== revision) return this.syncGroups();
+    if (synced) this.completeRecoveryIfReady(connection, revision);
     return synced;
   }
 
@@ -251,8 +363,54 @@ class RealtimeClient {
     return false;
   }
 
+  private async syncGroupsAndScheduleRetry(
+    connection: HubConnection,
+    delayMs?: number,
+  ): Promise<boolean> {
+    if (this.connection !== connection || connection.state !== 'Connected') return false;
+    const revision = this.desiredRevision;
+    if (delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    if (
+      this.connection !== connection ||
+      connection.state !== 'Connected' ||
+      revision !== this.desiredRevision ||
+      !this.hasActiveConsumers()
+    ) return false;
+
+    const syncRevision = this.desiredRevision;
+    const synced = await this.syncGroups();
+    if (this.connection !== connection || connection.state !== 'Connected') return false;
+    if (syncRevision !== this.desiredRevision)
+      return this.syncGroupsAndScheduleRetry(connection);
+    if (synced) {
+      this.clearGroupSyncRetryTimer();
+      this.groupSyncRetryAttempt = 0;
+      return true;
+    }
+
+    if (this.hasActiveConsumers() && this.groupSyncRetryTimer === null) {
+      const retryRevision = this.desiredRevision;
+      const tokenRevision = this.tokenRevision;
+      const delay = Math.min(30_000, 1_000 * 2 ** Math.min(this.groupSyncRetryAttempt, 5));
+      this.groupSyncRetryAttempt += 1;
+      this.groupSyncRetryTimer = setTimeout(() => {
+        this.groupSyncRetryTimer = null;
+        if (
+          this.connection !== connection ||
+          connection.state !== 'Connected' ||
+          this.tokenRevision !== tokenRevision ||
+          this.desiredRevision !== retryRevision ||
+          !this.hasActiveConsumers()
+        ) return;
+        void this.syncGroupsAndScheduleRetry(connection);
+      }, delay);
+    }
+    return false;
+  }
+
   private async ensure(): Promise<void> {
     const token = this.accessToken;
+    const tokenRevision = this.tokenRevision;
     if (!isHttpMode() || !token) return;
     // Concurrent callers must share one connection attempt.
     if (this.starting) return this.starting;
@@ -261,7 +419,11 @@ class RealtimeClient {
     const attempt: Promise<void> = Promise.resolve()
       .then(async () => {
         const { HubConnectionBuilder, LogLevel } = await import('@microsoft/signalr');
-        if (this.starting !== attempt) return;
+        if (
+          this.starting !== attempt ||
+          tokenRevision !== this.tokenRevision ||
+          this.accessToken !== token
+        ) return;
 
         const connection = new HubConnectionBuilder()
           .withUrl(`${apiOrigin()}/hubs/recordroom`, {
@@ -286,28 +448,41 @@ class RealtimeClient {
         connection.onreconnected(() => {
           if (this.connection !== connection) return;
           // The server forgets group membership on a new connection, so re-join.
+          this.connectionGeneration += 1;
+          this.clearGroupSyncRetryTimer();
+          this.groupSyncRetryAttempt = 0;
           this.joined.clear();
           this.syncTask = null;
           this.desiredRevision += 1;
-          void this.syncGroupsWithRetry().then((synced) => {
-            if (!synced || this.connection !== connection) return;
-            this.notifyReconnectListeners();
-          });
+          this.desiredGroupsChanged();
+          this.pendingRecovery = connection;
+          void this.syncGroupsAndScheduleRetry(connection);
         });
 
         connection.onclose(() => {
           if (this.connection !== connection) return;
           this.connection = null;
+          this.connectionGeneration += 1;
+          this.clearGroupSyncRetryTimer();
+          this.groupSyncRetryAttempt = 0;
+          if (this.pendingRecovery === connection) this.pendingRecovery = null;
           this.joined.clear();
           // A pending invoke belongs to the closed connection. Do not let a
           // later fresh connection reuse its sync promise and announce
           // recovery before its own desired groups have been joined.
           this.syncTask = null;
+          this.scheduleFreshRetry();
         });
 
         this.connection = connection;
+        this.connectionGeneration += 1;
         try {
           await connection.start();
+          if (tokenRevision !== this.tokenRevision || this.accessToken !== token) {
+            if (this.connection === connection) this.connection = null;
+            await connection.stop().catch(() => undefined);
+            return;
+          }
           if (this.connection === connection) {
             const groupsSynced = await this.syncGroupsWithRetry();
             const recovered = this.everConnected;
@@ -315,16 +490,22 @@ class RealtimeClient {
             // Automatic reconnect calls onreconnected above. This covers the
             // separate case where SignalR exhausts retries, onclose clears the
             // connection, then a later focus/wake creates a fresh connection.
-            if (recovered && groupsSynced && this.connection === connection)
-              this.notifyReconnectListeners();
+            if (recovered) this.pendingRecovery = connection;
+            if (!groupsSynced) this.groupSyncRetryAttempt = 0;
+            if (this.connection === connection) void this.syncGroupsAndScheduleRetry(connection);
+            if (groupsSynced) this.retryAttempt = 0;
           }
         } catch {
           // No hub reachable: the app still works, it just stops updating itself.
           if (this.connection === connection) this.connection = null;
+          if (tokenRevision === this.tokenRevision && this.accessToken === token)
+            this.scheduleFreshRetry();
         }
       })
       .catch(() => {
         // A missing SignalR chunk must not prevent the view from loading.
+        if (tokenRevision === this.tokenRevision && this.accessToken === token)
+          this.scheduleFreshRetry();
       });
 
     this.starting = attempt;
@@ -341,6 +522,12 @@ class RealtimeClient {
     this.reconnectListeners.clear();
     this.sessionRevokedListeners.clear();
     this.everConnected = false;
+    this.tokenRevision += 1;
+    this.clearRetryTimer();
+    this.retryAttempt = 0;
+    this.clearGroupSyncRetryTimer();
+    this.groupSyncRetryAttempt = 0;
+    this.pendingRecovery = null;
     this.permanent.clear();
     this.retained.clear();
     if (this.wakeTimer !== null) clearTimeout(this.wakeTimer);
@@ -349,8 +536,13 @@ class RealtimeClient {
   }
 
   private async disconnect(): Promise<void> {
+    this.clearRetryTimer();
+    this.clearGroupSyncRetryTimer();
+    this.groupSyncRetryAttempt = 0;
+    this.pendingRecovery = null;
     const connection = this.connection;
     this.connection = null;
+    this.connectionGeneration += 1;
     this.starting = null;
     this.joined.clear();
     this.syncTask = null;
