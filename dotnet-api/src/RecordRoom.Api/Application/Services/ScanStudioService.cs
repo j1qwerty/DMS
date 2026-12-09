@@ -374,6 +374,8 @@ public sealed class ScanStudioService(
                 .SelectMany(page => new[] { page.StorageKey, page.ProcessedStorageKey })
                 .Where(key => !string.IsNullOrWhiteSpace(key)).Cast<string>().Distinct().ToArray();
             db.ScanPages.RemoveRange(removed);
+            db.ProcessedScanBlobCleanups.AddRange(storageKeys.Select(key =>
+                new ProcessedScanBlobCleanup { StorageKey = key }));
             foreach (var page in removed)
                 await audit.LogAsync(db, AuditAction.Delete, "FileScanPage", page.Id.ToString(),
                     $"{page.FileName} v{page.Version}", "removed by Studio workspace reset",
@@ -388,9 +390,6 @@ public sealed class ScanStudioService(
                 await tx.RollbackAsync(CancellationToken.None);
                 throw;
             }
-
-            // Workspace page bytes are separate from the original file attachments and built PDFs.
-            foreach (var key in storageKeys) await TryDeleteAsync(key);
         }
 
         var remaining = await db.ScanPages.AsNoTracking()
