@@ -688,13 +688,18 @@ public class ScanProcessingJobs(
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var queue = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
-        var staleBefore = DateTime.UtcNow.AddMinutes(-15);
+        var now = DateTime.UtcNow;
+        var staleBefore = now.AddMinutes(-15);
         await db.StudioPdfImportJobs
-            .Where(job => job.Status == "Running" && (job.StartedAt == null || job.StartedAt <= staleBefore))
+            .Where(job => job.Status == "Running"
+                && ((job.HeartbeatAt != null && job.HeartbeatAt <= staleBefore)
+                    || (job.HeartbeatAt == null
+                        && (job.StartedAt == null || job.StartedAt <= staleBefore))))
             .ExecuteUpdateAsync(update => update
                 .SetProperty(job => job.Status, "Queued")
                 .SetProperty(job => job.Stage, "Recovery queued")
-                .SetProperty(job => job.StartedAt, (DateTime?)null), ct);
+                .SetProperty(job => job.StartedAt, (DateTime?)null)
+                .SetProperty(job => job.HeartbeatAt, (DateTime?)null), ct);
         var pending = await db.StudioPdfImportJobs.AsNoTracking()
             .Where(job => job.Status == "Requested" || job.Status == "Queued")
             .OrderBy(job => job.RequestedAt)
@@ -822,13 +827,18 @@ public class ScanProcessingJobs(
                 .SetProperty(row => row.Status, "Running")
                 .SetProperty(row => row.Stage, "Preparing")
                 .SetProperty(row => row.StartedAt, now)
+                .SetProperty(row => row.HeartbeatAt, now)
                 .SetProperty(row => row.FinishedAt, (DateTime?)null)
                 .SetProperty(row => row.FailureCode, (string?)null), ct);
         if (claimed == 0) return;
         job.Status = "Running";
         job.Stage = "Preparing";
+        job.StartedAt = now;
+        job.HeartbeatAt = now;
         db.Entry(job).State = EntityState.Detached;
 
+        using var heartbeatStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var heartbeatTask = MaintainStudioImportHeartbeatAsync(jobId, heartbeatStop.Token);
         try
         {
             var outcome = await ProcessDocumentAsync(documentId, rerun: false, ct, jobId);
@@ -856,6 +866,42 @@ public class ScanProcessingJobs(
             logger.LogWarning("Studio PDF import job {JobId} failed with category {FailureCategory}.", jobId, category);
             await FinishStudioImportFailureAsync(db, jobId, category, store);
         }
+        finally
+        {
+            await heartbeatStop.CancelAsync();
+            try { await heartbeatTask; }
+            catch (OperationCanceledException) when (heartbeatStop.IsCancellationRequested) { }
+        }
+    }
+
+    private async Task MaintainStudioImportHeartbeatAsync(Guid jobId, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                try
+                {
+                    using var scope = services.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    var now = DateTime.UtcNow;
+                    await db.StudioPdfImportJobs
+                        .Where(row => row.Id == jobId && row.Status == "Running")
+                        .ExecuteUpdateAsync(update => update.SetProperty(row => row.HeartbeatAt, now), ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex,
+                        "Could not refresh the heartbeat for Studio PDF import job {JobId}.", jobId);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private async Task FinishStudioImportFailureAsync(
@@ -865,12 +911,14 @@ public class ScanProcessingJobs(
             .AnyAsync(row => row.JobId == jobId, CancellationToken.None)
             || await db.StudioPdfImportBlobKeys.AsNoTracking()
                 .AnyAsync(row => row.JobId == jobId, CancellationToken.None);
+        var finishedAt = DateTime.UtcNow;
         var failed = await db.StudioPdfImportJobs.Where(row => row.Id == jobId && row.Status == "Running")
             .ExecuteUpdateAsync(update => update
                 .SetProperty(row => row.Status, "Failed")
                 .SetProperty(row => row.Stage, "Failed")
                 .SetProperty(row => row.FailureCode, failureCode)
-                .SetProperty(row => row.FinishedAt, DateTime.UtcNow)
+                .SetProperty(row => row.FinishedAt, finishedAt)
+                .SetProperty(row => row.HeartbeatAt, finishedAt)
                 .SetProperty(row => row.RasterCleanupPending,
                     row => hasStagedKeys || row.TotalPages.HasValue && row.TotalPages.Value > 0)
                 .SetProperty(row => row.RasterCleanupAttempts, 0)
@@ -1159,6 +1207,7 @@ public class ScanProcessingJobs(
         runningJob.PagesImported = staged.Count;
         runningJob.FailureCode = null;
         runningJob.FinishedAt = DateTime.UtcNow;
+        runningJob.HeartbeatAt = runningJob.FinishedAt;
         var audit = scope.ServiceProvider.GetRequiredService<IAuditWriter>();
         await audit.LogAsync(db, AuditAction.Update, "StudioPdfImportJob", job.Id.ToString(),
             $"{oldCount} workspace pages", $"{staged.Count} replacement pages",
@@ -1678,7 +1727,8 @@ public class ScanProcessingJobs(
                     await db.StudioPdfImportJobs.Where(row => row.Id == studioJob.Id && row.Status == "Running")
                         .ExecuteUpdateAsync(update => update
                             .SetProperty(row => row.Stage, "Importing pages")
-                            .SetProperty(row => row.PagesImported, importedPageIndexes.Count), ct);
+                            .SetProperty(row => row.PagesImported, importedPageIndexes.Count)
+                            .SetProperty(row => row.HeartbeatAt, DateTime.UtcNow), ct);
                 var renderedPages = tempPdf is null
                     ? OcrTextExtractor.RasterizePdf(
                         bytes, skip: page => studioJob is not null && importedPageIndexes.Contains(page))
@@ -1787,6 +1837,7 @@ public class ScanProcessingJobs(
                                 // one EF transaction. A restart can then skip exactly
                                 // the pages whose blobs and rows committed together.
                                 studioJob.PagesImported++;
+                                studioJob.HeartbeatAt = DateTime.UtcNow;
                                 await db.SaveChangesAsync(ct);
                                 committedStudioPageKeys.Add(stored.StorageKey);
                             }
@@ -1813,6 +1864,7 @@ public class ScanProcessingJobs(
                                 OcrTextSource = sources.GetValueOrDefault(page) ?? "legacy_unknown",
                             });
                             studioJob.PagesImported++;
+                            studioJob.HeartbeatAt = DateTime.UtcNow;
                             await db.SaveChangesAsync(ct);
                             committedStudioPageKeys.Add(stored.StorageKey);
                         }
@@ -1834,6 +1886,7 @@ public class ScanProcessingJobs(
                         studioJob.Stage = "Publishing replacement";
                         studioJob.PagesImported = await db.StudioPdfImportStagedPages.CountAsync(
                             row => row.JobId == studioJob.Id, ct);
+                        studioJob.HeartbeatAt = DateTime.UtcNow;
                     }
                     else
                     {
@@ -1849,6 +1902,7 @@ public class ScanProcessingJobs(
                     {
                         studioJob.FailureCode = null;
                         studioJob.FinishedAt = DateTime.UtcNow;
+                        studioJob.HeartbeatAt = studioJob.FinishedAt;
                     }
                 }
                 try
@@ -1913,8 +1967,11 @@ public class ScanProcessingJobs(
                 var canWrite = !isManual && !isLegacy && (!hasPriorText
                     || (!string.IsNullOrWhiteSpace(text) && rerun && source == "machine"
                         && priorText == saved.GetValueOrDefault(page)));
-                if (!canWrite) return;
-                if (hasPriorText && source == "machine" && priorText == text) return;
+                if (!canWrite || (hasPriorText && source == "machine" && priorText == text))
+                {
+                    await RefreshStudioImportHeartbeatCheckpointAsync(studioJob, cancellationToken);
+                    return;
+                }
 
                 pages[page] = text;
                 sources[page] = "machine";
@@ -1923,6 +1980,7 @@ public class ScanProcessingJobs(
                 doc.OcrRevision++;
                 try
                 {
+                    await RefreshStudioImportHeartbeatCheckpointAsync(studioJob, cancellationToken);
                     await db.SaveChangesAsync(cancellationToken);
                     ocrPagePersisted = true;
                     await PublishDocumentOcrRefreshHintAsync(
@@ -1938,6 +1996,17 @@ public class ScanProcessingJobs(
                     }
                 }
             }
+        }
+
+        async Task RefreshStudioImportHeartbeatCheckpointAsync(
+            StudioPdfImportJob? importJob, CancellationToken cancellationToken)
+        {
+            if (importJob is null) return;
+            importJob.HeartbeatAt = DateTime.UtcNow;
+            await db.StudioPdfImportJobs
+                .Where(row => row.Id == importJob.Id && row.Status == "Running")
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(row => row.HeartbeatAt, importJob.HeartbeatAt), cancellationToken);
         }
     }
 }

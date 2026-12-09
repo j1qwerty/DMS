@@ -824,6 +824,9 @@ namespace RecordRoom.Api.Migrations
                     b.Property<DateTime?>("FinishedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("HeartbeatAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<bool>("RasterCleanupPending")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")

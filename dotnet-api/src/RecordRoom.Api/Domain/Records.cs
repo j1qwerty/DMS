@@ -133,6 +133,7 @@ public class StudioPdfImportJob
     public string Stage { get; set; } = "Queued";
     public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
     public DateTime? StartedAt { get; set; }
+    public DateTime? HeartbeatAt { get; set; }
     public DateTime? FinishedAt { get; set; }
     public int? TotalPages { get; set; }
     public int PagesImported { get; set; }
