@@ -97,6 +97,9 @@ function PdfViewerInner({
   const [rotation, setRotation] = useState(0);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
+  const [searchProgress, setSearchProgress] = useState<{ completed: number; total: number } | null>(
+    null,
+  );
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const searchRequest = useRef(0);
   const [pageSizeName, setPageSizeName] = useState<string>('A4');
@@ -190,10 +193,12 @@ function PdfViewerInner({
     if (!pdf || !normalizedNeedle || searching) return;
     const request = ++searchRequest.current;
     setSearching(true);
+    setSearchProgress({ completed: 0, total: pdf.numPages });
     setSearchMessage(null);
     try {
       const target = normalizedNeedle.toLowerCase();
       const start = pageNumber;
+      const progressInterval = Math.max(1, Math.ceil(pdf.numPages / 20));
       for (let offset = 0; offset < pdf.numPages; offset++) {
         const candidate = ((start - 1 + offset) % pdf.numPages) + 1;
         const page = await pdf.getPage(candidate);
@@ -203,21 +208,34 @@ function PdfViewerInner({
         const found = content.items.some(
           (item) => 'str' in item && item.str.toLowerCase().includes(target),
         );
+        if ((offset + 1) % progressInterval === 0 || offset + 1 === pdf.numPages) {
+          setSearchProgress({ completed: offset + 1, total: pdf.numPages });
+        }
         if (found) {
           setPageNumber(candidate);
           setSearchMessage(`Found “${normalizedNeedle}” on page ${candidate}.`);
+          setSearchProgress(null);
           return;
         }
       }
       if (searchRequest.current !== request) return;
       setSearchMessage(`No match for “${normalizedNeedle}” in this document.`);
+      setSearchProgress(null);
     } catch {
       if (searchRequest.current === request) {
         setSearchMessage('Could not search this document. Try again.');
+        setSearchProgress(null);
       }
     } finally {
       if (searchRequest.current === request) setSearching(false);
     }
+  };
+
+  const cancelFind = () => {
+    searchRequest.current += 1;
+    setSearching(false);
+    setSearchProgress(null);
+    setSearchMessage('Search cancelled.');
   };
 
   const file = useMemo(() => ({ url: src }), [src]);
@@ -385,6 +403,7 @@ function PdfViewerInner({
                 searchRequest.current += 1;
                 setQuery(event.target.value);
                 setSearching(false);
+                setSearchProgress(null);
                 setSearchMessage(null);
               }}
               onKeyDown={(event) => {
@@ -397,19 +416,33 @@ function PdfViewerInner({
               aria-label="Search in document"
               className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--rr-muted)]"
             />
-            <button
-              type="button"
-              onClick={() => void findNext(query)}
-              disabled={searching || !pdf || !query.trim()}
-              className="focus-ring m-1 rounded-md px-2 py-1 text-xs font-semibold hover:bg-[var(--rr-surface-2)] disabled:opacity-50"
-            >
-              {searching ? '…' : 'Find'}
-            </button>
+            {searching ? (
+              <button
+                type="button"
+                onClick={cancelFind}
+                aria-label="Cancel document search"
+                className="focus-ring m-1 rounded-md px-2 py-1 text-xs font-semibold hover:bg-[var(--rr-surface-2)]"
+              >
+                Cancel
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void findNext(query)}
+                disabled={!pdf || !query.trim()}
+                className="focus-ring m-1 rounded-md px-2 py-1 text-xs font-semibold hover:bg-[var(--rr-surface-2)] disabled:opacity-50"
+              >
+                Find
+              </button>
+            )}
             {query.trim() && (
               <button
                 type="button"
                 onClick={() => {
+                  searchRequest.current += 1;
                   setQuery('');
+                  setSearching(false);
+                  setSearchProgress(null);
                   setSearchMessage(null);
                 }}
                 aria-label="Clear search"
@@ -431,6 +464,12 @@ function PdfViewerInner({
         {searchMessage && (
           <p role="status" className="basis-full px-1 text-xs muted">
             {searchMessage}
+          </p>
+        )}
+        {searching && searchProgress && (
+          <p role="status" className="basis-full px-1 text-xs muted">
+            Searching document · {searchProgress.completed} of {searchProgress.total} pages
+            checked…
           </p>
         )}
       </div>
