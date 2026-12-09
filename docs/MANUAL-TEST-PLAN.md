@@ -1358,3 +1358,16 @@ Code commit: `e81007a` `fix(ocr): reject unknown engine snapshots (BE-05)`. `dot
 - **Legacy null snapshot:** Execute a pre-snapshot job with a null engine and confirm its documented configured-selector fallback still works.
 
 Manual acceptance remains pending; this slice is build-verified but has not been runtime-verified.
+
+## Batch 98 — attachment OCR legacy page provenance (BE-04)
+
+Code commit: `fc4dcbd` `fix(ocr): preserve unknown attachment text (BE-04)`. Migration: `20261209100000_AddAttachmentOcrPageProvenance`. Frontend `pnpm build` passed (5,285 modules; existing SignalR annotation and empty `pretext` warnings). API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). Luna high independent source review found no blocker; the review prompted pre-seeding protected outcomes for unknown page-count jobs. No tests, migration execution, SQL Server/API/Hangfire/OCR runtime, HTTP, browser, lint or format checks were run. The first API build caught a misplaced EF mapping; this was moved to `RecordFileDocuments` and the final solution build passed.
+
+- **Migration and compatibility:** Apply the migration up and down on a disposable SQL Server database; confirm the nullable source JSON and zero-default counter match the EF model. Existing attachment text must be read as `legacy_unknown`; migration must not assign machine/manual origin by guess.
+- **Existing text protection:** Seed legacy PDF and image OCR pages with non-empty values and empty-string values in the JSON map and legacy sidecar. Run both tracked attachment OCR and the shared legacy rerun path. Confirm old values, keys and source markers survive. For durable jobs, confirm preserved pages receive `preserved_legacy` outcomes/counts and are excluded from extraction when the page count is known.
+- **Manual edits and clears:** Edit text and deliberately clear a page using the correction endpoint. Rerun both worker paths; confirm non-empty manual text and empty manual clears remain unchanged and report as `skipped_correction` in tracked jobs.
+- **Machine provenance:** Process a page with no saved value and verify the source is `machine`; process a previously machine-sourced page and verify normal rerun update behavior; blank recognition must not erase prior machine text. Confirm newly discovered blank outcomes and absent map keys remain accurately represented.
+- **Unknown page count/recovery:** Use an old document with `PageCount = null`, including positive saved page keys and correction markers. Confirm pre-seeded protected pages are not sent to OCR, remain terminal across restart/resume, and counts/outcomes stay unique. Because source page bounds cannot be validated when total count is unknown, validate the seeded keys against the actual PDF during acceptance.
+- **Studio import and UI:** Import an attachment into Studio and confirm imported scan text/source remains consistent with attachment provenance. Verify old clients tolerate the additive DTO counter and the OCR status shows a distinct preserved-legacy count without mislabeling it as a correction or OCR success.
+
+Manual acceptance remains pending. BE-04 is build-verified only; do not mark the finding fully accepted before SQL Server migration, durable-job and legacy-worker scenarios are completed.
