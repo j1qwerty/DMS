@@ -1243,10 +1243,14 @@ public class ScanProcessingJobs(
         if (stream is null)
             return new(job.TotalPages, job.PagesCompleted, doc.OcrRevision, "source_missing");
 
-        byte[] sourceBytes;
+        TemporaryOcrInput? tempPdf = null;
+        byte[] sourceBytes = [];
         try
         {
-            sourceBytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
+            if (doc.ContentType == "application/pdf")
+                tempPdf = await OcrTextExtractor.CopyBoundedInputToTempFileAsync(stream, store.RootPath, ct);
+            else
+                sourceBytes = await OcrTextExtractor.ReadBoundedInputAsync(stream, ct);
         }
         catch (OcrResourceLimitException ex)
         {
@@ -1254,6 +1258,8 @@ public class ScanProcessingJobs(
                 job.Id, ClassifyOcrFailure(ex));
             return new(job.TotalPages, job.PagesCompleted, job.ResultRevision ?? doc.OcrRevision, "resource_limit");
         }
+        await using var cleanupTempPdf = tempPdf;
+        await stream.DisposeAsync();
         if (!scopedServices.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
                 .GetValue("Ocr:Enabled", true))
             return new(job.TotalPages, job.PagesCompleted, doc.OcrRevision, "engine_disabled");
@@ -1317,7 +1323,9 @@ public class ScanProcessingJobs(
             completedPages: completedPages,
             recordPageOutcome: RecordPageAsync,
             engineName: job.Engine,
-            languages: job.Languages);
+            languages: job.Languages,
+            pdfPath: tempPdf?.Path,
+            pdfLength: tempPdf?.Length);
         if (error is not null)
             logger.LogWarning("OCR pass ended early for job {JobId} with category {FailureCategory}.",
                 job.Id, ClassifyOcrFailure(error));
