@@ -44,7 +44,12 @@ export function ReportsPage() {
   const { allowed } = useSession();
   const { success, danger } = useFlash();
 
-  const { data: definitions } = useQuery(
+  const {
+    data: definitions,
+    loading: definitionsLoading,
+    error: definitionsError,
+    reload: reloadDefinitions,
+  } = useQuery(
     () => service.reports.definitions(),
     [],
     [] as ReportDefinition[],
@@ -128,7 +133,27 @@ export function ReportsPage() {
             {definition.title}
           </button>
         ))}
-        {definitions.length === 0 && <span className="muted p-2 text-xs">Loading reports…</span>}
+        {definitions.length === 0 && definitionsLoading && (
+          <span className="muted p-2 text-xs" role="status">
+            Loading reports…
+          </span>
+        )}
+        {definitions.length === 0 && !definitionsLoading && !definitionsError && (
+          <span className="muted p-2 text-xs">No reports are available.</span>
+        )}
+        {definitions.length > 0 && definitionsError && (
+          <div className="flex min-w-0 items-center gap-2 px-2 text-xs" role="status">
+            <span className="text-[var(--rr-danger)]">Could not refresh report options.</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={definitionsLoading}
+              onClick={reloadDefinitions}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
       </div>
 
       <Card padding={false} className="overflow-hidden">
@@ -181,16 +206,36 @@ export function ReportsPage() {
           </div>
         )}
 
-        {reportQuery.loading || (reportKey && !result && !reportQuery.error) ? (
+        {!reportKey && definitionsLoading ? (
           <div className="p-4">
             <RowSkeleton rows={6} />
+          </div>
+        ) : !reportKey && definitionsError ? (
+          <div className="p-6" role="alert">
+            <EmptyState
+              title="Could not load reports"
+              description={definitionsError}
+              action={
+                <Button
+                  variant="secondary"
+                  disabled={definitionsLoading}
+                  onClick={reloadDefinitions}
+                >
+                  Retry
+                </Button>
+              }
+            />
           </div>
         ) : !reportKey ? (
           <div className="p-6">
             <EmptyState
-              title="Pick a report"
-              description="Choose a tab above to build its table from live data."
+              title="No reports available"
+              description="No reports are currently configured for this workspace."
             />
+          </div>
+        ) : reportQuery.loading || (reportKey && !result && !reportQuery.error) ? (
+          <div className="p-4">
+            <RowSkeleton rows={6} />
           </div>
         ) : reportQuery.error && !result ? (
           <div className="p-6" role="alert">
