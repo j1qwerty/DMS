@@ -953,12 +953,20 @@ public sealed class FileScansService(
             return Result<bool>.Fail("Approved scans can only be removed by an admin.", "scanId");
 
         var storageKey = page.StorageKey;
+        var processedStorageKey = page.ProcessedStorageKey;
+        var cleanupKeys = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(storageKey)) cleanupKeys.Add(storageKey);
+        if (!string.IsNullOrWhiteSpace(processedStorageKey)) cleanupKeys.Add(processedStorageKey);
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         db.ScanPages.Remove(page);
+        db.ProcessedScanBlobCleanups.AddRange(cleanupKeys.Select(key =>
+            new ProcessedScanBlobCleanup { StorageKey = key }));
         await audit.LogAsync(db, AuditAction.Delete, "FileScanPage", scanId.ToString(),
             $"{page.FileName} v{page.Version}", "deleted",
             $"Page {page.PageNo} scan removed from {page.Barcode}");
         await db.SaveChangesAsync(ct);
-        if (!string.IsNullOrWhiteSpace(storageKey)) await TryDeleteAsync(storageKey);
+        await transaction.CommitAsync(ct);
         await audit.AnnounceAsync(RealtimeChannels.Digitization, "page.removed", scanId.ToString(),
             $"{page.FileName} removed from {page.Barcode}");
         return Result<bool>.Ok(true);
