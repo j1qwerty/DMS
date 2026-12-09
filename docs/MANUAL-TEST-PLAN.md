@@ -1648,3 +1648,25 @@ Code commit: `8e9354e` `fix(ocr): persist imported document pages incrementally 
 - Remove the source during extraction and confirm no later page is reported saved. Confirm a failed extraction leaves already committed pages visible, terminal completion occurs only after the aggregate save, and no extra revision increment is added when per-page saves already advanced it.
 
 Manual SQL/OCR/realtime acceptance remains pending. BE-03 remains partial for worker interruption/recovery, page-failure behavior and final live progress/reload verification.
+
+## Batch 123 — make Studio stored-version downloads recoverable (FE-10)
+
+Code commit: `9fe71a5` `fix(studio): make stored-version downloads recoverable (FE-10)`. Frontend production build passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). Luna high source review found no duplicate, stale-state or cleanup blocker. No browser/download checks were run.
+
+- Download an uploaded attachment and a built/compressed derivative. Confirm each request uses the exact selected version ID and the expected filename; confirm the button shows Preparing/spinner and blocks repeated clicks for that same version.
+- Start downloads for two different versions before either fetch resolves. Confirm each row retains its own pending state; completion or failure of one does not hide or re-enable the other until that request finishes.
+- Deny access, return not found and simulate a network failure. Confirm only that source row shows an announced, actionable error and Retry succeeds after access/content is restored; no other version state changes.
+- Confirm the hidden anchor is removed and each object URL is revoked after the browser starts the download (or immediately when setup fails). Test keyboard/screen-reader labels and browser behavior on supported desktop/mobile browsers.
+
+Manual/browser/download acceptance remains pending. FE-10 remains partial for complete Studio redesign, large-workspace behavior, accessibility and visual review.
+
+## Batch 124 — protect long Studio imports with durable heartbeats (BE-02)
+
+Code commit: `79c1306` `fix(import): heartbeat long Studio imports (BE-02)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no stale overlap, claim or terminal-transition blocker. No migration, tests, SQL/Hangfire or long-running OCR checks were run.
+
+- Apply migration `20261209110000_AddStudioPdfImportHeartbeat` to a disposable SQL Server database and confirm existing rows remain valid with nullable heartbeat.
+- Run an Append and a Replace import longer than 15 minutes. Confirm the one-minute heartbeat and durable page checkpoints keep each Running job active; concurrent reconciler passes must not requeue or claim it twice. Confirm progress, FinishedAt and HeartbeatAt reflect final completion.
+- Stop a worker mid-import, wait beyond the configured 15-minute stale interval, and restart/reconcile. Confirm the stale job is requeued and resumes from durable page checkpoints without duplicate pages; verify the replacement prior workspace remains intact until publication.
+- Seed a legacy Running row with null HeartbeatAt and an old StartedAt, then confirm it is recovered. Seed a recent StartedAt with null heartbeat and confirm it remains active. Test retry, failed terminal state, cancellation, queue outage and recovery across two Hangfire servers.
+
+Manual SQL/migration/Hangfire acceptance remains pending. BE-02 remains partial for full worker interruption, queue outage, multi-worker claim race and recovery acceptance.

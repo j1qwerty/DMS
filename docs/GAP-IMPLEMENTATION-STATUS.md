@@ -26,6 +26,8 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `79c1306` `fix(import): heartbeat long Studio imports (BE-02)` | BE-02 | Studio imports now persist HeartbeatAt; one-minute renewal and durable page checkpoints protect long operations, stale recovery uses heartbeat with StartedAt fallback, and requeue/terminal transitions update timestamps consistently. Added nullable migration `20261209110000_AddStudioPdfImportHeartbeat`. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high review found no blocker. No migration/SQL/Hangfire runtime checks. | See Batch 124; verify migration, >15-minute active import, stopped-worker recovery, legacy null fallback and append/replace completion. |
+| `9fe71a5` `fix(studio): make stored-version downloads recoverable (FE-10)` | FE-10 | Per-version download state blocks same-source duplicates, allows separate versions, shows inline retryable failures and cleans up anchors/object URLs. Frontend build passed (5,287 modules; existing warnings). Luna high review found no stale-state or cleanup blocker. No browser/download checks. | See Batch 123; verify exact source IDs, simultaneous downloads, denied/network retry and URL cleanup. |
 | `8e9354e` `fix(ocr): persist imported document pages incrementally (BE-03)` | BE-03 | Legacy attachment OCR and Studio PDF import now save each guarded page result/revision before publishing a safe refresh hint; concurrency retries and manual/legacy provenance checks are preserved. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no blocker. No tests/OCR/SQL/realtime checks. | See Batch 122; verify page-one-before-page-eight, partial failure, concurrent correction/revision, deleted source and final import completion. |
 | `1a9140d` `fix(storage): serialize registry blob cleanup (BE-12)` | BE-12 | Registry deletion now shares the per-file attachment upload lock and reads exact child keys inside the serializable cleanup/delete/audit transaction. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high review found no blocker. No SQL/storage runtime check. | See Batch 121; verify SQL Server and SQLite upload/delete races, rollback, exact keys, retry and reference protection. |
 | `25d321c` `perf(import): page bulk job details (BE-13)` | BE-13 | Job summaries and validate/commit responses no longer send every row. Added permission-protected stable bounded row paging; UI loads 100 rows, while CSV export fetches bounded pages and verifies two full snapshots before download. API/frontend production builds passed (0 errors; 2 existing API nullable warnings; frontend 5,287 modules with known warnings). No tests or runtime checks. | See Batch 118; verify bounded pages, authorization, full server validation/commit, page/job switching, full export and concurrent row-state refusal. |
@@ -164,7 +166,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-00 | DONE | `eeae9dd` |
 | BE-01 | PARTIAL | `c657b80` (plus `429c8b6`, `d94dbb5`, `2afe223` and `7464786`) |
 | BE-04 | PARTIAL | `672128d` (plus `e5dfc18` and `96fea23`) |
-| BE-02 | PARTIAL | `60f2de5` (plus `c9635b9`, `a0fd853`, `56ef388` and `bb885b3`) |
+| BE-02 | PARTIAL | `79c1306` (plus `60f2de5`, `c9635b9`, `a0fd853`, `56ef388` and `bb885b3`) |
 | BE-03 | PARTIAL | `8e9354e` (plus `e2973bb`, `6aa6477`, `dd2450b`, `ef43938` and `fdefa70`) |
 | FE-03 | PARTIAL | `429c8b6` (plus `56ef388`, `b197762`, `e5dfc18` and `fdefa70`) |
 | FE-05 | PARTIAL | `a5a5c3f` (plus `672128d` and `1884677`) |
@@ -192,7 +194,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-04 | PARTIAL | `bf7e4aa` (plus `c3e69fb`, `1847b40`, `67aa52c`, `32f744e`, `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
 | FE-06 | PARTIAL | `31e87eb` (plus `2d04a39`, `ceb5500`, `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
-| FE-10 | PARTIAL | `7918b7d` (plus `284b988`, `5ada447`, `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
+| FE-10 | PARTIAL | `9fe71a5` (plus `7918b7d`, `284b988`, `5ada447`, `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | PARTIAL | `f10b69a` (plus `5bbb026`, `2c9f880`, `dcab3c9`, `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `b8f2914` (plus `e71ff79`, `cf09723`, `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
