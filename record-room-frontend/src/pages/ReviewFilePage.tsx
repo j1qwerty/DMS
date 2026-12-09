@@ -31,37 +31,25 @@ export function ReviewFilePage() {
   } = useQuery(() => service.files.get(fileId), [fileId], null, ['files'], [fileId]);
 
   const {
-    data: scanRows,
-    loading: loadingScans,
-    error: scanError,
-    reload: reloadScans,
+    data: reviewState,
+    loading: reviewLoading,
+    error: reviewError,
+    reload: reloadReviewState,
   } = useQuery(
-    () => (fileId ? service.digitization.list(fileId) : Promise.resolve([])),
+    () =>
+      fileId
+        ? service.digitization.reviewState(fileId)
+        : Promise.resolve({ scans: [], pdfs: [] }),
     [fileId],
-    [],
+    { scans: [], pdfs: [] },
     ['digitization'],
     [fileId],
   );
-  const {
-    data: pdfRows,
-    loading: loadingPdfs,
-    error: pdfError,
-    reload: reloadPdfs,
-  } = useQuery(
-    () => (fileId ? service.digitization.listPdfs(fileId) : Promise.resolve([])),
-    [fileId],
-    [],
-    ['digitization'],
-    [fileId],
-  );
-
-  const reviewLoading = loadingScans || loadingPdfs;
-  const reviewError = scanError || pdfError;
   const group =
     file && !reviewError
       ? (groupPendingByFile(
-          scanRows.filter((row) => row.status === 'Pending review'),
-          pdfRows.filter((row) => row.status === 'Pending approval'),
+          reviewState.scans.filter((row) => row.status === 'Pending review'),
+          reviewState.pdfs.filter((row) => row.status === 'Pending approval'),
           [file],
         )[0] ?? null)
       : null;
@@ -141,8 +129,7 @@ export function ReviewFilePage() {
               <Button
                 variant="secondary"
                 onClick={() => {
-                  reloadScans();
-                  reloadPdfs();
+                  reloadReviewState();
                 }}
               >
                 Retry
@@ -188,8 +175,7 @@ export function ReviewFilePage() {
           canReview={canReview}
           pendingPdfs={group?.pdfs ?? []}
           onReviewed={() => {
-            reloadScans();
-            reloadPdfs();
+            reloadReviewState();
             reloadFile();
           }}
         />

@@ -405,6 +405,8 @@ export interface EmployeesApi {
  * files. There are no employee batches.
  */
 export interface ScanApi {
+  /** One file-scoped read of all scan rows and deliverable PDFs for review. */
+  reviewState(fileId: string): Promise<FileReviewState>;
   /** Every scan page of one file, every status. */
   list(fileId: string): Promise<FileScan[]>;
   /** Rejects a repeated file + `pageNo`; bumps `version` on rescan. */
@@ -532,6 +534,11 @@ export interface ScanApi {
   /** Removes one deliverable build and its bytes — destructive, confirm first. */
   removePdf(derivativeId: string, fileId?: string): Promise<Result<true>>;
   pdfBlob(derivativeId: string, fileId?: string): Promise<Blob>;
+}
+
+export interface FileReviewState {
+  scans: FileScan[];
+  pdfs: DocumentDerivative[];
 }
 
 /** What one OCR pass produced, and how. */

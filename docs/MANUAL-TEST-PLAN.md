@@ -1439,3 +1439,16 @@ Code commit: `7e31159` `fix(navigation): explain disabled features (FE-21)`. Lun
 - Check action links, keyboard navigation/focus, screen-reader names, narrow viewport wrapping and feature labels for every guarded route. Compare local and HTTP configuration behavior.
 
 Manual acceptance remains pending; FE-21 remains partial for its other implementation and scale/identifier flow gaps.
+
+## Batch 105 — use one file review-state snapshot (FE-13)
+
+Code commit: pending. Frontend and API production builds passed: `pnpm build` transformed 5,285 modules and completed with existing SignalR annotation/empty `pretext` warnings; `dotnet build RecordRoom.slnx --no-restore` passed with 0 errors and 2 existing nullable warnings. Luna high independent source review found and closed the permission issue before the final build. No tests, SQL/API runtime, browser or screenshot checks were run.
+
+- Open `/review/{fileId}` for a file with pending scans only, PDFs only, both types, and neither. Confirm the existing file heading and correct pending counts/actions, including “Review complete” only when both arrays have loaded successfully and are empty.
+- In browser network tools, confirm the review page uses one `GET /api/files/{id}/review-state` for scans and PDFs, in addition to the separate file-detail read. Confirm no scans-only or PDFs-only partial state can display as complete if the combined request fails.
+- Return a malformed successful payload from a controlled test proxy (missing `scans` or `pdfs`, or either field not an array). Confirm the adapter reports an incomplete-response error and the page shows Retry instead of “Review complete.” Then restore a valid empty response and confirm the true complete state.
+- Check authorization combinations: a user with both `digitization.view` and `files.view` can load the review-state route; without either permission the endpoint denies access. Include a reviewer who can decide pages but lacks `files.view`; verify the page shows a retryable denial rather than exposing PDF derivative metadata.
+- Change review status from another desk while loading or between page visits. Confirm the read reflects one API snapshot, refresh/retry updates both collections together, stale/missing files follow the existing not-found behavior, and successful review refreshes review state plus file status.
+- Compare local adapter behavior for missing, empty and mixed scan/PDF states. Keep mutation authorization, exact target IDs, stale revision conflicts, rejection reason and audit behavior unchanged.
+
+Manual/API role acceptance remains pending. FE-13 remains partial for queue paging, explicit selection under background membership changes, large preview, visual accessibility and runtime acceptance.

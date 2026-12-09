@@ -914,6 +914,22 @@ export const httpEmployeesService: EmployeesApi = {
 // ----------------------------------------------------------- digitization
 
 export const httpDigitizationService: ScanApi = {
+  async reviewState(fileId) {
+    const result = await get<Dto>(`/api/files/${toApiId(fileId, 'file')}/review-state`);
+    if (
+      result === null ||
+      typeof result !== 'object' ||
+      !Array.isArray(result.scans) ||
+      !Array.isArray(result.pdfs)
+    ) {
+      throw new Error('The review status response is incomplete. Reload and try again.');
+    }
+    return {
+      scans: result.scans.map(toFileScan),
+      pdfs: result.pdfs.map(toDerivative),
+    };
+  },
+
   async list(fileId) {
     return (await get<Dto[]>(`/api/files/${toApiId(fileId, 'file')}/scans`)).map(toFileScan);
   },

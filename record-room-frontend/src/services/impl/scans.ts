@@ -65,6 +65,34 @@ function orderRevisionOf(rows: FileScan[]): string {
 }
 
 export const scansService: ScanApi = {
+  async reviewState(fileId) {
+    const snapshot = store.getState();
+    const file = snapshot.files.find((row) => row.id === fileId);
+    if (!file) return { scans: [], pdfs: [] };
+
+    const rows = snapshot.scanPages
+      .filter((row) => row.fileBarcode === file.fileBarcode)
+      .sort(
+        (a, b) =>
+          (a.orderIndex ?? a.pageNo) - (b.orderIndex ?? b.pageNo) ||
+          a.pageNo - b.pageNo ||
+          a.version - b.version,
+      )
+      .map((row) => decorate(row, file.id, file.fileNumber));
+    const workspaceRevision = workspaceRevisionOf(rows);
+    const orderRevision = orderRevisionOf(rows);
+    const scans = rows.map((row) => ({
+      ...row,
+      sourceRevision: sourceRevisionOf(row),
+      workspaceRevision,
+      orderRevision,
+    }));
+    const pdfs = snapshot.derivatives
+      .filter((row) => row.fileId === fileId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    return { scans, pdfs };
+  },
+
   async list(fileId) {
     const file = await filesService.get(fileId);
     if (!file) return [];

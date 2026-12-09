@@ -385,6 +385,11 @@ public sealed record DocumentDerivativeDto(
     string? TextLayerOutcome = null,
     Guid? BuildOperationId = null);
 
+/// <summary>One file-scoped snapshot of scan pages and generated PDF deliverables for review.</summary>
+public sealed record FileReviewStateDto(
+    FileScanPageDto[] Scans,
+    DocumentDerivativeDto[] Pdfs);
+
 public sealed record PdfDerivativeProvenanceDto(
     int SchemaVersion,
     string Operation,

@@ -18,6 +18,9 @@ namespace RecordRoom.Api.Application.Services;
 /// </summary>
 public interface IFileScansService
 {
+    /// <summary>Reads one file's scan pages and PDF deliverables in one serializable snapshot.</summary>
+    Task<FileReviewStateDto> ReviewStateAsync(int fileId, CancellationToken ct = default);
+
     /// <summary>All scan pages of one file, every status, newest version last per page.</summary>
     Task<FileScanPageDto[]> ListByFileAsync(int fileId, CancellationToken ct = default);
 
@@ -152,6 +155,27 @@ public sealed class FileScansService(
         }
 
         return await fileRefs.EnrichAsync(pages, ct);
+    }
+
+    public async Task<FileReviewStateDto> ReviewStateAsync(int fileId, CancellationToken ct = default)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(row => row.Id == fileId, ct);
+        if (file is null)
+        {
+            await transaction.CommitAsync(ct);
+            return new([], []);
+        }
+
+        var scans = await ListByFileAsync(fileId, ct);
+        var derivatives = await db.Derivatives.AsNoTracking()
+            .Where(row => row.Barcode == file.Barcode)
+            .OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id)
+            .ToListAsync(ct);
+        var pdfs = derivatives.Select(row => ScanStudioService.ToDto(row, file)).ToArray();
+
+        await transaction.CommitAsync(ct);
+        return new(scans, pdfs);
     }
 
     public async Task<DigitizationProgressDto[]> ProgressAsync(string? search, CancellationToken ct = default)

@@ -71,6 +71,13 @@ public class DigitizationController(IFileScansService scans, IPermissionService 
 [Tags("Files")]
 public class FileScansController(IFileScansService scans, IScanStudioService studio) : ControllerBase
 {
+    /// <summary>All scan and deliverable review rows for one file from one database snapshot.</summary>
+    [Authorize(Policy = "perm:digitization.view")]
+    [Authorize(Policy = "perm:files.view")]
+    [HttpGet("/api/files/{fileId:int}/review-state")]
+    public async Task<IResult> ReviewState(int fileId, CancellationToken ct) =>
+        Results.Ok(ApiResponse<FileReviewStateDto>.Ok(await scans.ReviewStateAsync(fileId, ct)));
+
     [Authorize(Policy = "perm:digitization.view")]
     [HttpGet]
     public async Task<IResult> List(int fileId, CancellationToken ct) =>
