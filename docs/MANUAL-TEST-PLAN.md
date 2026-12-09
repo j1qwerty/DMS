@@ -1467,7 +1467,7 @@ Manual acceptance remains pending. Cross-node convergence is eventual when Redis
 
 ## Batch 107 — refresh active caller capabilities (FE-31)
 
-Code commit: pending. Frontend `pnpm build` passed (5,285 modules; known SignalR annotation and empty `pretext` warnings); API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Luna high independent source review found no blocker. No tests, browser, Redis/multi-node, HTTP runtime or SQL checks were run.
+Code commit: `20f477c` `fix(auth): refresh live caller capabilities (FE-31)`. Frontend `pnpm build` passed (5,285 modules; known SignalR annotation and empty `pretext` warnings); API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API/test projects compiled). Luna high independent source review found no blocker. No tests, browser, Redis/multi-node, HTTP runtime or SQL checks were run.
 
 - Open an authenticated session for each role that can be granted/revoked. Include one account without `audit.view`. Revoke a permission from an admin session and confirm the affected user's visible routes/actions refresh promptly through the capability endpoint without waiting for focus or the 60-second fallback. Restore the grant and confirm actions return.
 - Use two API nodes with Redis available, then repeat with Redis invalidation unavailable/missed so the role revision poller reconciles each node. Confirm every affected active session refreshes; sessions for other roles are not unnecessarily refreshed. Include newly connected, disconnected, revoked and reconnecting sessions.
