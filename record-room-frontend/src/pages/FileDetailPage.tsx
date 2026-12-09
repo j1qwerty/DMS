@@ -27,6 +27,7 @@ import { BarcodeSymbol } from '../components/BarcodeSymbol';
 import { ShelfView } from '../components/ShelfView';
 import { DocumentViewer } from '../components/files/DocumentViewer';
 import { PageOcrViewer } from '../components/files/PageOcrViewer';
+import { RoutedReaderLayout, type RoutedReaderView } from '../components/files/RoutedReaderLayout';
 import {
   DocumentVersionActions,
   DocumentVersionRail,
@@ -646,71 +647,31 @@ function FileRecord({ fileId }: { fileId: string }) {
     studioReaderParams.set('source', selectedKey);
   }
   const returnToStudioHref = `${base}/studio?${studioReaderParams.toString()}`;
-  const readerViewLink = (destination: 'scan' | 'preview' | 'ocr', label: string) => {
-    const isActive =
-      (destination === 'scan' && tab === 'scan') ||
-      (destination === 'preview' && tab === 'preview') ||
-      (destination === 'ocr' && tab === 'ocr');
-    return (
-      <Link
-        key={destination}
-        to={versionHref(destination)}
-        aria-current={isActive ? 'page' : undefined}
-        className={cn(
-          'focus-ring inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold',
-          isActive
-            ? 'bg-[var(--rr-accent-fill)] text-white'
-            : 'text-[var(--rr-muted)] hover:bg-[var(--rr-surface-2)] hover:text-[var(--rr-text)]',
-        )}
-      >
-        {label}
-      </Link>
-    );
+  const readerView: RoutedReaderView =
+    tab === 'preview' ? 'preview' : tab === 'ocr' ? 'ocr' : 'scan';
+  const readerLocationLabel = workspaceSelected
+    ? selectedWorkspaceScan
+      ? `Studio scan #${selectedWorkspaceScan.id} · v${selectedWorkspaceScan.version} · sheet ${selectedWorkspaceScan.pageNo}`
+      : 'Studio workspace · select a scan to set the page location'
+    : selectedVersion
+      ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel} · page ${pageNumber}`
+      : 'Choose a source to set the reader location';
+  const readerViewHrefs: Record<RoutedReaderView, string> = {
+    scan: versionHref('scan'),
+    preview: versionHref('preview'),
+    ocr: versionHref('ocr'),
   };
-  const readerContext = (
-    <div className="grid min-w-0 gap-2 rounded-xl border border-base bg-[var(--rr-surface)] px-3 py-2.5 sm:gap-3 sm:px-4">
-      <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
-        <div className="grid min-w-0 gap-2 sm:flex sm:items-center sm:gap-4">
-          <div className="min-w-0">{versionSelect}</div>
-          <p
-            className="muted min-w-0 border-t border-base pt-2 text-xs leading-5 sm:border-t-0 sm:pt-0"
-            aria-live="polite"
-          >
-            <span className="block">
-              Record{' '}
-              <span className="font-semibold text-[var(--rr-text)]">
-                {barcode ? file.fileBarcode : file.fileNumber}
-              </span>
-            </span>
-            <span className="block pt-0.5">
-              {workspaceSelected
-                ? selectedWorkspaceScan
-                  ? `Studio scan #${selectedWorkspaceScan.id} · v${selectedWorkspaceScan.version} · sheet ${selectedWorkspaceScan.pageNo}`
-                  : 'Studio workspace · select a scan to set the page location'
-                : selectedVersion
-                  ? `${documentVersionSourceLabel(selectedVersion)} · ${selectedVersion.filename} · ${selectedVersion.versionLabel} · page ${pageNumber}`
-                  : 'Choose a source to set the reader location'}
-            </span>
-          </p>
-        </div>
-        {canStudio && (
-          <Link
-            to={returnToStudioHref}
-            className="focus-ring inline-flex min-h-9 shrink-0 items-center rounded-lg px-3 text-xs font-semibold text-accent hover:bg-[var(--rr-surface-2)]"
-          >
-            Return to Studio
-          </Link>
-        )}
-      </div>
-      <nav
-        aria-label="Reader views"
-        className="flex min-w-0 flex-wrap gap-1 border-t border-base pt-2"
-      >
-        {readerViewLink('scan', 'Document')}
-        {readerViewLink('preview', 'Full page')}
-        {readerViewLink('ocr', 'Page text')}
-      </nav>
-    </div>
+  const readerLayout = (children: ReactNode) => (
+    <RoutedReaderLayout
+      sourceSelector={versionSelect}
+      recordNumber={barcode ? file.fileBarcode : file.fileNumber}
+      locationLabel={readerLocationLabel}
+      returnToStudioHref={canStudio ? returnToStudioHref : undefined}
+      view={readerView}
+      viewHrefs={readerViewHrefs}
+    >
+      {children}
+    </RoutedReaderLayout>
   );
 
   const actionsFor = (version: UnifiedDocumentVersion) => {
@@ -876,8 +837,7 @@ function FileRecord({ fileId }: { fileId: string }) {
           </Link>
           <span className="muted text-xs">{file.fileNumber}</span>
         </div>
-        {readerContext}
-        {selectedVersion ? renderVersion(selectedVersion) : noVersion}
+        {readerLayout(selectedVersion ? renderVersion(selectedVersion) : noVersion)}
       </div>
     );
   }
@@ -979,8 +939,7 @@ function FileRecord({ fileId }: { fileId: string }) {
 
       {tab === 'scan' &&
         (selectedVersion ? (
-          <div className="space-y-3">
-            {readerContext}
+          readerLayout(
             <div
               className={cn(
                 'grid min-w-0 grid-cols-1 gap-4',
@@ -999,7 +958,7 @@ function FileRecord({ fileId }: { fileId: string }) {
                 />
               )}
             </div>
-          </div>
+          )
         ) : allVersions.length > 0 && !versionsLoading && !versionsError ? (
           <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
             <div className="min-w-0">{noVersion}</div>
@@ -1289,8 +1248,7 @@ function FileRecord({ fileId }: { fileId: string }) {
 
       {tab === 'ocr' &&
         (workspaceSelected ? (
-          <div className="space-y-3">
-            {readerContext}
+          readerLayout(
             <OcrPanel
               fileId={file.id}
               pages={scanPages}
@@ -1298,12 +1256,9 @@ function FileRecord({ fileId }: { fileId: string }) {
               selectedScanId={params.get('page') ?? undefined}
               onSelectScan={selectWorkspaceScan}
             />
-          </div>
+          )
         ) : selectedVersion ? (
-          <div className="space-y-3">
-            {readerContext}
-            {renderVersion(selectedVersion)}
-          </div>
+          readerLayout(renderVersion(selectedVersion))
         ) : (
           noVersion
         ))}
