@@ -10,7 +10,7 @@ interface Tab {
   label: string;
   to: string;
   icon: Icon;
-  permission?: Permission;
+  permission?: Permission | Permission[];
   /** `on` shows it only with barcodes enabled, `off` only with barcodes disabled. */
   barcode?: 'on' | 'off';
   /** Feature group this tab belongs to; hidden while the group is off. */
@@ -21,7 +21,12 @@ const tabs: Tab[] = [
   { label: 'Documents', to: '/files', icon: Files, permission: 'files.view' },
   { label: 'Scan', to: '/scan', icon: ScanSmiley, permission: 'digitization.upload', barcode: 'on' },
   { label: 'Digitization', to: '/digitization', icon: Archive, permission: 'digitization.view', barcode: 'off' },
-  { label: 'Issue', to: '/issue', icon: ClipboardText, permission: 'issue.issue' },
+  {
+    label: 'Issue',
+    to: '/issue',
+    icon: ClipboardText,
+    permission: ['issue.issue', 'issue.return'],
+  },
 ];
 
 /** Thumb-reach navigation for phones; the full menu stays one tap away under "More". */
@@ -33,7 +38,10 @@ export function MobileTabBar({ onMore, moreOpen }: { onMore: () => void; moreOpe
   const featuresReady = import.meta.env.VITE_API_MODE !== 'http' || featureState.status === 'ready';
   const visible = tabs.filter(
     (tab) =>
-      (!tab.permission || allowed(tab.permission)) &&
+      (!tab.permission ||
+        (Array.isArray(tab.permission)
+          ? tab.permission.some((permission) => allowed(permission))
+          : allowed(tab.permission))) &&
       (!tab.feature || (featuresReady && features[tab.feature])) &&
       (tab.barcode === undefined || (featuresReady && (tab.barcode === 'on') === features.barcode)),
   );

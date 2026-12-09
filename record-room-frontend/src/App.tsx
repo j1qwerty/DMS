@@ -206,7 +206,14 @@ export function App() {
               element={guardedFeature(MapsPage, 'files.view', 'maps')}
             />
             {/* Round 6: one desk — the receipt log on the page, issue/return sections expand on demand. */}
-            <Route path="/issue" element={guarded(IssueReturnDeskPage, 'issue.issue')} />
+            <Route
+              path="/issue"
+              element={
+                <RequirePermission anyOf={['issue.issue', 'issue.return']}>
+                  <IssueReturnDeskPage />
+                </RequirePermission>
+              }
+            />
             <Route
               path="/return"
               element={
