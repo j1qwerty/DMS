@@ -1442,7 +1442,7 @@ Manual acceptance remains pending; FE-21 remains partial for its other implement
 
 ## Batch 105 — use one file review-state snapshot (FE-13)
 
-Code commit: pending. Frontend and API production builds passed: `pnpm build` transformed 5,285 modules and completed with existing SignalR annotation/empty `pretext` warnings; `dotnet build RecordRoom.slnx --no-restore` passed with 0 errors and 2 existing nullable warnings. Luna high independent source review found and closed the permission issue before the final build. No tests, SQL/API runtime, browser or screenshot checks were run.
+Code commit: `6aae910` `fix(review): load one scoped review snapshot (FE-13)`. Frontend and API production builds passed: `pnpm build` transformed 5,285 modules and completed with existing SignalR annotation/empty `pretext` warnings; `dotnet build RecordRoom.slnx --no-restore` passed with 0 errors and 2 existing nullable warnings. Luna high independent source review found and closed the permission issue before the final build. No tests, SQL/API runtime, browser or screenshot checks were run.
 
 - Open `/review/{fileId}` for a file with pending scans only, PDFs only, both types, and neither. Confirm the existing file heading and correct pending counts/actions, including “Review complete” only when both arrays have loaded successfully and are empty.
 - In browser network tools, confirm the review page uses one `GET /api/files/{id}/review-state` for scans and PDFs, in addition to the separate file-detail read. Confirm no scans-only or PDFs-only partial state can display as complete if the combined request fails.
