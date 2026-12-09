@@ -1660,6 +1660,17 @@ Code commit: `9fe71a5` `fix(studio): make stored-version downloads recoverable (
 
 Manual/browser/download acceptance remains pending. FE-10 remains partial for complete Studio redesign, large-workspace behavior, accessibility and visual review.
 
+## Batch 125 — group Studio workspace actions (FE-10)
+
+Code commit: `bbdf51e` `refactor(studio): group workspace actions (FE-10)`. Frontend production build passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). Luna high source review confirmed existing action guards and corrected the read-only group name. No browser/screenshots/keyboard checks were run.
+
+- With upload permission, confirm Add pages and the mobile Document versions jump share the import/source group; without upload permission, confirm only the source control remains and its accessible group name does not claim import is available.
+- Confirm Return to reader remains separate and appears only when a valid return path exists. Verify the Document versions jump still scrolls/focuses its panel only on narrow layouts; desktop source access remains in the side panel.
+- Enter Reorder and confirm Reorder/Done, direct page move and Save order are grouped. Verify Save order remains disabled until changes exist and all conflict, refresh, busy and permission guards behave as before.
+- At 390px, tablet width and desktop, check group labels and controls wrap without horizontal overflow. Use keyboard and screen reader to confirm each group name, focus order and action label are clear.
+
+Manual/browser/screenshot acceptance remains pending. FE-10 is partial for full visual redesign, component extraction, large workspaces and accessibility review.
+
 ## Batch 124 — protect long Studio imports with durable heartbeats (BE-02)
 
 Code commit: `79c1306` `fix(import): heartbeat long Studio imports (BE-02)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no stale overlap, claim or terminal-transition blocker. No migration, tests, SQL/Hangfire or long-running OCR checks were run.
