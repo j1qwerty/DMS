@@ -33,7 +33,7 @@ public sealed class RolePermissionInvalidationTests
     }
 
     [Fact]
-    public async Task Reconcile_reloads_local_feature_settings_before_registry_reconciliation()
+    public async Task Reconcile_preserves_current_feature_flags_and_invalidates_role_cache()
     {
         await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -43,7 +43,7 @@ public sealed class RolePermissionInvalidationTests
         db.FeatureSettings.Add(new FeatureSetting
         {
             FeatureKey = "recordRoom",
-            Enabled = true,
+            Enabled = false,
         });
         db.RolePermissions.Add(new RolePermission
         {
@@ -53,12 +53,13 @@ public sealed class RolePermissionInvalidationTests
         await db.SaveChangesAsync();
 
         var flags = new FeatureFlags(new ConfigurationBuilder().Build());
+        flags.Apply(new Dictionary<string, bool> { ["recordRoom"] = true });
         var registry = new RealtimeSubscriptionRegistry(
             null!, NullLogger<RealtimeSubscriptionRegistry>.Instance);
         var cache = new MemoryCacheService(new MemoryCache(new MemoryCacheOptions()));
         await cache.SetAsync("perms:Operator", new[] { "stale.permission" }, TimeSpan.FromMinutes(1));
         var reconciler = new RoleRealtimePermissionReconciler(
-            db, new ConfigurationBuilder().Build(), cache, flags, registry);
+            db, cache, flags, registry);
 
         await reconciler.ReconcileAsync("Operator");
 

@@ -259,7 +259,7 @@ public sealed class Round4FlowTests
             var fileRefs = new FileRefs(Db, flags);
             var extractor = new OcrTextExtractor(engine ?? new TestEngine(), configuration,
                 NullLogger<OcrTextExtractor>.Instance);
-            Settings = new FeatureSettingsService(Db, audit, User, flags);
+            Settings = new FeatureSettingsService(Db, audit, User, flags, new FeatureFlagSnapshotGate());
             ManualOcr = new OcrService(Db, audit, User, store, extractor);
             var backgroundJobs = new BackgroundJobClient(new MemoryStorage());
             Documents = new RecordFileDocumentsService(Db, store, audit, User,

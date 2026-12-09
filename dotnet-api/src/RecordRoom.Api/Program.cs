@@ -220,6 +220,7 @@ var pruneCron = builder.Configuration["Hangfire:AuditRetentionCron"] ?? "30 2 * 
 // Optional features (see FeatureFlags). A singleton that reads configuration on demand,
 // so changing Features:BarcodeEnabled needs no restart where configuration reloads.
 builder.Services.AddSingleton<IFeatureFlags, FeatureFlags>();
+builder.Services.AddSingleton<FeatureFlagSnapshotGate>();
 builder.Services.AddScoped<IFileRefs, FileRefs>();
 
 // Scoped, not singleton: it stamps audit rows with the caller identity, which comes from IHttpContextAccessor.
@@ -281,6 +282,7 @@ builder.Services.AddSingleton<IRolePermissionInvalidationPublisher>(sp =>
     sp.GetRequiredService<RolePermissionInvalidationRelay>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RolePermissionInvalidationRelay>());
 builder.Services.AddHostedService<RolePermissionRevisionPoller>();
+builder.Services.AddHostedService<FeatureFlagSnapshotPoller>();
 builder.Services.AddHttpContextAccessor();
 
 // Permission policies (§3.7): [Authorize(Policy = "perm:...")] resolves against

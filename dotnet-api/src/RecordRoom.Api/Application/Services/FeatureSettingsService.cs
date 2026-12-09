@@ -27,7 +27,8 @@ public sealed class FeatureSettingsService(
     AppDbContext db,
     IAuditWriter audit,
     ICurrentUserAccessor current,
-    IFeatureFlags flags) : IFeatureSettingsService
+    IFeatureFlags flags,
+    FeatureFlagSnapshotGate snapshotGate) : IFeatureSettingsService
 {
     private const string PaddleSettingKey = "ocrEnginePaddle";
 
@@ -94,49 +95,52 @@ public sealed class FeatureSettingsService(
             return Result<FeatureSettingDto[]>.Fail(
                 $"Unknown feature group(s): {string.Join(", ", unknown)}.", "features");
 
-        var rows = await db.FeatureSettings.ToDictionaryAsync(
-            s => s.FeatureKey, s => s, StringComparer.OrdinalIgnoreCase, ct);
-
         var actor = current.User?.DisplayName ?? current.UserName;
-        foreach (var (key, enabled) in input.Features)
+        using (await snapshotGate.EnterAsync(ct))
         {
-            var normalized = FeatureFlags.KnownKeys.First(
-                k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+            var rows = await db.FeatureSettings.ToDictionaryAsync(
+                s => s.FeatureKey, s => s, StringComparer.OrdinalIgnoreCase, ct);
 
-            if (rows.TryGetValue(normalized, out var row))
+            foreach (var (key, enabled) in input.Features)
             {
-                if (row.Enabled == enabled) continue;
-                row.Enabled = enabled;
-                row.UpdatedBy = actor;
-                row.UpdatedAt = DateTime.UtcNow;
-            }
-            else
-            {
-                row = new FeatureSetting
+                var normalized = FeatureFlags.KnownKeys.First(
+                    k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+
+                if (rows.TryGetValue(normalized, out var row))
                 {
-                    FeatureKey = normalized,
-                    Enabled = enabled,
-                    UpdatedBy = actor,
-                    UpdatedAt = DateTime.UtcNow,
-                };
-                rows[normalized] = row;
-                db.FeatureSettings.Add(row);
+                    if (row.Enabled == enabled) continue;
+                    row.Enabled = enabled;
+                    row.UpdatedBy = actor;
+                    row.UpdatedAt = DateTime.UtcNow;
+                }
+                else
+                {
+                    row = new FeatureSetting
+                    {
+                        FeatureKey = normalized,
+                        Enabled = enabled,
+                        UpdatedBy = actor,
+                        UpdatedAt = DateTime.UtcNow,
+                    };
+                    rows[normalized] = row;
+                    db.FeatureSettings.Add(row);
+                }
+
+                await audit.LogAsync(
+                    db, AuditAction.Update, "FeatureSetting", normalized,
+                    (!enabled).ToString(), enabled.ToString(),
+                    $"{actor} turned the {normalized} feature group {(enabled ? "on" : "off")}.",
+                    ct);
             }
 
-            await audit.LogAsync(
-                db, AuditAction.Update, "FeatureSetting", normalized,
-                (!enabled).ToString(), enabled.ToString(),
-                $"{actor} turned the {normalized} feature group {(enabled ? "on" : "off")}.",
-                ct);
+            await db.SaveChangesAsync(ct);
+
+            // The singleton must reflect the row immediately: endpoint gating reads
+            // it on every request, and a stale switch would serve a hidden group's
+            // API for another process lifetime.
+            flags.Apply(await db.FeatureSettings.AsNoTracking()
+                .ToDictionaryAsync(s => s.FeatureKey, s => s.Enabled, StringComparer.OrdinalIgnoreCase, ct));
         }
-
-        await db.SaveChangesAsync(ct);
-
-        // The singleton must reflect the row immediately: endpoint gating reads
-        // it on every request, and a stale switch would serve a hidden group's
-        // API for another process lifetime.
-        flags.Apply(await db.FeatureSettings.AsNoTracking()
-            .ToDictionaryAsync(s => s.FeatureKey, s => s.Enabled, StringComparer.OrdinalIgnoreCase, ct));
 
         await audit.AnnounceAsync(
             RealtimeChannels.Config, "features.updated", null,

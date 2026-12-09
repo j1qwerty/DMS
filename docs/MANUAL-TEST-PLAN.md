@@ -1476,3 +1476,15 @@ Code commit: `20f477c` `fix(auth): refresh live caller capabilities (FE-31)`. Fr
 - Disconnect SignalR during the grant change, reconnect, and confirm existing reconnect/focus/visibility/60-second refresh paths converge. Sign out or switch accounts while an event/request is in flight; confirm no previous caller's capability result is applied to the new session and listeners/timers are removed on unmount/StrictMode effect cleanup.
 
 Manual acceptance remains pending. FE-31 remains partial for capability readiness/guard states, recent-history privacy, deployment-specific sign-in and protected deep-link acceptance.
+
+## Batch 108 — reconcile feature settings across API nodes (BE-16)
+
+Code commit: pending. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL, multi-node, HTTP, SignalR, browser or deployment checks were run.
+
+- Start two API nodes against one disposable SQL Server database. Change each feature switch through the Settings API on node A. Confirm node A's `/api/config`, gated routes and active subscription cleanup update immediately, then node B converges within `Permissions:RevisionPollIntervalSeconds` plus query/reconciliation time even if it misses the `features.updated` notification.
+- Test all four known keys (`barcode`, `recordRoom`, `maps`, `support`) individually and in one multi-key update. Confirm each snapshot is applied atomically, unrelated keys retain their values, disabled feature routes return the established response, and a restored switch re-admits only currently authorized subscriptions.
+- For a database with a missing feature row, set and vary `Features:{key}Enabled`; confirm that missing key uses the configured environment fallback on every node. Add the database row and confirm it becomes authoritative. Confirm unknown database keys do not alter the public known-key snapshot.
+- Disconnect Redis or suppress the feature update notification: both nodes must still converge through polling. Pause SQL, force a query failure, then restore it; confirm the error is logged, no incomplete snapshot is applied, and the next pass converges. Check interval values at the minimum, default and clamped maximum; confirm passes do not overlap.
+- Race a local settings update with the local poller and perform a concurrent update through the other node. Confirm a stale same-node read is serialized with the write; any cross-node race converges to the latest committed database snapshot at the next pass. Confirm active subscription reconciliation removes disabled-feature groups without touching unrelated roles/resources.
+
+Manual SQL/multi-node/runtime acceptance remains pending. This source change addresses only feature-setting propagation; BE-16 remains partial for production readiness, least-privilege database access, backup/restore rehearsal and deployment evidence.

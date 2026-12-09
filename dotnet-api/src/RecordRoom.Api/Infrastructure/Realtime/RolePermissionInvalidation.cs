@@ -9,10 +9,9 @@ using StackExchange.Redis;
 
 namespace RecordRoom.Api.Infrastructure.Realtime;
 
-/// <summary>Reloads authoritative role grants and local feature switches before reconciling local sessions.</summary>
+/// <summary>Reloads authoritative role grants and reconciles local subscriptions using the current feature snapshot.</summary>
 public sealed class RoleRealtimePermissionReconciler(
     AppDbContext db,
-    IConfiguration configuration,
     ICacheService cache,
     IFeatureFlags flags,
     RealtimeSubscriptionRegistry subscriptions,
@@ -45,17 +44,6 @@ public sealed class RoleRealtimePermissionReconciler(
                     ? PermissionService.Catalogue.Where(stored.Contains).ToHashSet(StringComparer.Ordinal)
                     : AuthService.PermissionsForRole(Enum.Parse<RecordRoom.Api.Domain.Role>(normalizedRole))
                         .ToHashSet(StringComparer.Ordinal);
-
-            var storedFeatureSettings = await db.FeatureSettings.AsNoTracking()
-                .ToDictionaryAsync(setting => setting.FeatureKey, setting => setting.Enabled,
-                    StringComparer.OrdinalIgnoreCase, ct);
-            var featureSettings = FeatureFlags.KnownKeys.ToDictionary(
-                key => key,
-                key => storedFeatureSettings.TryGetValue(key, out var enabled)
-                    ? enabled
-                    : FeatureFlags.Parse(configuration[$"Features:{key}Enabled"], fallback: false),
-                StringComparer.OrdinalIgnoreCase);
-            flags.Apply(featureSettings);
 
             await subscriptions.ReconcileRoleAsync(normalizedRole, grants, flags, ct);
             await subscriptions.NotifyRolePermissionsChangedAsync(normalizedRole);

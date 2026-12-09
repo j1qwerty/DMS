@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 
@@ -48,25 +47,44 @@ public sealed class FeatureFlags(IConfiguration configuration) : IFeatureFlags
     /// <summary>Every switchable group, in the order the Settings page lists them.</summary>
     public static readonly string[] KnownKeys = ["barcode", "recordRoom", "maps", "support"];
 
-    private readonly ConcurrentDictionary<string, bool> overrides = new(StringComparer.OrdinalIgnoreCase);
+    // Instances are immutable after publication. Readers capture one reference
+    // so a multi-key update is observed as a single snapshot.
+    private Dictionary<string, bool> overrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object applyGate = new();
 
     public bool BarcodeEnabled => IsEnabled("barcode");
     public bool RecordRoomEnabled => IsEnabled("recordRoom");
     public bool MapsEnabled => IsEnabled("maps");
     public bool SupportEnabled => IsEnabled("support");
 
-    public bool IsEnabled(string featureKey) =>
-        overrides.TryGetValue(featureKey, out var stored)
+    public bool IsEnabled(string featureKey)
+    {
+        var snapshot = Volatile.Read(ref overrides);
+        return snapshot.TryGetValue(featureKey, out var stored)
             ? stored
             : Parse(configuration[$"Features:{featureKey}Enabled"], fallback: false);
+    }
 
-    public IReadOnlyDictionary<string, bool> Snapshot() =>
-        KnownKeys.ToDictionary(key => key, IsEnabled);
+    public IReadOnlyDictionary<string, bool> Snapshot()
+    {
+        var overridesSnapshot = Volatile.Read(ref overrides);
+        return KnownKeys.ToDictionary(
+            key => key,
+            key => overridesSnapshot.TryGetValue(key, out var stored)
+                ? stored
+                : Parse(configuration[$"Features:{key}Enabled"], fallback: false));
+    }
 
     public void Apply(IReadOnlyDictionary<string, bool> values)
     {
-        foreach (var (key, value) in values)
-            overrides[key] = value;
+        lock (applyGate)
+        {
+            var next = new Dictionary<string, bool>(Volatile.Read(ref overrides),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in values)
+                next[key] = value;
+            Volatile.Write(ref overrides, next);
+        }
     }
 
     private static readonly string[] OffValues = ["false", "0", "off", "no", "disabled"];
