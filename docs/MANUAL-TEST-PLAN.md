@@ -1246,7 +1246,7 @@ Code commits: `5bbb026` `fix(studio): queue stored PDF imports in Studio (FE-11)
 - **BE-11 empty and populated Replace:** Apply the migration to SQL Server. Replace an empty workspace without supplying a revision; verify the API captures its canonical revision and publishes all pages only after staging finishes. Replace a populated workspace with its current revision; verify old membership remains visible while importing and switches atomically to the complete ordered new page set on completion. Confirm OCR text/provenance, source PDF/page lineage, page counts, order and thumbnails.
 - **BE-11 conflict and permission safety:** Change/reorder/edit/review the workspace from another desk during staging; confirm publish fails as a conflict and every old page stays intact. Revoke `digitization.upload` or deactivate the requester before publication and confirm the job fails without replacing pages. Include Approved existing scans: non-admin must be blocked, Admin may replace, and a role change during the job is rechecked. Change/delete the source PDF version/hash during import and confirm publication is refused.
 - **BE-11 restart and idempotency:** Restart the worker after a page blob write, after staged metadata commit, and before publication. Verify the same job resumes, unique page indexes do not duplicate, exact source hash is checked, and uncertain/repeated job requests return the active matching job or an actionable conflict for a different mode/revision.
-- **BE-11 cleanup/migration:** Verify migration up/down against a disposable SQL Server database. Force failed imports with more than 100 pages/keys and transient blob-store delete failures; each pass must process at most 100 exact intents, retry later without skipping remaining keys, retain any key referenced by a scan/attachment/map/derivative/other import, and retain exhausted intents for diagnosis. Confirm successful replacement's old-blob cleanup is best-effort only: a failed delete may leave an orphan for operator follow-up.
+- **BE-11 cleanup/migration:** Verify migration up/down against a disposable SQL Server database. Force failed imports with more than 100 pages/keys and transient blob-store delete failures; each pass must process at most 100 exact intents, retry later without skipping remaining keys, retain any key referenced by a scan/attachment/map/derivative/other import, and retain exhausted intents for diagnosis. The old successful-replacement cleanup was best-effort in the original Batch 87 implementation; Batch 94 now adds durable intent/retry coverage. Use Batch 94 scenarios for current behavior.
 
 Manual acceptance remains pending. These commits are build-verified only; do not mark FE-11 fully accepted until the SQL Server and UI scenarios above are completed.
 
@@ -1270,6 +1270,38 @@ Code commit: `8d70315` `fix(reports): clarify UTC timestamps (BE-15B)`. `dotnet 
 - **CSV and display parity:** Confirm all timestamps/date-only values match between authorized report screens and CSV, while existing Hindi text, formula neutralization, row caps, counts and barcode-off column behavior remain unchanged.
 
 Manual acceptance remains pending; this slice is build-verified but has not been runtime-verified.
+
+## Batch 93 — remove per-row case conversion from worklist search (BE-13)
+
+Code change: SQL Server paged Worklist and Review search predicates explicitly collate the same four fields to `Latin1_General_100_CI_AS` rather than applying `LOWER()` to each searched column. This keeps matching case-insensitive even if the database default is case-sensitive, and accent-sensitive like the selected collation. Other providers retain explicit case folding. Matching remains substring-based. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests or SQL/API runtime checks were run.
+
+- **Case-insensitive parity:** Search Worklist and Review using upper-, lower- and mixed-case variants of the same barcode, file number, subject and department term. Confirm each variant returns the same filtered rows, totals and page boundaries. Where available, repeat with a case-sensitive database default to confirm the explicit collation controls matching.
+- **Query shape:** On the target SQL Server, capture representative page queries with selective identity and text terms. Confirm predicates no longer wrap file columns in `LOWER()`, verify `Latin1_General_100_CI_AS` is available, and compare CPU/elapsed time at representative row counts. Record that `%term%` substring matching may still require scans; do not claim index seeks for it.
+- **Paging and permissions:** With more than one page of matching rows, confirm deterministic order, filtered and collection totals, page clamping, and unchanged attachment-count redaction for callers without `files.view`.
+
+Manual acceptance remains pending; this slice has not been built or runtime-verified.
+
+## Batch 92 — direct Studio page positioning (FE-10)
+
+Code change: reorder mode adds a labeled page selector and a validated 1-based destination field. The action delegates to the existing reorder function, preserving source scan identity, selected page, dirty/conflict state, accessible move announcement and explicit save flow. Frontend production build passed (5,285 modules; known SignalR annotation and empty `pretext` warnings). No tests or browser checks were run.
+
+- **Long workspace:** With 100 and 240 pages, reorder a page from the first position to the last, last to first, and across adjacent positions. Confirm the exact 1-based resulting order, visible page selection, URL/source identity, preview, and existing keyboard reorder operations continue to work.
+- **Input validation:** Confirm no page, non-integer values, 0, negative values, and values above the page count cannot move a page. Confirm the current position announces that no move was needed; verify valid end positions and same-position handling.
+- **Save/conflict/recovery:** Make multiple direct moves and save once; confirm only the existing save path persists order and updates dirty state. Introduce a concurrent server reorder, refresh failure, and save failure; verify move controls are guarded during conflict/refresh errors and the existing conflict/retry/reload behavior preserves the user's draft.
+- **Accessibility and layout:** Complete using keyboard only with visible focus and associated labels. Confirm the live announcement states the moved page and destination. Capture screenshots at 1536×960, 1280×720, 768×1024 and 390×844 in light/dark themes; verify the controls wrap, remain reachable, and do not cause horizontal overflow with long filenames/page counts.
+
+Manual acceptance remains pending.
+
+## Batch 94 — durable cleanup after successful Studio replacement (BE-11/BE-12)
+
+Code change: successful Replace now records the old original and processed scan blob keys in the existing cleanup-intent table inside the same SQL transaction that publishes new membership and removes old scan rows. The scheduled reconciler claims exact keys and checks scan pages, attachments, maps, derivatives, staged Studio pages, import blob intents and nonterminal scan OCR jobs before deleting. Existing per-key lease, retry/backoff, and safe handling of a crash after deletion remain in use. No schema migration is needed. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests or SQL/runtime checks were run.
+
+- **Publication atomicity:** Complete a successful replacement and verify old scan membership disappears atomically with the new pages while cleanup intent rows for the prior original/processed keys commit in that same transaction. Verify a rollback leaves both old membership and no replacement cleanup intents from the rolled-back transaction.
+- **Durability/retry:** Force private-store deletion failure and terminate/restart the worker after publication; confirm the exact old key remains queued and a later scheduled pass retries it. Simulate a crash after blob deletion but before intent removal and confirm retry is safe. Check lease expiry and bounded backoff.
+- **Reference safety:** Before cleanup, retain the key from each reference source in turn: current scan original/processed key, attachment, map, derivative, staged Studio page, import blob-key intent, or queued/running OCR source. Confirm it is not deleted while referenced and is retried later. Confirm only old exact keys are considered; never perform a directory-wide sweep.
+- **Observability/idempotency:** Exercise two worker processes against one cleanup row; only the lease owner should delete. Verify duplicate intents are harmless, per-row attempts/logging are accurate, already absent blobs complete safely, and delayed cleanup does not alter the newly published workspace.
+
+Manual acceptance remains pending.
 
 
 ## Batch 90 — document preview fetch and image decode recovery (FE-02)

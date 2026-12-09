@@ -1,6 +1,6 @@
 # v2c gap implementation status
 
-Updated 2026-12-08. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
+Updated 2026-12-09. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
 
 ## Progress
 
@@ -25,6 +25,9 @@ Updated 2026-12-08. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `e372092` `fix(storage): retry replaced Studio scan cleanup (BE-11/12)` | BE-11, BE-12 | Successful Studio Replace now inserts exact intents for superseded original/processed scan blobs in the same transaction as publication. Reconciler checks all durable references and active scan OCR jobs, then defers/retries safely. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests or SQL/runtime checks. | See Batch 94 in the manual plan; verify transaction rollback, durable retry, every reference type and lease/backoff. |
+| `8363cf9` `perf(worklist): avoid lowercasing search columns (BE-13)` | BE-13 | SQL Server Worklist/Review search uses explicit `Latin1_General_100_CI_AS` collation rather than per-row `LOWER()`; other providers retain their existing branch. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests or SQL runtime checks. | See Batch 93; confirm collation availability/parity and query cost on target SQL Server. |
+| `284b988` `fix(studio): move pages to exact positions (FE-10)` | FE-10 | Studio reorder adds a labeled selector and validated position control; reuses existing draft, conflict, announcement and save behavior. Frontend production build passed (5,285 modules; known warnings). No tests/browser checks. | See Batch 92; keyboard/screen-reader, 100/240-page, responsive screenshot and conflict cases. |
 | `e81007a` `fix(ocr): reject unknown engine snapshots (BE-05)` | BE-05 | OCR provider selection now fails with a typed error for unsupported persisted engine names instead of silently invoking Tesseract. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/runtime or native OCR checks. Broader provider readiness and quality baselines remain open. | See Batch 91 in the manual plan. |
 | `8d564f4` `fix(reader): recover document preview loads (FE-02)` | FE-02 | Fetch and image decode failures now offer accessible retry; Download/Open remain disabled until a usable attempt exists, preserving selected document/page identity. Frontend production build passed (5,285 modules; known warnings). No tests or browser checks. | See Batch 90 in the manual plan. |
 | `8d70315` `fix(reports): clarify UTC timestamps (BE-15B)` | BE-15B | Event instants now show `UTC`; date-only due dates render without a false midnight time. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, SQL/HTTP/runtime, browser or spreadsheet checks. Broader BE-15B scope and performance work remain partial. | See Batch 89 in the manual plan. |
@@ -146,7 +149,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-12 | PARTIAL | `56ef388` (plus `1884677`) |
 | FE-28 | PARTIAL | `1884677` |
 | FE-13 | PARTIAL | `a5a5c3f` (plus `dcab3c9`, `2706f64` and `e5dfc18`) |
-| BE-11 | PARTIAL | `2c9f880` (plus `8c57bd7`, `0bb0c69`, `41464ec` and `66f1108`) |
+| BE-11 | PARTIAL | `e372092` (plus `2c9f880`, `8c57bd7`, `0bb0c69`, `41464ec` and `66f1108`) |
 | FE-31 | PARTIAL | `56ef388` (plus `e3743d6` and `e5dfc18`) |
 | FE-20 | PARTIAL | `ceb5500` (plus `c657b80`, `56ef388` and `a355a7e`) |
 | BE-16 | PARTIAL | `240b78b` (plus `56ef388` and `e5dfc18`) |
@@ -160,7 +163,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-04 | PARTIAL | `c3e69fb` (plus `1847b40`, `67aa52c`, `32f744e`, `2706f64`, `69dc127`, `8401071`, `dd2450b`, `a5942d2` and `ce03b5f`) |
 | FE-06 | PARTIAL | `2d04a39` (plus `ceb5500`, `4ffa6d1` and `c51f2e9`) |
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
-| FE-10 | PARTIAL | `5ada447` (plus `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
+| FE-10 | PARTIAL | `284b988` (plus `5ada447`, `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | BUILD PASS | `5bbb026`, `2c9f880` (plus `dcab3c9`, `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `cf09723` (plus `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
@@ -173,8 +176,8 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `ec6e76e` (plus `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
-| BE-13 | PARTIAL | `781057a` (plus `a83d60d`) |
+| BE-12 | PARTIAL | `e372092` (plus `ec6e76e`, `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
+| BE-13 | PARTIAL | `8363cf9` (plus `781057a`, `a83d60d`) |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |
 | BE-15 | PARTIAL | `81e53e6` (plus `03cac89`) |
