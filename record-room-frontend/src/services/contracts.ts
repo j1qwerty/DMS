@@ -50,6 +50,7 @@ import type {
   ScanOcrJob,
   ScanOcrSourceVariant,
   StudioPdfImportJob,
+  StudioPdfImportFailure,
   Section,
   Shelf,
   StorageStatus,
@@ -272,6 +273,8 @@ export interface FilesApi {
   latestDocumentOcrJob(fileId: string, documentId: string): Promise<DocumentOcrJob | null>;
   /** Latest durable Studio page-import request for a PDF attachment; local mode returns null. */
   latestStudioPdfImportJob(fileId: string, documentId: string): Promise<StudioPdfImportJob | null>;
+  /** Latest failed Studio imports per attachment; local mode reports unsupported tracking. */
+  latestFailedStudioPdfImports(fileId: string): Promise<Result<StudioPdfImportFailureList>>;
   /** Requests durable publication of the exact stored PDF attachment version into Studio. */
   requestStudioPdfImportJob(
     fileId: string,
@@ -635,6 +638,11 @@ export interface FileDigitizationProgress {
   attachmentOcrQueued: number;
   attachmentOcrRunning: number;
   attachmentOcrFailed: number;
+}
+
+export interface StudioPdfImportFailureList {
+  supported: boolean;
+  items: StudioPdfImportFailure[];
 }
 
 /** SQL-paged review summary. Full page/PDF rows are loaded only on file open. */

@@ -18,6 +18,7 @@ public interface IStudioPdfImportJobService
         int fileId, long documentId, StudioPdfImportRequest input, CancellationToken ct = default);
     Task<StudioPdfImportJobDto?> LatestAsync(int fileId, long documentId, CancellationToken ct = default);
     Task<StudioPdfImportJobDto?> GetAsync(int fileId, long documentId, Guid jobId, CancellationToken ct = default);
+    Task<StudioPdfImportFailureDto[]?> LatestFailuresForFileAsync(int fileId, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -187,5 +188,50 @@ public sealed class StudioPdfImportJobService(
             .FirstOrDefaultAsync(candidate => candidate.Id == jobId && candidate.RecordFileId == fileId
                 && candidate.DocumentId == documentId, ct);
         return job is null ? null : ToDto(job);
+    }
+
+    public async Task<StudioPdfImportFailureDto[]?> LatestFailuresForFileAsync(
+        int fileId, CancellationToken ct = default)
+    {
+        if (!await db.Files.AsNoTracking().AnyAsync(file => file.Id == fileId, ct)) return null;
+
+        var latestJobs = db.StudioPdfImportJobs.AsNoTracking()
+            .Where(job => job.RecordFileId == fileId)
+            .GroupBy(job => job.DocumentId)
+            .Select(group => group.OrderByDescending(job => job.RequestedAt)
+                .ThenByDescending(job => job.Id)
+                .Select(job => new
+                {
+                    job.DocumentId,
+                    job.Id,
+                    job.SourceVersion,
+                    job.Status,
+                    job.Stage,
+                    job.RequestedAt,
+                    job.FinishedAt,
+                    job.TotalPages,
+                    job.PagesImported,
+                    job.FailureCode,
+                })
+                .First());
+
+        return await (from job in latestJobs
+                      join document in db.FileDocuments.AsNoTracking()
+                          on job.DocumentId equals document.Id
+                      where document.RecordFileId == fileId && job.Status == "Failed"
+                      orderby job.FinishedAt descending, job.RequestedAt descending, job.Id descending
+                      select new StudioPdfImportFailureDto(
+                          document.Id,
+                          document.OriginalFileName,
+                          job.Id,
+                          job.SourceVersion,
+                          job.Status,
+                          job.Stage,
+                          job.RequestedAt,
+                          job.FinishedAt,
+                          job.TotalPages,
+                          job.PagesImported,
+                          job.FailureCode))
+            .ToArrayAsync(ct);
     }
 }

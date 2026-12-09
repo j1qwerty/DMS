@@ -9,11 +9,13 @@
 import {
   err,
   ok,
+  type Result,
   type DocumentOcrSnapshot,
   type FieldIssue,
   type FileQuery,
   type FilesApi,
   type ShelfFileSummary,
+  type StudioPdfImportFailureList,
 } from '../contracts';
 import { newId, store, timestamp } from '../store';
 import type { FileCreateInput, RecordFile, Room, Section, Shelf, StorageUnit } from '../../types';
@@ -532,6 +534,10 @@ export const filesService: FilesApi = {
     // The local adapter does not persist Studio import requests. Null means
     // unsupported here; the worklist labels the demo state explicitly.
     return null;
+  },
+
+  async latestFailedStudioPdfImports(): Promise<Result<StudioPdfImportFailureList>> {
+    return ok({ supported: false, items: [] });
   },
 
   async requestStudioPdfImportJob() {

@@ -644,6 +644,20 @@ public sealed record StudioPdfImportJobDto(
     string Mode = "Append",
     string? ExpectedWorkspaceRevision = null);
 
+/// <summary>Latest failed Studio import for an exact file attachment.</summary>
+public sealed record StudioPdfImportFailureDto(
+    long DocumentId,
+    string FileName,
+    Guid JobId,
+    int SourceVersion,
+    string Status,
+    string Stage,
+    DateTime RequestedAt,
+    DateTime? FinishedAt,
+    int? TotalPages,
+    int PagesImported,
+    string? FailureCode);
+
 /// <summary>Append is the backward-compatible default. Replace requires the current Studio revision.</summary>
 public sealed record StudioPdfImportRequest(string Mode = "Append", string? ExpectedWorkspaceRevision = null);
 

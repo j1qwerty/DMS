@@ -84,6 +84,7 @@ import {
   toRecordFileDocument,
   toDocumentOcrJob,
   toStudioPdfImportJob,
+  toStudioPdfImportFailure,
   toScanOcrJob,
   toRoom,
   toSection,
@@ -677,6 +678,17 @@ export const httpFilesService: FilesApi = {
       `/api/files/${fileId}/documents/${documentId}/studio-import/jobs/latest`,
     );
     return result === null ? null : toStudioPdfImportJob(result);
+  },
+
+  async latestFailedStudioPdfImports(fileId) {
+    try {
+      const result = await get<Dto[]>(
+        `/api/files/${toApiId(fileId, 'file')}/documents/studio-import/jobs/failed`,
+      );
+      return ok({ supported: true, items: list(result, toStudioPdfImportFailure) });
+    } catch (cause) {
+      return err(cause instanceof Error ? cause.message : 'Could not load failed Studio imports.', 'fileId');
+    }
   },
 
   async requestStudioPdfImportJob(fileId, documentId, mode = 'Append', expectedWorkspaceRevision) {

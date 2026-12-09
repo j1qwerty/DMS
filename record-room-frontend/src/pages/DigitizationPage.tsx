@@ -12,7 +12,8 @@ import { StatusBadge } from '../components/ui/Flash';
 import { Pagination } from '../components/ui/Pagination';
 import { useQuery, useService, useSession } from '../hooks/useService';
 import type { RecordFile } from '../types';
-import type { FileDigitizationProgress, Page } from '../services/contracts';
+import type { FileDigitizationProgress, Page, StudioPdfImportFailureList } from '../services/contracts';
+import { documentVersionKey } from '../lib/studioDraft';
 import { CustodyRegister } from './CustodyPage';
 
 const EMPTY_PROGRESS: Page<FileDigitizationProgress> = {
@@ -256,10 +257,46 @@ export function workFilterFromParam(value: string | null): WorkFilter {
   return WORK_FILTERS.includes(value as WorkFilter) ? (value as WorkFilter) : 'all';
 }
 
+function formatJobTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function studioImportFailureMessage(code: string | null): string {
+  const messages: Record<string, string> = {
+    source_missing: 'the stored PDF is missing',
+    source_changed: 'the attachment changed after this request',
+    engine_disabled: 'the configured OCR engine is disabled',
+    engine_unavailable: 'the configured OCR engine is unavailable',
+    engine_timeout: 'OCR processing timed out',
+    engine_failed: 'the OCR engine failed',
+    format_invalid: 'the PDF could not be read in a supported format',
+    resource_limit: 'the PDF exceeded a processing limit',
+    source_unreadable: 'the stored PDF could not be read',
+    recognition_failed: 'text recognition failed',
+    job_missing: 'the import job could not be recovered',
+    job_state_invalid: 'the import could not be finalized',
+    replace_snapshot_missing: 'the replacement snapshot is missing',
+    replace_snapshot_invalid: 'the replacement snapshot is invalid',
+    staged_pages_incomplete: 'some imported pages were not staged',
+    workspace_lock_timeout: 'the Studio workspace was busy',
+    workspace_conflict: 'the Studio workspace changed during import',
+    requester_inactive: 'the requesting account is no longer active',
+    requester_permission_revoked: 'upload permission changed during import',
+    approved_pages_require_admin: 'replacement requires an administrator',
+    staged_content_missing: 'staged PDF page content is missing',
+    staged_content_changed: 'staged PDF page content changed',
+  };
+  return code
+    ? messages[code] ?? 'the PDF import could not be completed'
+    : 'the PDF import could not be completed';
+}
+
 function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   const service = useService();
   const { allowed } = useSession();
   const [params, setParams] = useSearchParams();
+  const [expandedFailedImportFileId, setExpandedFailedImportFileId] = useState<string | null>(null);
   const query = params.get('q') ?? '';
   const rawPage = Number.parseInt(params.get('page') ?? '1', 10);
   const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
@@ -268,6 +305,7 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   const filter = workFilterFromParam(params.get('status'));
   const search = useDebouncedTerm(query);
   const updateParams = (updates: Record<string, string | null>, replace = true) => {
+    setExpandedFailedImportFileId(null);
     setParams((current) => {
       const next = new URLSearchParams(current);
       for (const [key, value] of Object.entries(updates)) {
@@ -291,9 +329,26 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
   );
   const rows = result.items;
   const canReadAttachmentJobs = allowed('files.view');
+  const canOpenStudio = allowed('studio.use');
   // Attachment OCR and import status are returned in the paged aggregate and
   // redacted by the API unless the caller can view files.
   const canReadStudioImportJobs = canReadAttachmentJobs;
+  const {
+    data: failedImportDetail,
+    loading: failedImportDetailLoading,
+    error: failedImportDetailError,
+    reload: reloadFailedImportDetail,
+  } = useQuery(
+    async () => {
+      if (!expandedFailedImportFileId || !canReadStudioImportJobs) return null;
+      const outcome = await service.files.latestFailedStudioPdfImports(expandedFailedImportFileId);
+      if (!outcome.ok) throw new Error(outcome.error);
+      return outcome.value;
+    },
+    [expandedFailedImportFileId, canReadStudioImportJobs],
+    null as StudioPdfImportFailureList | null,
+    ['digitization'],
+  );
   const processing = (row: FileDigitizationProgress) => row.pagesProcessing;
   const reviewing = (row: FileDigitizationProgress) => row.pagesPending + row.deliverablesPending;
   const attachmentTotals = rows.reduce(
@@ -571,9 +626,25 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
                       )}
                     {canReadStudioImportJobs &&
                       row.studioImportsFailed > 0 && (
-                        <Badge tone="danger">
-                          {row.studioImportsFailed} Studio import failed
-                        </Badge>
+                        <button
+                          type="button"
+                          className="focus-ring rounded-full"
+                          aria-expanded={expandedFailedImportFileId === row.fileId}
+                          aria-controls={
+                            expandedFailedImportFileId === row.fileId
+                              ? `failed-studio-imports-${row.fileId}`
+                              : undefined
+                          }
+                          onClick={() =>
+                            setExpandedFailedImportFileId((current) =>
+                              current === row.fileId ? null : row.fileId,
+                            )
+                          }
+                        >
+                          <Badge tone="danger">
+                            {row.studioImportsFailed} Studio import failed · View sources
+                          </Badge>
+                        </button>
                       )}
                     {canReadStudioImportJobs &&
                       row.studioImportsCompleted > 0 && (
@@ -640,6 +711,104 @@ function Worklist({ onOpenStudio }: { onOpenStudio: () => void }) {
                     </LinkButton>
                   )}
                 </div>
+                {canReadStudioImportJobs && expandedFailedImportFileId === row.fileId && (
+                  <section
+                    id={`failed-studio-imports-${row.fileId}`}
+                    className="lg:col-span-3 rounded-lg border border-base bg-[var(--rr-bg)] p-3"
+                    aria-label={`Latest failed Studio imports for ${row.fileNumber || row.fileBarcode}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold">Failed Studio PDF imports</h3>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={failedImportDetailLoading}
+                        onClick={() => reloadFailedImportDetail()}
+                      >
+                        {failedImportDetailLoading ? 'Refreshing…' : 'Refresh details'}
+                      </Button>
+                    </div>
+                    {failedImportDetailLoading ? (
+                      <p className="muted mt-2 text-xs" role="status">
+                        Loading latest failed attachment jobs…
+                      </p>
+                    ) : failedImportDetailError ? (
+                      <div className="mt-2" role="alert">
+                        <p className="text-xs text-[var(--rr-danger)]">
+                          Failed import details could not be loaded: {failedImportDetailError}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          className="mt-2"
+                          onClick={() => reloadFailedImportDetail()}
+                        >
+                          Retry details
+                        </Button>
+                      </div>
+                    ) : failedImportDetail?.supported ? (
+                      failedImportDetail.items.length > 0 ? (
+                        <ul className="mt-2 divide-y divide-[var(--rr-border)]">
+                          {failedImportDetail.items.map((failure) => (
+                            <li
+                              key={failure.documentId}
+                              className="flex flex-wrap items-center justify-between gap-2 py-2"
+                            >
+                              <div className="min-w-0 text-xs">
+                                <p className="font-semibold">
+                                  {failure.filename} · v{failure.sourceVersion} · {failure.status}
+                                </p>
+                                <p className="muted mt-0.5">
+                                  {failure.finishedAt
+                                    ? `Finished ${formatJobTime(failure.finishedAt)}`
+                                    : `Requested ${formatJobTime(failure.requestedAt)}`}
+                                  {' · '}
+                                  {failure.totalPages === null
+                                    ? `${failure.pagesImported} pages imported`
+                                    : `${failure.pagesImported} of ${failure.totalPages} pages imported`}
+                                  {' · '}
+                                  {studioImportFailureMessage(failure.failureCode)}
+                                </p>
+                              </div>
+                              {canOpenStudio ? (
+                                <LinkButton
+                                  to={`/files/${row.fileId}/studio?source=${encodeURIComponent(
+                                    documentVersionKey({
+                                      source: 'document',
+                                      id: failure.documentId,
+                                    }),
+                                  )}`}
+                                  size="sm"
+                                  variant="secondary"
+                                >
+                                  Open this PDF in Studio
+                                </LinkButton>
+                              ) : (
+                                <span className="muted text-xs">
+                                  Studio access is required to open this PDF.
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="muted mt-2 text-xs" role="status">
+                          No latest failed import remains for this file. Refresh the worklist for current counts.
+                        </p>
+                      )
+                    ) : (
+                      <p className="muted mt-2 text-xs" role="status">
+                        Durable Studio import details are unsupported in local demo mode.
+                      </p>
+                    )}
+                    <p className="muted mt-2 text-[11px]">
+                      This list shows only the latest import per PDF attachment. Existing Studio
+                      permissions and retry rules still apply.
+                    </p>
+                  </section>
+                )}
               </li>
             ))}
           </ul>

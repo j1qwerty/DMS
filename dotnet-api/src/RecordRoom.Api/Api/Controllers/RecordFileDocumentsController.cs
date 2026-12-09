@@ -27,6 +27,16 @@ public sealed class RecordFileDocumentsController(
         return rows is null ? Results.NotFound() : Results.Ok(ApiResponse<RecordFileDocumentDto[]>.Ok(rows));
     }
 
+    [Authorize(Policy = "perm:files.view")]
+    [HttpGet("studio-import/jobs/failed")]
+    public async Task<IResult> LatestFailedStudioImports(int fileId, CancellationToken ct)
+    {
+        var failures = await studioImports.LatestFailuresForFileAsync(fileId, ct);
+        return failures is null
+            ? Results.NotFound()
+            : Results.Ok(ApiResponse<StudioPdfImportFailureDto[]>.Ok(failures));
+    }
+
     [Authorize(Policy = "perm:digitization.upload")]
     [HttpPost]
     [Consumes("multipart/form-data")]

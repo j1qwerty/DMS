@@ -591,6 +591,21 @@ export interface StudioPdfImportJob {
   failureCode: string | null;
 }
 
+/** Latest failed durable Studio import for one exact PDF attachment. */
+export interface StudioPdfImportFailure {
+  documentId: string;
+  filename: string;
+  jobId: string;
+  sourceVersion: number;
+  status: 'Failed';
+  stage: string;
+  requestedAt: string;
+  finishedAt: string | null;
+  totalPages: number | null;
+  pagesImported: number;
+  failureCode: string | null;
+}
+
 // ------------------------------------------------------------------- barcodes
 
 export type BarcodeSubject = 'File' | 'Shelf' | 'Almirah' | 'Section' | 'Room' | 'Area';

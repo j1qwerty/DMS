@@ -40,6 +40,7 @@ import type {
   ScanOcrJobStatus,
   ScanOcrSourceVariant,
   Section,
+  StudioPdfImportFailure,
   StudioPdfImportJob,
   Shelf,
   StorageUnit,
@@ -586,6 +587,22 @@ export function toStudioPdfImportJob(dto: Record<string, unknown>): StudioPdfImp
     stage: str(dto.stage),
     requestedAt: str(dto.requestedAt),
     startedAt: dto.startedAt == null ? null : str(dto.startedAt),
+    finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
+    totalPages: dto.totalPages == null ? null : num(dto.totalPages),
+    pagesImported: num(dto.pagesImported),
+    failureCode: dto.failureCode == null ? null : str(dto.failureCode),
+  };
+}
+
+export function toStudioPdfImportFailure(dto: Record<string, unknown>): StudioPdfImportFailure {
+  return {
+    documentId: toId(dto.documentId as number),
+    filename: str(dto.fileName),
+    jobId: str(dto.jobId),
+    sourceVersion: num(dto.sourceVersion),
+    status: 'Failed',
+    stage: str(dto.stage),
+    requestedAt: str(dto.requestedAt),
     finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
     totalPages: dto.totalPages == null ? null : num(dto.totalPages),
     pagesImported: num(dto.pagesImported),
