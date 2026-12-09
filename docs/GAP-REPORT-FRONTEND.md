@@ -500,6 +500,8 @@ After FE-17, allow a named filter to reopen its exact bounded query. Scope state
 
 **FE-21 identifier-off New File continuation (Batch 50).** New File no longer manufactures `RF-0000000000` as a barcode preview fallback. It only builds a barcode preview payload when barcode support is enabled and the entered identifier is nonblank; identifier-off creation sends the empty field and uses the existing API/local identifier allocation behavior. Barcode-enabled and identifier-off creation acceptance remains pending.
 
+**FE-21 feature-off direct-route continuation (Batch 104, code commit `7e31159`).** Shared `RequireFeature` now shows a feature-specific unavailable explanation with a Files action after configuration confirms that a feature is disabled, instead of silently redirecting to `/files`. Feature-loading and configuration-error/retry states remain distinct. Routes with both permission and feature gates check the required permission first. The direct `/files/:fileId/map` route preserves its file context and Maps-off panel while it reads configuration, then shows that panel only when Maps is confirmed off. Frontend production build passed (5,285 modules; existing SignalR annotation and empty `pretext` warnings). Luna high independent source review found no blocker. No tests, browser or screenshot checks were run; see Batch 104 for manual acceptance.
+
 ## Admin, reporting and shared UI
 
 ### [ ] FE-22 · P2 · Make existing settings, import and audit outcomes actionable

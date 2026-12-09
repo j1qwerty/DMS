@@ -1427,3 +1427,15 @@ Code commit: `1878d0f` `fix(realtime): reconcile overflow subscriptions (FE-19)`
 - **Lifecycle:** Remove all overflow groups, unmount the last listener, sign out/change token, reset/disconnect the realtime client, or interrupt and restore the hub. Confirm timers stop and resume only with active authenticated consumers and an established connection. Confirm automatic reconnect invalidation still happens once after group restoration.
 
 Manual acceptance remains pending. FE-19 remains partial until group-cap load, browser and live authorization/reconnect behavior are accepted.
+
+## Batch 104 — explain disabled feature routes (FE-21)
+
+Code commit: `7e31159` `fix(navigation): explain disabled features (FE-21)`. Luna high independent source review found no blocker. Frontend production `pnpm build` passed (5,285 modules; known SignalR annotation and empty `pretext` warnings). No tests, browser, screenshots or live API checks were run.
+
+- Visit guarded Rooms, Maps, Barcodes, Scan and Admin location/map routes with the relevant feature enabled and disabled. Enabled routes should render their regular content; disabled routes should name the unavailable feature and offer a Files action instead of silently redirecting.
+- For HTTP configuration, observe the loading state before a feature decision. Simulate/reproduce configuration failure and retry: the error/retry state must remain distinct from confirmed feature-off guidance, and retry should resolve to the correct enabled/disabled result.
+- Check a user lacking the route permission while the feature is off. Permission denial should take precedence over the feature-off content. Repeat with permission granted to confirm the feature-specific unavailable panel appears.
+- Open `/files/{fileId}/map` directly. During configuration loading the file context should remain visible; with Maps off, confirm the file-specific Maps-unavailable panel and Open document action remain attached to the same record; with Maps on, confirm map content renders. Without `files.view`, confirm access remains denied.
+- Check action links, keyboard navigation/focus, screen-reader names, narrow viewport wrapping and feature labels for every guarded route. Compare local and HTTP configuration behavior.
+
+Manual acceptance remains pending; FE-21 remains partial for its other implementation and scale/identifier flow gaps.
