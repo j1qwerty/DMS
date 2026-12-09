@@ -1405,3 +1405,25 @@ Code commit: `9eb4b1d` `fix(realtime): recover after retry exhaustion (FE-19)`. 
 - **Failure behavior:** Persistent hub failure should leave the normal app usable without a fabricated connected/success state; retries continue only while the token and active consumers remain. Verify an initial first-ever connection does not announce a recovery event before a successful join.
 
 Manual acceptance remains pending. FE-19 is build-verified only; complete the live multi-user SignalR and browser acceptance before considering the finding closed.
+
+## Batch 102 — opt-in GitHub Actions checks with `[CI]`
+
+Code commit: `70eb403` `chore(ci): gate checks on commit marker`. Workflow source review passed; no Actions run was triggered. The small `Check for [CI] marker` job runs on existing push and pull-request events. It scans all commit messages in a push payload or paginated PR commit list; the expensive frontend and API jobs run only if any message contains literal `[CI]`. Existing job commands are unchanged. The marker gate uses read-only permissions and supports fork PRs.
+
+- Push a commit or batch with no `[CI]` in any commit message. Confirm only the marker gate executes and frontend/API checks are skipped.
+- Push a batch containing one commit with `[CI]`; confirm both jobs run. Also test a commit message with `[CI]` in its body, and a PR where a non-head commit has the marker.
+- Use a fork PR and confirm the read-only paginated commit lookup detects the marker.
+- Check repository branch protection: require the `Check for [CI] marker` status if a marker lookup failure must prevent merging. The repository protection settings were not changed. GitHub still creates a lightweight workflow run for the gate because it cannot natively filter workflow triggers by commit message.
+
+No marker-bearing commit was pushed by this implementation, so remote gate execution remains pending.
+
+## Batch 103 — reconcile queries above the SignalR group cap (FE-19)
+
+Code commit: `1878d0f` `fix(realtime): reconcile overflow subscriptions (FE-19)`. The existing server cap remains 32 memberships per connection, with 31 available to client subscriptions. Frontend `pnpm build` passed (5,285 modules; known SignalR annotation and empty `pretext` warnings). Luna high independent source review found no blocker. No tests, browser or live SignalR checks were run.
+
+- **Cap and fairness:** Mount more than 31 active entity-scoped queries and confirm server membership never exceeds 32 total (dashboard plus 31 client groups). Confirm active overflow groups receive one local reconciliation turn per second, least-recently-reconciled first; new and shifting groups cannot starve a stable group during churn. Verify expected worst-case interval scales with overflow group count.
+- **Exact isolation:** Overflow one `files:<id>` query while a broad `files` query remains within the subscribed set. Confirm synthetic scoped events refresh only consumers retaining that exact group and do not refetch the broad query or another file's query. Repeat for `digitization:<id>`.
+- **OCR status:** Overflow the attachment/document groups for `useDocumentOcrRun`. Confirm a synthetic event for the matching file/document ID reloads the persisted status, while unrelated entity events and the synthetic action do not trigger OCR-specific work for other documents. Active-job polling and real OCR notifications remain unchanged.
+- **Lifecycle:** Remove all overflow groups, unmount the last listener, sign out/change token, reset/disconnect the realtime client, or interrupt and restore the hub. Confirm timers stop and resume only with active authenticated consumers and an established connection. Confirm automatic reconnect invalidation still happens once after group restoration.
+
+Manual acceptance remains pending. FE-19 remains partial until group-cap load, browser and live authorization/reconnect behavior are accepted.
