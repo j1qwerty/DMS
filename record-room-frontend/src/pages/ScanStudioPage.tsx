@@ -2301,7 +2301,7 @@ export function ScanStudioPage() {
                   </p>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-col gap-2 sm:items-end">
                 {readerReturnPath && (
                   <Button
                     size="sm"
@@ -2312,126 +2312,149 @@ export function ScanStudioPage() {
                     Return to reader
                   </Button>
                 )}
-                {canUploadPages && (
+                <div
+                  role="group"
+                  aria-label={canUploadPages ? 'Import pages and select a source' : 'Select a document source'}
+                  className={cn(
+                    'flex flex-wrap items-center gap-2 rounded-lg border border-base bg-[var(--rr-bg)] p-2',
+                    !canUploadPages && 'lg:hidden',
+                  )}
+                >
+                  <span className="muted px-1 text-[10px] font-bold uppercase tracking-wide">
+                    {canUploadPages ? 'Add to workspace' : 'Document sources'}
+                  </span>
+                  {canUploadPages && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<Plus size={15} />}
+                      onClick={() => uploadRef.current?.click()}
+                      disabled={queue !== null}
+                    >
+                      Add pages
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="secondary"
-                    icon={<Plus size={15} />}
-                    onClick={() => uploadRef.current?.click()}
-                    disabled={queue !== null}
-                  >
-                    Add pages
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="lg:hidden"
-                  onClick={() => {
-                    versionPanelRef.current?.focus({ preventScroll: true });
-                    versionPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
-                  aria-label="Jump to document versions and stored PDF imports"
-                >
-                  Document versions
-                </Button>
-                {scans.length > 1 && (
-                  <Button
-                    size="sm"
-                    variant={reorderMode ? 'primary' : 'secondary'}
-                    icon={<ArrowsDownUp size={15} />}
-                    disabled={!reorderMode && normalizedPageSearch.length > 0}
+                    className="lg:hidden"
                     onClick={() => {
-                      setReorderMode((on) => !on);
-                      if (reorderMode && orderDirty) updateOrderDirty(false);
-                      if (!reorderMode) setLightboxId(null);
-                      // Leaving reorder with unsaved moves restores stored order.
-                      if (reorderMode) {
-                        updateOrderConflict(false);
-                        void reload();
-                      }
+                      versionPanelRef.current?.focus({ preventScroll: true });
+                      versionPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }}
-                    className={cn(reorderMode && 'shadow-sm')}
-                    title={
-                      normalizedPageSearch
-                        ? 'Clear the page search before reordering'
-                        : 'Toggle Studio page reordering'
-                    }
+                    aria-label="Jump to document versions and stored PDF imports"
                   >
-                    {reorderMode ? 'Done reordering' : 'Reorder'}
+                    Document versions
                   </Button>
-                )}
-                {reorderMode && (
-                  <form
-                    className="flex min-w-0 flex-wrap items-end gap-2 rounded-lg border border-base bg-[var(--rr-bg)] p-2"
-                    aria-label="Move a page to a composition position"
-                    onSubmit={movePageToPosition}
+                </div>
+                {scans.length > 1 && (
+                  <div
+                    role="group"
+                    aria-label="Arrange workspace pages"
+                    className="flex min-w-0 flex-col gap-2 rounded-lg border border-base bg-[var(--rr-bg)] p-2"
                   >
-                    <div className="flex min-w-0 flex-col gap-1">
-                      <label htmlFor="studio-move-page" className="text-[11px] font-semibold">
-                        Page to move
-                      </label>
-                      <select
-                        id="studio-move-page"
-                        className="focus-ring h-9 max-w-64 rounded-md border border-base bg-[var(--rr-surface)] px-2 text-xs"
-                        value={scans.some((scan) => scan.id === movePageId) ? movePageId : ''}
-                        onChange={(event) => setMovePageId(event.target.value)}
-                        required
-                        disabled={busy || orderConflict || Boolean(refreshError)}
+                    <span className="muted px-1 text-[10px] font-bold uppercase tracking-wide">
+                      Arrange pages
+                    </span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant={reorderMode ? 'primary' : 'secondary'}
+                        icon={<ArrowsDownUp size={15} />}
+                        disabled={!reorderMode && normalizedPageSearch.length > 0}
+                        onClick={() => {
+                          setReorderMode((on) => !on);
+                          if (reorderMode && orderDirty) updateOrderDirty(false);
+                          if (!reorderMode) setLightboxId(null);
+                          // Leaving reorder with unsaved moves restores stored order.
+                          if (reorderMode) {
+                            updateOrderConflict(false);
+                            void reload();
+                          }
+                        }}
+                        className={cn(reorderMode && 'shadow-sm')}
+                        title={
+                          normalizedPageSearch
+                            ? 'Clear the page search before reordering'
+                            : 'Toggle Studio page reordering'
+                        }
                       >
-                        <option value="" disabled>
-                          Choose a page
-                        </option>
-                        {scans.map((scan, index) => (
-                          <option key={scan.id} value={scan.id}>
-                            Position {index + 1} · Page {scan.pageNo} · {scan.filename}
-                          </option>
-                        ))}
-                      </select>
+                        {reorderMode ? 'Done reordering' : 'Reorder'}
+                      </Button>
+                      {reorderMode && (
+                        <form
+                          className="flex min-w-0 flex-wrap items-end gap-2 rounded-lg border border-base bg-[var(--rr-bg)] p-2"
+                          aria-label="Move a page to a composition position"
+                          onSubmit={movePageToPosition}
+                        >
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <label htmlFor="studio-move-page" className="text-[11px] font-semibold">
+                              Page to move
+                            </label>
+                            <select
+                              id="studio-move-page"
+                              className="focus-ring h-9 max-w-64 rounded-md border border-base bg-[var(--rr-surface)] px-2 text-xs"
+                              value={scans.some((scan) => scan.id === movePageId) ? movePageId : ''}
+                              onChange={(event) => setMovePageId(event.target.value)}
+                              required
+                              disabled={busy || orderConflict || Boolean(refreshError)}
+                            >
+                              <option value="" disabled>
+                                Choose a page
+                              </option>
+                              {scans.map((scan, index) => (
+                                <option key={scan.id} value={scan.id}>
+                                  Position {index + 1} · Page {scan.pageNo} · {scan.filename}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="studio-move-position" className="text-[11px] font-semibold">
+                              New position (1–{scans.length})
+                            </label>
+                            <input
+                              id="studio-move-position"
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              max={scans.length}
+                              step={1}
+                              required
+                              value={moveToPosition}
+                              onChange={(event) => setMoveToPosition(event.target.value)}
+                              className="focus-ring h-9 w-24 rounded-md border border-base bg-[var(--rr-surface)] px-2 text-xs"
+                              disabled={busy || orderConflict || Boolean(refreshError)}
+                            />
+                          </div>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            variant="secondary"
+                            disabled={
+                              !scans.some((scan) => scan.id === movePageId) ||
+                              busy ||
+                              orderConflict ||
+                              Boolean(refreshError) ||
+                              orderSaveInFlight.current
+                            }
+                          >
+                            Move page
+                          </Button>
+                        </form>
+                      )}
+                      {reorderMode && (
+                        <Button
+                          size="sm"
+                          icon={<FloppyDisk size={15} />}
+                          disabled={!orderDirty || orderConflict || busy || Boolean(refreshError)}
+                          onClick={saveOrder}
+                        >
+                          Save order
+                        </Button>
+                      )}
                     </div>
-                    <div className="flex flex-col gap-1">
-                      <label htmlFor="studio-move-position" className="text-[11px] font-semibold">
-                        New position (1–{scans.length})
-                      </label>
-                      <input
-                        id="studio-move-position"
-                        type="number"
-                        inputMode="numeric"
-                        min={1}
-                        max={scans.length}
-                        step={1}
-                        required
-                        value={moveToPosition}
-                        onChange={(event) => setMoveToPosition(event.target.value)}
-                        className="focus-ring h-9 w-24 rounded-md border border-base bg-[var(--rr-surface)] px-2 text-xs"
-                        disabled={busy || orderConflict || Boolean(refreshError)}
-                      />
-                    </div>
-                    <Button
-                      type="submit"
-                      size="sm"
-                      variant="secondary"
-                      disabled={
-                        !scans.some((scan) => scan.id === movePageId) ||
-                        busy ||
-                        orderConflict ||
-                        Boolean(refreshError) ||
-                        orderSaveInFlight.current
-                      }
-                    >
-                      Move page
-                    </Button>
-                  </form>
-                )}
-                {reorderMode && (
-                  <Button
-                    size="sm"
-                    icon={<FloppyDisk size={15} />}
-                    disabled={!orderDirty || orderConflict || busy || Boolean(refreshError)}
-                    onClick={saveOrder}
-                  >
-                    Save order
-                  </Button>
+                  </div>
                 )}
               </div>
             </div>
