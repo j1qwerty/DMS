@@ -2001,6 +2001,50 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("RolePermissions", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.RolePermissionRevision", b =>
+                {
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("Configured")
+                        .HasColumnType("bit");
+
+                    b.HasKey("Role");
+
+                    b.ToTable("RolePermissionRevisions", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Role = "Admin",
+                            Revision = 0L,
+                            Configured = false
+                        },
+                        new
+                        {
+                            Role = "Supervisor",
+                            Revision = 0L,
+                            Configured = false
+                        },
+                        new
+                        {
+                            Role = "Operator",
+                            Revision = 0L,
+                            Configured = false
+                        },
+                        new
+                        {
+                            Role = "Employee",
+                            Revision = 0L,
+                            Configured = false
+                        });
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.Room", b =>
                 {
                     b.Property<int>("Id")

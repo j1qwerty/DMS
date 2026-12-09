@@ -41,6 +41,7 @@ public sealed class PermissionService(
     ICurrentUserAccessor current,
     ICacheService cache,
     Infrastructure.Features.IFeatureFlags flags,
+    RolePermissionGate rolePermissionGate,
     RoleRealtimePermissionReconciler realtimePermissionReconciler,
     IRolePermissionInvalidationPublisher invalidationPublisher) : IPermissionService
 {
@@ -67,7 +68,7 @@ public sealed class PermissionService(
 
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(30);
 
-    private string CacheKey(string role) => $"perms:{role}";
+    private static string CacheKey(string role) => $"perms:{role}";
 
     public async Task<bool> HasAsync(string role, string permission, CancellationToken ct = default)
     {
@@ -75,24 +76,36 @@ public sealed class PermissionService(
         return grants.Contains(permission, StringComparer.Ordinal);
     }
 
-    public Task<string[]> ForRoleAsync(string role, CancellationToken ct = default) =>
-        cache.GetOrCreateAsync(CacheKey(role), CacheTtl, async () =>
+    public async Task<string[]> ForRoleAsync(string role, CancellationToken ct = default)
+    {
+        var normalizedRole = rolePermissionGate.NormalizeRole(role);
+        string[]? grants = null;
+        await rolePermissionGate.RunAsync(normalizedRole, async () =>
         {
-            if (string.Equals(role, Role.Admin.ToString(), StringComparison.OrdinalIgnoreCase))
-                return Catalogue;
+            grants = await cache.GetOrCreateAsync(CacheKey(normalizedRole), CacheTtl, async () =>
+            {
+                if (string.Equals(normalizedRole, Role.Admin.ToString(), StringComparison.OrdinalIgnoreCase))
+                    return Catalogue;
 
-            var stored = await db.RolePermissions.AsNoTracking()
-                .Where(p => p.Role == role)
-                .Select(p => p.Permission)
-                .ToListAsync(ct);
+                var configured = await db.RolePermissionRevisions.AsNoTracking()
+                    .Where(revision => revision.Role == normalizedRole)
+                    .Select(revision => (bool?)revision.Configured)
+                    .SingleOrDefaultAsync(ct) ?? false;
+                var stored = await db.RolePermissions.AsNoTracking()
+                    .Where(p => p.Role == normalizedRole)
+                    .Select(p => p.Permission)
+                    .ToListAsync(ct);
 
-            // Before the first seed (or on a database the seeder has not reached
-            // yet) the v1 static lists stand in, so a fresh deployment is never
-            // locked out mid-startup.
-            return stored.Count > 0
-                ? Catalogue.Where(c => stored.Contains(c, StringComparer.Ordinal)).ToArray()
-                : AuthService.PermissionsForRole(ParseRole(role));
+                // Before the first seed (or on a database the seeder has not reached
+                // yet) the v1 static lists stand in, so a fresh deployment is never
+                // locked out mid-startup.
+                return configured || stored.Count > 0
+                    ? Catalogue.Where(c => stored.Contains(c, StringComparer.Ordinal)).ToArray()
+                    : AuthService.PermissionsForRole(ParseRole(normalizedRole));
+            });
         });
+        return grants ?? [];
+    }
 
     public async Task<string[]> VisibleForAsync(string role, CancellationToken ct = default)
     {
@@ -109,6 +122,9 @@ public sealed class PermissionService(
     {
         var rows = await db.RolePermissions.AsNoTracking().ToListAsync(ct);
         var storedByRole = rows.ToLookup(r => r.Role, StringComparer.OrdinalIgnoreCase);
+        var configuredByRole = await db.RolePermissionRevisions.AsNoTracking()
+            .ToDictionaryAsync(revision => revision.Role, revision => revision.Configured,
+                StringComparer.OrdinalIgnoreCase, ct);
 
         return new PermissionMatrixDto(
             Catalogue,
@@ -118,7 +134,9 @@ public sealed class PermissionService(
                     return new PermissionMatrixRowDto(role, Catalogue);
 
                 var stored = storedByRole[role].Select(r => r.Permission).ToHashSet(StringComparer.Ordinal);
-                var effective = stored.Count > 0
+                var configured = (configuredByRole.TryGetValue(role, out var isConfigured) && isConfigured)
+                    || stored.Count > 0;
+                var effective = configured
                     ? Catalogue.Where(c => stored.Contains(c)).ToArray()
                     : AuthService.PermissionsForRole(ParseRole(role));
                 return new PermissionMatrixRowDto(role, effective);
@@ -143,62 +161,98 @@ public sealed class PermissionService(
         if (normalizedRole == Role.Admin.ToString())
             return Result<PermissionMatrixDto>.Fail("The Admin role is fixed.", "role");
 
-        if (!input.Granted && permission == "users.edit")
-        {
-            var holders = await db.RolePermissions.AsNoTracking()
-                .Where(p => p.Permission == "users.edit")
-                .Select(p => p.Role)
-                .ToListAsync(ct);
-            // Admin's fixed grants are not in the table, so count it as a holder.
-            var distinct = holders.Select(h => NormalizeRoleName(h)).Append(Role.Admin.ToString())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            distinct.Remove(normalizedRole);
-            if (distinct.Count == 0)
-                return Result<PermissionMatrixDto>.Fail(
-                    "At least one role must keep users.edit.", "permission");
-        }
-
-        var existing = await db.RolePermissions.FirstOrDefaultAsync(
-            p => p.Role == normalizedRole && p.Permission == permission, ct);
-
-        var actor = current.User?.DisplayName ?? current.UserName;
-        if (input.Granted)
-        {
-            if (existing is null)
-            {
-                db.RolePermissions.Add(new RolePermission
-                {
-                    Role = normalizedRole,
-                    Permission = permission,
-                    GrantedBy = actor,
-                    GrantedAt = DateTime.UtcNow,
-                });
-                await audit.LogAsync(db, AuditAction.Update, "RolePermission", $"{normalizedRole}:{permission}",
-                    "not granted", "granted",
-                    $"{actor} granted {permission} to {normalizedRole}.", ct);
-            }
-        }
-        else if (existing is not null)
-        {
-            db.RolePermissions.Remove(existing);
-            await audit.LogAsync(db, AuditAction.Delete, "RolePermission", $"{normalizedRole}:{permission}",
-                "granted", "not granted",
-                $"{actor} revoked {permission} from {normalizedRole}.", ct);
-        }
-
-        await db.SaveChangesAsync(ct);
-
-        // The grant is already committed, so request cancellation must not leave
-        // local SignalR memberships or the local role cache stale.
+        Result<PermissionMatrixDto>? failure = null;
+        var shouldPublish = false;
         try
         {
-            await realtimePermissionReconciler.ReconcileAsync(normalizedRole, CancellationToken.None);
+            await rolePermissionGate.RunAsync(normalizedRole, async () =>
+            {
+                if (!input.Granted && permission == "users.edit")
+                {
+                    var holders = await db.RolePermissions.AsNoTracking()
+                        .Where(p => p.Permission == "users.edit")
+                        .Select(p => p.Role)
+                        .ToListAsync(ct);
+                    // Admin's fixed grants are not in the table, so count it as a holder.
+                    var distinct = holders.Select(h => NormalizeRoleName(h)).Append(Role.Admin.ToString())
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    distinct.Remove(normalizedRole);
+                    if (distinct.Count == 0)
+                    {
+                        failure = Result<PermissionMatrixDto>.Fail(
+                            "At least one role must keep users.edit.", "permission");
+                        return;
+                    }
+                }
+
+                var existing = await db.RolePermissions.FirstOrDefaultAsync(
+                    p => p.Role == normalizedRole && p.Permission == permission, ct);
+
+                var actor = current.User?.DisplayName ?? current.UserName;
+                var changed = false;
+                if (input.Granted)
+                {
+                    if (existing is null)
+                    {
+                        changed = true;
+                        db.RolePermissions.Add(new RolePermission
+                        {
+                            Role = normalizedRole,
+                            Permission = permission,
+                            GrantedBy = actor,
+                            GrantedAt = DateTime.UtcNow,
+                        });
+                        await audit.LogAsync(db, AuditAction.Update, "RolePermission", $"{normalizedRole}:{permission}",
+                            "not granted", "granted",
+                            $"{actor} granted {permission} to {normalizedRole}.", ct);
+                    }
+                }
+                else if (existing is not null)
+                {
+                    changed = true;
+                    db.RolePermissions.Remove(existing);
+                    await audit.LogAsync(db, AuditAction.Delete, "RolePermission", $"{normalizedRole}:{permission}",
+                        "granted", "not granted",
+                        $"{actor} revoked {permission} from {normalizedRole}.", ct);
+                }
+
+                if (changed)
+                {
+                    // Keep the grant, its audit row, and the cross-node change token in
+                    // one commit. ExecuteUpdate translates to an atomic SQL increment
+                    // on both SQL Server and SQLite (used by the in-memory flow tests).
+                    await using var transaction = await db.Database.BeginTransactionAsync(ct);
+                    await db.SaveChangesAsync(ct);
+                    var updated = await db.RolePermissionRevisions
+                        .Where(revision => revision.Role == normalizedRole)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(revision => revision.Revision, revision => revision.Revision + 1)
+                            .SetProperty(revision => revision.Configured, true), ct);
+                    if (updated != 1)
+                        throw new InvalidOperationException($"Missing permission revision row for role {normalizedRole}.");
+                    await transaction.CommitAsync(ct);
+                }
+                else
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+
+                // Once saved, cancellation must not skip local cache/session
+                // cleanup. The shared gate spans the commit and this reconcile.
+                shouldPublish = true;
+                await realtimePermissionReconciler.ReconcileAsync(normalizedRole, CancellationToken.None);
+            });
         }
         finally
         {
-            await invalidationPublisher.PublishAsync(normalizedRole);
+            // Publish after the shared gate has been released so network I/O
+            // cannot block local grant reads for this role.
+            if (shouldPublish) await invalidationPublisher.PublishAsync(normalizedRole);
         }
+
+        if (failure is not null) return failure.Value;
+
         await audit.AnnounceAsync(
             RealtimeChannels.Audit, "permissions.updated", $"{normalizedRole}:{permission}",
             $"{permission} {(input.Granted ? "granted to" : "revoked from")} {normalizedRole}");

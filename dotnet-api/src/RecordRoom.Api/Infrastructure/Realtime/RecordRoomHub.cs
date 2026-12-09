@@ -11,7 +11,8 @@ public class RecordRoomHub(
     IPermissionService permissions,
     IFeatureFlags flags,
     ISessionStateValidator sessions,
-    RealtimeSubscriptionRegistry subscriptionRegistry) : Hub
+    RealtimeSubscriptionRegistry subscriptionRegistry,
+    RolePermissionGate rolePermissionGate) : Hub
 {
     private const string SubscriptionStateKey = "recordroom:subscriptions";
 
@@ -21,7 +22,7 @@ public class RecordRoomHub(
         var role = Context.User?.FindFirst(ClaimTypes.Role)?.Value;
         if (string.IsNullOrWhiteSpace(role)) return;
 
-        await subscriptionRegistry.WithRoleLockAsync(role, async () =>
+        await rolePermissionGate.RunAsync(role, () => subscriptionRegistry.WithRoleLockAsync(role, async () =>
         {
             var subscriptions = GetSubscriptions();
             // A repeat subscription (including a reconnect) revalidates grants,
@@ -56,7 +57,7 @@ public class RecordRoomHub(
                     subscriptionRegistry.Add(Context.ConnectionId, role, channel);
                 }
             }
-        });
+        }));
     }
 
     /// <summary>Leaving a known channel is safe regardless of current grants.</summary>

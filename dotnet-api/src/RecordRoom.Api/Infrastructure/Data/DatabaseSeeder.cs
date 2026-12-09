@@ -111,6 +111,9 @@ public static class DatabaseSeeder
                     GrantedBy = "seed",
                     GrantedAt = DateTime.UtcNow,
                 });
+            var revisions = await db.RolePermissionRevisions.ToListAsync(ct);
+            foreach (var revision in revisions)
+                revision.Configured = true;
             await db.SaveChangesAsync(ct);
             logger.LogInformation("Seeded the role permission matrix from the v1 lists.");
         }

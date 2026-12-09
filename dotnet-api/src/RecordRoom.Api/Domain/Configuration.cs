@@ -35,3 +35,14 @@ public class RolePermission
     public string GrantedBy { get; set; } = string.Empty;
     public DateTime GrantedAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>Durable change token used by every API node to detect role grant updates.</summary>
+public class RolePermissionRevision
+{
+    /// <summary>Canonical role name.</summary>
+    public required string Role { get; set; }
+    /// <summary>Incremented atomically whenever an effective grant row changes.</summary>
+    public long Revision { get; set; }
+    /// <summary>Whether stored grants are authoritative, including when the set is empty.</summary>
+    public bool Configured { get; set; }
+}

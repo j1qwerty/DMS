@@ -15,37 +15,50 @@ public sealed class RoleRealtimePermissionReconciler(
     IConfiguration configuration,
     ICacheService cache,
     IFeatureFlags flags,
-    RealtimeSubscriptionRegistry subscriptions)
+    RealtimeSubscriptionRegistry subscriptions,
+    RolePermissionGate? rolePermissionGate = null)
 {
+    private readonly RolePermissionGate permissionGate = rolePermissionGate ?? new RolePermissionGate();
+
     public async Task ReconcileAsync(string role, CancellationToken ct = default)
     {
         if (!RolePermissionInvalidation.TryNormalizeRole(role, out var normalizedRole)) return;
 
-        // Each node may have its own warm role entry. Clear it before loading
-        // grants and touching local SignalR memberships.
-        await cache.RemoveAsync($"perms:{normalizedRole}");
+        await permissionGate.RunAsync(normalizedRole, async () =>
+        {
+            // Each node may have its own warm role entry. Clear it before loading
+            // grants and touching local SignalR memberships.
+            await cache.RemoveAsync($"perms:{normalizedRole}");
 
-        var stored = await db.RolePermissions.AsNoTracking()
-            .Where(permission => permission.Role == normalizedRole)
-            .Select(permission => permission.Permission)
-            .ToListAsync(ct);
-        var grants = stored.Count > 0
-            ? PermissionService.Catalogue.Where(stored.Contains).ToHashSet(StringComparer.Ordinal)
-            : AuthService.PermissionsForRole(Enum.Parse<RecordRoom.Api.Domain.Role>(normalizedRole))
-                .ToHashSet(StringComparer.Ordinal);
+            var stored = await db.RolePermissions.AsNoTracking()
+                .Where(permission => permission.Role == normalizedRole)
+                .Select(permission => permission.Permission)
+                .ToListAsync(ct);
+            var configured = await db.RolePermissionRevisions.AsNoTracking()
+                .Where(revision => revision.Role == normalizedRole)
+                .Select(revision => (bool?)revision.Configured)
+                .SingleOrDefaultAsync(ct) ?? false;
+            configured |= stored.Count > 0;
+            var grants = string.Equals(normalizedRole, RecordRoom.Api.Domain.Role.Admin.ToString(), StringComparison.Ordinal)
+                ? PermissionService.Catalogue.ToHashSet(StringComparer.Ordinal)
+                : configured
+                    ? PermissionService.Catalogue.Where(stored.Contains).ToHashSet(StringComparer.Ordinal)
+                    : AuthService.PermissionsForRole(Enum.Parse<RecordRoom.Api.Domain.Role>(normalizedRole))
+                        .ToHashSet(StringComparer.Ordinal);
 
-        var storedFeatureSettings = await db.FeatureSettings.AsNoTracking()
-            .ToDictionaryAsync(setting => setting.FeatureKey, setting => setting.Enabled,
-                StringComparer.OrdinalIgnoreCase, ct);
-        var featureSettings = FeatureFlags.KnownKeys.ToDictionary(
-            key => key,
-            key => storedFeatureSettings.TryGetValue(key, out var enabled)
-                ? enabled
-                : FeatureFlags.Parse(configuration[$"Features:{key}Enabled"], fallback: false),
-            StringComparer.OrdinalIgnoreCase);
-        flags.Apply(featureSettings);
+            var storedFeatureSettings = await db.FeatureSettings.AsNoTracking()
+                .ToDictionaryAsync(setting => setting.FeatureKey, setting => setting.Enabled,
+                    StringComparer.OrdinalIgnoreCase, ct);
+            var featureSettings = FeatureFlags.KnownKeys.ToDictionary(
+                key => key,
+                key => storedFeatureSettings.TryGetValue(key, out var enabled)
+                    ? enabled
+                    : FeatureFlags.Parse(configuration[$"Features:{key}Enabled"], fallback: false),
+                StringComparer.OrdinalIgnoreCase);
+            flags.Apply(featureSettings);
 
-        await subscriptions.ReconcileRoleAsync(normalizedRole, grants, flags, ct);
+            await subscriptions.ReconcileRoleAsync(normalizedRole, grants, flags, ct);
+        });
     }
 }
 

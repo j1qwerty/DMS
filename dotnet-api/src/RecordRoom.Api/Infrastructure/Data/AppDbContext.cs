@@ -48,6 +48,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     public DbSet<FeatureSetting> FeatureSettings => Set<FeatureSetting>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
+    public DbSet<RolePermissionRevision> RolePermissionRevisions => Set<RolePermissionRevision>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -501,6 +502,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             // Present-rows semantics: the pair is the grant.
             e.HasIndex(x => new { x.Role, x.Permission }).IsUnique();
             e.HasIndex(x => x.Role);
+        });
+
+        b.Entity<RolePermissionRevision>(e =>
+        {
+            e.ToTable("RolePermissionRevisions");
+            e.HasKey(x => x.Role);
+            e.Property(x => x.Role).HasMaxLength(32);
+            e.Property(x => x.Revision).IsRequired();
+            e.Property(x => x.Configured).IsRequired();
+            e.HasData(
+                new RolePermissionRevision { Role = "Admin", Revision = 0, Configured = false },
+                new RolePermissionRevision { Role = "Supervisor", Revision = 0, Configured = false },
+                new RolePermissionRevision { Role = "Operator", Revision = 0, Configured = false },
+                new RolePermissionRevision { Role = "Employee", Revision = 0, Configured = false });
         });
     }
 }
