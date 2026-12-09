@@ -26,6 +26,7 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `2968fa7` `fix(barcodes): add file-only preview access (FE-21)` | FE-21 | File-only barcode preview now has a dedicated `files.view` endpoint with barcode feature gate; preview-only UI avoids print-job and location reads/actions. Frontend/API builds passed; Luna high review found no blocker. No tests, SQL, HTTP or browser checks. | Batch 128; verify files.view-only, print-capable, denied and feature-off profiles, API denial boundaries and retry/404 distinction. |
 | `90d21b9` `fix(navigation): align issue desk access (FE-17)` | FE-17 | `/issue` route, sidebar and mobile quick tab share the `issue.issue` or `issue.return` gate; `/return` remains return-only. Frontend build passed (5,287 modules; existing warnings). Luna high review found no route mismatch. No tests/browser/role checks. | See Batch 127; verify issue-only, return-only, both/neither, deep links, mobile and server enforcement. |
 | `a7c9bf0` `fix(reports): expose failed definition loading (FE-23)` | FE-23 | Report definitions now distinguish loading, error/retry and loaded-empty; failed refresh retains existing tabs. Frontend build passed (5,287 modules; existing warnings). Luna high review found no blocker. No tests/browser/HTTP checks. | See Batch 126; verify initial failure/retry, empty configuration, retained tabs and report permission/export behavior. |
 | `bbdf51e` `refactor(studio): group workspace actions (FE-10)` | FE-10 | Studio toolbar now groups reader return, import/source navigation and arrangement controls with permission-aware group labels; dirty/conflict/refresh guards remain unchanged. Frontend build passed (5,287 modules; existing warnings). Luna high review found no workflow regression and prompted read-only label correction. No browser/keyboard/screenshot checks. | See Batch 125; verify permission-specific labels, page-source jump, arrangement state guards and responsive keyboard use. |
@@ -202,7 +203,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-14 | PARTIAL | `b8f2914` (plus `e71ff79`, `cf09723`, `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `90d21b9` (plus `781057a`, `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
-| FE-21 | PARTIAL | `7e31159` (plus `d6966e1`, `67aa52c`, `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
+| FE-21 | PARTIAL | `2968fa7` (plus `7e31159`, `d6966e1`, `67aa52c`, `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `a7c9bf0` (plus `a4f0c77` and `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `94d719b` (plus `ac77ec2`, `67aa52c`, `d61bbc7`, `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |

@@ -1694,6 +1694,18 @@ Code commit: `90d21b9` `fix(navigation): align issue desk access (FE-17)`. Front
 
 Manual/browser/role acceptance remains pending. FE-17 remains partial for direct-route parity across all capability profiles and registry state/scroll restoration.
 
+## Batch 128 — provide file-only barcode preview without print access (FE-21)
+
+Code commit: `2968fa7` `fix(barcodes): add file-only preview access (FE-21)`. Frontend `pnpm build` passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors, 2 existing nullable warnings; API and test projects compiled). Luna high independent source review found no blocking issue. No tests, SQL, HTTP or browser checks were run.
+
+- With `files.view` but without `barcodes.print`, confirm the Barcode labels route/sidebar appears while the barcode feature is enabled. Search a file and preview the exact File barcode/QR payload. Confirm no subjects, quantity, print button, queue action, job history, Mark printed action, rooms/areas lookup, or barcode-job request appears or is sent.
+- With `barcodes.print`, confirm the existing subject choices (subject to the record-room feature), target selection, payload, quantity, print sheet, queue and history behavior still work. With both permissions, confirm the print workflow remains available.
+- With neither permission, confirm the route and navigation remain unavailable. With the barcode feature disabled, confirm direct access remains blocked server-side and navigation stays hidden after configuration loads.
+- Request `GET /api/files/{fileId}/barcode/payload` as `files.view` with barcode enabled: existing file returns a File-only payload, absent file returns 404, missing permission is denied, and barcode feature off is denied. Confirm `GET /api/barcodes/jobs`, queue create/cancel, and arbitrary subject payload remain protected by `barcodes.print`.
+- In HTTP mode, simulate 401/403/5xx/network failure and confirm the payload error with Retry remains distinct from a successful 404/no-payload state. Verify local mode generates the same File-only payload shape.
+
+Manual role/feature/API acceptance remains pending. FE-21 remains partial for remaining location/identifier gaps and end-to-end acceptance. If a feature flag changes while the client holds stale configuration, the payload endpoint's 404 is currently displayed as “no label payload” instead of a feature-disabled message; server access remains blocked.
+
 ## Batch 124 — protect long Studio imports with durable heartbeats (BE-02)
 
 Code commit: `79c1306` `fix(import): heartbeat long Studio imports (BE-02)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no stale overlap, claim or terminal-transition blocker. No migration, tests, SQL/Hangfire or long-running OCR checks were run.
