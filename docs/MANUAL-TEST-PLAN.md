@@ -1491,7 +1491,7 @@ Manual SQL/multi-node/runtime acceptance remains pending. This source change add
 
 ## Batch 109 — share scan OCR feedback in Reader and Studio (FE-04)
 
-Code commit: pending. Frontend `pnpm build` passed (5,286 modules; existing SignalR annotation and empty `pretext` chunk warnings). Luna high independent source review found no permission or source-scoping regression. No tests, browser or screenshot checks were run.
+Code commit: `bf7e4aa` `fix(ocr): share reader and studio feedback (FE-04)`. Frontend `pnpm build` passed (5,286 modules; existing SignalR annotation and empty `pretext` chunk warnings). Luna high independent source review found no permission or source-scoping regression. No tests, browser or screenshot checks were run.
 
 - Queue OCR in Reader, open the same scan in Studio, and confirm both show consistent stage, progress, source revision/variant, detail and terminal/partial outcome. Repeat by starting in Studio and reopening Reader.
 - Confirm blank recognition, preserved correction, completed-with-failures and failed-with-saved-pages states use the shared status presentation without changing or hiding the latest saved text. Confirm status-read failure exposes the correct refresh action and submit errors remain visibly announced.
