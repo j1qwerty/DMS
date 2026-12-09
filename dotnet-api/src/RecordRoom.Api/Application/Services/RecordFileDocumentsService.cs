@@ -16,6 +16,33 @@ using RecordRoom.Api.Infrastructure.Ocr;
 
 namespace RecordRoom.Api.Application.Services;
 
+/// <summary>
+/// Serializes attachment creation with registry deletion while the owning record
+/// and its attachment rows are being reconciled. SQLite relies on the caller's
+/// serializable transaction; SQL Server also needs a transaction-owned app lock.
+/// </summary>
+internal static class FileDocumentUploadLock
+{
+    public static async Task AcquireAsync(AppDbContext db, int fileId, CancellationToken ct)
+    {
+        if (!db.Database.IsSqlServer()) return;
+
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction()
+            ?? throw new InvalidOperationException("The attachment lock requires an active transaction.");
+        command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, "
+            + "@LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; SELECT @result;";
+        var resource = command.CreateParameter();
+        resource.ParameterName = "@resource";
+        resource.Value = $"RecordRoom:FileDocumentUpload:{fileId}";
+        command.Parameters.Add(resource);
+        var lockResult = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+        if (lockResult < 0)
+            throw new InvalidOperationException(
+                $"Could not acquire the SQL Server attachment lock for record {fileId} (code {lockResult}).");
+    }
+}
+
 public interface IRecordFileDocumentsService
 {
     Task<RecordFileDocumentDto[]?> ListAsync(int fileId, CancellationToken ct = default);
@@ -168,7 +195,7 @@ public sealed class RecordFileDocumentsService(
             var uploadCommitted = false;
             try
             {
-                await AcquireDocumentUploadLockAsync(fileId, ct);
+                await FileDocumentUploadLock.AcquireAsync(db, fileId, ct);
 
                 // The early lookup above handles ordinary retries. Recheck after the
                 // per-record lock so concurrent retries resolve to the same committed
@@ -302,26 +329,6 @@ public sealed class RecordFileDocumentsService(
                 throw;
             }
         }
-    }
-
-    private async Task AcquireDocumentUploadLockAsync(int fileId, CancellationToken ct)
-    {
-        // SQL Server is the production boundary for attachment-version allocation.
-        // Other providers remain usable for local flows and SQLite-backed tests.
-        if (!db.Database.IsSqlServer()) return;
-
-        await using var command = db.Database.GetDbConnection().CreateCommand();
-        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, "
-            + "@LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; SELECT @result;";
-        var resource = command.CreateParameter();
-        resource.ParameterName = "@resource";
-        resource.Value = $"RecordRoom:FileDocumentUpload:{fileId}";
-        command.Parameters.Add(resource);
-        var lockResult = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
-        if (lockResult < 0)
-            throw new InvalidOperationException(
-                $"Could not acquire the SQL Server attachment upload lock for record {fileId} (code {lockResult}).");
     }
 
     private static Result<RecordFileDocumentDto> ResolveUploadReplay(

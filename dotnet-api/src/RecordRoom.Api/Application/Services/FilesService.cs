@@ -44,7 +44,6 @@ public sealed class FilesService(
     AppDbContext db,
     IAuditWriter audit,
     ICurrentUserAccessor current,
-    IPrivateDocumentStore documentStore,
     IFeatureFlags flags,
     Microsoft.Extensions.Configuration.IConfiguration configuration,
     ILogger<FilesService> logger) : IFilesService
@@ -717,13 +716,26 @@ public sealed class FilesService(
         if (maps > 0)
             return Result<bool>.Fail($"{maps} map/copy row(s) still belong to this file. Remove them first.", "id");
 
+        // Attachment upload takes the same per-record lock. Start a serializable
+        // transaction before reading child keys so a concurrently committed upload
+        // cannot be cascaded away without a matching cleanup intent.
+        await using var tx = await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, ct);
+        await FileDocumentUploadLock.AcquireAsync(db, id, ct);
         var documentKeys = await db.FileDocuments.AsNoTracking()
             .Where(document => document.RecordFileId == id)
             .Select(document => document.StorageKey)
             .ToArrayAsync(ct);
+        var cleanupKeys = documentKeys
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Files.Remove(file);
+        // Keep exact blob cleanup intents atomic with the registry row and audit.
+        // The worker waits for any remaining durable references before deleting a shared key.
+        db.ProcessedScanBlobCleanups.AddRange(cleanupKeys.Select(key =>
+            new ProcessedScanBlobCleanup { StorageKey = key }));
         await db.SaveChangesAsync(ct);
 
         var shelf = await db.Shelves.FirstOrDefaultAsync(s => s.Id == file.ShelfId, ct);
@@ -734,15 +746,6 @@ public sealed class FilesService(
             $"Registry row removed for {file.Barcode}");
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-
-        foreach (var key in documentKeys)
-        {
-            try { await documentStore.DeleteAsync(key, CancellationToken.None); }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Could not remove attachment content {StorageKey} after record {FileId} deletion.", key, id);
-            }
-        }
 
         await audit.AnnounceAsync(RealtimeChannels.Files, "file.deleted", id.ToString(),
             $"{file.Barcode} removed from the registry");

@@ -60,7 +60,7 @@ public sealed class LocationConcurrencyTests
         var audit = new TestAuditWriter();
         var current = new TestCurrentUser();
         var flags = new FeatureFlags(new ConfigurationBuilder().Build());
-        var files = new FilesService(db, audit, current, null!, flags, new ConfigurationBuilder().Build(),
+        var files = new FilesService(db, audit, current, flags, new ConfigurationBuilder().Build(),
             NullLogger<FilesService>.Instance);
         var locations = new LocationsService(db, audit, current, flags);
 
@@ -145,7 +145,7 @@ public sealed class LocationConcurrencyTests
         db.AddRange(room, section, unit, shelf, file);
         await db.SaveChangesAsync();
 
-        var files = new FilesService(db, new TestAuditWriter(), new TestCurrentUser(), null!,
+        var files = new FilesService(db, new TestAuditWriter(), new TestCurrentUser(),
             new FeatureFlags(new ConfigurationBuilder().Build()), new ConfigurationBuilder().Build(),
             NullLogger<FilesService>.Instance);
 

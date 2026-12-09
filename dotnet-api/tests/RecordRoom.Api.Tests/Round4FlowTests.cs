@@ -279,7 +279,7 @@ public sealed class Round4FlowTests
                 .BuildServiceProvider();
             Jobs = new ScanProcessingJobs(_provider, NullLogger<ScanProcessingJobs>.Instance);
 
-            Files = new FilesService(Db, audit, User, store, flags, configuration,
+            Files = new FilesService(Db, audit, User, flags, configuration,
                 NullLogger<FilesService>.Instance);
             Issues = new IssuesService(Db, audit, User, fileRefs);
             Custody = new CustodyService(Db, audit, User);
