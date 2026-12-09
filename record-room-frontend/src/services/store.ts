@@ -29,7 +29,7 @@ import type {
   Area,
   AuditEntry,
   BarcodeJob,
-  BulkImportJob,
+  BulkImportJobRecord,
   CustodyEvent,
   Department,
   DocumentDerivative,
@@ -99,7 +99,7 @@ export interface DbShape {
   custodyReconcileOperations: CustodyReconcileOperation[];
   departments: Department[];
   barcodeJobs: BarcodeJob[];
-  bulkJobs: BulkImportJob[];
+  bulkJobs: BulkImportJobRecord[];
   inquiries: InquiryRecord[];
   mediaLinks: MediaLinkRecord[];
 }

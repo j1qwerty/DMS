@@ -11,7 +11,7 @@ import type {
   Area,
   AuditEntry,
   BarcodeJob,
-  BulkImportJob,
+  BulkImportJobRecord,
   CustodyEvent,
   Department,
   Employee,
@@ -1505,7 +1505,7 @@ export const barcodeJobs: BarcodeJob[] = [
 
 // ------------------------------------------------------------- bulk ingest
 
-export const bulkImportJobs: BulkImportJob[] = [
+export const bulkImportJobs: BulkImportJobRecord[] = [
   {
     id: 'bulk-001',
     filename: 'Temp00432-sheet.csv',

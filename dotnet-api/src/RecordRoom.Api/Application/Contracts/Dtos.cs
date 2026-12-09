@@ -671,7 +671,6 @@ public sealed record BulkJobDto(
     DateTime CreatedAt,
     string CreatedBy,
     string Status,
-    BulkRowDto[] Rows,
     int Accepted,
     int Rejected,
     int Duplicates);

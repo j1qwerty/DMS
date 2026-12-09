@@ -507,6 +507,14 @@ public class BulkController(IBulkService bulk) : ControllerBase
     }
 
     [Authorize(Policy = "perm:files.bulkImport")]
+    [HttpGet("jobs/{id:long}/rows")]
+    public async Task<IResult> JobRows(long id, [FromQuery] int page = 1, [FromQuery] int pageSize = 100, CancellationToken ct = default)
+    {
+        var rows = await bulk.JobRowsAsync(id, page, pageSize, ct);
+        return rows is null ? Results.NotFound() : Results.Ok(ApiResponse<PagedResult<BulkRowDto>>.Ok(rows));
+    }
+
+    [Authorize(Policy = "perm:files.bulkImport")]
     [HttpPost("validate")]
     public async Task<IResult> Validate(BulkValidateInput input, CancellationToken ct) =>
         ApiResults.FromResult(await bulk.ValidateAsync(input, ct));

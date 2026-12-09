@@ -658,13 +658,17 @@ export interface BulkImportJob {
   createdAt: string;
   createdBy: string;
   status: 'Validated' | 'Committed' | 'Failed';
-  rows: BulkImportRow[];
   accepted: number;
   rejected: number;
   duplicates: number;
 }
 
-export type BulkImportJobSummary = Omit<BulkImportJob, 'rows'>;
+/** Local persisted job data keeps its rows; API job reads return the bounded summary above. */
+export interface BulkImportJobRecord extends BulkImportJob {
+  rows: BulkImportRow[];
+}
+
+export type BulkImportJobSummary = BulkImportJob;
 
 // ------------------------------------------------------------------- reports
 

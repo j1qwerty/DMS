@@ -46,6 +46,15 @@ export function BulkImportPage() {
   const [csv, setCsv] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
   const jobId = searchParams.get('job');
+  const [rowPageState, setRowPageState] = useState<{ id: string | null; page: number }>({
+    id: jobId,
+    page: 1,
+  });
+  const rowPage = rowPageState.id === jobId ? rowPageState.page : 1;
+  const [exportingJobId, setExportingJobId] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<{ id: string; message: string } | null>(null);
+  const currentJobId = useRef(jobId);
+  currentJobId.current = jobId;
   const [validating, setValidating] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [reconcilingJobId, setReconcilingJobId] = useState<string | null>(null);
@@ -61,6 +70,7 @@ export function BulkImportPage() {
   const { success, danger } = useFlash();
 
   const selectJob = (id: string | null) => {
+    setRowPageState({ id, page: 1 });
     setReconciledJob(null);
     setReconciliationError(null);
     setSearchParams((current) => {
@@ -82,23 +92,6 @@ export function BulkImportPage() {
     { items: [], total: 0, page: 1, pageSize: 25 } as Page<BulkImportJobSummary>,
   );
 
-  const refreshAuthoritativeJob = async (id: string): Promise<BulkImportJob | null | undefined> => {
-    setReconcilingJobId(id);
-    setReconciliationError(null);
-    try {
-      const latest = await service.bulk.job(id);
-      setReconciledJob({ id, value: latest });
-      reloadJob();
-      reloadJobs();
-      return latest;
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'Could not refresh the batch status.';
-      setReconciliationError({ id, message });
-      return undefined;
-    } finally {
-      setReconcilingJobId((current) => (current === id ? null : current));
-    }
-  };
   const {
     data: job,
     loading: loadingJob,
@@ -109,6 +102,37 @@ export function BulkImportPage() {
     [jobId],
     null as BulkImportJob | null,
   );
+  const {
+    data: jobRows,
+    loading: loadingJobRows,
+    error: jobRowsError,
+    reload: reloadJobRows,
+  } = useQuery(
+    () =>
+      jobId
+        ? service.bulk.jobRows(jobId, { page: rowPage, pageSize: 100 })
+        : Promise.resolve(null),
+    [jobId, rowPage],
+    null as Page<BulkImportRow> | null,
+  );
+  const refreshAuthoritativeJob = async (id: string): Promise<BulkImportJob | null | undefined> => {
+    setReconcilingJobId(id);
+    setReconciliationError(null);
+    try {
+      const latest = await service.bulk.job(id);
+      setReconciledJob({ id, value: latest });
+      reloadJob();
+      reloadJobRows();
+      reloadJobs();
+      return latest;
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not refresh the batch status.';
+      setReconciliationError({ id, message });
+      return undefined;
+    } finally {
+      setReconcilingJobId((current) => (current === id ? null : current));
+    }
+  };
   const displayedJob = reconciledJob?.id === jobId ? reconciledJob.value : job;
   const displayedReconciliationError =
     reconciliationError?.id === jobId ? reconciliationError.message : null;
@@ -128,7 +152,7 @@ export function BulkImportPage() {
         ? `, including ${result.value.duplicates} duplicate barcode(s)`
         : '';
       (result.value.accepted > 0 ? success : danger)(
-        `${result.value.rows.length} row(s) validated: ${result.value.accepted} accepted, ${result.value.rejected} rejected${duplicateText}. Review each row before committing.`,
+        `${result.value.accepted + result.value.rejected} row(s) validated: ${result.value.accepted} accepted, ${result.value.rejected} rejected${duplicateText}. Review each row before committing.`,
       );
       // Validating stages a job, so it belongs at the top of the import history.
       setHistoryPage(1);
@@ -184,7 +208,7 @@ export function BulkImportPage() {
     }
   };
 
-  const exportRows = (rows: BulkImportRow[], name: string) => {
+  const downloadRows = (rows: BulkImportRow[], name: string) => {
     downloadCsv(
       `${slugify(name)}-${new Date().toISOString().slice(0, 10)}.csv`,
       toCsv(
@@ -199,6 +223,69 @@ export function BulkImportPage() {
         ]),
       ),
     );
+  };
+
+  const exportAllRows = async (id: string, name: string) => {
+    if (exportingJobId) return;
+    setExportingJobId(id);
+    setExportError(null);
+    try {
+      const readSnapshot = async (): Promise<BulkImportRow[] | null> => {
+        if (currentJobId.current !== id) return null;
+        const first = await service.bulk.jobRows(id, { page: 1, pageSize: 200 });
+        if (currentJobId.current !== id) return null;
+        if (!first) throw new Error('This batch is no longer available.');
+        if (first.page !== 1)
+          throw new Error('The batch changed while exporting. Retry to get the complete result.');
+        const rows = [...first.items];
+        const exportPageSize = Math.max(1, Math.min(200, first.pageSize));
+        const pageCount = Math.max(1, Math.ceil(first.total / exportPageSize));
+        for (let page = 2; page <= pageCount; page += 1) {
+          if (currentJobId.current !== id) return null;
+          const next = await service.bulk.jobRows(id, { page, pageSize: exportPageSize });
+          if (currentJobId.current !== id) return null;
+          if (!next) throw new Error('This batch is no longer available.');
+          if (next.total !== first.total || next.page !== page)
+            throw new Error('The batch changed while exporting. Retry to get the complete result.');
+          rows.push(...next.items);
+        }
+        if (rows.length !== first.total)
+          throw new Error('The batch changed while exporting. Retry to get the complete result.');
+        return rows;
+      };
+
+      const firstSnapshot = await readSnapshot();
+      if (!firstSnapshot || currentJobId.current !== id) return;
+      const verifiedSnapshot = await readSnapshot();
+      if (!verifiedSnapshot || currentJobId.current !== id) return;
+      const rowKey = (row: BulkImportRow) =>
+        JSON.stringify([
+          row.rowNo,
+          row.fileBarcode,
+          row.subject,
+          row.shelfBarcode,
+          row.result,
+          row.detail,
+        ]);
+      if (
+        firstSnapshot.length !== verifiedSnapshot.length ||
+        firstSnapshot.some((row, index) => {
+          const verifiedRow = verifiedSnapshot[index];
+          return !verifiedRow || rowKey(row) !== rowKey(verifiedRow);
+        })
+      )
+        throw new Error('The batch changed while exporting. Retry to get the complete result.');
+      downloadRows(verifiedSnapshot, name);
+    } catch (cause) {
+      if (currentJobId.current === id) {
+        setExportError({
+          id,
+          message: cause instanceof Error ? cause.message : 'Could not export this batch. Try again.',
+        });
+      }
+    } finally {
+      setExportingJobId((current) => (current === id ? null : current));
+    }
   };
 
   return (
@@ -328,14 +415,19 @@ export function BulkImportPage() {
                   </p>
                 </div>
                 <div className="flex gap-2">
-                  <Button variant="ghost" onClick={() => exportRows(displayedJob.rows, displayedJob.filename)}>
-                    Export result
+                  <Button
+                    variant="ghost"
+                    disabled={exportingJobId !== null}
+                    onClick={() => void exportAllRows(displayedJob.id, displayedJob.filename)}
+                  >
+                    {exportingJobId === displayedJob.id ? 'Preparing export…' : 'Export result'}
                   </Button>
                   <Button
                     onClick={commit}
                     disabled={
                       displayedJob.status === 'Committed' ||
                       displayedJob.accepted === 0 ||
+                      exportingJobId === displayedJob.id ||
                       committing ||
                       validating ||
                       reconcilingJobId === jobId ||
@@ -352,50 +444,110 @@ export function BulkImportPage() {
                 </div>
               </div>
 
+              {exportError?.id === displayedJob.id && (
+                <div className="border-b border-base bg-accent-soft px-5 py-3" role="alert">
+                  <p className="text-xs">Export failed: {exportError.message}</p>
+                  <Button
+                    className="mt-2"
+                    size="sm"
+                    variant="secondary"
+                    disabled={exportingJobId === displayedJob.id}
+                    onClick={() => void exportAllRows(displayedJob.id, displayedJob.filename)}
+                  >
+                    Retry export
+                  </Button>
+                </div>
+              )}
+
               <div className="grid grid-cols-3 divide-x divide-[var(--rr-border)] border-b border-base">
                 <Stat label="Accepted" value={displayedJob.accepted} tone="text-[var(--rr-success)]" />
                 <Stat label="Rejected" value={displayedJob.rejected} tone="text-[var(--rr-danger)]" />
                 <Stat label="Duplicates" value={displayedJob.duplicates} tone="text-[var(--rr-warning)]" />
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-left text-sm">
-                  <thead className="bg-[var(--rr-bg)] text-xs uppercase tracking-wider muted">
-                    <tr>
-                      <th className="px-5 py-3">Row</th>
-                      <th className="px-5 py-3">{fileIdLabel}</th>
-                      <th className="px-5 py-3">Subject</th>
-                      <th className="px-5 py-3">{shelfIdLabel}</th>
-                      <th className="px-5 py-3">Result</th>
-                      <th className="px-5 py-3">Detail</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--rr-border)]">
-                    {displayedJob.rows.map((row) => (
-                      <tr key={row.rowNo} className="hover:bg-[var(--rr-bg)]">
-                        <td className="px-5 py-3 text-xs muted">{row.rowNo}</td>
-                        <td className="px-5 py-3 font-mono text-xs">{row.fileBarcode}</td>
-                        <td className="px-5 py-3 text-xs">{row.subject}</td>
-                        <td className="px-5 py-3 font-mono text-xs muted">{row.shelfBarcode}</td>
-                        <td className="px-5 py-3">
-                          <span
-                            className={`text-xs font-semibold ${
-                              RESULT_TONE[row.result] === 'success'
-                                ? 'text-[var(--rr-success)]'
-                                : RESULT_TONE[row.result] === 'warning'
-                                  ? 'text-[var(--rr-warning)]'
-                                  : 'text-[var(--rr-danger)]'
-                            }`}
-                          >
-                            {row.result}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3 text-[11px] muted">{row.detail}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {jobRowsError ? (
+                <div className="space-y-3 p-5" role="alert">
+                  <p className="text-sm text-[var(--rr-danger)]">Could not load batch rows: {jobRowsError}</p>
+                  <Button size="sm" variant="secondary" onClick={reloadJobRows}>Retry</Button>
+                </div>
+              ) : loadingJobRows ? (
+                <p className="muted p-5 text-sm" role="status">Loading batch rows…</p>
+              ) : jobRows ? (
+                <>
+                  <p className="muted px-5 py-3 text-xs">
+                    Showing{' '}
+                    {jobRows.items.length === 0
+                      ? '0–0'
+                      : `${(jobRows.page - 1) * jobRows.pageSize + 1}–${(jobRows.page - 1) * jobRows.pageSize + jobRows.items.length}`}{' '}
+                    of {jobRows.total} rows
+                  </p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[720px] text-left text-sm">
+                      <thead className="bg-[var(--rr-bg)] text-xs uppercase tracking-wider muted">
+                        <tr>
+                          <th className="px-5 py-3">Row</th>
+                          <th className="px-5 py-3">{fileIdLabel}</th>
+                          <th className="px-5 py-3">Subject</th>
+                          <th className="px-5 py-3">{shelfIdLabel}</th>
+                          <th className="px-5 py-3">Result</th>
+                          <th className="px-5 py-3">Detail</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--rr-border)]">
+                        {jobRows.items.map((row) => (
+                          <tr key={row.rowNo} className="hover:bg-[var(--rr-bg)]">
+                            <td className="px-5 py-3 text-xs muted">{row.rowNo}</td>
+                            <td className="px-5 py-3 font-mono text-xs">{row.fileBarcode}</td>
+                            <td className="px-5 py-3 text-xs">{row.subject}</td>
+                            <td className="px-5 py-3 font-mono text-xs muted">{row.shelfBarcode}</td>
+                            <td className="px-5 py-3">
+                              <span
+                                className={`text-xs font-semibold ${
+                                  RESULT_TONE[row.result] === 'success'
+                                    ? 'text-[var(--rr-success)]'
+                                    : RESULT_TONE[row.result] === 'warning'
+                                      ? 'text-[var(--rr-warning)]'
+                                      : 'text-[var(--rr-danger)]'
+                                }`}
+                              >
+                                {row.result}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3 text-[11px] muted">{row.detail}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {jobRows.total > jobRows.pageSize && (
+                    <div className="flex items-center justify-between border-t border-base p-4">
+                      <p className="muted text-xs">
+                        Page {jobRows.page} of {Math.max(1, Math.ceil(jobRows.total / jobRows.pageSize))} · {jobRows.total} rows
+                      </p>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={loadingJobRows || jobRows.page <= 1}
+                          onClick={() => setRowPageState({ id: displayedJob.id, page: jobRows.page - 1 })}
+                        >
+                          Previous
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={loadingJobRows || jobRows.page >= Math.ceil(jobRows.total / jobRows.pageSize)}
+                          onClick={() => setRowPageState({ id: displayedJob.id, page: jobRows.page + 1 })}
+                        >
+                          Next
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="muted p-5 text-sm">This batch's rows are unavailable.</p>
+              )}
             </Card>
           ) : (
             <Card>

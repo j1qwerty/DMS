@@ -71,6 +71,7 @@ import {
   toBarcodeJob,
   toBulkJob,
   toBulkJobSummary,
+  toBulkRow,
   toEmployee,
   toFile,
   toFileScan,
@@ -1441,6 +1442,25 @@ export const httpBulkService: BulkApi = {
   async job(id) {
     try {
       return toBulkJob(await get<Dto>(`/api/bulk/jobs/${id}`));
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 404) return null;
+      throw cause;
+    }
+  },
+
+  async jobRows(id, query = {}) {
+    try {
+      const response = await get<Dto>(
+        `/api/bulk/jobs/${id}/rows${qs({ page: query.page, pageSize: query.pageSize })}`,
+      );
+      return {
+        items: list(response.items, toBulkRow),
+        total: num(response.total),
+        page: num(response.page, 1),
+        pageSize: num(response.pageSize, 100),
+        collectionTotal: num(response.collectionTotal),
+        collectionTotalKind: 'measured',
+      };
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 404) return null;
       throw cause;

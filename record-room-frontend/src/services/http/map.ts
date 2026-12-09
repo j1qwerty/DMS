@@ -620,19 +620,20 @@ export function toBulkJob(dto: Record<string, unknown>): BulkImportJob {
     createdAt: str(dto.createdAt),
     createdBy: str(dto.createdBy),
     status: str(dto.status) as BulkImportJob['status'],
-    rows: (Array.isArray(dto.rows) ? (dto.rows as Record<string, unknown>[]) : []).map(
-      (row): BulkImportRow => ({
-        rowNo: num(row.rowNo),
-        fileBarcode: str(row.fileBarcode),
-        subject: str(row.subject),
-        shelfBarcode: str(row.shelfBarcode),
-        result: str(row.result) as BulkImportRow['result'],
-        detail: str(row.detail),
-      }),
-    ),
     accepted: num(dto.accepted),
     rejected: num(dto.rejected),
     duplicates: num(dto.duplicates),
+  };
+}
+
+export function toBulkRow(dto: Record<string, unknown>): BulkImportRow {
+  return {
+    rowNo: num(dto.rowNo),
+    fileBarcode: str(dto.fileBarcode),
+    subject: str(dto.subject),
+    shelfBarcode: str(dto.shelfBarcode),
+    result: str(dto.result) as BulkImportRow['result'],
+    detail: str(dto.detail),
   };
 }
 

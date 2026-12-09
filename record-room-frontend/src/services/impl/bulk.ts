@@ -9,7 +9,13 @@
 
 import { err, ok, type BulkApi, type Page } from '../contracts';
 import { newId, store, timestamp } from '../store';
-import type { BulkImportJob, BulkImportJobSummary, BulkImportRow, RecordFile } from '../../types';
+import type {
+  BulkImportJob,
+  BulkImportJobRecord,
+  BulkImportJobSummary,
+  BulkImportRow,
+  RecordFile,
+} from '../../types';
 import { log } from './audit';
 import { locationsService } from './locations';
 import { session } from './session';
@@ -90,6 +96,20 @@ function tally(rows: BulkImportRow[]) {
   };
 }
 
+function summary(job: BulkImportJobRecord): BulkImportJob {
+  return {
+    id: job.id,
+    filename: job.filename,
+    folder: job.folder,
+    createdAt: job.createdAt,
+    createdBy: job.createdBy,
+    status: job.status,
+    accepted: job.accepted,
+    rejected: job.rejected,
+    duplicates: job.duplicates,
+  };
+}
+
 export const bulkService: BulkApi = {
   async jobs(query = {}): Promise<Page<BulkImportJobSummary>> {
     const pageSize = Math.max(1, Math.min(200, Math.trunc(query.pageSize ?? 25)));
@@ -119,7 +139,31 @@ export const bulkService: BulkApi = {
   },
 
   async job(id) {
-    return store.getState().bulkJobs.find((job) => job.id === id) ?? null;
+    const job = store.getState().bulkJobs.find((item) => item.id === id);
+    return job ? summary(job) : null;
+  },
+
+  async jobRows(id, query = {}) {
+    const job = store.getState().bulkJobs.find((item) => item.id === id);
+    if (!job) return null;
+    const requestedPageSize = Math.trunc(query.pageSize ?? 100);
+    const pageSize = Number.isFinite(requestedPageSize)
+      ? Math.max(1, Math.min(200, requestedPageSize))
+      : 100;
+    const rows = [...job.rows].sort((a, b) => a.rowNo - b.rowNo);
+    const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+    const requestedPage = Math.trunc(query.page ?? 1);
+    const page = Number.isFinite(requestedPage)
+      ? Math.max(1, Math.min(pageCount, requestedPage))
+      : 1;
+    return {
+      items: rows.slice((page - 1) * pageSize, page * pageSize),
+      total: rows.length,
+      page,
+      pageSize,
+      collectionTotal: rows.length,
+      collectionTotalKind: 'measured',
+    };
   },
 
   async validateCsv(csv, folder) {
@@ -169,7 +213,7 @@ export const bulkService: BulkApi = {
       return row;
     });
 
-    const job: BulkImportJob = {
+    const job: BulkImportJobRecord = {
       id: newId('bulk'),
       filename: folder.split('/').filter(Boolean).pop() ?? `staged-${Date.now()}.csv`,
       folder,
@@ -191,11 +235,11 @@ export const bulkService: BulkApi = {
         summary: `Validated ${rows.length} staged row(s) from ${job.filename}`,
       });
     });
-    return ok(job);
+    return ok(summary(job));
   },
 
   async commit(jobId) {
-    const job = await bulkService.job(jobId);
+    const job = store.getState().bulkJobs.find((item) => item.id === jobId);
     if (!job) return err('Import job not found.', 'jobId');
     if (job.status === 'Committed') return err('This job was already committed.', 'jobId');
     if (job.accepted === 0) return err('Nothing to commit: every row was rejected.', 'jobId');
@@ -295,7 +339,7 @@ export const bulkService: BulkApi = {
       });
     });
 
-    const committed = await bulkService.job(jobId);
-    return committed ? ok(committed) : err('Import job not found.', 'jobId');
+    const committed = store.getState().bulkJobs.find((item) => item.id === jobId);
+    return committed ? ok(summary(committed)) : err('Import job not found.', 'jobId');
   },
 };
