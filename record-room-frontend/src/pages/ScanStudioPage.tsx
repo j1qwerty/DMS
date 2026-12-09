@@ -8,7 +8,15 @@
  * as a background queue (the API OCRs in the background too), so the grid
  * stays usable while pages land.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -281,6 +289,8 @@ export function ScanStudioPage() {
   const queueBusy = useRef(false);
 
   const [reorderMode, setReorderMode] = useState(false);
+  const [movePageId, setMovePageId] = useState('');
+  const [moveToPosition, setMoveToPosition] = useState('');
   const [orderAnnouncement, setOrderAnnouncement] = useState('');
   const [orderDirty, setOrderDirty] = useState(false);
   const [orderConflict, setOrderConflict] = useState(false);
@@ -1683,6 +1693,25 @@ export function ScanStudioPage() {
     updateOrderDirty(true);
   };
 
+  const movePageToPosition = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const fromIndex = scans.findIndex((row) => row.id === movePageId);
+    const targetPosition = Number(moveToPosition);
+    if (
+      fromIndex < 0 ||
+      !Number.isInteger(targetPosition) ||
+      targetPosition < 1 ||
+      targetPosition > scans.length
+    )
+      return;
+    if (fromIndex === targetPosition - 1) {
+      setOrderAnnouncement(`Page ${scans[fromIndex].pageNo} is already at position ${targetPosition} of ${scans.length}.`);
+      return;
+    }
+    const target = scans[targetPosition - 1];
+    if (target) move(movePageId, target.id);
+  };
+
   const saveOrder = () =>
     run(async () => {
       if (!fileId || orderConflictRef.current || orderSaveInFlight.current) return;
@@ -2183,7 +2212,7 @@ export function ScanStudioPage() {
                 </p>
                 <p className="muted mt-0.5 text-xs">
                   {reorderMode
-                    ? 'Drag cards or use the Earlier and Later buttons, then save the order.'
+                    ? 'Drag cards, use Earlier/Later, or move a page directly to a position; then save the order.'
                     : 'Open a page to edit, compare or run OCR.'}
                 </p>
                 {reorderMode && (
@@ -2246,11 +2275,73 @@ export function ScanStudioPage() {
                     title={
                       normalizedPageSearch
                         ? 'Clear the page search before reordering'
-                        : 'Toggle drag-and-drop reordering'
+                        : 'Toggle Studio page reordering'
                     }
                   >
                     {reorderMode ? 'Done reordering' : 'Reorder'}
                   </Button>
+                )}
+                {reorderMode && (
+                  <form
+                    className="flex min-w-0 flex-wrap items-end gap-2 rounded-lg border border-base bg-[var(--rr-bg)] p-2"
+                    aria-label="Move a page to a composition position"
+                    onSubmit={movePageToPosition}
+                  >
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <label htmlFor="studio-move-page" className="text-[11px] font-semibold">
+                        Page to move
+                      </label>
+                      <select
+                        id="studio-move-page"
+                        className="focus-ring h-9 max-w-64 rounded-md border border-base bg-[var(--rr-surface)] px-2 text-xs"
+                        value={scans.some((scan) => scan.id === movePageId) ? movePageId : ''}
+                        onChange={(event) => setMovePageId(event.target.value)}
+                        required
+                        disabled={busy || orderConflict || Boolean(refreshError)}
+                      >
+                        <option value="" disabled>
+                          Choose a page
+                        </option>
+                        {scans.map((scan, index) => (
+                          <option key={scan.id} value={scan.id}>
+                            Position {index + 1} · Page {scan.pageNo} · {scan.filename}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="studio-move-position" className="text-[11px] font-semibold">
+                        New position (1–{scans.length})
+                      </label>
+                      <input
+                        id="studio-move-position"
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={scans.length}
+                        step={1}
+                        required
+                        value={moveToPosition}
+                        onChange={(event) => setMoveToPosition(event.target.value)}
+                        className="focus-ring h-9 w-24 rounded-md border border-base bg-[var(--rr-surface)] px-2 text-xs"
+                        disabled={busy || orderConflict || Boolean(refreshError)}
+                      />
+                    </div>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="secondary"
+                      disabled={
+                        !scans.some((scan) => scan.id === movePageId) ||
+                        busy ||
+                        orderConflict ||
+                        Boolean(refreshError) ||
+                        orderSaveInFlight.current
+                      }
+                    >
+                      Move page
+                    </Button>
+                  </form>
                 )}
                 {reorderMode && (
                   <Button
