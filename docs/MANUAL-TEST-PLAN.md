@@ -1281,6 +1281,17 @@ Code change: SQL Server paged Worklist and Review search predicates explicitly c
 
 Manual acceptance remains pending; this slice has not been built or runtime-verified.
 
+## Batch 95 — bound attachment PDF OCR source memory (BE-03)
+
+Code change: attachment and Studio-import PDF processing copies the source stream to a GUID-named temporary PDF inside the private document root, enforcing the 48 MiB cap and calculating SHA-256 in the same streaming pass. Docnet/PDFium opens the temp path and renders one page at a time. The source stream closes before PDFium opens the temp artifact. Normal, exception and cancellation paths delete it; periodic cleanup removes only old GUID-matched OCR temp files after the 24-hour age and exclusive-open checks. Images retain the existing bounded byte-array path. API solution build passed (0 errors, 2 existing nullable warnings; API/test projects compiled). No tests, OCR/SQL/runtime checks were run.
+
+- **PDF limits and page memory:** Process a valid one-page, multi-page and configured-maximum PDF; confirm source SHA-256 stays identical and each page's saved OCR/outcome/revision becomes visible as it commits. Confirm a PDF above the page cap fails with the existing resource-limit result, and a source above 48 MiB fails without blank/success outcomes or source mutation. Include a PDF with already committed pages and resume; verify completed pages are skipped and missing/failed pages follow existing retry rules.
+- **Correction and Studio import compatibility:** Rerun a source containing a manually corrected page and confirm corrected text remains unchanged. Start stored-PDF Studio import with a matching source hash, interrupt between durable page checkpoints, resume, and confirm no duplicate rows/blobs. Change source bytes/hash before publication and confirm the job fails safely.
+- **Temp privacy and cleanup:** During processing, confirm the temp is under the configured private document root and not under a system temp/public directory. After success, OCR error, cancellation, byte-limit rejection and source-hash mismatch, confirm per-call cleanup removes the temp. Simulate an abandoned `.recordroom-ocr-{guid:N}.pdf` older than 24 hours and confirm the sweep deletes it only when it can obtain exclusive access; recent, malformed-name and actively-open files must remain. Confirm deletion failures are logged and retried by a later sweep.
+- **Image compatibility and platform:** Process a supported image below and above the 25M pixel limit; confirm image processing remains byte-array based and the pixel/48 MiB limits are unchanged. Repeat PDF OCR and cleanup on Windows and the Linux deployment target, including shutdown/cancellation while PDFium is active.
+
+Manual acceptance remains pending; BE-03 remains partial until the full finding and image-path/memory/runtime acceptance are complete.
+
 ## Batch 92 — direct Studio page positioning (FE-10)
 
 Code change: reorder mode adds a labeled page selector and a validated 1-based destination field. The action delegates to the existing reorder function, preserving source scan identity, selected page, dirty/conflict state, accessible move announcement and explicit save flow. Frontend production build passed (5,285 modules; known SignalR annotation and empty `pretext` warnings). No tests or browser checks were run.
