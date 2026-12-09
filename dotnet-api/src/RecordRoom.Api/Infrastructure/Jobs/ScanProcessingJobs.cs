@@ -1642,10 +1642,12 @@ public class ScanProcessingJobs(
 
         Dictionary<int, string>? extracted = null;
         Exception? extractionError = null;
+        var ocrPagePersisted = false;
         if (rerun || doc.OcrProcessedAt is null)
         {
             (extracted, extractionError) = await extractor.ExtractPagesAsync(
                 bytes, doc.ContentType, ct, rerun ? null : saved,
+                savePage: PersistOcrPageAsync,
                 pdfPath: tempPdf?.Path, pdfLength: tempPdf?.Length);
             if (extractionError is not null)
                 logger.LogWarning("OCR failed for document {DocumentId} with category {FailureCategory}.",
@@ -1824,7 +1826,7 @@ public class ScanProcessingJobs(
                 doc.OcrPagesJson = JsonSerializer.Serialize(pages);
                 doc.OcrPageSourcesJson = JsonSerializer.Serialize(sources);
                 if (extracted is not null && extractionError is null) doc.OcrProcessedAt = DateTime.UtcNow;
-                doc.OcrRevision++;
+                if (!ocrPagePersisted) doc.OcrRevision++;
                 if (studioJob is not null)
                 {
                     if (studioJob.Mode == "Replace")
@@ -1891,5 +1893,51 @@ public class ScanProcessingJobs(
             : extractionError is null ? null : "ocr_failed";
         if (!committed) failure ??= "source_missing";
         return new(doc.PageCount, extracted?.Count ?? 0, doc.OcrRevision, failure);
+
+        async Task PersistOcrPageAsync(int page, string text, CancellationToken cancellationToken)
+        {
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                await db.Entry(doc).ReloadAsync(cancellationToken);
+                if (db.Entry(doc).State == EntityState.Detached)
+                    throw new IOException("The OCR source was removed before the page could be saved.");
+
+                var pages = await RecordFileDocumentsService.ReadSavedOcrAsync(
+                    doc, store, logger, cancellationToken);
+                var sources = RecordFileDocumentsService.ReadPageSources(doc, pages);
+                var source = sources.GetValueOrDefault(page);
+                var isManual = RecordFileDocumentsService.ReadCorrectedOcrPages(doc).Contains(page)
+                    || source == "manual";
+                var isLegacy = pages.ContainsKey(page) && source == "legacy_unknown";
+                var hasPriorText = pages.TryGetValue(page, out var priorText);
+                var canWrite = !isManual && !isLegacy && (!hasPriorText
+                    || (!string.IsNullOrWhiteSpace(text) && rerun && source == "machine"
+                        && priorText == saved.GetValueOrDefault(page)));
+                if (!canWrite) return;
+                if (hasPriorText && source == "machine" && priorText == text) return;
+
+                pages[page] = text;
+                sources[page] = "machine";
+                doc.OcrPagesJson = JsonSerializer.Serialize(pages);
+                doc.OcrPageSourcesJson = JsonSerializer.Serialize(sources);
+                doc.OcrRevision++;
+                try
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                    ocrPagePersisted = true;
+                    await PublishDocumentOcrRefreshHintAsync(
+                        scope.ServiceProvider, doc.RecordFileId, "document.ocr.page.updated");
+                    return;
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    if (attempt == 3)
+                    {
+                        await db.Entry(doc).ReloadAsync(cancellationToken);
+                        throw;
+                    }
+                }
+            }
+        }
     }
 }
