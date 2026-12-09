@@ -75,6 +75,7 @@ public sealed class FileScansService(
     ILogger<FileScansService> logger,
     Hangfire.IBackgroundJobClient backgroundJobs) : IFileScansService
 {
+    private const string WorklistSearchCollation = "Latin1_General_100_CI_AS";
     private static readonly string[] DocumentSizes = ["A0", "A1", "A2", "A3", "A4", "Other"];
     private sealed record ProgressRow(
         int FileId, string Barcode, string FileNumber, string Subject, string Department, RecordStatus Status,
@@ -218,9 +219,23 @@ public sealed class FileScansService(
         var files = db.Files.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var term = search.Trim().ToLowerInvariant();
-            files = files.Where(f => f.Barcode.ToLower().Contains(term) || f.FileNumber.ToLower().Contains(term)
-                || f.Subject.ToLower().Contains(term) || f.Department.ToLower().Contains(term));
+            var term = search.Trim();
+            if (db.Database.IsSqlServer())
+            {
+                // Apply an explicit case-insensitive, accent-sensitive collation
+                // so the search contract does not depend on the database default.
+                // Keep column expressions free of per-row LOWER() conversions.
+                files = files.Where(f => EF.Functions.Collate(f.Barcode, WorklistSearchCollation).Contains(term)
+                    || EF.Functions.Collate(f.FileNumber, WorklistSearchCollation).Contains(term)
+                    || EF.Functions.Collate(f.Subject, WorklistSearchCollation).Contains(term)
+                    || EF.Functions.Collate(f.Department, WorklistSearchCollation).Contains(term));
+            }
+            else
+            {
+                var folded = term.ToLowerInvariant();
+                files = files.Where(f => f.Barcode.ToLower().Contains(folded) || f.FileNumber.ToLower().Contains(folded)
+                    || f.Subject.ToLower().Contains(folded) || f.Department.ToLower().Contains(folded));
+            }
         }
 
         var pageTotals = db.ScanPages.AsNoTracking().GroupBy(page => page.Barcode).Select(group => new
@@ -348,11 +363,24 @@ public sealed class FileScansService(
         var files = db.Files.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var term = search.Trim().ToLowerInvariant();
-            files = files.Where(file => file.Barcode.ToLower().Contains(term)
-                || file.FileNumber.ToLower().Contains(term)
-                || file.Subject.ToLower().Contains(term)
-                || file.Department.ToLower().Contains(term));
+            var term = search.Trim();
+            if (db.Database.IsSqlServer())
+            {
+                // Keep the Worklist and Review searches aligned even when the
+                // database default collation is case-sensitive.
+                files = files.Where(file => EF.Functions.Collate(file.Barcode, WorklistSearchCollation).Contains(term)
+                    || EF.Functions.Collate(file.FileNumber, WorklistSearchCollation).Contains(term)
+                    || EF.Functions.Collate(file.Subject, WorklistSearchCollation).Contains(term)
+                    || EF.Functions.Collate(file.Department, WorklistSearchCollation).Contains(term));
+            }
+            else
+            {
+                var folded = term.ToLowerInvariant();
+                files = files.Where(file => file.Barcode.ToLower().Contains(folded)
+                    || file.FileNumber.ToLower().Contains(folded)
+                    || file.Subject.ToLower().Contains(folded)
+                    || file.Department.ToLower().Contains(folded));
+            }
         }
 
         var scanQueue = db.ScanPages.AsNoTracking()
