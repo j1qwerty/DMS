@@ -296,6 +296,54 @@ export function ScanStudioPage() {
   const [error, setError] = useState('');
   const [refreshError, setRefreshError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [versionDownloads, setVersionDownloads] = useState<
+    Record<string, { request: number; status: 'loading' | 'error' }>
+  >({});
+  const versionDownloadRequest = useRef(0);
+  const versionDownloadsInFlight = useRef(new Map<string, number>());
+
+  const downloadVersion = async (version: UnifiedDocumentVersion, key: string) => {
+    if (versionDownloadsInFlight.current.has(key)) return;
+    const request = ++versionDownloadRequest.current;
+    versionDownloadsInFlight.current.set(key, request);
+    setVersionDownloads((current) => ({ ...current, [key]: { request, status: 'loading' } }));
+    let objectUrl: string | null = null;
+    let anchor: HTMLAnchorElement | null = null;
+    try {
+      const blob =
+        version.source === 'document'
+          ? await service.files.documentBlob(fileId!, version.id)
+          : await service.digitization.pdfBlob(version.id);
+      objectUrl = URL.createObjectURL(blob);
+      anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = version.filename || 'document.pdf';
+      anchor.hidden = true;
+      document.body.appendChild(anchor);
+      anchor.click();
+      const startedDownloadUrl = objectUrl;
+      objectUrl = null;
+      window.setTimeout(() => URL.revokeObjectURL(startedDownloadUrl), 1000);
+      setVersionDownloads((current) => {
+        if (current[key]?.request !== request) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    } catch {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      setVersionDownloads((current) =>
+        current[key]?.request === request
+          ? { ...current, [key]: { request, status: 'error' } }
+          : current,
+      );
+    } finally {
+      anchor?.remove();
+      if (versionDownloadsInFlight.current.get(key) === request) {
+        versionDownloadsInFlight.current.delete(key);
+      }
+    }
+  };
 
   // Uploads run as a background queue: the grid stays interactive and pages
   // appear as they are added; the chip in the toolbar is the only progress UI.
@@ -2721,6 +2769,16 @@ export function ScanStudioPage() {
                   {unifiedVersions.map((version, index) => {
                     const isCurrent = index === 0;
                     const isPending = version.status === 'Pending approval';
+                    const downloadKey = JSON.stringify([
+                      fileId,
+                      documentVersionKey(version),
+                      version.rawDoc?.version ?? null,
+                      version.rawDoc?.sha256 ?? null,
+                      version.rawDeriv?.id ?? null,
+                    ]);
+                    const downloadState = versionDownloads[downloadKey];
+                    const downloading = downloadState?.status === 'loading';
+                    const downloadFailed = downloadState?.status === 'error';
                     const latestImportJob =
                       version.source === 'document'
                         ? studioPdfImportRows.find((row) => row.document.id === version.id)?.job ?? null
@@ -2832,22 +2890,19 @@ export function ScanStudioPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            icon={<DownloadSimple size={13} />}
+                            icon={
+                              downloading ? (
+                                <Spinner size={13} className="animate-spin" />
+                              ) : (
+                                <DownloadSimple size={13} />
+                              )
+                            }
                             className="!h-7 !px-2 text-[11px]"
-                            onClick={async () => {
-                              const blob =
-                                version.source === 'document'
-                                  ? await service.files.documentBlob(fileId!, version.id)
-                                  : await service.digitization.pdfBlob(version.id);
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = version.filename;
-                              a.click();
-                              URL.revokeObjectURL(url);
-                            }}
+                            disabled={downloading}
+                            aria-label={`${downloading ? 'Downloading' : 'Download'} ${version.filename} ${version.versionLabel}`}
+                            onClick={() => void downloadVersion(version, downloadKey)}
                           >
-                            Download
+                            {downloading ? 'Preparing…' : 'Download'}
                           </Button>
                           {canReview && version.rawDeriv && isPending && (
                             <>
@@ -2868,6 +2923,11 @@ export function ScanStudioPage() {
                             </>
                           )}
                         </div>
+                        {downloadFailed && (
+                          <p className="mt-2 text-xs text-[var(--rr-danger)]" role="alert">
+                            Could not download {version.filename}. Check access and retry.
+                          </p>
+                        )}
                       </div>
                     );
                   })}
