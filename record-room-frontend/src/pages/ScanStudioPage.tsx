@@ -155,6 +155,20 @@ function isStudioImportConflict(job: StudioPdfImportJob | null): boolean {
   return code.includes('conflict') || code.includes('revision');
 }
 
+function studioImportMatchesDocument(
+  version: UnifiedDocumentVersion,
+  job: StudioPdfImportJob | null,
+): boolean {
+  return Boolean(
+    version.source === 'document' &&
+      version.rawDoc &&
+      job &&
+      job.documentId === version.id &&
+      job.sourceVersion === version.rawDoc.version &&
+      job.sourceSha256.toLowerCase() === version.rawDoc.sha256.toLowerCase(),
+  );
+}
+
 function studioImportProgress(job: StudioPdfImportJob): string {
   if (job.totalPages !== null) return `${job.pagesImported} / ${job.totalPages} pages imported`;
   return job.pagesImported > 0
@@ -2707,6 +2721,17 @@ export function ScanStudioPage() {
                   {unifiedVersions.map((version, index) => {
                     const isCurrent = index === 0;
                     const isPending = version.status === 'Pending approval';
+                    const latestImportJob =
+                      version.source === 'document'
+                        ? studioPdfImportRows.find((row) => row.document.id === version.id)?.job ?? null
+                        : null;
+                    const retryImportMode = latestImportJob?.mode === 'Replace' ? 'replace' : 'append';
+                    const canRetryFailedImport =
+                      dataSource === 'api' &&
+                      canUploadPages &&
+                      latestImportJob?.status === 'Failed' &&
+                      studioImportMatchesDocument(version, latestImportJob) &&
+                      (retryImportMode === 'append' || (canReview && canReplaceWorkspace));
                     return (
                       <div
                         key={documentVersionKey(version)}
@@ -2754,6 +2779,18 @@ export function ScanStudioPage() {
                         )}
 
                         <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-base pt-2.5">
+                          {canRetryFailedImport && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => requestVersionImport(version, retryImportMode)}
+                              disabled={busy}
+                              className="!h-7 !px-2 text-[11px]"
+                              aria-label={`Retry ${retryImportMode} import for ${version.filename} version ${latestImportJob?.sourceVersion}`}
+                            >
+                              Retry {retryImportMode === 'replace' ? 'Replace' : 'Append'}
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="secondary"
