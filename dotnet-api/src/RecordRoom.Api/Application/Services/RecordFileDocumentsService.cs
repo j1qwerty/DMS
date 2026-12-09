@@ -720,6 +720,7 @@ public sealed class RecordFileDocumentsService(
         var key = row.StorageKey;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.FileDocuments.Remove(row);
+        db.ProcessedScanBlobCleanups.Add(new ProcessedScanBlobCleanup { StorageKey = key });
         await db.SaveChangesAsync(ct);
         await audit.LogAsync(db, AuditAction.Delete, "RecordFileDocument", row.Id.ToString(),
             $"{row.OriginalFileName} v{row.Version}; bytes={row.SizeBytes}; sha256={row.Sha256}", "deleted",
@@ -727,9 +728,9 @@ public sealed class RecordFileDocumentsService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        // The row is gone; a failed blob removal only leaks bytes, so it is
-        // logged rather than rolled back.
-        await TryDeleteAsync(key);
+        // The durable intent commits with the row removal and audit. The shared
+        // cleanup worker protects keys still referenced elsewhere and retries
+        // transient storage failures.
         await audit.AnnounceAsync(RealtimeChannels.Files, "file.document.deleted", fileId.ToString(),
             $"{row.OriginalFileName} v{row.Version} removed from {barcode}");
         return Result<bool>.Ok(true);
