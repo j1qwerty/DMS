@@ -1683,6 +1683,17 @@ Code commit: `a7c9bf0` `fix(reports): expose failed definition loading (FE-23)`.
 
 Manual/browser/HTTP acceptance remains pending. FE-23 remains partial for 5,001+ rows, Excel/LibreOffice formula handling, export authorization and report-scope acceptance.
 
+## Batch 127 — align Issue desk route and mobile navigation (FE-17)
+
+Code commit: `90d21b9` `fix(navigation): align issue desk access (FE-17)`. Frontend production build passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). Luna high review confirmed route/sidebar/mobile predicate parity. No tests or browser checks were run.
+
+- With `issue.issue` only, confirm the sidebar/mobile Issue entry opens `/issue`; the Issue desk enables the issue section and `/return` remains unavailable.
+- With `issue.return` only, confirm the sidebar/mobile Issue entry opens the combined desk, the return section works, the issue section remains gated, and `/return` is available.
+- With both capabilities, confirm both desk sections work. With neither, confirm navigation hides the entry and direct `/issue`/`/return` URLs are denied or redirected by existing guards.
+- Repeat on narrow/mobile layout and open a permitted deep link directly. Confirm browser Back/Forward and the separate Return tab remain correct; verify the API still enforces server permissions independently of the UI.
+
+Manual/browser/role acceptance remains pending. FE-17 remains partial for direct-route parity across all capability profiles and registry state/scroll restoration.
+
 ## Batch 124 — protect long Studio imports with durable heartbeats (BE-02)
 
 Code commit: `79c1306` `fix(import): heartbeat long Studio imports (BE-02)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no stale overlap, claim or terminal-transition blocker. No migration, tests, SQL/Hangfire or long-running OCR checks were run.

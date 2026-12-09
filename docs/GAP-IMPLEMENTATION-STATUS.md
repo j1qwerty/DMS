@@ -26,6 +26,7 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `90d21b9` `fix(navigation): align issue desk access (FE-17)` | FE-17 | `/issue` route, sidebar and mobile quick tab share the `issue.issue` or `issue.return` gate; `/return` remains return-only. Frontend build passed (5,287 modules; existing warnings). Luna high review found no route mismatch. No tests/browser/role checks. | See Batch 127; verify issue-only, return-only, both/neither, deep links, mobile and server enforcement. |
 | `a7c9bf0` `fix(reports): expose failed definition loading (FE-23)` | FE-23 | Report definitions now distinguish loading, error/retry and loaded-empty; failed refresh retains existing tabs. Frontend build passed (5,287 modules; existing warnings). Luna high review found no blocker. No tests/browser/HTTP checks. | See Batch 126; verify initial failure/retry, empty configuration, retained tabs and report permission/export behavior. |
 | `bbdf51e` `refactor(studio): group workspace actions (FE-10)` | FE-10 | Studio toolbar now groups reader return, import/source navigation and arrangement controls with permission-aware group labels; dirty/conflict/refresh guards remain unchanged. Frontend build passed (5,287 modules; existing warnings). Luna high review found no workflow regression and prompted read-only label correction. No browser/keyboard/screenshot checks. | See Batch 125; verify permission-specific labels, page-source jump, arrangement state guards and responsive keyboard use. |
 | `79c1306` `fix(import): heartbeat long Studio imports (BE-02)` | BE-02 | Studio imports now persist HeartbeatAt; one-minute renewal and durable page checkpoints protect long operations, stale recovery uses heartbeat with StartedAt fallback, and requeue/terminal transitions update timestamps consistently. Added nullable migration `20261209110000_AddStudioPdfImportHeartbeat`. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high review found no blocker. No migration/SQL/Hangfire runtime checks. | See Batch 124; verify migration, >15-minute active import, stopped-worker recovery, legacy null fallback and append/replace completion. |
@@ -200,7 +201,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-11 | PARTIAL | `f10b69a` (plus `5bbb026`, `2c9f880`, `dcab3c9`, `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
 | FE-14 | PARTIAL | `b8f2914` (plus `e71ff79`, `cf09723`, `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
-| FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
+| FE-17 | PARTIAL | `90d21b9` (plus `781057a`, `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
 | FE-21 | PARTIAL | `7e31159` (plus `d6966e1`, `67aa52c`, `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
 | FE-23 | PARTIAL | `a7c9bf0` (plus `a4f0c77` and `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
