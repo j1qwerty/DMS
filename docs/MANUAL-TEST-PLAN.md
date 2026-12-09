@@ -1548,3 +1548,15 @@ Code commit: `0187bf4` `fix(storage): persist attachment cleanup intent (BE-12)`
 - Delete one attachment version while other versions and generated derivatives remain. Confirm each unrelated row/content remains readable and only the deleted attachment's exact key becomes eligible. Confirm retries are idempotent after worker restart and lease expiry.
 
 Manual SQL/storage/runtime acceptance remains pending. BE-12 remains partial for remaining orphan reconciliation, low-storage, ACL, restore, lease/platform and concurrency checks.
+
+## Batch 114 — persist direct scan deletion cleanup (BE-12)
+
+Code commit: `986b5e8` `fix(storage): persist scan blob cleanup intents (BE-12)`. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high independent source review found no authorization, atomicity or reference-protection issue. No tests, SQL, storage, HTTP or runtime checks were run.
+
+- In a disposable SQL Server/store environment, delete a non-approved scan that has both original and processed storage keys. Confirm one exact cleanup intent per distinct nonblank key is committed with the scan-row deletion and audit. If both fields have the same key, confirm it is queued once.
+- Force the database save/transaction to fail. Confirm the scan remains and neither cleanup intent becomes visible. Confirm existing authorization remains: the service's approved-scan Admin rule and controller review permission still apply.
+- Force storage deletion to fail for each key, then restore storage. Confirm the existing cleanup worker retries both independently and clears each intent only after deletion succeeds.
+- Create surviving references to the original and processed keys from other scans or durable blob-bearing entities. Confirm referenced keys are deferred; remove the last reference and confirm the later retry deletes only that key. Keep unrelated scan pages, attachments, maps, derivatives and source versions readable.
+- Confirm the post-commit `page.removed` announcement still occurs only after the DB transaction commits and is emitted once for the removed scan.
+
+Manual SQL/storage/runtime acceptance remains pending. BE-12 remains partial for general orphan reconciliation, restore, ACL, low-storage, lease/platform and concurrency acceptance.
