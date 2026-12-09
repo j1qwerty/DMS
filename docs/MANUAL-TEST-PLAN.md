@@ -1671,6 +1671,18 @@ Code commit: `bbdf51e` `refactor(studio): group workspace actions (FE-10)`. Fron
 
 Manual/browser/screenshot acceptance remains pending. FE-10 is partial for full visual redesign, component extraction, large workspaces and accessibility review.
 
+## Batch 126 — recover report-definition loading (FE-23)
+
+Code commit: `a7c9bf0` `fix(reports): expose failed definition loading (FE-23)`. Frontend production build passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). Luna high source review found no retry, tab-retention or permission regression. No tests, browser or HTTP checks were run.
+
+- Delay the initial report-definitions response. Confirm the page announces Loading reports and does not claim that no reports are configured.
+- Return 503/403 or a network failure for the initial definitions request. Confirm an actionable error and Retry appear instead of an indefinite loading state; restore the endpoint and confirm retry loads the available tabs.
+- Return an empty definitions array successfully. Confirm a clear “No reports available” state, distinct from loading and failure.
+- Load several tabs, then fail a definitions refresh. Confirm loaded tabs and the active report remain available while a retry affordance is shown; after success, confirm the error clears without replacing a still-valid active report incorrectly.
+- Confirm report results, 12-row preview, export busy/error/scope, and `reports.view`/`reports.export` checks remain unchanged.
+
+Manual/browser/HTTP acceptance remains pending. FE-23 remains partial for 5,001+ rows, Excel/LibreOffice formula handling, export authorization and report-scope acceptance.
+
 ## Batch 124 — protect long Studio imports with durable heartbeats (BE-02)
 
 Code commit: `79c1306` `fix(import): heartbeat long Studio imports (BE-02)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no stale overlap, claim or terminal-transition blocker. No migration, tests, SQL/Hangfire or long-running OCR checks were run.

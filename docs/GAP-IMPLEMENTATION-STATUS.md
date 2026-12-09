@@ -26,6 +26,7 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `a7c9bf0` `fix(reports): expose failed definition loading (FE-23)` | FE-23 | Report definitions now distinguish loading, error/retry and loaded-empty; failed refresh retains existing tabs. Frontend build passed (5,287 modules; existing warnings). Luna high review found no blocker. No tests/browser/HTTP checks. | See Batch 126; verify initial failure/retry, empty configuration, retained tabs and report permission/export behavior. |
 | `bbdf51e` `refactor(studio): group workspace actions (FE-10)` | FE-10 | Studio toolbar now groups reader return, import/source navigation and arrangement controls with permission-aware group labels; dirty/conflict/refresh guards remain unchanged. Frontend build passed (5,287 modules; existing warnings). Luna high review found no workflow regression and prompted read-only label correction. No browser/keyboard/screenshot checks. | See Batch 125; verify permission-specific labels, page-source jump, arrangement state guards and responsive keyboard use. |
 | `79c1306` `fix(import): heartbeat long Studio imports (BE-02)` | BE-02 | Studio imports now persist HeartbeatAt; one-minute renewal and durable page checkpoints protect long operations, stale recovery uses heartbeat with StartedAt fallback, and requeue/terminal transitions update timestamps consistently. Added nullable migration `20261209110000_AddStudioPdfImportHeartbeat`. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high review found no blocker. No migration/SQL/Hangfire runtime checks. | See Batch 124; verify migration, >15-minute active import, stopped-worker recovery, legacy null fallback and append/replace completion. |
 | `9fe71a5` `fix(studio): make stored-version downloads recoverable (FE-10)` | FE-10 | Per-version download state blocks same-source duplicates, allows separate versions, shows inline retryable failures and cleans up anchors/object URLs. Frontend build passed (5,287 modules; existing warnings). Luna high review found no stale-state or cleanup blocker. No browser/download checks. | See Batch 123; verify exact source IDs, simultaneous downloads, denied/network retry and URL cleanup. |
@@ -201,7 +202,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
 | FE-21 | PARTIAL | `7e31159` (plus `d6966e1`, `67aa52c`, `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
-| FE-23 | PARTIAL | `a4f0c77` (plus `b443773`) |
+| FE-23 | PARTIAL | `a7c9bf0` (plus `a4f0c77` and `b443773`) |
 | FE-30 | PARTIAL | `1531792` |
 | BE-03B | PARTIAL | `94d719b` (plus `ac77ec2`, `67aa52c`, `d61bbc7`, `e4a24c9`, `8401071`, `e3743d6`, `ba6ed3b` and `ce03b5f`) |
 | BE-05 | PARTIAL | `e81007a` (plus `4ffa6d1` and `b4016ac`) |
