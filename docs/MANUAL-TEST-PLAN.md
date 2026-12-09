@@ -1393,3 +1393,15 @@ Code commit: `ad3cdb2` `fix(studio): retry replaced workspace cleanup (BE-12)`. 
 - **Scope/compatibility:** Verify only distinct old original/processed scan keys are enqueued. Attachments, maps, derivatives, staged PDF imports and built deliverable PDFs remain readable. Check workspace revision, permission guard, response membership and audit history are unchanged.
 
 Manual acceptance remains pending. BE-12 is build-verified only; do not mark the broader finding fully accepted before SQL Server transaction/retry and Studio UI conflict scenarios are completed.
+
+## Batch 101 — recover SignalR after automatic retry exhaustion (FE-19)
+
+Code commit: `9eb4b1d` `fix(realtime): recover after retry exhaustion (FE-19)`. Frontend `pnpm build` passed (5,285 modules; existing SignalR annotation and empty `pretext` warnings). Independent Luna high source review found no blocker. No tests, lint, format, browser or live SignalR checks were run.
+
+- **Visible-tab reconnect:** Keep an authenticated tab visible and unavailable to the hub until SignalR exhausts its built-in automatic retries. Restore the hub without changing tabs; verify a fresh connection starts automatically, the current desired group set (up to the existing 31-client-group cap) is restored, then active query listeners refresh exactly once. Group overflow beyond that pre-existing cap is a separate open issue.
+- **Backoff and online event:** Keep the hub unavailable and confirm fresh-connection retry delay grows from 1 second to a 30-second cap rather than spinning. Bring the browser online while a retry timer is pending and confirm it attempts immediately. Repeat for a live connection whose `Subscribe` calls keep failing; verify same-connection group restoration retries with capped backoff and listeners are not notified before all desired groups rejoin.
+- **Session cancellation:** While a fresh retry is pending, sign out or change account/token and confirm no old-token connection starts. While retry is pending, unmount/release all channel consumers and confirm the retry timer is canceled. Reset/disconnect must also clear both connection and group-sync retry timers.
+- **Race/deduplication:** Change desired entity groups while a retry is pending and verify restoration uses the latest set. Resolve a delayed old Subscribe/Unsubscribe after automatic reconnect and confirm it cannot mark stale groups joined. Trigger wake/pageshow and `online` near the same time; confirm query listeners receive one recovery invalidation after group restoration.
+- **Failure behavior:** Persistent hub failure should leave the normal app usable without a fabricated connected/success state; retries continue only while the token and active consumers remain. Verify an initial first-ever connection does not announce a recovery event before a successful join.
+
+Manual acceptance remains pending. FE-19 is build-verified only; complete the live multi-user SignalR and browser acceptance before considering the finding closed.
