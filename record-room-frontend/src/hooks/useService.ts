@@ -125,9 +125,8 @@ export function useQuery<T>(
     const scopedEntityIds = hasEntityScope
       ? new Set(entityKey ? entityKey.split(',').map((id) => String(Number(id))) : [])
       : null;
-    const releaseGroups = realtime.retain(
-      realtimeGroupsForQuery(list, scopedEntityIds ? [...scopedEntityIds] : undefined),
-    );
+    const groups = realtimeGroupsForQuery(list, scopedEntityIds ? [...scopedEntityIds] : undefined);
+    const releaseGroups = realtime.retain(groups);
     let notificationTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribeNotifications = realtime.subscribe((notification) => {
       if (!notificationMatchesChannels(notification.channel, list)) return;
@@ -138,7 +137,7 @@ export function useQuery<T>(
         notificationTimer = null;
         setNonce((n) => n + 1);
       }, 100);
-    });
+    }, groups);
     const unsubscribeReconnect = realtime.onReconnect(() => setNonce((n) => n + 1));
     return () => {
       if (notificationTimer !== null) clearTimeout(notificationTimer);

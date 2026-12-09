@@ -50,11 +50,17 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
   // this attachment's persisted job; active runs still poll as a recovery path.
   useEffect(() => {
     if (!supported || !fileId || !documentId) return;
-    const releaseGroup = realtime.retain(
-      realtimeGroupsForQuery(['digitization'], [documentId, fileId]),
-    );
+    const groups = realtimeGroupsForQuery(['digitization'], [documentId, fileId]);
+    const releaseGroup = realtime.retain(groups);
     const unsubscribeNotification = realtime.subscribe((notification) => {
       if (notification.channel !== 'digitization') return;
+      if (
+        notification.action === 'realtime.overflow.reconcile' &&
+        (notification.entityId === documentId || notification.entityId === fileId)
+      ) {
+        reload();
+        return;
+      }
       const legacyCompletion =
         notification.action === 'document.ocr.processed' && notification.entityId === documentId;
       const attachmentRefresh =
@@ -62,7 +68,7 @@ export function useDocumentOcrRun(attachment?: { fileId: string; id: string }) {
           notification.action === 'document.ocr.job.updated') &&
         notification.entityId === fileId;
       if (legacyCompletion || attachmentRefresh) reload();
-    });
+    }, groups);
     const unsubscribeReconnect = realtime.onReconnect(reload);
     const refreshWhenOnline = () => reload();
     window.addEventListener('online', refreshWhenOnline);

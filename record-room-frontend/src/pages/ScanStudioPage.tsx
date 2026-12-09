@@ -719,7 +719,7 @@ export function ScanStudioPage() {
     void realtime.join(['digitization']);
     return realtime.subscribe((notification) => {
       if (notification.action === 'document.ocr.processed') void reload();
-    });
+    }, ['digitization']);
   }, [reload]);
   useEffect(() => {
     if (!hasProcessing) return;

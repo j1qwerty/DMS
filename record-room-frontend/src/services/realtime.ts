@@ -32,6 +32,9 @@ export type RealtimeGroup = Channel | `files:${number}` | `digitization:${number
 const MAX_GROUPS_PER_CONNECTION = 32;
 // The hub adds `dashboard` on connection, leaving 31 slots for client groups.
 const MAX_CLIENT_GROUPS = MAX_GROUPS_PER_CONNECTION - 1;
+// Overflow queries are reconciled locally one group at a time. This preserves
+// the hub's authorization and membership limits while bounding API refetches.
+const OVERFLOW_RECONCILE_INTERVAL_MS = 1_000;
 
 export interface Notification {
   channel: string;
@@ -87,6 +90,7 @@ class RealtimeClient {
   private connection: HubConnection | null = null;
   private starting: Promise<void> | null = null;
   private readonly listeners = new Set<Listener>();
+  private readonly listenerGroups = new Map<Listener, ReadonlySet<RealtimeGroup> | null>();
   private readonly reconnectListeners = new Set<ReconnectListener>();
   private readonly sessionRevokedListeners = new Set<SessionRevokedListener>();
   /** True after any successful connection, so a later wake/restart is a recovery. */
@@ -105,6 +109,8 @@ class RealtimeClient {
   private groupSyncRetryAttempt = 0;
   private pendingRecovery: HubConnection | null = null;
   private reconnectNotificationVersion = 0;
+  private overflowReconcileTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly overflowReconciledAt = new Map<RealtimeGroup, number>();
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -161,14 +167,19 @@ class RealtimeClient {
     this.groupSyncRetryAttempt = 0;
     this.pendingRecovery = null;
     void this.disconnect();
+    this.refreshOverflowReconciliation();
     if (this.hasActiveConsumers()) void this.ensure();
   }
 
-  subscribe(listener: Listener): () => void {
+  subscribe(listener: Listener, groups?: readonly RealtimeGroup[]): () => void {
     this.listeners.add(listener);
+    this.listenerGroups.set(listener, groups ? new Set(groups) : null);
+    this.refreshOverflowReconciliation();
     if (isHttpMode() && this.accessToken) void this.ensure();
     return () => {
       this.listeners.delete(listener);
+      this.listenerGroups.delete(listener);
+      this.refreshOverflowReconciliation();
       this.cancelRetryIfInactive();
     };
   }
@@ -213,6 +224,86 @@ class RealtimeClient {
   private desiredGroupsChanged(): void {
     this.clearGroupSyncRetryTimer();
     this.groupSyncRetryAttempt = 0;
+    this.refreshOverflowReconciliation();
+  }
+
+  private clearOverflowReconciliationTimer(): void {
+    if (this.overflowReconcileTimer !== null) clearTimeout(this.overflowReconcileTimer);
+    this.overflowReconcileTimer = null;
+  }
+
+  /**
+   * The first 31 client groups stay on SignalR. Remaining active groups get a
+   * fair local invalidation turn, limited to one group per cadence interval.
+   */
+  private refreshOverflowReconciliation(): void {
+    const desired = this.allDesiredGroups();
+    const overflow = desired.slice(MAX_CLIENT_GROUPS);
+    const desiredSet = new Set(desired);
+    for (const group of this.overflowReconciledAt.keys()) {
+      if (!desiredSet.has(group)) this.overflowReconciledAt.delete(group);
+    }
+    for (const group of overflow) {
+      if (!this.overflowReconciledAt.has(group)) this.overflowReconciledAt.set(group, Date.now());
+    }
+    if (
+      overflow.length === 0 ||
+      !isHttpMode() ||
+      !this.accessToken ||
+      !this.connected ||
+      this.listeners.size === 0
+    ) {
+      this.clearOverflowReconciliationTimer();
+      return;
+    }
+    if (this.overflowReconcileTimer !== null) return;
+
+    this.overflowReconcileTimer = setTimeout(() => {
+      this.overflowReconcileTimer = null;
+      const currentOverflow = this.allDesiredGroups().slice(MAX_CLIENT_GROUPS);
+      if (
+        currentOverflow.length === 0 ||
+        !isHttpMode() ||
+        !this.accessToken ||
+        !this.connected ||
+        this.listeners.size === 0
+      ) {
+        this.refreshOverflowReconciliation();
+        return;
+      }
+
+      const group = currentOverflow.reduce((oldest, candidate) =>
+        (this.overflowReconciledAt.get(candidate) ?? Number.NEGATIVE_INFINITY) <
+        (this.overflowReconciledAt.get(oldest) ?? Number.NEGATIVE_INFINITY)
+          ? candidate
+          : oldest,
+      );
+      this.overflowReconciledAt.set(group, Date.now());
+      const scoped = group.includes(':');
+      const separator = group.indexOf(':');
+      const channel = scoped ? group.slice(0, separator) : group;
+      const entityId = scoped ? group.slice(separator + 1) : null;
+      const notification: Notification = {
+        channel,
+        action: 'realtime.overflow.reconcile',
+        entityId,
+        summary: 'Scheduled local reconciliation for an unsubscribed query group.',
+        actor: 'realtime-client',
+        at: new Date().toISOString(),
+      };
+      try {
+        for (const listener of this.listeners) {
+          if (!this.listenerGroups.get(listener)?.has(group)) continue;
+          try {
+            listener(notification);
+          } catch {
+            // One subscriber must not block another group's local refresh.
+          }
+        }
+      } finally {
+        this.refreshOverflowReconciliation();
+      }
+    }, OVERFLOW_RECONCILE_INTERVAL_MS);
   }
 
   private cancelRetryIfInactive(): void {
@@ -303,8 +394,11 @@ class RealtimeClient {
   }
 
   private desiredGroups(): RealtimeGroup[] {
-    const groups = new Set([...this.permanent, ...this.retained.keys()]);
-    return [...groups].slice(0, MAX_CLIENT_GROUPS);
+    return this.allDesiredGroups().slice(0, MAX_CLIENT_GROUPS);
+  }
+
+  private allDesiredGroups(): RealtimeGroup[] {
+    return [...new Set([...this.permanent, ...this.retained.keys()])];
   }
 
   private async syncGroups(): Promise<boolean> {
@@ -447,6 +541,7 @@ class RealtimeClient {
 
         connection.onreconnected(() => {
           if (this.connection !== connection) return;
+          this.refreshOverflowReconciliation();
           // The server forgets group membership on a new connection, so re-join.
           this.connectionGeneration += 1;
           this.clearGroupSyncRetryTimer();
@@ -459,9 +554,15 @@ class RealtimeClient {
           void this.syncGroupsAndScheduleRetry(connection);
         });
 
+        connection.onreconnecting(() => {
+          if (this.connection !== connection) return;
+          this.clearOverflowReconciliationTimer();
+        });
+
         connection.onclose(() => {
           if (this.connection !== connection) return;
           this.connection = null;
+          this.clearOverflowReconciliationTimer();
           this.connectionGeneration += 1;
           this.clearGroupSyncRetryTimer();
           this.groupSyncRetryAttempt = 0;
@@ -484,6 +585,7 @@ class RealtimeClient {
             return;
           }
           if (this.connection === connection) {
+            this.refreshOverflowReconciliation();
             const groupsSynced = await this.syncGroupsWithRetry();
             const recovered = this.everConnected;
             this.everConnected = true;
@@ -519,6 +621,7 @@ class RealtimeClient {
   /** Test seam: drops the connection so a suite can start from a clean slate. */
   async reset(): Promise<void> {
     this.listeners.clear();
+    this.listenerGroups.clear();
     this.reconnectListeners.clear();
     this.sessionRevokedListeners.clear();
     this.everConnected = false;
@@ -528,6 +631,8 @@ class RealtimeClient {
     this.clearGroupSyncRetryTimer();
     this.groupSyncRetryAttempt = 0;
     this.pendingRecovery = null;
+    this.clearOverflowReconciliationTimer();
+    this.overflowReconciledAt.clear();
     this.permanent.clear();
     this.retained.clear();
     if (this.wakeTimer !== null) clearTimeout(this.wakeTimer);
@@ -537,6 +642,7 @@ class RealtimeClient {
 
   private async disconnect(): Promise<void> {
     this.clearRetryTimer();
+    this.clearOverflowReconciliationTimer();
     this.clearGroupSyncRetryTimer();
     this.groupSyncRetryAttempt = 0;
     this.pendingRecovery = null;
