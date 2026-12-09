@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Data;
@@ -125,16 +126,118 @@ public class ScanProcessingJobs(
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var jobs = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
-        var ids = await db.FileDocuments.AsNoTracking()
+        var selector = scope.ServiceProvider.GetRequiredService<IOcrEngineSelector>();
+        var documents = await db.FileDocuments.AsNoTracking()
             .Where(d => d.Id > afterId && (d.OcrProcessedAt == null || d.ImportToStudio))
-            .OrderBy(d => d.Id).Select(d => d.Id).Take(100).ToArrayAsync(ct);
-        foreach (var id in ids)
-            jobs.Enqueue<ScanProcessingJobs>(job => job.ExtractDocumentOcrAsync(id, CancellationToken.None));
-        if (ids.Length == 100)
+            .OrderBy(d => d.Id).Take(100)
+            .Select(d => new
+            {
+                d.Id,
+                d.RecordFileId,
+                d.Version,
+                d.PageCount,
+                d.ContentType,
+                d.OcrProcessedAt,
+                d.ImportToStudio,
+            }).ToArrayAsync(ct);
+        foreach (var candidate in documents)
         {
-            var lastId = ids[^1];
+            // Keep Studio imports on the existing importer path, which also creates scan pages.
+            if (candidate.ImportToStudio)
+            {
+                jobs.Enqueue<ScanProcessingJobs>(job => job.ExtractDocumentOcrAsync(
+                    candidate.Id, CancellationToken.None));
+                continue;
+            }
+
+            if (candidate.OcrProcessedAt is not null) continue;
+
+            // A fresh successful legacy Hangfire pass can finish between startup's keyset
+            // read and this materialization. Recheck before creating durable intent.
+            var source = await db.FileDocuments.AsNoTracking()
+                .Where(d => d.Id == candidate.Id && d.OcrProcessedAt == null && !d.ImportToStudio)
+                .Select(d => new { d.RecordFileId, d.Version, d.PageCount, d.ContentType })
+                .SingleOrDefaultAsync(ct);
+            if (source is null) continue;
+
+            if (await db.DocumentOcrJobs.AsNoTracking()
+                    .AnyAsync(job => job.DocumentId == candidate.Id, ct))
+                continue;
+
+            IOcrEngine? engine = null;
+            try
+            {
+                engine = await selector.GetAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Match upload behavior: retain a durable job even if the engine cannot
+                // currently be selected; the worker/reconciler will expose its outcome.
+                logger.LogWarning(ex,
+                    "Could not snapshot the OCR engine for backfilled document {DocumentId}.", candidate.Id);
+            }
+
+            var requestedAt = DateTime.UtcNow;
+            var engineName = engine?.Name;
+            var documentJob = new DocumentOcrJob
+            {
+                Id = CreateBackfillOcrJobId(candidate.Id, source.Version),
+                RecordFileId = source.RecordFileId,
+                DocumentId = candidate.Id,
+                SourceVersion = source.Version,
+                Engine = engineName,
+                Languages = engine?.Languages,
+                Model = engineName is null ? null : OcrEngineNames.ModelLabel(engineName),
+                RequestedAt = requestedAt,
+                TotalPages = source.PageCount ?? (source.ContentType.StartsWith(
+                    "image/", StringComparison.OrdinalIgnoreCase) ? 1 : null),
+            };
+            db.DocumentOcrJobs.Add(documentJob);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                db.Entry(documentJob).State = EntityState.Detached;
+                // The filtered active-job index cannot catch a very fast completed winner.
+                // Suppress only when the deterministic ID or any history row is now visible.
+                if (await db.DocumentOcrJobs.AsNoTracking()
+                        .AnyAsync(job => job.DocumentId == candidate.Id, ct))
+                    continue;
+                throw;
+            }
+
+            try
+            {
+                jobs.Enqueue<ScanProcessingJobs>(job => job.ReextractDocumentOcrJobAsync(
+                    candidate.Id, documentJob.Id, CancellationToken.None));
+                documentJob.LastEnqueuedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                documentJob.Stage = "Dispatch pending";
+                documentJob.FailureCode = "dispatch_pending";
+                await db.SaveChangesAsync(CancellationToken.None);
+                logger.LogWarning(ex,
+                    "Could not dispatch backfilled OCR job {JobId}; category {FailureCategory}.",
+                    documentJob.Id, "dispatch_failed");
+            }
+        }
+
+        if (documents.Length == 100)
+        {
+            var lastId = documents[^1].Id;
             jobs.Enqueue<ScanProcessingJobs>(job => job.QueueUnprocessedDocumentsAsync(lastId, CancellationToken.None));
         }
+    }
+
+    private static Guid CreateBackfillOcrJobId(long documentId, int version)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"recordroom-attachment-ocr-backfill:{documentId}:{version}"));
+        return new Guid(bytes.AsSpan(0, 16));
     }
 
     [DisableConcurrentExecution("recordroom-document-ocr", 600)]
