@@ -26,6 +26,8 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `e71ff79` `feat(worklist): identify failed Studio imports (FE-14)` | FE-14 | Worklist expands a failed-import row to load one file-scoped list of latest failed jobs per current attachment. Safe failure-code messages, status/time/page counts and exact Studio source links (only with `studio.use`) are shown; reads require `files.view`. Search/paging/filter changes close detail; local demo says tracking unsupported. Luna high review found no blocker. API and frontend builds passed (0 errors; 2 existing API warnings; frontend 5,286 modules with known warnings). No tests, SQL, HTTP or browser checks. | See Batch 116; verify no-scan failure, permission combinations, latest-job replacement, safe codes and exact source link. |
+| `ea5274b` `fix(storage): persist deliverable PDF cleanup (BE-12)` | BE-12 | Deliverable-PDF deletion now commits an exact-key cleanup intent with derivative removal and audit. Existing worker checks surviving references and retries storage failure. Luna high independent review found no blocker. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL or storage runtime checks. | See Batch 115; verify rollback, shared-key defer, retry and unrelated derivative readability. |
 | `986b5e8` `fix(storage): persist scan blob cleanup intents (BE-12)` | BE-12 | Direct scan removal now queues distinct exact original and processed blob-key cleanup intents transactionally with scan-row deletion and audit. Existing worker reference checks and retry/backoff handle both keys. Luna high independent review found no authorization, atomicity or reference-protection regression. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL/storage or runtime checks. | See Batch 114; verify both-key deletion/retry, shared-key deferral, rollback and unrelated content. |
 | `f10b69a` `feat(studio): preview PDF build eligibility (FE-11)` | FE-11 | Authorized advisory PDF preflight now spans API service/route, shared async contract, HTTP/local adapters and Studio UI. It shows server-selected approved order, source variant, OCR presence, byte readiness/size and page blockers. Build remains authoritative and revalidates sources; same-operation retry remains intact. Luna high independent review found no blocker. API build passed (0 errors; 2 existing nullable warnings); frontend build passed (5,286 modules; known warnings). No tests, SQL, HTTP or browser checks. | See Batch 112; verify empty/mixed sources, byte limits, stale preflight, permission, retry/idempotency and local-demo labels. |
 | `0187bf4` `fix(storage): persist attachment cleanup intent (BE-12)` | BE-12 | Attachment deletion now persists an exact-key cleanup intent with the row delete and audit in the same transaction. Existing worker checks references, defers shared keys and retries failures. Luna high independent review found no blocker. API build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). No tests, SQL or runtime checks. | See Batch 113; verify rollback, storage retry, shared-key protection and other versions. |
@@ -186,7 +188,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | FE-07 | PARTIAL | `37099b2` (plus `b3fad3f`) |
 | FE-10 | PARTIAL | `7918b7d` (plus `284b988`, `5ada447`, `ac77ec2`, `c657b80`, `a4f0c77`, `8c0e439`, `37099b2`, `e4a24c9`, `37d9a32`, `b197762`, `31c1bff`, `8c57bd7`, `d94dbb5` and `96fea23`) |
 | FE-11 | PARTIAL | `f10b69a` (plus `5bbb026`, `2c9f880`, `dcab3c9`, `4ffa6d1`, `e4a24c9`, `cf2e5b4` and `03cac89`) |
-| FE-14 | PARTIAL | `cf09723` (plus `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
+| FE-14 | PARTIAL | `e71ff79` (plus `cf09723`, `ac77ec2`, `ceb5500`, `9be9ec2`, `b81ef48` and `1884677`) |
 | FE-16 | PARTIAL | `6339163` (plus `31c1bff`, `81e53e6` and `1884677`) |
 | FE-17 | PARTIAL | `781057a` (plus `a0fd853`, `5aab0a6`, `dd2450b` and `655633c`) |
 | FE-21 | PARTIAL | `7e31159` (plus `d6966e1`, `67aa52c`, `6339163`, `a4f0c77`, `b197762`, `bbedff8` and `1884677`) |
@@ -197,7 +199,7 @@ Batch 22 build results: frontend `pnpm build` passed (5,275 modules; known Signa
 | BE-06 | PARTIAL | `9be9ec2` (plus `b197762`, `cf2e5b4` and `bb885b3`) |
 | BE-10 | PARTIAL | `a4f0c77` (plus `37d9a32`, `889adc4`, `81e53e6` and `03cac89`) |
 | BE-11B | BUILD PASS | `b443773` |
-| BE-12 | PARTIAL | `986b5e8` (plus `0187bf4`, `ad3cdb2`, `e372092`, `ec6e76e`, `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
+| BE-12 | PARTIAL | `ea5274b` (plus `986b5e8`, `0187bf4`, `ad3cdb2`, `e372092`, `ec6e76e`, `a0fd853`, `b439e57`, `32f744e`, `5aab0a6`, `b197762`, `cf2e5b4` and `ba6ed3b`) |
 | BE-13 | PARTIAL | `8363cf9` (plus `781057a`, `a83d60d`) |
 | BE-13B | PARTIAL | `5c8065c` |
 | BE-13C | BUILD PASS | `b443773` |

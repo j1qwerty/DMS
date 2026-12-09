@@ -1560,3 +1560,26 @@ Code commit: `986b5e8` `fix(storage): persist scan blob cleanup intents (BE-12)`
 - Confirm the post-commit `page.removed` announcement still occurs only after the DB transaction commits and is emitted once for the removed scan.
 
 Manual SQL/storage/runtime acceptance remains pending. BE-12 remains partial for general orphan reconciliation, restore, ACL, low-storage, lease/platform and concurrency acceptance.
+
+## Batch 115 — persist deliverable-PDF deletion cleanup (BE-12)
+
+Code commit: `ea5274b` `fix(storage): persist deliverable PDF cleanup (BE-12)`. API `dotnet build RecordRoom.slnx --no-restore` passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high independent source review found no authorization, atomicity, reference or retry blocker. No tests, SQL, storage, HTTP or runtime checks were run.
+
+- In a disposable SQL Server/store environment, delete a deliverable PDF and confirm its derivative row, delete audit entry and exact-key cleanup intent commit together; the existing HTTP/service authorization remains enforced.
+- Force the transaction to fail and confirm the derivative row/bytes remain with no cleanup intent. Force storage deletion failure after commit; confirm the intent remains and the existing worker retries with backoff, clearing it only after successful deletion.
+- Create a surviving scan, attachment, map, another derivative or staged-import reference to the same exact key. Confirm the reconciler defers the key and retries after the final reference is removed. Confirm other derivative versions and original scans remain readable.
+- Confirm the `deliverable.deleted` announcement remains post-commit and is not emitted after a rolled-back deletion.
+
+Manual SQL/storage/runtime acceptance remains pending. BE-12 remains partial for broader orphan reconciliation, restore, ACL, low-storage, lease/platform and concurrency acceptance.
+
+## Batch 116 — identify failed Studio imports from the worklist (FE-14)
+
+Code commit: `e71ff79` `feat(worklist): identify failed Studio imports (FE-14)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled); frontend `pnpm build` passed (5,286 modules; existing SignalR annotation and empty `pretext` chunk warnings). Luna high independent source review found no authorization, query-scope, deep-link or failure-text blocker. No tests, SQL, HTTP runtime, browser or screenshot checks were run.
+
+- Create multiple PDF attachments for one file, including a failed Studio import on a file with no scan rows. Confirm the Digitization worklist's failed badge expands on demand and identifies the exact attachment, version, latest failed job state/time, pages imported and safe failure summary.
+- Retry one failed import so the latest job is queued/running/completed; refresh the open detail and confirm it is no longer listed as a current failure. Confirm an older failed attempt does not appear when a newer success exists. Refresh the worklist totals when they lag the per-file details.
+- Verify authorization: without `files.view`, aggregate/detail information is unavailable; with `files.view` but without `studio.use`, details show but no Studio link appears; with both permissions, the link opens the exact `document:<id>` attachment source. Try another file ID directly and confirm data cannot cross file scope.
+- Force detail loading/403/404/network errors and retry. Change search, filter or page while open; confirm details close and late results from the previous file are discarded. Confirm result size is bounded to the opened file and one latest result per current PDF attachment.
+- Verify safe failure-code mapping and generic fallback for unknown codes; filenames and operator messages render as text. In local mode confirm the UI explicitly reports that durable import tracking is unsupported and does not fabricate jobs.
+
+Manual/API acceptance remains pending. FE-14 remains partial for aggregate batching, retry/reopen controls, paging/query scale and visual/accessibility acceptance.
