@@ -1708,10 +1708,10 @@ Manual role/feature/API acceptance remains pending. FE-21 remains partial for re
 
 ## Batch 129 — run required live API contracts against SQL Server (BE-18)
 
-Code commit: `77cb4fa` `ci(api): add marker-gated SQL contract lane (BE-18)`. Frontend production build passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). API Release build passed (0 errors; 2 existing nullable warnings). No tests, CI, SQL or browser workflow was run.
+Code commits: `77cb4fa` `ci(api): add marker-gated SQL contract lane (BE-18)` and `f003b52` `ci(api): enable features in live contract lane (BE-18)`. Frontend production build passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). API Release build passed (0 errors; 2 existing nullable warnings). No tests, CI, SQL or browser workflow was run.
 
 - Push a commit whose message contains literal `[CI]` and confirm `marker_gate` detects it, then confirm the new `Live API contract (SQL Server)` job runs. Push a batch with no such commit and confirm the heavy frontend/API/live-contract jobs are skipped; the lightweight marker gate may still run.
-- Confirm the job starts a disposable SQL Server 2022 container, builds the Release API, applies migrations and demo seed to its isolated database, waits for the API, runs `pnpm run test:api-contract:required`, and stops the API process on both success and failure.
+- Confirm the job starts a disposable SQL Server 2022 container, builds the Release API, applies migrations and demo seed to its isolated database with barcode, record-room, maps and support features enabled, waits for the API, runs `pnpm run test:api-contract:required`, and stops the API process on both success and failure.
 - Confirm an unreachable API cannot turn into a skipped/passing live suite. Induce a contract failure and confirm API logs appear in job output. Confirm the job fails if the fresh SQL schema cannot support contract requests.
 - Verify GitHub Actions runner image access to SQL Server, startup timing, SQL credentials/trust settings, migration/seed startup, demo auth and test-role permissions against a clean database. Record all 24 current live contract outcomes and address the existing DMS-only profile failures separately; this lane does not claim FTS, native OCR, browser, multi-node or restore coverage.
 
