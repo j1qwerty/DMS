@@ -1706,6 +1706,17 @@ Code commit: `2968fa7` `fix(barcodes): add file-only preview access (FE-21)`. Fr
 
 Manual role/feature/API acceptance remains pending. FE-21 remains partial for remaining location/identifier gaps and end-to-end acceptance. If a feature flag changes while the client holds stale configuration, the payload endpoint's 404 is currently displayed as “no label payload” instead of a feature-disabled message; server access remains blocked.
 
+## Batch 129 — run required live API contracts against SQL Server (BE-18)
+
+Code commit: `77cb4fa` `ci(api): add marker-gated SQL contract lane (BE-18)`. Frontend production build passed (5,287 modules; existing SignalR annotation and empty `pretext` warnings). API Release build passed (0 errors; 2 existing nullable warnings). No tests, CI, SQL or browser workflow was run.
+
+- Push a commit whose message contains literal `[CI]` and confirm `marker_gate` detects it, then confirm the new `Live API contract (SQL Server)` job runs. Push a batch with no such commit and confirm the heavy frontend/API/live-contract jobs are skipped; the lightweight marker gate may still run.
+- Confirm the job starts a disposable SQL Server 2022 container, builds the Release API, applies migrations and demo seed to its isolated database, waits for the API, runs `pnpm run test:api-contract:required`, and stops the API process on both success and failure.
+- Confirm an unreachable API cannot turn into a skipped/passing live suite. Induce a contract failure and confirm API logs appear in job output. Confirm the job fails if the fresh SQL schema cannot support contract requests.
+- Verify GitHub Actions runner image access to SQL Server, startup timing, SQL credentials/trust settings, migration/seed startup, demo auth and test-role permissions against a clean database. Record all 24 current live contract outcomes and address the existing DMS-only profile failures separately; this lane does not claim FTS, native OCR, browser, multi-node or restore coverage.
+
+Workflow acceptance remains pending because the owner asked to defer testing until implementation scopes are complete. BE-18 remains partial until this lane has run successfully and the remaining named production-dependency gates are addressed.
+
 ## Batch 124 — protect long Studio imports with durable heartbeats (BE-02)
 
 Code commit: `79c1306` `fix(import): heartbeat long Studio imports (BE-02)`. API solution build passed (0 errors; 2 existing nullable warnings; API/test projects compiled). Luna high source review found no stale overlap, claim or terminal-transition blocker. No migration, tests, SQL/Hangfire or long-running OCR checks were run.
