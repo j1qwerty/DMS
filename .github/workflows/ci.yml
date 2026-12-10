@@ -101,3 +101,97 @@ jobs:
 
       - name: Test API logic
         run: dotnet test dotnet-api/tests/RecordRoom.Api.Tests/RecordRoom.Api.Tests.csproj --configuration Release
+
+  live-api-contract:
+    name: Live API contract (SQL Server)
+    needs: marker_gate
+    if: needs.marker_gate.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: 'RecordRoom-CI-SqlServer-2026!'
+        ports:
+          - 1433:1433
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build API
+        run: dotnet build dotnet-api/src/RecordRoom.Api/RecordRoom.Api.csproj --configuration Release
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.15.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: record-room-frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: record-room-frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Start migrated API and run required live contract
+        shell: bash
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ConnectionStrings__Default: 'Server=127.0.0.1,1433;Database=RecordRoom;User Id=sa;Password=RecordRoom-CI-SqlServer-2026!;TrustServerCertificate=True;Encrypt=True'
+          App__DemoMode: 'true'
+          Database__MigrateOnStartup: 'true'
+          Database__SeedOnStartup: 'true'
+          VITE_API_BASE_URL: http://localhost:5199
+        run: |
+          set -Eeuo pipefail
+          api_pid=''
+          api_log="$RUNNER_TEMP/recordroom-api.log"
+          cleanup() {
+            if [[ -n "$api_pid" ]] && kill -0 "$api_pid" 2>/dev/null; then
+              kill "$api_pid" 2>/dev/null || true
+              wait "$api_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          cd dotnet-api/src/RecordRoom.Api
+          ready=false
+          for attempt in $(seq 1 120); do
+            if [[ -z "$api_pid" ]] || ! kill -0 "$api_pid" 2>/dev/null; then
+              dotnet bin/Release/net10.0/RecordRoom.Api.dll --urls http://localhost:5199 >>"$api_log" 2>&1 &
+              api_pid=$!
+            fi
+            if curl --silent --show-error --fail http://localhost:5199/api/health >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$api_pid" 2>/dev/null; then
+              api_pid=''
+            fi
+            sleep 5
+          done
+          if [[ "$ready" != true ]]; then
+            echo 'The API did not become ready within 10 minutes. Startup attempts may repeat while SQL Server initializes.'
+            cat "$api_log"
+            exit 1
+          fi
+
+          cd ../../../record-room-frontend
+          contract_status=0
+          pnpm run test:api-contract:required || contract_status=$?
+          if [[ "$contract_status" -ne 0 ]]; then
+            echo 'Live API contract failed. API startup and request logs follow:'
+            cat "$api_log"
+            exit "$contract_status"
+          fi

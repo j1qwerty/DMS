@@ -68,6 +68,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-api.ps1 -BaseUr
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-api.ps1 -SkipDestructive   # read-only pass
 ```
 
+The `[CI]` GitHub Actions lane also runs the frontend's required live API
+contract against a fresh SQL Server service container. It builds and starts the
+API with migrations and demo seeding enabled, waits for `/api/health`, then
+runs `pnpm run test:api-contract:required`. That command refuses to skip when
+the API is unavailable. The ordinary frontend `pnpm test` suite remains
+offline and uses the in-memory adapter; its explicit skip behavior does not
+count as this live check.
+
 ## Production deploy
 
 Deployed to the Contabo VPS with `..\..\deploy-recordroom.ps1` (run from the
