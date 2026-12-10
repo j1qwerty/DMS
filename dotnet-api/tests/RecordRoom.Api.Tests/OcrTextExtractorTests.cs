@@ -131,31 +131,29 @@ public sealed class OcrTextExtractorTests
     }
 
     [Fact]
-    public async Task A_unreadable_pdf_reports_none_without_calling_the_engine()
+    public async Task A_unreadable_pdf_throws_format_error_without_calling_the_engine()
     {
         var engine = new FakeEngine(true, "never");
-        var extraction = await Extractor(engine).ExtractAsync("not a pdf"u8.ToArray(), "application/pdf");
-        Assert.False(extraction.Found);
-        Assert.Equal("none", extraction.Method);
+        await Assert.ThrowsAsync<OcrFormatException>(() =>
+            Extractor(engine).ExtractAsync("not a pdf"u8.ToArray(), "application/pdf"));
         Assert.Equal(0, engine.Calls);
     }
 
     [Fact]
-    public async Task A_missing_engine_reports_none()
+    public async Task A_missing_engine_throws_engine_error()
     {
         var engine = new FakeEngine(false, "never");
-        var extraction = await Extractor(engine).ExtractAsync(TinyPng(), "image/png");
-        Assert.False(extraction.Found);
-        Assert.Equal("none", extraction.Method);
+        await Assert.ThrowsAsync<OcrEngineException>(() =>
+            Extractor(engine).ExtractAsync(TinyPng(), "image/png"));
         Assert.Equal(0, engine.Calls);
     }
 
     [Fact]
-    public async Task An_unrecognized_content_type_reports_none()
+    public async Task An_unrecognized_content_type_throws_format_error()
     {
         var engine = new FakeEngine(true, "never");
-        var extraction = await Extractor(engine).ExtractAsync(TinyPng(), "application/zip");
-        Assert.False(extraction.Found);
+        await Assert.ThrowsAsync<OcrFormatException>(() =>
+            Extractor(engine).ExtractAsync(TinyPng(), "application/zip"));
         Assert.Equal(0, engine.Calls);
     }
 

@@ -13,6 +13,7 @@ describe('palette destination gates', () => {
 
     expect(destinations).toContain('/review');
     expect(destinations).toContain('/reports');
+    expect(destinations).toContain('/barcodes');
     expect(destinations).toContain('/maps');
     expect(destinations).not.toContain('/admin/employees');
     expect(destinations).not.toContain('/admin/locations');
@@ -26,7 +27,7 @@ describe('palette destination gates', () => {
     const destinations = commands.map((command) => command.to);
 
     expect(destinations).not.toContain('/rooms');
-    expect(destinations).not.toContain('/barcodes');
+    expect(destinations).toContain('/barcodes');
     expect(destinations).toContain('/scan');
     expect(destinations).not.toContain('/maps');
     expect(destinations).not.toContain('/support');

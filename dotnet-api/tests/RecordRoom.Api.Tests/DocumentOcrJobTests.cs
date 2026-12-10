@@ -227,7 +227,9 @@ public sealed class DocumentOcrJobTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         h.Engine.BeforePage = async (page, ct) =>
         {
-            if (page != 3) return;
+            // The engine sees only pages sent for recognition, so the corrected
+            // page 2 is skipped and the third PDF page is the second engine call.
+            if (page != 2) return;
             paused.TrySetResult();
             await release.Task.WaitAsync(ct);
         };

@@ -120,8 +120,9 @@ describeIfLive('files against the API', () => {
     expect(page.items.length).toBeGreaterThan(0);
     expect(page.items.length).toBeLessThanOrEqual(5);
     expect(page.pageSize).toBe(5);
-    // The registry is far larger than one page; the label must stay honest.
-    expect(page.collectionTotal).toBeGreaterThan(page.total);
+    // The API reports a measured collection size, which may equal the matching total.
+    expect(page.collectionTotalKind).toBe('measured');
+    expect(page.collectionTotal).toBeGreaterThanOrEqual(page.total);
   });
 
   it('filters and sorts on the server', async () => {

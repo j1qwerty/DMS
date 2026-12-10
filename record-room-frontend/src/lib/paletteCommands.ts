@@ -25,7 +25,7 @@ export const PALETTE_COMMANDS: PaletteCommand[] = [
   {
     label: 'Barcodes',
     to: '/barcodes',
-    permission: 'barcodes.print',
+    anyOf: ['barcodes.print', 'files.view'],
     features: ['barcode'],
   },
   { label: 'Scan desk', to: '/scan', permission: 'digitization.upload', features: ['barcode'] },

@@ -147,7 +147,13 @@ describe('the deliverable-PDF review flow', () => {
     );
     if (!withDoc.ok) throw new Error(withDoc.error);
 
-    const reviewed = await scansService.review(added.value.id, 'Approved', '');
+    const current = (await scansService.list(fileId)).find((row) => row.id === added.value.id);
+    const reviewed = await scansService.review(
+      added.value.id,
+      'Approved',
+      '',
+      current?.workspaceRevision ?? '',
+    );
     if (!reviewed.ok) throw new Error(reviewed.error);
     return reviewed.value;
   }

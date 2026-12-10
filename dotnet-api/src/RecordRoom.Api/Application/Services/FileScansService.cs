@@ -180,11 +180,7 @@ public sealed class FileScansService(
 
     public async Task<DigitizationProgressDto[]> ProgressAsync(string? search, CancellationToken ct = default)
     {
-        var rows = await BuildProgressQuery(search)
-            .OrderByDescending(row => row.LastActivityAt)
-            .ThenBy(row => row.FileNumber)
-            .ThenBy(row => row.FileId)
-            .ToArrayAsync(ct);
+        var rows = await BuildProgressQuery(search).ToArrayAsync(ct);
         return rows.Select(ToProgressDto).ToArray();
     }
 
@@ -200,9 +196,6 @@ public sealed class FileScansService(
         var offset = (long)(p - 1) * size;
         var collectionTotal = await BuildProgressQuery(null).CountAsync(ct);
         var rows = await query
-            .OrderByDescending(row => row.LastActivityAt)
-            .ThenBy(row => row.FileNumber)
-            .ThenBy(row => row.FileId)
             .Skip(offset > int.MaxValue ? int.MaxValue : (int)offset)
             .Take(size)
             .ToArrayAsync(ct);
@@ -262,87 +255,93 @@ public sealed class FileScansService(
             }
         }
 
-        var pageTotals = db.ScanPages.AsNoTracking().GroupBy(page => page.Barcode).Select(group => new
-        {
-            Barcode = group.Key,
-            Total = (int?)group.Count(),
-            Approved = (int?)group.Count(p => p.Status == PageStatus.Approved || p.Status == PageStatus.Active),
-            Processing = (int?)group.Count(p => p.Status == PageStatus.Processing),
-            Pending = (int?)group.Count(p => p.Status == PageStatus.PendingReview),
-            Rejected = (int?)group.Count(p => p.Status == PageStatus.Rejected),
-            Duplicate = (int?)group.Count(p => p.Status == PageStatus.Duplicate),
-            Latest = group.Max(p => (DateTime?)p.UploadedAt),
-        });
-        var pdfTotals = db.Derivatives.AsNoTracking().GroupBy(pdf => pdf.Barcode).Select(group => new
-        {
-            Barcode = group.Key,
-            Total = (int?)group.Count(),
-            Pending = (int?)group.Count(d => d.Status == "Pending approval"),
-            Latest = group.Max(d => (DateTime?)d.CreatedAt),
-        });
-        var imports = db.FileDocuments.AsNoTracking().Where(d => d.ImportToStudio)
-            .GroupBy(d => d.RecordFileId).Select(group => new
-            {
-                FileId = group.Key,
-                Total = (int?)group.Count(),
-                Latest = group.Max(d => (DateTime?)d.UploadedAt),
-            });
         // Count only the latest durable request for each attachment. Historical
         // retries remain in storage but must not inflate the current worklist.
-        var latestStudioJobs = db.StudioPdfImportJobs.AsNoTracking()
-            .GroupBy(job => new { job.RecordFileId, job.DocumentId })
-            .Select(group => group.OrderByDescending(job => job.RequestedAt)
-                .ThenByDescending(job => job.Id)
-                .Select(job => new
-                {
-                    job.RecordFileId,
-                    job.Status,
-                    ActivityAt = job.FinishedAt ?? job.StartedAt ?? job.RequestedAt,
-                })
-                .First());
-        var studioImports = latestStudioJobs.GroupBy(job => job.RecordFileId).Select(group => new
-        {
-            FileId = group.Key,
-            Total = (int?)group.Count(),
-            Requested = (int?)group.Count(job => job.Status == "Requested"),
-            Queued = (int?)group.Count(job => job.Status == "Queued"),
-            Running = (int?)group.Count(job => job.Status == "Running"),
-            Failed = (int?)group.Count(job => job.Status == "Failed"),
-            Completed = (int?)group.Count(job => job.Status == "Completed"),
-            Latest = group.Max(job => (DateTime?)job.ActivityAt),
-        });
+        var studioImportJobs = db.StudioPdfImportJobs.AsNoTracking();
+        var latestStudioJobs = studioImportJobs
+            .Where(job => job.Id == studioImportJobs
+                .Where(candidate => candidate.RecordFileId == job.RecordFileId
+                    && candidate.DocumentId == job.DocumentId)
+                .OrderByDescending(candidate => candidate.RequestedAt)
+                .ThenByDescending(candidate => candidate.Id)
+                .Select(candidate => candidate.Id)
+                .FirstOrDefault());
         // Count only the latest durable OCR request per attachment. Historical
         // retries stay in storage without inflating the operator worklist.
         var currentDocumentOcrJobs = db.DocumentOcrJobs.AsNoTracking()
             .Where(job => db.FileDocuments.AsNoTracking().Any(document =>
                 document.Id == job.DocumentId && document.RecordFileId == job.RecordFileId));
         var latestAttachmentOcrJobs = currentDocumentOcrJobs
-            .GroupBy(job => new { job.RecordFileId, job.DocumentId })
-            .Select(group => group.OrderByDescending(job => job.RequestedAt)
-                .ThenByDescending(job => job.Id)
-                .Select(job => new { job.RecordFileId, job.Status })
-                .First());
-        var attachmentOcr = latestAttachmentOcrJobs.GroupBy(job => job.RecordFileId).Select(group => new
-        {
-            FileId = group.Key,
-            Queued = (int?)group.Count(job => job.Status == "Queued"),
-            Running = (int?)group.Count(job => job.Status == "Running"),
-            Failed = (int?)group.Count(job => job.Status == "Failed"),
-        });
+            .Where(job => job.Id == currentDocumentOcrJobs
+                .Where(candidate => candidate.RecordFileId == job.RecordFileId
+                    && candidate.DocumentId == job.DocumentId)
+                .OrderByDescending(candidate => candidate.RequestedAt)
+                .ThenByDescending(candidate => candidate.Id)
+                .Select(candidate => candidate.Id)
+                .FirstOrDefault());
 
+        // Keep all aggregation correlated to each file. This translates to
+        // scalar subqueries on both SQL Server and SQLite, avoids aggregate
+        // left-join translation gaps, and lets the caller page in SQL.
         return from file in files
-               join pageTotal in pageTotals on file.Barcode equals pageTotal.Barcode into pageGroup
-               from pages in pageGroup.DefaultIfEmpty()
-               join pdfTotal in pdfTotals on file.Barcode equals pdfTotal.Barcode into pdfGroup
-               from pdfs in pdfGroup.DefaultIfEmpty()
-               join importTotal in imports on file.Id equals importTotal.FileId into importGroup
-               from import in importGroup.DefaultIfEmpty()
-               join studioImportTotal in studioImports on file.Id equals studioImportTotal.FileId into studioImportGroup
-               from studioImport in studioImportGroup.DefaultIfEmpty()
-               join attachmentOcrTotal in attachmentOcr on file.Id equals attachmentOcrTotal.FileId into attachmentOcrGroup
-               from attachmentOcrJobs in attachmentOcrGroup.DefaultIfEmpty()
-               where pages.Total > 0 || pdfs.Total > 0 || import.Total > 0 || studioImport.Total > 0
+               let pageTotal = db.ScanPages.Count(page => page.Barcode == file.Barcode)
+               let pageApproved = db.ScanPages.Count(page => page.Barcode == file.Barcode
+                   && (page.Status == PageStatus.Approved || page.Status == PageStatus.Active))
+               let pageProcessing = db.ScanPages.Count(page => page.Barcode == file.Barcode
+                   && page.Status == PageStatus.Processing)
+               let pagePending = db.ScanPages.Count(page => page.Barcode == file.Barcode
+                   && page.Status == PageStatus.PendingReview)
+               let pageRejected = db.ScanPages.Count(page => page.Barcode == file.Barcode
+                   && page.Status == PageStatus.Rejected)
+               let pageDuplicate = db.ScanPages.Count(page => page.Barcode == file.Barcode
+                   && page.Status == PageStatus.Duplicate)
+               let pageLatest = db.ScanPages.Where(page => page.Barcode == file.Barcode)
+                   .Select(page => (DateTime?)page.UploadedAt).Max()
+               let pdfTotal = db.Derivatives.Count(pdf => pdf.Barcode == file.Barcode)
+               let pdfPending = db.Derivatives.Count(pdf => pdf.Barcode == file.Barcode
+                   && pdf.Status == "Pending approval")
+               let pdfLatest = db.Derivatives.Where(pdf => pdf.Barcode == file.Barcode)
+                   .Select(pdf => (DateTime?)pdf.CreatedAt).Max()
+               let importTotal = db.FileDocuments.Count(document => document.RecordFileId == file.Id
+                   && document.ImportToStudio)
+               let importLatest = db.FileDocuments.Where(document => document.RecordFileId == file.Id
+                       && document.ImportToStudio)
+                   .Select(document => (DateTime?)document.UploadedAt).Max()
+               let studioImportRequested = latestStudioJobs.Count(job => job.RecordFileId == file.Id
+                   && job.Status == "Requested")
+               let studioImportQueued = latestStudioJobs.Count(job => job.RecordFileId == file.Id
+                   && job.Status == "Queued")
+               let studioImportRunning = latestStudioJobs.Count(job => job.RecordFileId == file.Id
+                   && job.Status == "Running")
+               let studioImportFailed = latestStudioJobs.Count(job => job.RecordFileId == file.Id
+                   && job.Status == "Failed")
+               let studioImportCompleted = latestStudioJobs.Count(job => job.RecordFileId == file.Id
+                   && job.Status == "Completed")
+               let studioImportLatest = latestStudioJobs.Where(job => job.RecordFileId == file.Id)
+                   .Select(job => (DateTime?)(job.FinishedAt ?? job.StartedAt ?? job.RequestedAt)).Max()
+               let attachmentOcrQueued = latestAttachmentOcrJobs.Count(job => job.RecordFileId == file.Id
+                   && job.Status == "Queued")
+               let attachmentOcrRunning = latestAttachmentOcrJobs.Count(job => job.RecordFileId == file.Id
+                   && job.Status == "Running")
+               let attachmentOcrFailed = latestAttachmentOcrJobs.Count(job => job.RecordFileId == file.Id
+                   && job.Status == "Failed")
+               let lastActivityAt = pageLatest != null
+                   && (pdfLatest == null || pageLatest >= pdfLatest)
+                   && (importLatest == null || pageLatest >= importLatest)
+                   && (studioImportLatest == null || pageLatest >= studioImportLatest)
+                   ? pageLatest
+                   : pdfLatest != null
+                       && (importLatest == null || pdfLatest >= importLatest)
+                       && (studioImportLatest == null || pdfLatest >= studioImportLatest)
+                       ? pdfLatest
+                       : importLatest != null
+                           && (studioImportLatest == null || importLatest >= studioImportLatest)
+                           ? importLatest
+                           : studioImportLatest
+               where pageTotal > 0 || pdfTotal > 0 || importTotal > 0
+                   || latestStudioJobs.Any(job => job.RecordFileId == file.Id)
                    || file.Status == RecordStatus.UnderDigitization
+               orderby lastActivityAt descending, file.FileNumber, file.Id
                select new ProgressRow(
                    file.Id,
                    file.Barcode,
@@ -350,36 +349,24 @@ public sealed class FileScansService(
                    file.Subject,
                    file.Department,
                    file.Status,
-                   pages.Total ?? 0,
-                   pages.Approved ?? 0,
-                   pages.Processing ?? 0,
-                   pages.Pending ?? 0,
-                   pages.Rejected ?? 0,
-                   pages.Duplicate ?? 0,
-                   import.Total ?? 0,
-                   pdfs.Total ?? 0,
-                   pdfs.Pending ?? 0,
-                   pages.Latest != null
-                       && (pdfs.Latest == null || pages.Latest >= pdfs.Latest)
-                       && (import.Latest == null || pages.Latest >= import.Latest)
-                       && (studioImport.Latest == null || pages.Latest >= studioImport.Latest)
-                       ? pages.Latest
-                       : pdfs.Latest != null
-                           && (import.Latest == null || pdfs.Latest >= import.Latest)
-                           && (studioImport.Latest == null || pdfs.Latest >= studioImport.Latest)
-                           ? pdfs.Latest
-                           : import.Latest != null
-                               && (studioImport.Latest == null || import.Latest >= studioImport.Latest)
-                               ? import.Latest
-                               : studioImport.Latest,
-                   studioImport.Requested ?? 0,
-                   studioImport.Queued ?? 0,
-                   studioImport.Running ?? 0,
-                   studioImport.Failed ?? 0,
-                   studioImport.Completed ?? 0,
-                   attachmentOcrJobs.Queued ?? 0,
-                   attachmentOcrJobs.Running ?? 0,
-                   attachmentOcrJobs.Failed ?? 0);
+                   pageTotal,
+                   pageApproved,
+                   pageProcessing,
+                   pagePending,
+                   pageRejected,
+                   pageDuplicate,
+                   importTotal,
+                   pdfTotal,
+                   pdfPending,
+                   lastActivityAt,
+                   studioImportRequested,
+                   studioImportQueued,
+                   studioImportRunning,
+                   studioImportFailed,
+                   studioImportCompleted,
+                   attachmentOcrQueued,
+                   attachmentOcrRunning,
+                   attachmentOcrFailed);
     }
 
     private IQueryable<DigitizationReviewQueueDto> BuildReviewQueueQuery(string? search)

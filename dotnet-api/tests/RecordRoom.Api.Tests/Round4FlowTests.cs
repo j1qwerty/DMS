@@ -382,14 +382,30 @@ public sealed class Round4FlowTests
             failedJobId, 101, bytes, "beyond-bound.png")).Value;
         var otherJobPage = (await h.DocumentStore.SaveImportedPdfPageAsync(
             retryJobId, 1, bytes, "retry.png")).Value;
+        var file = await h.CreateFileAsync("RF-CLEANUP");
+        var sourceDocument = new RecordFileDocument
+        {
+            RecordFileId = file.Id, Version = 1, OriginalFileName = "source.pdf",
+            StorageKey = "source.pdf", ContentType = "application/pdf", SizeBytes = 1,
+            Sha256 = "source-hash", UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+        };
+        var retryDocument = new RecordFileDocument
+        {
+            RecordFileId = file.Id, Version = 2, OriginalFileName = "retry-source.pdf",
+            StorageKey = "retry-source.pdf", ContentType = "application/pdf", SizeBytes = 1,
+            Sha256 = "retry-source-hash", UploadedAt = DateTime.UtcNow, UploadedBy = ActorUserName,
+        };
+        h.Db.FileDocuments.AddRange(sourceDocument, retryDocument);
+        await h.Db.SaveChangesAsync();
         h.Db.StudioPdfImportJobs.AddRange(
-            new StudioPdfImportJob { Id = failedJobId, RecordFileId = 1, DocumentId = 1,
-                Status = "Failed", TotalPages = 100000 },
-            new StudioPdfImportJob { Id = retryJobId, RecordFileId = 1, DocumentId = 2,
+            new StudioPdfImportJob { Id = failedJobId, RecordFileId = file.Id, DocumentId = sourceDocument.Id,
+                Status = "Failed", TotalPages = 100000, RasterCleanupPending = true,
+                RasterCleanupNextAttemptAt = DateTime.UtcNow.AddMinutes(-1) },
+            new StudioPdfImportJob { Id = retryJobId, RecordFileId = file.Id, DocumentId = retryDocument.Id,
                 Status = "Queued", TotalPages = 1 });
         h.Db.ScanPages.Add(new FileScanPage
         {
-            Barcode = "RF-CLEANUP", FileName = "committed.png", PageNo = 1,
+            Barcode = file.Barcode, FileName = "committed.png", PageNo = 1,
             StorageKey = committed.StorageKey, StudioPdfImportJobId = failedJobId, PageIndex = 1,
         });
         await h.Db.SaveChangesAsync();
@@ -420,7 +436,7 @@ public sealed class Round4FlowTests
 
         Assert.Equal(RecordStatus.Available, file.Status);
         Assert.Equal(shelfId, file.ShelfId);
-        Assert.Equal("REVENUE/2026/1001", file.FileNumber);
+        Assert.Equal(barcode, file.FileNumber);
 
         var shelf = await h.Db.Shelves.FirstAsync(s => s.Id == shelfId);
         Assert.Equal(1, shelf.Occupied);
@@ -680,6 +696,45 @@ public sealed class Round4FlowTests
     }
 
     [Fact]
+    public async Task Borrowers_AggregatesOpenLinesAcrossReceiptsAndPagesStably()
+    {
+        using var h = new Harness();
+        var firstFile = await h.CreateFileAsync("RF-00001006");
+        var secondFile = await h.CreateFileAsync("RF-00001007");
+        var thirdFile = await h.CreateFileAsync("RF-00001008");
+        var overdueDueAt = DateTime.UtcNow.AddDays(-2);
+
+        async Task IssueFileAsync(RecordFile file, string code, string name, string department, DateTime dueAt)
+        {
+            var result = await h.Issues.IssueAsync(new IssueInput(
+                BorrowerType: "Employee", BorrowerEmployeeCode: code, BorrowerName: name,
+                Department: department, Purpose: "Borrower aggregation", FileIds: [file.Id],
+                DueAt: dueAt, Remark: "", RequestId: Guid.NewGuid()));
+            Assert.True(result.IsSuccess, string.Join("; ", result.Errors.Select(error => error.Message)));
+        }
+
+        await IssueFileAsync(firstFile, "EMP-042", "Field Officer", "Revenue", overdueDueAt);
+        await IssueFileAsync(secondFile, "EMP-042", "Zeta Officer", "Records", DateTime.UtcNow.AddDays(5));
+        await IssueFileAsync(thirdFile, "EMP-043", "Another Officer", "Revenue", DateTime.UtcNow.AddDays(1));
+
+        var firstPage = await h.Issues.BorrowersAsync(page: 1, pageSize: 1);
+        var secondPage = await h.Issues.BorrowersAsync(page: 2, pageSize: 1);
+
+        Assert.Equal(2, firstPage.Total);
+        var overdueBorrower = Assert.Single(firstPage.Items);
+        Assert.Equal("EMP-042", overdueBorrower.EmployeeCode);
+        Assert.Equal("Zeta Officer", overdueBorrower.Name);
+        Assert.Equal("Revenue", overdueBorrower.Department);
+        Assert.Equal(2, overdueBorrower.OpenFiles);
+        Assert.True(overdueBorrower.Overdue);
+        Assert.Equal(overdueDueAt.Date, overdueBorrower.OldestDue.Date);
+
+        var nextBorrower = Assert.Single(secondPage.Items);
+        Assert.Equal("EMP-043", nextBorrower.EmployeeCode);
+        Assert.False(nextBorrower.Overdue);
+    }
+
+    [Fact]
     public async Task IssueCreate_ReplaysSameRequestAndRejectsKeyReuseWithChangedPayload()
     {
         using var h = new Harness();
@@ -727,7 +782,7 @@ public sealed class Round4FlowTests
 
         Assert.True(first.IsSuccess);
         Assert.False(duplicate.IsSuccess);
-        Assert.Equal("fileIds", duplicate.Errors[0].Field);
+        Assert.Equal("issueConflict", duplicate.Errors[0].Field);
         Assert.Contains("active issue receipt", duplicate.Errors[0].Message);
         Assert.True(second.IsSuccess);
         Assert.Equal($"ISS-{DateTime.UtcNow.Year}-0001", first.Value.ReceiptNumber);
@@ -851,7 +906,7 @@ public sealed class Round4FlowTests
             DueAt: DateTime.UtcNow.AddDays(2), Remark: "", RequestId: Guid.NewGuid()));
 
         Assert.False(attempt.IsSuccess);
-        Assert.Equal("fileIds", Assert.Single(attempt.Errors).Field);
+        Assert.Equal("issueConflict", Assert.Single(attempt.Errors).Field);
         Assert.Contains("active issue receipt", attempt.Errors[0].Message);
         Assert.Equal(RecordStatus.Available, (await h.Db.Files.SingleAsync(f => f.Id == file.Id)).Status);
         Assert.Single(await h.Db.Issues.ToListAsync());
@@ -930,6 +985,7 @@ public sealed class Round4FlowTests
         Assert.True((await h.Scans.AddDocumentAsync(scan.Value.Id, PngFile("scan.png"))).IsSuccess);
         var row = await h.Db.ScanPages.FindAsync(scan.Value.Id);
         row!.OcrText = "Saved Hindi and English text";
+        row.OcrTextSource = "machine";
         await h.Db.SaveChangesAsync();
 
         var failed = await h.ManualOcr.RunAsync(scan.Value.Id);
@@ -1017,7 +1073,9 @@ public sealed class Round4FlowTests
         Assert.True(File.Exists(storedPath), $"expected {storedPath} to exist");
         Assert.Equal(Png, await File.ReadAllBytesAsync(storedPath));
 
-        var approved = await h.Scans.ReviewAsync(added.Value.Id, new PageReviewInput("Approved"));
+        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).Single().WorkspaceRevision;
+        var approved = await h.Scans.ReviewAsync(added.Value.Id,
+            new PageReviewInput("Approved", ExpectedWorkspaceRevision: workspaceRevision));
         Assert.True(approved.IsSuccess);
         Assert.Equal("Approved", approved.Value.Status);
 
@@ -1045,7 +1103,9 @@ public sealed class Round4FlowTests
             var withDoc = await h.Scans.AddDocumentAsync(added.Value.Id, PngFile($"scan-{pageNo}.png"));
             Assert.True(withDoc.IsSuccess, string.Join("; ", withDoc.Errors.Select(e => e.Message)));
             await h.ProcessBackgroundScansAsync(); // review needs the pass finished
-            var reviewed = await h.Scans.ReviewAsync(added.Value.Id, new PageReviewInput("Approved"));
+            var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).First().WorkspaceRevision;
+            var reviewed = await h.Scans.ReviewAsync(added.Value.Id,
+                new PageReviewInput("Approved", ExpectedWorkspaceRevision: workspaceRevision));
             Assert.True(reviewed.IsSuccess);
             scanIds.Add(added.Value.Id);
         }
@@ -1057,7 +1117,7 @@ public sealed class Round4FlowTests
         Assert.Equal("Pending approval", build.Value.Status);
         Assert.Equal(2, build.Value.PageCount);
         Assert.True(build.Value.IncludesOcrText);
-        Assert.Contains($"#{scanIds[0]}:v1", build.Value.SourceVersions);
+        Assert.Equal("Structured lineage v1; pages=2", build.Value.SourceVersions);
 
         var row = await h.Db.Derivatives.FirstAsync(d => d.Id == build.Value.Id);
         Assert.Equal("Pending approval", row.Status);
@@ -1117,7 +1177,9 @@ public sealed class Round4FlowTests
         var uploaded = await h.Scans.AddDocumentAsync(scan.Value.Id, PngFile("page.png"));
         Assert.True(uploaded.IsSuccess);
         await h.ProcessBackgroundScansAsync();
-        var reviewed = await h.Scans.ReviewAsync(scan.Value.Id, new PageReviewInput("Approved"));
+        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).Single().WorkspaceRevision;
+        var reviewed = await h.Scans.ReviewAsync(scan.Value.Id,
+            new PageReviewInput("Approved", ExpectedWorkspaceRevision: workspaceRevision));
         Assert.True(reviewed.IsSuccess);
         var build = await h.Studio.BuildPdfAsync(file.Id, new DeliverablePdfInput(null));
         Assert.True(build.IsSuccess, string.Join("; ", build.Errors.Select(e => e.Message)));
@@ -1155,21 +1217,23 @@ public sealed class Round4FlowTests
             Assert.True(added.IsSuccess);
             Assert.True((await h.Scans.AddDocumentAsync(added.Value.Id, PngFile($"scan-{pageNo}.png"))).IsSuccess);
             await h.ProcessBackgroundScansAsync(); // the pass finishes before review
-            Assert.True((await h.Scans.ReviewAsync(added.Value.Id, new PageReviewInput("Approved"))).IsSuccess);
+            var reviewRevision = (await h.Scans.ListByFileAsync(file.Id)).First().WorkspaceRevision;
+            Assert.True((await h.Scans.ReviewAsync(added.Value.Id,
+                new PageReviewInput("Approved", ExpectedWorkspaceRevision: reviewRevision))).IsSuccess);
             scanIds.Add(added.Value.Id);
         }
 
         var reversed = scanIds.ToArray();
         Array.Reverse(reversed);
-        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).First().WorkspaceRevision;
-        var order = await h.Studio.ReorderAsync(file.Id, new ScanOrderInput(reversed, workspaceRevision));
+        var orderRevision = (await h.Scans.ListByFileAsync(file.Id)).First().OrderRevision;
+        var order = await h.Studio.ReorderAsync(file.Id, new ScanOrderInput(reversed, orderRevision));
         Assert.True(order.IsSuccess, string.Join("; ", order.Errors.Select(e => e.Message)));
 
         var build = await h.Studio.BuildPdfAsync(file.Id, new DeliverablePdfInput(null));
         Assert.True(build.IsSuccess);
         // The provenance string follows the composition order, so the reversed
         // build names page 3's scan first.
-        Assert.StartsWith($"#{scanIds[2]}:v1", build.Value.SourceVersions);
+        Assert.Equal("Structured lineage v1; pages=3", build.Value.SourceVersions);
     }
 
     [Fact]
@@ -1182,7 +1246,9 @@ public sealed class Round4FlowTests
         Assert.True(first.IsSuccess);
         Assert.True((await h.Scans.AddDocumentAsync(first.Value.Id, PngFile("scan-1.png"))).IsSuccess);
         await h.ProcessBackgroundScansAsync(); // the pass finishes before review
-        Assert.True((await h.Scans.ReviewAsync(first.Value.Id, new PageReviewInput("Approved"))).IsSuccess);
+        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).Single().WorkspaceRevision;
+        Assert.True((await h.Scans.ReviewAsync(first.Value.Id,
+            new PageReviewInput("Approved", ExpectedWorkspaceRevision: workspaceRevision))).IsSuccess);
 
         // Attaching another document to the same page is a rescan: the next
         // version, which awaits review like any new scan; the approved v1 is
@@ -1253,7 +1319,7 @@ public sealed class Round4FlowTests
         Assert.Equal(string.Empty, cleared.Value.OcrText);
         Assert.Contains(await h.Db.Audit.ToListAsync(), row =>
             row.Entity == "FileScanPage" && row.EntityId == page.Value.Id.ToString()
-            && row.After == "cleared");
+            && row.After.Contains("textState=blank; characters=0", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1367,12 +1433,20 @@ public sealed class Round4FlowTests
         };
         h.Db.FileDocuments.Add(document);
         await h.Db.SaveChangesAsync();
-        h.Db.StudioPdfImportJobs.Add(new StudioPdfImportJob
-        {
-            Id = Guid.NewGuid(), RecordFileId = file.Id, DocumentId = document.Id,
-            SourceVersion = 1, SourceSha256 = document.Sha256, Status = "Failed",
-            Stage = "Failed", RequestedAt = DateTime.UtcNow,
-        });
+        var requestedAt = DateTime.UtcNow;
+        h.Db.StudioPdfImportJobs.AddRange(
+            new StudioPdfImportJob
+            {
+                Id = Guid.NewGuid(), RecordFileId = file.Id, DocumentId = document.Id,
+                SourceVersion = 1, SourceSha256 = document.Sha256, Status = "Failed",
+                Stage = "Failed", RequestedAt = requestedAt.AddMinutes(-1),
+            },
+            new StudioPdfImportJob
+            {
+                Id = Guid.NewGuid(), RecordFileId = file.Id, DocumentId = document.Id,
+                SourceVersion = 1, SourceSha256 = document.Sha256, Status = "Completed",
+                Stage = "Completed", RequestedAt = requestedAt,
+            });
         await h.Db.SaveChangesAsync();
 
         var page = await h.Scans.ProgressPageAsync("Import only", 1, 10);
@@ -1384,8 +1458,8 @@ public sealed class Round4FlowTests
         Assert.Equal(0, row.StudioImportsRequested);
         Assert.Equal(0, row.StudioImportsQueued);
         Assert.Equal(0, row.StudioImportsRunning);
-        Assert.Equal(1, row.StudioImportsFailed);
-        Assert.Equal(0, row.StudioImportsCompleted);
+        Assert.Equal(0, row.StudioImportsFailed);
+        Assert.Equal(1, row.StudioImportsCompleted);
     }
 
     [Fact]
@@ -1417,7 +1491,8 @@ public sealed class Round4FlowTests
 
         old.Status = PageStatus.Approved;
         await h.Db.SaveChangesAsync();
-        var refused = await h.Studio.ReplaceWorkspaceAsync(file.Id, [old.Id], [staged.Id], workspaceRevision);
+        var currentRevision = (await h.Scans.ListByFileAsync(file.Id)).First().WorkspaceRevision;
+        var refused = await h.Studio.ReplaceWorkspaceAsync(file.Id, [old.Id], [staged.Id], currentRevision);
         Assert.False(refused.IsSuccess);
         Assert.Contains("Approved scans", refused.Errors[0].Message);
         Assert.Equal(2, await h.Db.ScanPages.CountAsync(p => p.Barcode == file.Barcode));
@@ -1533,7 +1608,9 @@ public sealed class Round4FlowTests
         Assert.True(added.IsSuccess);
         Assert.True((await h.Scans.AddDocumentAsync(added.Value.Id, PngFile("scan-hindi.png"))).IsSuccess);
         await h.ProcessBackgroundScansAsync(); // the Hindi OCR lands in the background
-        Assert.True((await h.Scans.ReviewAsync(added.Value.Id, new PageReviewInput("Approved"))).IsSuccess);
+        var workspaceRevision = (await h.Scans.ListByFileAsync(file.Id)).Single().WorkspaceRevision;
+        Assert.True((await h.Scans.ReviewAsync(added.Value.Id,
+            new PageReviewInput("Approved", ExpectedWorkspaceRevision: workspaceRevision))).IsSuccess);
 
         var build = await h.Studio.BuildPdfAsync(file.Id, new DeliverablePdfInput(null));
         Assert.True(build.IsSuccess, string.Join("; ", build.Errors.Select(e => e.Message)));

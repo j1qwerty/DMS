@@ -314,7 +314,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.ToTable("RecordFileDocuments");
             e.Property(x => x.OcrRevision).IsConcurrencyToken();
-            e.Property(x => x.OcrPageSourcesJson).HasColumnType("nvarchar(max)");
             e.Property(x => x.OriginalFileName).HasMaxLength(255);
             e.Property(x => x.StorageKey).HasMaxLength(80);
             e.Property(x => x.ContentType).HasMaxLength(100);
@@ -345,7 +344,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.PagesFailed).HasDefaultValue(0);
             e.Property(x => x.PagesSkippedCorrections).HasDefaultValue(0);
             e.Property(x => x.PagesPreservedLegacy).HasDefaultValue(0);
-            e.Property(x => x.PageOutcomesJson).HasColumnType("nvarchar(max)");
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId, x.RequestedAt });
             e.HasIndex(x => new { x.RecordFileId, x.DocumentId })
                 .IsUnique()
@@ -362,7 +360,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.SourceSha256).HasMaxLength(64).IsRequired();
             e.Property(x => x.Mode).HasMaxLength(16).IsRequired().HasDefaultValue("Append");
             e.Property(x => x.ExpectedWorkspaceRevision).HasMaxLength(64);
-            e.Property(x => x.CapturedScanIdsJson).HasColumnType("nvarchar(max)");
             e.Property(x => x.RequestedBy).HasMaxLength(128).IsRequired();
             e.Property(x => x.Status).HasMaxLength(24).IsRequired();
             e.Property(x => x.Stage).HasMaxLength(32).IsRequired();

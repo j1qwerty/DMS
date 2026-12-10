@@ -71,7 +71,7 @@ public sealed class ScanStudioBuildApprovalTests
         Assert.True(build.IsSuccess, string.Join("; ", build.Errors.Select(error => error.Message)));
         Assert.Equal("Pending approval", build.Value.Status);
         Assert.Equal(1, build.Value.PageCount);
-        Assert.Equal($"#{approved.Id}:v1", build.Value.SourceVersions);
+        Assert.Equal("Structured lineage v1; pages=1", build.Value.SourceVersions);
         Assert.Equal(PageStatus.PendingReview,
             (await h.Db.ScanPages.SingleAsync(page => page.Id == pending.Id)).Status);
         await using var pdf = await h.Store.OpenReadAsync(

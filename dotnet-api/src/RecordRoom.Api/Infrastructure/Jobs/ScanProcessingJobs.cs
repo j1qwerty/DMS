@@ -333,6 +333,16 @@ public class ScanProcessingJobs(
         catch (OperationCanceledException)
         {
             logger.LogWarning("OCR job {JobId} was interrupted; recovery will use its persisted checkpoint.", jobId);
+            // A canceled worker is known to have stopped, unlike a fresh heartbeat
+            // from a worker that may still be processing. Clear the lease so a
+            // recovered invocation can claim it immediately and resume from the
+            // last page outcome committed by RecordPageAsync.
+            await db.Entry(job).ReloadAsync(CancellationToken.None);
+            if (job.Status == "Running")
+            {
+                job.HeartbeatAt = null;
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
             throw;
         }
 
@@ -1502,17 +1512,20 @@ public class ScanProcessingJobs(
                 job.Id, ClassifyOcrFailure(error));
         var complete = error is null && job.PagesCompleted > 0
             && (job.TotalPages is null || job.PagesCompleted == job.TotalPages);
+        var failureCode = error switch
+        {
+            OcrEngineTimeoutException => "engine_timeout",
+            OcrEngineDisabledException => "engine_disabled",
+            OcrEngineException => "engine_unavailable",
+            OcrFormatException => "format_invalid",
+            OcrResourceLimitException => "resource_limit",
+            null when job.PagesFailed > 0 => "ocr_failed",
+            null when complete => null,
+            null => "source_unreadable",
+            _ => "ocr_failed",
+        };
         return new(complete ? job.TotalPages ?? job.PagesCompleted : job.TotalPages,
-            job.PagesCompleted, job.ResultRevision ?? doc.OcrRevision, complete ? null : error switch
-            {
-                OcrEngineTimeoutException => "engine_timeout",
-                OcrEngineDisabledException => "engine_disabled",
-                OcrEngineException => "engine_unavailable",
-                OcrFormatException => "format_invalid",
-                OcrResourceLimitException => "resource_limit",
-                null => "source_unreadable",
-                _ => "ocr_failed",
-            }, job.PagesFailed);
+            job.PagesCompleted, job.ResultRevision ?? doc.OcrRevision, failureCode, job.PagesFailed);
 
         async Task RecordPageAsync(
             int page, string? text, string outcome, string? pageFailureCode, CancellationToken cancellationToken)

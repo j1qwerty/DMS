@@ -481,7 +481,15 @@ describe('digitization (scan pages)', () => {
     });
     if (!added.ok) throw new Error('add failed');
     expect((await service.digitization.review(added.value.id, 'Rejected', '  ')).ok).toBe(false);
-    const approved = await service.digitization.review(added.value.id, 'Approved', '');
+    const current = (await service.digitization.list(target.id)).find(
+      (row) => row.id === added.value.id,
+    );
+    const approved = await service.digitization.review(
+      added.value.id,
+      'Approved',
+      '',
+      current?.workspaceRevision ?? '',
+    );
     expect(approved.ok && approved.value.status === 'Approved').toBe(true);
   });
 
@@ -491,7 +499,13 @@ describe('digitization (scan pages)', () => {
     await service.digitization.add(target.id, { pageNo: 9, filename: '', documentSize: 'A4' });
     const queue = await service.digitization.pending({ search: target.fileBarcode });
     expect(queue.length).toBeGreaterThanOrEqual(2);
-    const moved = await service.digitization.reviewAll(target.id, 'Approved', '');
+    const current = (await service.digitization.list(target.id))[0];
+    const moved = await service.digitization.reviewAll(
+      target.id,
+      'Approved',
+      '',
+      current?.workspaceRevision ?? '',
+    );
     expect(moved.ok && moved.value >= 2).toBe(true);
     const after = await service.digitization.pending({ search: target.fileBarcode });
     expect(after.length).toBe(0);
@@ -604,7 +618,8 @@ describe('bulk import', () => {
     if (!job.ok) return;
     expect(job.value.accepted).toBe(1);
     expect(job.value.duplicates).toBe(1);
-    expect(job.value.rows[2].result).toBe('Unknown shelf');
+    const rows = await service.bulk.jobRows(job.value.id);
+    expect(rows?.items[2].result).toBe('Unknown shelf');
   });
 
   it('commits only the accepted rows', async () => {

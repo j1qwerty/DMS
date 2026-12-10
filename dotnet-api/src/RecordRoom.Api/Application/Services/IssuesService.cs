@@ -98,20 +98,31 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
 
     public async Task<PagedResult<BorrowerDto>> BorrowersAsync(int page, int pageSize, CancellationToken ct = default)
     {
-        var activeLines = from line in db.IssueLines.AsNoTracking()
-                          join receipt in db.Issues.AsNoTracking()
-                              on line.IssueReceiptId equals receipt.Id
-                          where line.ReturnedAt == null && receipt.Status != IssueStatus.Returned
-                          select new { line, receipt };
-        var borrowers = activeLines
-            .GroupBy(item => item.receipt.BorrowerEmployeeCode)
-            .Select(group => new BorrowerDto(
-                group.Key,
-                group.Max(item => item.receipt.BorrowerName) ?? string.Empty,
-                group.Max(item => item.receipt.Department) ?? string.Empty,
-                group.Count(),
-                group.Min(item => item.receipt.DueAt),
-                group.Any(item => item.receipt.Status == IssueStatus.Overdue)));
+        var activeReceipts = db.Issues.AsNoTracking()
+            .Where(receipt => receipt.Status != IssueStatus.Returned
+                && receipt.Lines.Any(line => line.ReturnedAt == null));
+        var borrowerCodes = activeReceipts
+            .Select(receipt => receipt.BorrowerEmployeeCode)
+            .Distinct();
+        var borrowers = borrowerCodes.Select(employeeCode => new
+        {
+            EmployeeCode = employeeCode,
+            Name = activeReceipts
+                .Where(receipt => receipt.BorrowerEmployeeCode == employeeCode)
+                .Max(receipt => receipt.BorrowerName) ?? string.Empty,
+            Department = activeReceipts
+                .Where(receipt => receipt.BorrowerEmployeeCode == employeeCode)
+                .Max(receipt => receipt.Department) ?? string.Empty,
+            OpenFiles = db.IssueLines.AsNoTracking().Count(line => line.ReturnedAt == null
+                && db.Issues.AsNoTracking().Any(receipt => receipt.Id == line.IssueReceiptId
+                    && receipt.Status != IssueStatus.Returned
+                    && receipt.BorrowerEmployeeCode == employeeCode)),
+            OldestDue = activeReceipts
+                .Where(receipt => receipt.BorrowerEmployeeCode == employeeCode)
+                .Min(receipt => receipt.DueAt),
+            Overdue = activeReceipts.Any(receipt => receipt.BorrowerEmployeeCode == employeeCode
+                && receipt.Status == IssueStatus.Overdue),
+        });
 
         var total = await borrowers.CountAsync(ct);
         var size = Math.Clamp(pageSize, 1, 200);
@@ -123,6 +134,8 @@ public sealed class IssuesService(AppDbContext db, IAuditWriter audit, ICurrentU
             .ThenBy(b => b.EmployeeCode)
             .Skip((p - 1) * size)
             .Take(size)
+            .Select(b => new BorrowerDto(
+                b.EmployeeCode, b.Name, b.Department, b.OpenFiles, b.OldestDue, b.Overdue))
             .ToArrayAsync(ct);
 
         return new PagedResult<BorrowerDto>(rows, total, p, size, total);

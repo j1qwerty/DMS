@@ -139,10 +139,6 @@ namespace RecordRoom.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("SessionId")
-                        .HasMaxLength(32)
-                        .HasColumnType("nvarchar(32)");
-
                     b.Property<string>("Summary")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -356,36 +352,6 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("CustodyEvents", (string)null);
                 });
 
-            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReturnOperation", b =>
-                {
-                    b.Property<int>("ActorUserId")
-                        .HasColumnType("int");
-
-                    b.Property<long>("IntakeId")
-                        .HasColumnType("bigint");
-
-                    b.Property<Guid>("RequestId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("RequestFingerprint")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<long>("ReturnEventId")
-                        .HasColumnType("bigint");
-
-                    b.HasKey("ActorUserId", "IntakeId", "RequestId");
-
-                    b.HasIndex("ReturnEventId")
-                        .IsUnique();
-
-                    b.ToTable("CustodyReturnOperations", (string)null);
-                });
-
             modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReconcileOperation", b =>
                 {
                     b.Property<int>("ActorUserId")
@@ -412,7 +378,41 @@ namespace RecordRoom.Api.Migrations
 
                     b.HasKey("ActorUserId", "IntakeId", "RequestId");
 
+                    b.HasIndex("IntakeId");
+
                     b.ToTable("CustodyReconcileOperations", (string)null);
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReturnOperation", b =>
+                {
+                    b.Property<int>("ActorUserId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("IntakeId")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RequestFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<long>("ReturnEventId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ActorUserId", "IntakeId", "RequestId");
+
+                    b.HasIndex("IntakeId");
+
+                    b.HasIndex("ReturnEventId")
+                        .IsUnique();
+
+                    b.ToTable("CustodyReturnOperations", (string)null);
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.Department", b =>
@@ -468,6 +468,13 @@ namespace RecordRoom.Api.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
+                    b.Property<Guid?>("BuildOperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("BuildRequestHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("CompressedFrom")
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
@@ -483,13 +490,6 @@ namespace RecordRoom.Api.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
-                    b.Property<Guid?>("BuildOperationId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("BuildRequestHash")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -502,9 +502,6 @@ namespace RecordRoom.Api.Migrations
 
                     b.Property<bool>("IncludesOcrText")
                         .HasColumnType("bit");
-
-                    b.Property<string>("SourceLineageJson")
-                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Kind")
                         .IsRequired()
@@ -534,13 +531,12 @@ namespace RecordRoom.Api.Migrations
                     b.Property<long?>("SizeBytes")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("SourceLineageJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("SourceVersions")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("TextLayerOutcome")
-                        .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -550,6 +546,10 @@ namespace RecordRoom.Api.Migrations
                     b.Property<string>("StorageKey")
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("TextLayerOutcome")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
 
                     b.HasKey("Id");
 
@@ -583,41 +583,38 @@ namespace RecordRoom.Api.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
-                    b.Property<string>("Languages")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
                     b.Property<DateTime?>("FinishedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("HeartbeatAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("Languages")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<DateTime?>("LastEnqueuedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
 
                     b.Property<DateTime?>("NextAttemptAt")
                         .HasColumnType("datetime2");
 
-                    b.Property<int>("PagesCompleted")
-                        .HasColumnType("int");
-
-                    b.Property<int>("PagesSucceeded")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int")
-                        .HasDefaultValue(0);
+                    b.Property<string>("PageOutcomesJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("PagesBlank")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
-                    b.Property<int>("PagesFailed")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int")
-                        .HasDefaultValue(0);
+                    b.Property<int>("PagesCompleted")
+                        .HasColumnType("int");
 
-                    b.Property<int>("PagesSkippedCorrections")
+                    b.Property<int>("PagesFailed")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(0);
@@ -627,15 +624,18 @@ namespace RecordRoom.Api.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
-                    b.Property<string>("PageOutcomesJson")
-                        .HasColumnType("nvarchar(max)");
+                    b.Property<int>("PagesSkippedCorrections")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("PagesSucceeded")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
 
                     b.Property<int>("RecordFileId")
                         .HasColumnType("int");
-
-                    b.Property<string>("Model")
-                        .HasMaxLength(256)
-                        .HasColumnType("nvarchar(256)");
 
                     b.Property<DateTime>("RequestedAt")
                         .HasColumnType("datetime2");
@@ -671,331 +671,6 @@ namespace RecordRoom.Api.Migrations
                     b.HasIndex("RecordFileId", "DocumentId", "RequestedAt");
 
                     b.ToTable("DocumentOcrJobs", (string)null);
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.ScanOcrJob", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<int>("AttemptCount")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int")
-                        .HasDefaultValue(0);
-
-                    b.Property<int>("BlankPages")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Engine")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("nvarchar(32)");
-
-                    b.Property<int>("ExpectedTextRevision")
-                        .HasColumnType("int");
-
-                    b.Property<string>("FailureCode")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<int>("FailedPages")
-                        .HasColumnType("int");
-
-                    b.Property<DateTime?>("FinishedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime?>("HeartbeatAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime?>("LastEnqueuedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("Languages")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<string>("Model")
-                        .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("nvarchar(256)");
-
-                    b.Property<int>("PagesCompleted")
-                        .HasColumnType("int");
-
-                    b.Property<int?>("ResultRevision")
-                        .HasColumnType("int");
-
-                    b.Property<DateTime>("RequestedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime?>("NextAttemptAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<int>("SavedPages")
-                        .HasColumnType("int");
-
-                    b.Property<long>("ScanId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("SourceRevision")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<string>("SourceStorageKey")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("nvarchar(80)");
-
-                    b.Property<string>("SourceVariant")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<string>("Stage")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("nvarchar(32)");
-
-                    b.Property<DateTime?>("StartedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(24)
-                        .HasColumnType("nvarchar(24)");
-
-                    b.Property<int?>("TotalPages")
-                        .HasColumnType("int");
-
-                    b.Property<int>("SkippedCorrections")
-                        .HasColumnType("int");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ScanId", "SourceRevision", "SourceVariant")
-                        .IsUnique()
-                        .HasFilter("[Status] IN ('Queued', 'Running')");
-
-                    b.HasIndex("ScanId", "RequestedAt");
-
-                    b.HasIndex("Status", "NextAttemptAt", "RequestedAt");
-
-                    b.HasIndex("Status", "HeartbeatAt");
-
-                    b.ToTable("ScanOcrJobs", (string)null);
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportJob", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<long>("DocumentId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("Mode")
-                        .ValueGeneratedOnAdd()
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)")
-                        .HasDefaultValue("Append");
-
-                    b.Property<string>("ExpectedWorkspaceRevision")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<string>("CapturedScanIdsJson")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<int?>("RequestedByUserId")
-                        .HasColumnType("int");
-
-                    b.Property<string>("RequestedBy")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("nvarchar(128)");
-
-                    b.Property<string>("FailureCode")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<DateTime?>("FinishedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime?>("HeartbeatAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<bool>("RasterCleanupPending")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bit")
-                        .HasDefaultValue(false);
-
-                    b.Property<int>("RasterCleanupAttempts")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int")
-                        .HasDefaultValue(0);
-
-                    b.Property<DateTime?>("RasterCleanupLeaseUntil")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime?>("RasterCleanupNextAttemptAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<int>("PagesImported")
-                        .HasColumnType("int");
-
-                    b.Property<int>("RecordFileId")
-                        .HasColumnType("int");
-
-                    b.Property<DateTime>("RequestedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("SourceSha256")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<int>("SourceVersion")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Stage")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("nvarchar(32)");
-
-                    b.Property<DateTime?>("StartedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(24)
-                        .HasColumnType("nvarchar(24)");
-
-                    b.Property<int?>("TotalPages")
-                        .HasColumnType("int");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("RecordFileId", "DocumentId")
-                        .IsUnique()
-                        .HasFilter("[Status] IN ('Requested', 'Queued', 'Running')");
-
-                    b.HasIndex("RecordFileId", "DocumentId", "RequestedAt");
-
-                    b.HasIndex("RasterCleanupPending", "RasterCleanupNextAttemptAt")
-                        .HasFilter("[RasterCleanupPending] = 1");
-
-                    b.ToTable("StudioPdfImportJobs", (string)null);
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportStagedPage", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
-
-                    b.Property<string>("ContentType")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
-
-                    b.Property<string>("DocumentSize")
-                        .IsRequired()
-                        .HasMaxLength(8)
-                        .HasColumnType("nvarchar(8)");
-
-                    b.Property<string>("FileName")
-                        .IsRequired()
-                        .HasMaxLength(260)
-                        .HasColumnType("nvarchar(260)");
-
-                    b.Property<Guid>("JobId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Note")
-                        .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<string>("OcrText")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("OcrTextSource")
-                        .IsRequired()
-                        .HasMaxLength(24)
-                        .HasColumnType("nvarchar(24)");
-
-                    b.Property<int>("SourcePageIndex")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Sha256")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<long>("SizeBytes")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("StorageKey")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("nvarchar(80)");
-
-                    b.Property<DateTime>("UploadedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("UploadedBy")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("nvarchar(128)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("JobId", "SourcePageIndex")
-                        .IsUnique();
-
-                    b.ToTable("StudioPdfImportStagedPages", (string)null);
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportBlobKey", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
-
-                    b.Property<int>("CleanupAttempts")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int")
-                        .HasDefaultValue(0);
-
-                    b.Property<DateTime>("CleanupNextAttemptAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<Guid>("JobId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<int>("SourcePageIndex")
-                        .HasColumnType("int");
-
-                    b.Property<string>("StorageKey")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("nvarchar(80)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("JobId", "CleanupNextAttemptAt", "Id");
-
-                    b.HasIndex("JobId", "SourcePageIndex")
-                        .IsUnique();
-
-                    b.ToTable("StudioPdfImportBlobKeys", (string)null);
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.Employee", b =>
@@ -1150,12 +825,12 @@ namespace RecordRoom.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("OcrText")
-                        .HasColumnType("nvarchar(max)");
-
                     b.Property<int>("OcrRevision")
                         .IsConcurrencyToken()
                         .HasColumnType("int");
+
+                    b.Property<string>("OcrText")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("OcrTextSource")
                         .IsRequired()
@@ -1170,9 +845,6 @@ namespace RecordRoom.Api.Migrations
 
                     b.Property<int?>("PageIndex")
                         .HasColumnType("int");
-
-                    b.Property<Guid?>("StudioPdfImportJobId")
-                        .HasColumnType("uniqueidentifier");
 
                     b.Property<int>("PageNo")
                         .HasColumnType("int");
@@ -1203,6 +875,9 @@ namespace RecordRoom.Api.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
 
+                    b.Property<Guid?>("StudioPdfImportJobId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("UploadedAt")
                         .HasColumnType("datetime2");
 
@@ -1217,11 +892,11 @@ namespace RecordRoom.Api.Migrations
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("Barcode", "OrderIndex");
+
                     b.HasIndex("StudioPdfImportJobId", "PageIndex")
                         .IsUnique()
                         .HasFilter("[StudioPdfImportJobId] IS NOT NULL AND [PageIndex] IS NOT NULL");
-
-                    b.HasIndex("Barcode", "OrderIndex");
 
                     b.HasIndex("Barcode", "PageNo", "Version")
                         .IsUnique();
@@ -1272,38 +947,6 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("FileScanUploadOperations", (string)null);
                 });
 
-            modelBuilder.Entity("RecordRoom.Api.Domain.ProcessedScanBlobCleanup", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
-
-                    b.Property<int>("Attempts")
-                        .HasColumnType("int");
-
-                    b.Property<DateTime?>("LeaseUntil")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime>("NextAttemptAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<DateTime>("RequestedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("StorageKey")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("nvarchar(80)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("NextAttemptAt", "LeaseUntil");
-
-                    b.ToTable("ProcessedScanBlobCleanups", (string)null);
-                });
-
             modelBuilder.Entity("RecordRoom.Api.Domain.Inquiry", b =>
                 {
                     b.Property<long>("Id")
@@ -1338,6 +981,32 @@ namespace RecordRoom.Api.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Inquiries", (string)null);
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.IssueCreateOperation", b =>
+                {
+                    b.Property<int>("IssuerUserId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("IssueReceiptId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("RequestFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("IssuerUserId", "RequestId");
+
+                    b.HasIndex("IssueReceiptId");
+
+                    b.ToTable("IssueCreateOperations", (string)null);
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.IssueLine", b =>
@@ -1377,74 +1046,6 @@ namespace RecordRoom.Api.Migrations
                     b.HasIndex(new[] { "RecordFileId" }, "IX_IssueLines_RecordFileId");
 
                     b.ToTable("IssueLines", (string)null);
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.IssueCreateOperation", b =>
-                {
-                    b.Property<int>("IssuerUserId")
-                        .HasColumnType("int");
-
-                    b.Property<Guid>("RequestId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("RequestFingerprint")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<long>("IssueReceiptId")
-                        .HasColumnType("bigint");
-
-                    b.HasKey("IssuerUserId", "RequestId");
-
-                    b.HasIndex("IssueReceiptId");
-
-                    b.ToTable("IssueCreateOperations", (string)null);
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReturnOperation", b =>
-                {
-                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
-                        .WithMany()
-                        .HasForeignKey("IntakeId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
-                        .WithMany()
-                        .HasForeignKey("ReturnEventId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportStagedPage", b =>
-                {
-                    b.HasOne("RecordRoom.Api.Domain.StudioPdfImportJob", null)
-                        .WithMany()
-                        .HasForeignKey("JobId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportBlobKey", b =>
-                {
-                    b.HasOne("RecordRoom.Api.Domain.StudioPdfImportJob", null)
-                        .WithMany()
-                        .HasForeignKey("JobId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReconcileOperation", b =>
-                {
-                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
-                        .WithMany()
-                        .HasForeignKey("IntakeId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.IssueReceipt", b =>
@@ -1577,6 +1178,10 @@ namespace RecordRoom.Api.Migrations
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SessionId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
 
                     b.Property<string>("UserAgent")
                         .IsRequired()
@@ -1745,6 +1350,38 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("Movements", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.ProcessedScanBlobCleanup", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("LeaseUntil")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("NextAttemptAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NextAttemptAt", "LeaseUntil");
+
+                    b.ToTable("ProcessedScanBlobCleanups", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.RecordFile", b =>
                 {
                     b.Property<int>("Id")
@@ -1905,10 +1542,10 @@ namespace RecordRoom.Api.Migrations
                     b.Property<string>("OcrCorrectedPagesJson")
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("OcrPagesJson")
+                    b.Property<string>("OcrPageSourcesJson")
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<string>("OcrPageSourcesJson")
+                    b.Property<string>("OcrPagesJson")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime?>("OcrProcessedAt")
@@ -1958,12 +1595,12 @@ namespace RecordRoom.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("RecordFileId", "Version")
-                        .IsUnique();
-
                     b.HasIndex("RecordFileId", "UploadOperationId")
                         .IsUnique()
                         .HasFilter("[UploadOperationId] IS NOT NULL");
+
+                    b.HasIndex("RecordFileId", "Version")
+                        .IsUnique();
 
                     b.ToTable("RecordFileDocuments", (string)null);
                 });
@@ -2007,15 +1644,14 @@ namespace RecordRoom.Api.Migrations
             modelBuilder.Entity("RecordRoom.Api.Domain.RolePermissionRevision", b =>
                 {
                     b.Property<string>("Role")
-                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
 
-                    b.Property<long>("Revision")
-                        .HasColumnType("bigint");
-
                     b.Property<bool>("Configured")
                         .HasColumnType("bit");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
 
                     b.HasKey("Role");
 
@@ -2025,26 +1661,26 @@ namespace RecordRoom.Api.Migrations
                         new
                         {
                             Role = "Admin",
-                            Revision = 0L,
-                            Configured = false
+                            Configured = false,
+                            Revision = 0L
                         },
                         new
                         {
                             Role = "Supervisor",
-                            Revision = 0L,
-                            Configured = false
+                            Configured = false,
+                            Revision = 0L
                         },
                         new
                         {
                             Role = "Operator",
-                            Revision = 0L,
-                            Configured = false
+                            Configured = false,
+                            Revision = 0L
                         },
                         new
                         {
                             Role = "Employee",
-                            Revision = 0L,
-                            Configured = false
+                            Configured = false,
+                            Revision = 0L
                         });
                 });
 
@@ -2088,6 +1724,120 @@ namespace RecordRoom.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("Rooms", (string)null);
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.ScanOcrJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("AttemptCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("BlankPages")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Engine")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("ExpectedTextRevision")
+                        .HasColumnType("int");
+
+                    b.Property<int>("FailedPages")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("HeartbeatAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Languages")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("LastEnqueuedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTime?>("NextAttemptAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PagesCompleted")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ResultRevision")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SavedPages")
+                        .HasColumnType("int");
+
+                    b.Property<long>("ScanId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SkippedCorrections")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SourceRevision")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("SourceStorageKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("SourceVariant")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<int?>("TotalPages")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScanId", "RequestedAt");
+
+                    b.HasIndex("Status", "HeartbeatAt");
+
+                    b.HasIndex("ScanId", "SourceRevision", "SourceVariant")
+                        .IsUnique()
+                        .HasFilter("[Status] IN ('Queued', 'Running')");
+
+                    b.HasIndex("Status", "NextAttemptAt", "RequestedAt");
+
+                    b.ToTable("ScanOcrJobs", (string)null);
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.Section", b =>
@@ -2238,6 +1988,217 @@ namespace RecordRoom.Api.Migrations
                     b.ToTable("StorageUnits", (string)null);
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportBlobKey", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("CleanupAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime>("CleanupNextAttemptAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SourcePageIndex")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobId", "SourcePageIndex")
+                        .IsUnique();
+
+                    b.HasIndex("JobId", "CleanupNextAttemptAt", "Id");
+
+                    b.ToTable("StudioPdfImportBlobKeys", (string)null);
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CapturedScanIdsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<long>("DocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ExpectedWorkspaceRevision")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("HeartbeatAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasDefaultValue("Append");
+
+                    b.Property<int>("PagesImported")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RasterCleanupAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("RasterCleanupLeaseUntil")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("RasterCleanupNextAttemptAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("RasterCleanupPending")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("RecordFileId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RequestedBy")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<int?>("RequestedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SourceSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("SourceVersion")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<int?>("TotalPages")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RasterCleanupPending", "RasterCleanupNextAttemptAt")
+                        .HasFilter("[RasterCleanupPending] = 1");
+
+                    b.HasIndex("RecordFileId", "DocumentId")
+                        .IsUnique()
+                        .HasFilter("[Status] IN ('Requested', 'Queued', 'Running')");
+
+                    b.HasIndex("RecordFileId", "DocumentId", "RequestedAt");
+
+                    b.ToTable("StudioPdfImportJobs", (string)null);
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportStagedPage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("DocumentSize")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("nvarchar(8)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("nvarchar(260)");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("OcrText")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("OcrTextSource")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("nvarchar(24)");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SourcePageIndex")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<DateTime>("UploadedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UploadedBy")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobId", "SourcePageIndex")
+                        .IsUnique();
+
+                    b.ToTable("StudioPdfImportStagedPages", (string)null);
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.AppUser", b =>
                 {
                     b.HasOne("RecordRoom.Api.Domain.Employee", "Employee")
@@ -2258,6 +2219,30 @@ namespace RecordRoom.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Job");
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReconcileOperation", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
+                        .WithMany()
+                        .HasForeignKey("IntakeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.CustodyReturnOperation", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
+                        .WithMany()
+                        .HasForeignKey("IntakeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("RecordRoom.Api.Domain.CustodyEvent", null)
+                        .WithMany()
+                        .HasForeignKey("ReturnEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.DocumentDerivative", b =>
@@ -2281,31 +2266,8 @@ namespace RecordRoom.Api.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("RecordRoom.Api.Domain.ScanOcrJob", b =>
-                {
-                    b.HasOne("RecordRoom.Api.Domain.FileScanPage", null)
-                        .WithMany()
-                        .HasForeignKey("ScanId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportJob", b =>
-                {
-                    b.HasOne("RecordRoom.Api.Domain.RecordFile", null)
-                        .WithMany()
-                        .HasForeignKey("RecordFileId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("RecordRoom.Api.Domain.FileScanPage", b =>
                 {
-                    b.HasOne("RecordRoom.Api.Domain.StudioPdfImportJob", null)
-                        .WithMany()
-                        .HasForeignKey("StudioPdfImportJobId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
                     b.HasOne("RecordRoom.Api.Domain.RecordFile", "RecordFile")
                         .WithMany("ScanPages")
                         .HasForeignKey("Barcode")
@@ -2313,7 +2275,21 @@ namespace RecordRoom.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("RecordRoom.Api.Domain.StudioPdfImportJob", null)
+                        .WithMany()
+                        .HasForeignKey("StudioPdfImportJobId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("RecordFile");
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.IssueCreateOperation", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.IssueReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("IssueReceiptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.IssueLine", b =>
@@ -2333,15 +2309,6 @@ namespace RecordRoom.Api.Migrations
                     b.Navigation("IssueReceipt");
 
                     b.Navigation("RecordFile");
-                });
-
-            modelBuilder.Entity("RecordRoom.Api.Domain.IssueCreateOperation", b =>
-                {
-                    b.HasOne("RecordRoom.Api.Domain.IssueReceipt", null)
-                        .WithMany()
-                        .HasForeignKey("IssueReceiptId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.LayoutRevision", b =>
@@ -2388,6 +2355,15 @@ namespace RecordRoom.Api.Migrations
                     b.Navigation("RecordFile");
                 });
 
+            modelBuilder.Entity("RecordRoom.Api.Domain.ScanOcrJob", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.FileScanPage", null)
+                        .WithMany()
+                        .HasForeignKey("ScanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("RecordRoom.Api.Domain.Section", b =>
                 {
                     b.HasOne("RecordRoom.Api.Domain.Room", "Room")
@@ -2427,6 +2403,33 @@ namespace RecordRoom.Api.Migrations
                     b.Navigation("Room");
 
                     b.Navigation("Section");
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportBlobKey", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.StudioPdfImportJob", null)
+                        .WithMany()
+                        .HasForeignKey("JobId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportJob", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.RecordFile", null)
+                        .WithMany()
+                        .HasForeignKey("RecordFileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RecordRoom.Api.Domain.StudioPdfImportStagedPage", b =>
+                {
+                    b.HasOne("RecordRoom.Api.Domain.StudioPdfImportJob", null)
+                        .WithMany()
+                        .HasForeignKey("JobId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RecordRoom.Api.Domain.BulkImportJob", b =>

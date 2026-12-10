@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Data;
 using RecordRoom.Api.Infrastructure.Jobs;
+using RecordRoom.Api.Infrastructure.Ocr;
 
 namespace RecordRoom.Api.Tests;
 
@@ -25,6 +26,13 @@ public sealed class OcrJobRecoveryTests
         }
 
         public bool ChangeState(string jobId, IState state, string? expectedState) => true;
+    }
+
+    private sealed class UnusedOcrEngineSelector : IOcrEngineSelector
+    {
+        public Task<IOcrEngine> GetAsync(CancellationToken ct = default) =>
+            Task.FromException<IOcrEngine>(new InvalidOperationException(
+                "The scan recovery fixture does not run OCR extraction."));
     }
 
     private sealed class Harness : IAsyncDisposable
@@ -49,6 +57,7 @@ public sealed class OcrJobRecoveryTests
                 .AddSingleton(Db)
                 .AddSingleton<IBackgroundJobClient>(Queue)
                 .AddSingleton<IConfiguration>(configuration)
+                .AddSingleton<IOcrEngineSelector, UnusedOcrEngineSelector>()
                 .BuildServiceProvider();
             Worker = new ScanProcessingJobs(provider, NullLogger<ScanProcessingJobs>.Instance);
         }
