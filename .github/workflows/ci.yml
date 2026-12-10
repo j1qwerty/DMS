@@ -152,6 +152,10 @@ jobs:
           App__DemoMode: 'true'
           Database__MigrateOnStartup: 'true'
           Database__SeedOnStartup: 'true'
+          Features__barcodeEnabled: 'true'
+          Features__recordRoomEnabled: 'true'
+          Features__mapsEnabled: 'true'
+          Features__supportEnabled: 'true'
           VITE_API_BASE_URL: http://localhost:5199
         run: |
           set -Eeuo pipefail
