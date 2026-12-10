@@ -1,6 +1,27 @@
 # Manual verification plan
 
-This file tracks what to verify manually while implementation continues. Automated tests and browser checks are deferred until all 53 owner-approved gap items are implemented. Successful frontend and API builds are still required before each implementation batch.
+This file tracks manual checks for implementation batches. On 2026-12-10 the owner narrowed the current pass to core features and requested API/core frontend verification before stopping. Batch 130 records the automated results from that pass; broader browser/UI acceptance and the remaining 53-item plan are still open.
+
+## Batch 130 — stabilize core SQL/API and frontend flows
+
+Code commit: `025f914` `fix(core): stabilize SQL worklists and OCR flows`. This focused core batch fixes SQL Server translation failures in digitization progress and borrower listing, fixes OCR terminal failure/cancellation recovery, makes EF JSON column conventions work with SQLite test schemas, adds custody intake indexes, and aligns stale API/frontend fixtures and the SQL smoke harness with current contracts.
+
+Automated verification on 2026-12-10:
+
+- API unit/flow suite: **267 passed, 2 skipped, 0 failed**. The skips require native Tesseract/Paddle OCR dependencies.
+- Fresh isolated SQL Server API smoke: **362 passed, 0 failed**. Log: `D:\temp\recordroom-api-smoke-final-green.log`.
+- Live frontend/API contract scenarios against Release API + isolated SQL Server: **24 passed, 0 failed**.
+- Frontend unit suite: **258 passed, 30 skipped, 0 failed**. Contract scenarios are run separately above; other skips are existing optional realtime/feature cases.
+- Frontend production build passed (5,287 modules; existing SignalR Rollup annotation and empty `pretext` warnings). API Release build passed with 0 errors and 2 existing nullable warnings.
+- `git diff --check` passed. Temporary isolated SQL databases were removed. No browser or visual UI review was run.
+
+Manual core acceptance for the owner:
+
+- Issue one file, issue multiple files, retry an identical request, then partially and fully return. Confirm no duplicate issue on retry, correct remaining balance/status, and receipt/history consistency.
+- Open the digitization worklist with active, completed, and failed OCR/import data. Confirm counts and latest activity sort correctly, paging/search remain stable, and borrower listing/search works against SQL Server.
+- Re-run OCR on a multi-page attachment. Confirm progress is visible and updates, successful page text persists after navigation/reload, manual corrections/blanks are preserved, and a provider failure ends in a visible failed state that can be retried.
+- In scan review/Studio, upload pages, reorder/rotate/enhance/revert, save OCR corrections, approve/reject, build and review a deliverable. Confirm stale revisions are rejected clearly and a rejected deliverable cannot be reviewed again as if pending.
+- Check the key flows at desktop and narrow viewport sizes. The broader document viewer/Studio visual redesign, screenshots, accessibility pass, and remaining non-core gaps are **not** claimed complete by this batch.
 
 ## Batch 71 — PDF import blob recovery and stale workspace deep link (BE-03B, FE-04)
 

@@ -1,13 +1,19 @@
 # v2c gap implementation status
 
-Updated 2026-12-09. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
+Updated 2026-12-10. This is the durable replacement for the temporary status tracker. Detailed manual acceptance is in [MANUAL-TEST-PLAN.md](MANUAL-TEST-PLAN.md); finding scope and deferred-feature rationale remain in the [frontend](GAP-REPORT-FRONTEND.md) and [backend](GAP-REPORT-BACKEND.md) reports.
+
+## Core verification checkpoint — 2026-12-10
+
+The owner narrowed this pass to core features. The core API and frontend implementation batch is complete and automated verification passed: API tests **267 passed, 2 skipped** (native OCR dependencies), SQL Server HTTP smoke **362/362**, required live frontend/API contracts **24/24**, frontend unit tests **258 passed, 30 skipped**, frontend production build passed, and API Release build passed with 2 existing nullable warnings. No browser/UI acceptance was run. See Batch 130 in the manual plan for the focused manual checklist.
+
+This does **not** mean every item in the 53-task gap plan is complete. The current overall finding counts below remain the full-plan tracker, with remaining UI redesign and manual acceptance open. The owner can test this core batch now while broader, lower-priority findings remain deferred. Optional additions N1–N11 remain deferred.
 
 ## Progress
 
 - **53 approved existing-fix/UI tasks:** 3 done, 5 build-pass, 45 partial, 0 untouched.
 - These labels are not a count of findings with no code: most PARTIAL findings already have one or more commits and build evidence. PARTIAL means the report card still has implementation follow-up or final acceptance open; consult each card and the manual plan for the actual remaining work.
 - **11 optional feature additions (N1–N11):** deferred by owner. Do not implement without renewed approval.
-- **Verification policy:** no tests, lint, format, HTTP harness, database migration execution, or browser checks during implementation. Production builds only. The owner will manually test after all 53 implementation scopes are addressed.
+- **Verification policy (updated 2026-12-10):** earlier implementation batches were build-only. The owner then explicitly requested core API/frontend verification before stopping this narrowed pass, so Batch 130 records automated core results. Broader acceptance and UI/browser checks remain pending; do not describe all 53 scopes as verified.
 - **GitHub Actions policy:** the lightweight marker gate runs on push/PR events; frontend/API CI jobs run only if at least one commit in the push batch or PR contains literal `[CI]`. PR detection includes fork commits. A required `Check for [CI] marker` branch-protection status is needed if gate lookup failures must block merges; repository settings were not changed.
 - `PARTIAL` means a slice has landed and remaining implementation or acceptance is open. Do not read it as complete.
 
@@ -26,6 +32,7 @@ Updated 2026-12-09. This is the durable replacement for the temporary status tra
 
 | Commit | Finding | State/evidence | Manual checks |
 |---|---|---|---|
+| `025f914` `fix(core): stabilize SQL worklists and OCR flows` | Core API/frontend | SQL Server translation fixes for digitization progress and borrower listing; durable OCR terminal failure/cancellation handling; SQLite-compatible EF JSON column conventions and custody index migration; corrected core test fixtures/contracts and live smoke expectations. API tests 267 passed/2 native OCR skipped; SQL smoke 362/362; live API contracts 24/24; frontend unit tests 258 passed/30 skipped; frontend/API Release builds passed. No `[CI]` marker, so heavy GitHub Actions jobs are not requested by this commit. | Batch 130; manually exercise issue/return replay and partial return, digitization worklist progress, OCR rerun progress and correction preservation, and Studio scan/review/build flows. Full visual redesign acceptance remains open. |
 | `77cb4fa` + `f003b52` `ci(api): add marker-gated SQL contract lane (BE-18)` | BE-18 | Added a marker-gated SQL Server 2022 live API contract job; configures migrations/demo seed/all feature groups, starts Release API, requires the live contract runner and emits API logs on failure. Frontend and API Release builds passed. No CI/tests/SQL/browser checks. | Batch 129; verify marker/no-marker behavior, clean SQL startup, migrations, non-skippable live suite, failure diagnostics and process cleanup. |
 | `2968fa7` `fix(barcodes): add file-only preview access (FE-21)` | FE-21 | File-only barcode preview now has a dedicated `files.view` endpoint with barcode feature gate; preview-only UI avoids print-job and location reads/actions. Frontend/API builds passed; Luna high review found no blocker. No tests, SQL, HTTP or browser checks. | Batch 128; verify files.view-only, print-capable, denied and feature-off profiles, API denial boundaries and retry/404 distinction. |
 | `90d21b9` `fix(navigation): align issue desk access (FE-17)` | FE-17 | `/issue` route, sidebar and mobile quick tab share the `issue.issue` or `issue.return` gate; `/return` remains return-only. Frontend build passed (5,287 modules; existing warnings). Luna high review found no route mismatch. No tests/browser/role checks. | See Batch 127; verify issue-only, return-only, both/neither, deep links, mobile and server enforcement. |
