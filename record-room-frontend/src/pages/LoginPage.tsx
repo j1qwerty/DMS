@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -23,6 +23,7 @@ const DEMO_ACCOUNTS: Array<{ userName: string; role: string }> = [
   { userName: 'operator', role: 'Operator' },
   { userName: 'employee', role: 'Employee' },
 ];
+const API_DEMO_PASSWORD = 'Demo@12345';
 
 /**
  * Web sign-in with a user name and password.
@@ -35,7 +36,26 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = safeReturnPath((location.state as { from?: unknown } | null)?.from);
-  const showDemoAccounts = dataSource === 'local';
+  const [showDemoAccounts, setShowDemoAccounts] = useState(dataSource === 'local');
+  const demoPassword = dataSource === 'local' ? service.auth.demoPassword : API_DEMO_PASSWORD;
+
+  useEffect(() => {
+    if (dataSource === 'local') return;
+
+    let active = true;
+    void service.config
+      .info()
+      .then((info) => {
+        if (active) setShowDemoAccounts(info.demoMode);
+      })
+      .catch(() => {
+        if (active) setShowDemoAccounts(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [service]);
 
   const [userName, setUserName] = useState('');
   const [password, setPassword] = useState('');
@@ -46,13 +66,12 @@ export function LoginPage() {
 
   if (session.get()) return <Navigate to={from} replace />;
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const signIn = async (name: string, secret: string) => {
     if (pending) return;
     setError(null);
     setPending(true);
     try {
-      const result = await service.auth.signIn(userName.trim(), password);
+      const result = await service.auth.signIn(name.trim(), secret);
       if (result.ok) navigate(from, { replace: true });
       else setError(result.error);
     } catch (cause) {
@@ -62,10 +81,16 @@ export function LoginPage() {
     }
   };
 
-  const fillDemo = (name: string) => {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void signIn(userName, password);
+  };
+
+  const loginDemo = (name: string) => {
     setUserName(name);
-    setPassword(service.auth.demoPassword);
+    setPassword(demoPassword);
     setError(null);
+    void signIn(name, demoPassword);
   };
 
   return (
@@ -192,17 +217,16 @@ export function LoginPage() {
             <div className="mt-8 rounded-xl border border-dashed border-base p-4">
               <p className="text-[13px] font-semibold">Demo accounts</p>
               <p className="muted mt-1 text-xs leading-5">
-                Tap one to fill the local demo form. Password:{' '}
-                <span className="mono font-medium text-[var(--rr-text)]">
-                  {service.auth.demoPassword}
-                </span>
+                Choose a role to sign in with its demo account. Password:{' '}
+                <span className="mono font-medium text-[var(--rr-text)]">{demoPassword}</span>
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {DEMO_ACCOUNTS.map((account) => (
                   <button
                     key={account.userName}
                     type="button"
-                    onClick={() => fillDemo(account.userName)}
+                    onClick={() => loginDemo(account.userName)}
+                    disabled={pending}
                     className="focus-ring min-h-10 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-left text-[13px] hover:bg-[var(--rr-surface-2)]"
                   >
                     <span className="font-semibold">{account.userName}</span>
