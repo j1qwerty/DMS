@@ -698,6 +698,12 @@ public sealed class RecordFileDocumentsService(
         {
             // Corrected markers remain authoritative for pre-provenance manual edits.
             if (corrected.Contains(page)) sources[page] = "manual";
+            // Page-level provenance was added after attachment OCR was already
+            // persisted. OcrProcessedAt proves those older saved pages came from
+            // an OCR pass, so do not classify them as unknown and block reruns.
+            else if (document.OcrProcessedAt is not null
+                && sources.GetValueOrDefault(page) != "manual")
+                sources[page] = "machine";
             else if (!sources.TryGetValue(page, out var source)
                 || source is not ("machine" or "manual" or "legacy_unknown"))
                 sources[page] = "legacy_unknown";
