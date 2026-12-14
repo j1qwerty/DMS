@@ -176,6 +176,7 @@ public static class Registry
                 a.At,
                 a.ActorId,
                 a.Mime,
+                a.ParentId, a.SourceOnly, a.Review,
                 a.Provenance
             }).ToListAsync(),
             events = await w.Db.Set<Change>().Where(e => e.EntryId == id).OrderByDescending(e => e.Id)
@@ -308,12 +309,14 @@ public static class Registry
             var files = w.Db.Assets.Where(x => x.EntryId == id && x.Current);
             Check(await files.AnyAsync() && !await files.AnyAsync(a => a.State != "Completed" || a.Count == null || a.Count == 0), "Wait for document processing");
             if (action != "capture") await Validate(w, r, true);
+            if(action=="submit")Check(!await files.AnyAsync(a=>a.Review=="Rejected"),"Rework the rejected PDF before submitting");
+            if (action == "approve") Check(!await files.AnyAsync(a=>a.Review!="Original"&&a.Review!="Approved"),"Review the published PDF before record verification");
             if (action == "approve") Check(b.Quality && b.Metadata && b.Pages && !await files.AnyAsync(a => a.Pages.Any(p => p.Review == "Rejected")), "Complete the review checklist");
         }
         if (action is "approve" or "reject" or "rework")
         {
             w.Need(r.Maker != w.User.Id && !await w.Db.Set<Change>().AnyAsync(x => x.EntryId == id && x.ActorId == w.User.Id &&
-                (x.Action == "edit" || x.Action == "upload" || x.Action == "index" || x.Action == "submit" || x.Action == "correct")));
+                (x.Action == "publish" || x.Action == "edit" || x.Action == "upload" || x.Action == "index" || x.Action == "submit" || x.Action == "correct")));
             w.Db.Add(new Notice { StaffId = r.Maker, EntryId = id, Message = r.Number + " · " + next + " " + reason });
         }
         if (action == "delete") { Check(r.BatchId == null && r.Physical == "Available" && r.Shelf == null); r.Deleted = true; }

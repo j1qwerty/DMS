@@ -25,7 +25,7 @@ public static class Setup
         await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER fixed_number ON Records AFTER UPDATE AS IF UPDATE([Number]) THROW 51001, 'Immutable number', 1;");
         db.Add(config);
         const string read = "dashboard.view records.view documents.preview";
-        const string make = " records.create records.edit records.index records.submit documents.capture documents.correct documents.retry batches.view";
+        const string make = " records.create records.edit records.index records.submit documents.capture studio.edit studio.publish documents.correct documents.retry batches.view";
         const string verify = " verification.view review.approve review.reject review.rework documents.review";
         const string deliver = " delivery.view delivery.queue delivery.run delivery.retry delivery.confirm";
         const string manage = " users.view users.manage users.lock users.reset masters.manage templates.manage batches.manage batches.assign records.archive records.restore records.delete records.import reports.view reports.export locations.view locations.manage employees.manage issue.view issue.issue issue.return custody.manage barcode.view barcode.print";

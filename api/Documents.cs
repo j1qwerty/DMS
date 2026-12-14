@@ -3,7 +3,7 @@ using UglyToad.PdfPig;
 
 public static class Documents
 {
-    public record Finish(string Name, string Mime, string Sha, long Bytes, int Version, int? Replaces, int? BatchId, string? Provenance);
+    public record Finish(string Name, string Mime, string Sha, long Bytes, int Version, int? Replaces, int? BatchId, string? Provenance, bool SourceOnly=false);
     public record PageEdit(int Version, int RecordVersion, string? Text, string? Review);
     public record Retry(int Version, int RecordVersion, int? Page = null);
     public static void Remember(Work w,Asset asset,Leaf leaf,string origin,string text,string boxes)
@@ -110,7 +110,7 @@ public static class Documents
     {
         var r = await w.Record(id);
         var prior = await w.Db.Assets.FirstOrDefaultAsync(x => x.Request == key && x.EntryId == id && x.ActorId == w.User.Id);
-        if (prior != null) return new { prior.Id, r.Version };
+        if (prior != null) return new { prior.Id, r.Version, prior.Count };
         Match(r, b.Version); Check(r.BatchId == b.BatchId, "Assignment changed", 409); await Registry.Editable(w, r, true);
         Check(key != Guid.Empty && b.Bytes > 0 && b.Bytes <= w.C.MaxBytes && b.Name == Path.GetFileName(b.Name) && b.Name.Length is > 0 and <= 200 && !b.Name.Any(char.IsControl));
         var ext = Path.GetExtension(b.Name).TrimStart('.').ToLowerInvariant();
@@ -142,6 +142,7 @@ public static class Documents
             Check(count is > 0 and <= 3000);
         }
         catch (Exception) { throw new Problem("Unreadable or invalid document"); }
+        if(b.SourceOnly){w.Need(w.Can("studio.edit"));Check(b.Replaces==null);}
         int edition = 1;
         if (b.Replaces != null)
         {
@@ -157,7 +158,8 @@ public static class Documents
             EntryId = id,
             ActorId = w.User.Id,
             Edition = edition,
-            ParentId = b.Replaces,
+            ParentId = b.Replaces, SourceOnly=b.SourceOnly, Current=!b.SourceOnly,
+            Review=b.Replaces!=null&&mime=="application/pdf"?"Pending":"Original",
             Bytes = b.Bytes,
             Sha = sha,
             Count = count,
@@ -167,14 +169,16 @@ public static class Documents
             Provenance = b.Provenance ?? ""
         };
         var dest = PathOf(w.Env, a); Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        File.Copy(path, dest);
+        File.Copy(path, dest);w.AfterRollback=()=>File.Delete(dest);
         try
         {
             Check(await Hash(dest) == sha, "Checksum mismatch");
-            w.Db.Add(a); Registry.Track(w, r, "upload", "In Progress", "", true); await w.Db.SaveChangesAsync(); await Operations.Progress(w, r);
+            w.Db.Add(a);
+            if(!b.SourceOnly)Registry.Track(w, r, "upload", "In Progress", "", true);
+            await w.Db.SaveChangesAsync(); if(!b.SourceOnly)await Operations.Progress(w, r);
         }
         catch { File.Delete(dest); throw; }
         w.Detail = Pack(new { r.Number, a.Id, a.Sha, a.Edition }); w.AfterCommit = () => File.Delete(path);
-        return new { a.Id, r.Version };
+        return new { a.Id, r.Version, a.Count };
     }
 }

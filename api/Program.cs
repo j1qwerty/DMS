@@ -47,7 +47,7 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
         op.Responses ??= new();
         foreach (var (code, text) in new[] { ("400", "Invalid data"), ("401", "Sign in again"), ("403", "Permission denied"), ("404", "Unavailable"), ("409", "Stale revision or duplicate") })
             op.Responses.TryAdd(code, new OpenApiResponse { Description = text });
-        if (op != path.Value.Operations.GetValueOrDefault(HttpMethod.Get))
+        if (!path.Value.Operations.TryGetValue(HttpMethod.Get,out var get) || op != get)
         {
             op.Parameters ??= []; op.Parameters.Add(new OpenApiParameter { Name = "X-Dms", In = ParameterLocation.Header, Required = true, Schema = new OpenApiSchema { Type = JsonSchemaType.String, Default = System.Text.Json.Nodes.JsonValue.Create("1") } });
         }
@@ -56,6 +56,7 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
 }));
 builder.Services.AddHostedService<ReaderWorker>();
 var app = builder.Build();
+if(OperatingSystem.IsWindows())PdfSharp.Fonts.GlobalFontSettings.UseWindowsFontsUnderWindows=true;
 if (args.Contains("--init"))
 {
     using var scope = app.Services.CreateScope();
@@ -77,7 +78,7 @@ app.MapScalarApiReference();
 app.MapGet("/health", async (Db db) => await db.Database.CanConnectAsync() ? Results.Ok() : Results.StatusCode(503));
 app.MapHub<Pulse>("/pulse").RequireAuthorization();
 var api = app.MapGroup("/api").AddEndpointFilter(Work.Handle);
-Identity.Map(api); Admin.Map(api); Registry.Map(api); Documents.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
+Identity.Map(api); Admin.Map(api); Registry.Map(api); Documents.Map(api); Studio.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
 app.MapFallbackToFile("index.html");
 app.Run();
 
@@ -122,7 +123,9 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
     public IQueryable<Entry> Visible => db.Records.Where(x => !x.Deleted && (Dept == null || x.Department == Dept));
     public int? TargetDept;
     public string Detail = "";
+    public string? EventName;
     public Action? AfterCommit;
+    public Action? AfterRollback;
     public bool Forced => User.First || (C.ExpiryDays > 0 && User.Changed.AddDays(C.ExpiryDays) <= Now);
     public async Task<Entry> Record(int id)
     {
@@ -177,7 +180,7 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
             }
             var response = await next(call);
             var code = (response as IStatusCodeHttpResult)?.StatusCode ?? 200;
-            w.Log(action, target, code, ctx.TraceIdentifier);
+            w.Log(w.EventName??action, target, code, ctx.TraceIdentifier);
             await db.SaveChangesAsync(); await tx.CommitAsync();
             try { w.AfterCommit?.Invoke(); } catch (IOException) { }
             if (write && code < 400 && gate.Key is not ("session" or "public" or "signed"))
@@ -187,6 +190,7 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
         catch (Exception ex)
         {
             await tx.RollbackAsync(); db.ChangeTracker.Clear();
+            try{w.AfterRollback?.Invoke();}catch(IOException){}
             var p = ex switch
             {
                 Problem problem => problem,

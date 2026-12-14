@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import PageStrip,{reordered} from './PageStrip'
 import { Link } from 'react-router-dom';
 import { Camera, RotateCw, ArrowUp, ArrowDown, Copy, Trash2, Undo } from 'lucide-react';
 import {
@@ -157,7 +158,7 @@ function Studio({ r }: { r: Detail }) {
     [show, camera] = useState(false);
   const [preview, render] = useState(''),
     [error, fail] = useState(''),
-    [retake, replace] = useState(false);
+    [retake, replace] = useState(false),[insert,inserting]=useState(false);
   const current = pages[index],
     urls = useRef<string[]>([]);
   const map = catalog.masters.some((m) => m.id === r.size && m.code === 'A0');
@@ -221,6 +222,7 @@ function Studio({ r }: { r: Detail }) {
       if (retake && current) {
         list.splice(index, 1, ...scans);
         replace(false);
+      } else if(insert&&current){list.splice(index,0,...scans);inserting(false);
       } else {
         select(list.length);
         list.push(...scans);
@@ -280,6 +282,7 @@ function Studio({ r }: { r: Detail }) {
             )}
           </Tip>
         </div>
+        {current&&<div className="row"><Button variant={insert?'soft':'outline'} onClick={()=>{inserting(!insert);replace(false)}}>{t('Insert before','पहले जोड़ें')}</Button><Button variant={retake?'soft':'outline'} onClick={()=>{replace(!retake);inserting(false)}}>{t('Replace from file','फ़ाइल से बदलें')}</Button>{insert&&<small>{t('Next import goes before this page.','अगला आयात इस पृष्ठ से पहले होगा।')}</small>}</div>}
         {retake && (
           <p>{t('Next capture replaces the selected page.', 'अगली फ़ोटो चुना गया पृष्ठ बदलेगी।')}</p>
         )}
@@ -287,17 +290,7 @@ function Studio({ r }: { r: Detail }) {
         {error && <ErrorBox error={error} />}
         {current && (
           <>
-            <div className="tabs">
-              {pages.map((p, i) => (
-                <button
-                  key={p.id}
-                  className={index === i ? 'active' : ''}
-                  onClick={() => select(i)}
-                >
-                  {i + 1}
-                </button>
-              ))}
-            </div>
+            <PageStrip pages={pages} index={index} select={select} id={p=>p.id} move={(from,to)=>{set(reordered(pages,from,to));select(to)}} render={p=><img draggable={false} src={p.view} alt="" style={{transform:'rotate('+(p.turns*90)+'deg)'}}/>}/>
             <div className="row">
               <Button
                 variant="outline"
@@ -341,7 +334,7 @@ function Studio({ r }: { r: Detail }) {
               <Button
                 variant="outline"
                 onClick={() => {
-                  replace(!retake);
+                  inserting(false);replace(!retake);
                   camera(!retake);
                 }}
               >

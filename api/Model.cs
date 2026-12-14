@@ -238,6 +238,15 @@ public class TextRevision : Row
     public string Text { get; set; } = "";
     public string Boxes { get; set; } = "[]";
 }
+[Index(nameof(AssetId),IsUnique=true)]
+public class LayoutDraft : Versioned
+{
+    public int AssetId {get;set;}
+    public string Layout {get;set;}="[]";
+    public string Undo {get;set;}="";
+    public string Redo {get;set;}="";
+    public int Editor {get;set;}
+}
 public class Batch : Versioned
 {
     public string Name { get; set; } = "";
@@ -340,10 +349,10 @@ public class Db(DbContextOptions<Db> options) : DbContext(options)
         Link<Entry, Batch>("BatchId"); Link<Entry, Place>("Shelf"); Link<Entry, Staff>("Maker");
         Link<Batch, Staff>("Operator"); Link<Batch, Master>("Institution"); Link<Notice, Staff>("StaffId");
         Link<Place, Place>("Parent"); Link<Receipt, Employee>("EmployeeId"); Link<Line, Entry>("EntryId"); Link<Delivery, Entry>("EntryId");
+        Link<TextRevision,Asset>("AssetId"); Link<Asset,Asset>("ParentId");
+        Link<LayoutDraft,Asset>("AssetId");
         foreach (var e in b.Model.GetEntityTypes()) foreach (var fk in e.GetForeignKeys()) fk.DeleteBehavior = DeleteBehavior.NoAction;
         b.Entity<Audit>().ToTable("Audit", x => x.UseSqlOutputClause(false));
-        Link<TextRevision,Asset>("AssetId");
-        Link<Asset,Asset>("ParentId");
         b.Entity<TextRevision>().ToTable("TextRevisions", x=>x.UseSqlOutputClause(false));
         b.Entity<Change>().ToTable("Changes", x => x.UseSqlOutputClause(false));
         b.Entity<Operation>().ToTable("Operations", x => x.UseSqlOutputClause(false));
