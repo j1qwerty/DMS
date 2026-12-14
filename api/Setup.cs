@@ -16,7 +16,10 @@ public static class Setup
     };
     public static async Task Install(Db db, IConfiguration env)
     {
-        var password = env["BootstrapPassword"] ?? "";
+        var password = env["BootstrapPassword"];
+        if (string.IsNullOrEmpty(password) && string.Equals(env["ASPNETCORE_ENVIRONMENT"], "Development", StringComparison.OrdinalIgnoreCase))
+            password = "Bootstrap@123";
+        password ??= "";
         var config = new Config(); Identity.Policy(config, password);
         if (!await db.Database.EnsureCreatedAsync()) throw new InvalidOperationException("Use an empty dedicated catalog. Refusing to initialize an existing schema.");
         await using var tx = await db.Database.BeginTransactionAsync();

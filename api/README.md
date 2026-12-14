@@ -26,6 +26,8 @@ For an already installed local catalog, do not run `--init` again. Set `ASPNETCO
 
 Run the installer once on an empty database. It creates the base schema and a separate bootstrap Super Admin who changes their password at first sign-in. Then leave the API running and start Vite from `web/` with `pnpm dev`. Open [the sign-in screen](http://localhost:5173/). If Vite shows `ECONNREFUSED` for `/api/demo-accounts`, wait for the API to report that it is listening on port 5299 and click **Retry** on the login page.
 
+When `--init` runs in Development without `BootstrapPassword`, it uses the local-only default `Bootstrap@123`. The bootstrap login is `BootstrapLogin` or `admin` when unset. Change this password at first sign-in; set a private `BootstrapPassword` in `.env` to use a different initial password. This fallback is disabled outside Development.
+
 With `EnableDemoAccounts=true` in Development, the API seeds these local demo identities and presents their credentials on the Vite sign-in screen. Each card signs directly into the role. Previously changed passwords are preserved, and those accounts are omitted from the shortcut list.
 
 | Role | Username | Default password |
