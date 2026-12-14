@@ -43,6 +43,7 @@ public static class Setup
             UPDATE dbo.Masters SET En = 'e-Office upload pending', Hi = N'ई-ऑफिस अपलोड लंबित', Version = Version + 1
                 WHERE [Group] = 'Status' AND Code = 'Upload Pending' AND En = 'Upload Pending' AND Hi = N'अपलोड लंबित';
             """);
+        await Retention.Install(db);
         await tx.CommitAsync();
     }
     public static async Task Install(Db db, IConfiguration env)
@@ -57,6 +58,7 @@ public static class Setup
         foreach (var table in new[] { "Audit", "Changes", "Operations", "TextRevisions" })
             await db.Database.ExecuteSqlRawAsync($"CREATE TRIGGER [protect_{table}] ON [{table}] INSTEAD OF UPDATE, DELETE AS THROW 51000, 'Append only', 1;");
         await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER fixed_number ON Records AFTER UPDATE AS IF UPDATE([Number]) THROW 51001, 'Immutable number', 1;");
+        await Retention.Install(db);
         db.Add(config);
         const string read = "dashboard.view records.view documents.preview";
         const string make = " records.create records.edit records.index records.submit documents.capture studio.edit studio.publish documents.correct documents.retry batches.view";

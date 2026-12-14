@@ -106,7 +106,7 @@ public static class Operations
         var b = Found(await w.Db.Set<Batch>().FindAsync(r.BatchId));
         if (b.Status is "Cancelled" or "On Hold") return;
         var states = await w.Db.Records.Where(x => x.BatchId == b.Id && !x.Deleted).Select(x => x.Status).ToListAsync();
-        var next = states.All(s => s is "Verified" or "Upload Pending" or "Uploaded" or "Archived") ? "Completed" :
+        var next = states.Count == 0 ? "In Progress" : states.All(s => s is "Verified" or "Upload Pending" or "Uploaded" or "Archived") ? "Completed" :
             states.All(s => s is "Pending Verification" or "Verified" or "Upload Pending" or "Uploaded" or "Archived") ? "Ready for Review" : "In Progress";
         if (next != b.Status) { b.Status = next; Event(w, "Batch", b.Id, b.Department, next, r.Number); }
         b.Version++;
@@ -156,13 +156,14 @@ public static class Operations
         }
         else
         {
-            Check(d.Status == "Pending"); d.Status = "In Progress"; d.Attempts++; d.Version++;
+            Check(d.Status == "Pending"); d.Status = "In Progress"; d.Attempts++; d.Version++; r.Version++;
             await w.Db.SaveChangesAsync();
             if (d.Mode is "REST API" or "SFTP")
             {
                 try { await Send(w, d, r); } catch (Exception) { d.Status = "Failed"; d.Error = "Delivery uncertain. Reconcile before retry."; }
             }
         }
+        if (op is "retry" or "fail") r.Version++;
         d.Updated = Now; d.Version++; Event(w, "Delivery", id, r.Department, d.Status, Pack(new { d.Attempts, d.Error, b.Reference }));
     }
     static async Task<FileStream> Package(Work w, Delivery d, Entry r)

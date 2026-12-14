@@ -105,6 +105,7 @@ public static class Identity
         w.C.IdleMinutes,
         w.C.Language,
         w.C.MaxBytes,
+        w.C.RetentionDays,
         w.C.Types,
         w.Session.Seen,
         flags = new { w.C.Physical, w.C.Barcode, w.C.Maps, w.C.Delivery },

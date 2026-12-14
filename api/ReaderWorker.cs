@@ -25,7 +25,8 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
     async Task<bool> Run(Work w, CancellationToken stop)
     {
         var db = w.Db; var stale = Now.AddMinutes(-10);
-        var a = await db.Assets.Where(x => x.State == "Queued" || x.State == "Running" && x.Heartbeat < stale).OrderBy(x => x.Id).FirstOrDefaultAsync(stop);
+        var a = await db.Assets.Where(x => (x.State == "Queued" || x.State == "Running" && x.Heartbeat < stale)
+            && db.Records.Any(r => r.Id == x.EntryId && !r.Deleted)).OrderBy(x => x.Id).FirstOrDefaultAsync(stop);
         if (a == null) return false;
         a.Version++; a.State = "Running"; a.Heartbeat = Now; await db.SaveChangesAsync(stop);
         var entry = await db.Records.SingleAsync(e => e.Id == a.EntryId, stop);

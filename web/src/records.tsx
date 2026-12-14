@@ -7,6 +7,8 @@ import {
   Download,
   Eye,
   ChevronLeft,
+  Trash2,
+  Undo2,
   Pencil,
   ScanLine,
   FileText,
@@ -37,6 +39,7 @@ import {
   type Column,
   type Page,
 } from './core';
+import { toast } from 'sonner';
 import { Upload } from './upload';
 const Studio = lazy(() => import('./Studio'));
 const Viewer = lazy(() => import('./Viewer')),
@@ -124,7 +127,59 @@ const queryString = (values: Record<string, string | number>) =>
   new URLSearchParams(Object.entries(values).map(([k, v]) => [k, String(v)])).toString();
 export default function Records({ area = 'records' }: { area?: Area }) {
   const id = Number(useLocation().pathname.split('/')[2]);
-  return id ? <RecordPage id={id} /> : <Register area={area} />;
+  const { params } = useParamsState();
+  const {can}=useApp();
+  if(id) return <RecordPage id={id}/>;
+  if(area!=='records'||!(can('records.delete')||can('records.restore'))) return <Register area={area}/>;
+  const deleted = params.get('tab')==='deleted';
+  return <>
+    <div className="tabs">
+      <Link className={!deleted?'active':''} to="/records">{t('All documents','सभी दस्तावेज़')}</Link>
+      <Link className={deleted?'active':''} to="/records?tab=deleted">{t('Deleted','हटाए गए')}</Link>
+    </div>
+    {deleted ? <Deleted/> : <Register area={area}/>}
+  </>;
+}
+type DeletedRow = RecordRow & {deletedAt:string;expires:string;deletion?:{actor:string;reason:string}};
+function Removal({row,recover=false,close,done}:{row:RecordRow;recover?:boolean;close:()=>void;done:()=>void}) {
+  const {user}=useApp();
+  const action = recover ? t('Restore document','दस्तावेज़ बहाल करें') : t('Move to Deleted','हटाए गए में भेजें');
+  return <Modal title={action} close={close}>
+    <Form action={action} submit={async (d)=>{
+      const reason=String(d.get('reason')??'').trim();
+      if(!reason) throw Error(t('A reason is required','कारण आवश्यक है'));
+      await save('/records/'+row.id+(recover?'/recover':'/delete'),{version:row.version,reason});
+      toast.success(recover?t('Document restored','दस्तावेज़ बहाल हुआ'):t('Moved to Deleted','हटाए गए में भेजा गया'));
+      done();
+    }}>
+      <strong>{row.title} · {row.number}</strong>
+      <p>{recover?t('All files and versions will return to the previous workflow stage.','सभी फ़ाइलें और संस्करण पिछली स्थिति में वापस आएँगे।'):t('This removes the entire record, including its documents, maps and earlier versions. Recovery is available for ','यह पूरा अभिलेख, मानचित्र और पुराने संस्करण हटाता है। बहाली की अवधि ')+user.retentionDays+t(' days. After that, files are permanently deleted.',' दिन है। इसके बाद फ़ाइलें स्थायी रूप से मिट जाएँगी।')}</p>
+      <Field label={recover?t('Reason for restoring *','बहाली का कारण *'):t('Reason for deletion *','हटाने का कारण *')}>
+        <textarea name="reason" rows={3} maxLength={1000} required/>
+      </Field>
+    </Form>
+  </Modal>
+}
+function Deleted(){
+  const {params,change,url}=useParamsState(),{can}=useApp();
+  const query=useRead<Page<DeletedRow>>('/records/deleted'+url);
+  const [row,select]=useState<DeletedRow>();
+  return <div className="stack">
+    <Header title={t('Deleted documents','हटाए गए दस्तावेज़')} sub={t('Restore a document before its deadline to recover all its versions.','सभी संस्करण बहाल करने के लिए अंतिम तारीख से पहले दस्तावेज़ बहाल करें।')} />
+    <form className="row" key={url} onSubmit={e=>{e.preventDefault();change({q:String(new FormData(e.currentTarget).get('q')??'')})}}>
+      <input className="grow" name="q" aria-label={t('File name or record number','फ़ाइल का नाम या अभिलेख संख्या')} defaultValue={params.get('q')??''} placeholder={t('File name or record number','फ़ाइल का नाम या अभिलेख संख्या')}/>
+      <Button type="submit"><Search/>{t('Search','खोजें')}</Button>
+    </form>
+    <Load query={query}>{p=><DataTable rows={p.items} page={p} identify={r=>r.id} columns={[
+      [t('File name','फ़ाइल का नाम'),r=><><b>{r.title}</b><small>{r.number}</small></>],
+      [t('Status','स्थिति'),r=><Badge value={r.status}/>],
+      [t('Deleted by','हटाने वाला'),r=><>{r.deletion?.actor}<small>{fmt(r.deletedAt)}</small></>],
+      [t('Reason','कारण'),r=>r.deletion?.reason],
+      [t('Restore before','बहाली की समय सीमा'),r=>fmt(r.expires)],
+      [t('Actions','कार्य'),r=>Date.parse(r.expires)<=Date.now()?t('Expired','अवधि समाप्त'):can('records.restore')?<Button variant="outline" onClick={()=>select(r)}><Undo2/>{t('Restore','बहाल करें')}</Button>:null]
+    ]}/>}</Load>
+    {row&&<Removal row={row} recover close={()=>select(undefined)} done={()=>select(undefined)}/>}
+  </div>
 }
 export function Filters({ area }: { area: Area }) {
   const { params, set } = useParamsState(),
@@ -259,6 +314,7 @@ function Register({ area }: { area: Area }) {
   const { can, flags, label, person } = useApp(),
     { params, change } = useParamsState(),
     nav = useNavigate();
+  const [removing,remove]=useState<RecordRow>();
   const q = useRead<Page<RecordRow> & { hits: Hit[] }>(recordQuery(params, area)),
     [selected, select] = useState<number[]>([]);
   const title = {
@@ -411,6 +467,7 @@ function Register({ area }: { area: Area }) {
                         <Download />
                       </Action>
                     )}
+                    {area==='records' && can('records.delete') && <Button variant="ghost" aria-label={t('Delete','हटाएँ')+' '+r.number} title={t('Delete','हटाएँ')} onClick={()=>remove(r)}><Trash2/></Button>}
                     <Link aria-label={t('Details', 'विवरण')} to={base + r.id}>
                       <ArrowRight />
                     </Link>
@@ -439,6 +496,7 @@ function Register({ area }: { area: Area }) {
           }}
         </Load>
       </div>
+      {removing && <Removal row={removing} close={()=>remove(undefined)} done={()=>{select(selected.filter(id=>id!==removing.id));remove(undefined)}}/>}
       {params.has('new') && (
         <Editor
           close={() => change({ new: '' })}
@@ -648,7 +706,6 @@ function RecordBody({ r }: { r: Detail }) {
     ['archive', 'records.archive', ['Uploaded'], t('Archive', 'संग्रहित करें')],
     ['restore', 'records.restore', ['Archived'], t('Restore', 'बहाल करें')],
     ['reopen', 'records.restore', ['Verified', 'Rejected', 'Indexed'], t('Reopen', 'पुनः खोलें')],
-    ['delete', 'records.delete', ['Draft'], t('Delete', 'हटाएँ')],
   ];
   const studio = r.files.find((f) => f.id === Number(params.get('studio')));
   const review = r.files.find((f) => dialog === 'pdf-' + f.id);
@@ -702,6 +759,7 @@ function RecordBody({ r }: { r: Detail }) {
             {t('Edit', 'संपादन')}
           </Button>
         )}
+        {can('records.delete') && <Button variant="danger" onClick={()=>show('delete')}><Trash2/>{t('Delete','हटाएँ')}</Button>}
         {commands
           .filter(
             ([op, key, states]) =>
@@ -711,7 +769,7 @@ function RecordBody({ r }: { r: Detail }) {
             <Button
               key={op}
               variant={
-                ['delete', 'reject'].includes(op)
+                op === 'reject'
                   ? 'danger'
                   : ['rework', 'reopen'].includes(op)
                     ? 'outline'
@@ -931,6 +989,7 @@ function RecordBody({ r }: { r: Detail }) {
         </Modal>
       )}
       {dialog === 'edit' && <Editor r={r} close={close} done={close} />}
+      {dialog==='delete' && <Removal row={r} close={close} done={()=>nav('/records',{replace:true})}/>}
       {command && (
         <Modal title={command[3]} close={close}>
           <Form
@@ -944,7 +1003,6 @@ function RecordBody({ r }: { r: Detail }) {
                 pages: d.has('pages'),
               });
               close();
-              if (dialog === 'delete') nav('/records');
             }}
           >
             <p>
@@ -964,7 +1022,7 @@ function RecordBody({ r }: { r: Detail }) {
             <Field label={t('Remarks', 'टिप्पणी')}>
               <textarea
                 name="reason"
-                required={['reject', 'rework', 'restore', 'reopen', 'delete'].includes(dialog)}
+                required={['reject', 'rework', 'restore', 'reopen'].includes(dialog)}
               />
             </Field>
           </Form>

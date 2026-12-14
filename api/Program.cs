@@ -65,6 +65,7 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
     return Task.CompletedTask;
 }));
 builder.Services.AddHostedService<ReaderWorker>();
+builder.Services.AddHostedService<Retention>();
 var app = builder.Build();
 if (OperatingSystem.IsWindows()) PdfSharp.Fonts.GlobalFontSettings.UseWindowsFontsUnderWindows = true;
 if (args.Contains("--init"))
@@ -120,7 +121,7 @@ app.MapGet("/api/demo-accounts", async (DemoAccess access, Db db, HttpContext co
         : Results.NotFound()).AllowAnonymous();
 app.MapHub<Pulse>("/pulse").RequireAuthorization();
 var api = app.MapGroup("/api").AddEndpointFilter(Work.Handle);
-Identity.Map(api); Admin.Map(api); Activities.Map(api); Registry.Map(api); Documents.Map(api); Studio.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
+Identity.Map(api); Admin.Map(api); Activities.Map(api); Registry.Map(api); Retention.Map(api); Documents.Map(api); Studio.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
 app.MapFallbackToFile("index.html");
 app.Run();
 

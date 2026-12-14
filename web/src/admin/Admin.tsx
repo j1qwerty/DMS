@@ -12,6 +12,9 @@ import {
   Load,
   Modal,
   Select,
+  Switch,
+  ErrorBox,
+  message,
   Tip,
   save,
   t,
@@ -527,7 +530,7 @@ function Settings() {
     ['Session', 'jwtMinutes', 'idleMinutes', 'sessionHours'],
     ['Record number', 'prefix'],
     ['Capture & storage', 'types', 'maxBytes', 'folder', 'ocr', 'engine'],
-    ['Workflow', 'reopen'],
+    ['Workflow', 'reopen', 'retentionDays'],
     ['Integration', 'mode', 'destination', 'timeout', 'attempts'],
     ['Visibility', 'maps', 'physical', 'barcode', 'delivery'],
     ['Interface & operations', 'language', 'reportRows', 'backupHour'],
@@ -538,77 +541,81 @@ function Settings() {
     ocr: ['eng', 'hin', 'eng+hin'],
     engine: ['Tesseract', 'PaddleOCR'],
   };
-  const [open, set] = useState(false);
+  const labels:Record<string,string> = {
+    complex:t('Require mixed characters in passwords','पासवर्ड में अलग-अलग प्रकार के अक्षर आवश्यक'),
+    reopen:t('Allow reopening reviewed records','समीक्षित अभिलेख फिर खोलें'),
+    maps:t('A0 map attachments','A0 मानचित्र संलग्नक'),
+    physical:t('Physical record room','भौतिक अभिलेख कक्ष'),
+    barcode:t('Barcode tools','बारकोड उपकरण'), delivery:t('e-Office uploads','ई-ऑफिस अपलोड'),
+    retentionDays:t('Keep deleted documents (days)','हटाए गए दस्तावेज़ रखने के दिन'),
+    minLength:'Minimum password length',expiryDays:'Password expiry (days)',history:'Previous passwords to remember',failLimit:'Failed sign-in limit',lockMinutes:'Lock duration (minutes)',jwtMinutes:'Access token lifetime (minutes)',idleMinutes:'Idle timeout (minutes)',sessionHours:'Maximum session (hours)',prefix:'Number format',types:'Allowed file extensions',maxBytes:'Maximum file size (bytes)',folder:'Storage folder',ocr:'OCR languages',engine:'Recognition engine',mode:'Delivery method',destination:'Destination profile',timeout:'Timeout (seconds)',attempts:'Maximum attempts',language:'Default language',reportRows:'Report row limit',backupHour:'Backup hour (0–23)'
+  };
+  const [open, set] = useState<Values>();
+  const [pending,busy]=useState(''),[error,fail]=useState('');
+  async function toggle(data:Values,k:string,value:boolean){
+    if(pending || !confirm(labels[k] + ' · ' + (value ? t('Turn on?', 'चालू करें?') : t('Turn off?', 'बंद करें?')))) return;
+    busy(k);fail('');
+    try {
+      await save('/settings',{...data,[k]:value},'PUT');
+      await q.refetch();
+      toast.success(t('Settings saved','सेटिंग सहेजी गई'));
+    } catch(e) { fail(message(e)); } finally { busy(''); }
+  }
   return (
     <Load query={q}>
       {(data) => (
         <div className="stack">
           <div className="spread">
-            <p>
-              {t(
-                'Changes apply to new operations. Existing files retain their storage paths.',
-                'बदलाव नए कार्यों पर लागू होंगे। पुरानी फ़ाइलों का पथ वही रहेगा।',
-              )}
-            </p>
-            <Button onClick={() => set(true)}>{t('Edit settings', 'सेटिंग बदलें')}</Button>
+            <p>{t('Switches apply after confirmation. Use Edit settings to change values.', 'पुष्टि के बाद स्विच लागू होंगे। अन्य मान बदलने के लिए सेटिंग बदलें।')}</p>
+            <Button disabled={!!pending} onClick={() => set(data)}>{t('Edit settings', 'सेटिंग बदलें')}</Button>
           </div>
+          {error && <ErrorBox error={error} retry={()=>{fail('');void q.refetch()}}/>}
           <div className="grid2">
             {groups.map(([g, ...keys]) => (
               <section key={g} className="card stack">
                 <h2>{g}</h2>
                 {keys.map((k) => (
-                  <div className="spread" key={k}>
-                    {k}
-                    <b>{String(data[k])}</b>
+                  <div className="spread setting-line" key={k}>
+                    <span>{labels[k]}</span>
+                    {typeof data[k] === 'boolean' ? <Switch label={labels[k]} checked={Boolean(data[k])} disabled={!!pending} onChange={v=>void toggle(data,k,v)} /> : <b>{String(data[k]) || '—'}</b>}
                   </div>
                 ))}
               </section>
             ))}
           </div>
           {open && (
-            <Modal wide title={t('System settings', 'सिस्टम सेटिंग')} close={() => set(false)}>
+            <Modal wide title={t('System settings', 'सिस्टम सेटिंग')} close={() => set(undefined)}>
               <Form
                 confirmText={t('Apply these settings now?', 'अभी सेटिंग लागू करें?')}
                 submit={async (d) => {
-                  const body = { ...data };
+                  const body = { ...open };
                   for (const [, ...keys] of groups)
                     for (const k of keys)
-                      body[k] =
-                        typeof data[k] === 'boolean'
-                          ? d.has(k)
-                          : typeof data[k] === 'number'
-                            ? Number(d.get(k))
-                            : String(d.get(k));
+                      if (typeof open[k] !== 'boolean') body[k] = typeof open[k] === 'number' ? Number(d.get(k)) : String(d.get(k));
+                  if(Number(body.retentionDays)<Number(open.retentionDays) && !confirm(t('Shortening retention can permanently remove documents already in Deleted. Continue?', 'अवधि घटाने से पहले हटाई गई फ़ाइलें स्थायी रूप से मिट सकती हैं। जारी रखें?'))) return;
                   await save('/settings', body, 'PUT');
-                  set(false);
+                  set(undefined);
+                  toast.success(t('Settings saved','सेटिंग सहेजी गई'));
                 }}
               >
-                {groups.map(([name, ...keys]) => (
-                  <div key={name} className="stack">
+                {groups.map(([name, ...keys]) => {
+                  const inputs=keys.filter(k=>typeof open[k]!=='boolean');
+                  return inputs.length ? <div key={name} className="stack">
                     <h3>{name}</h3>
                     <div className="grid2">
-                      {keys.map((k) => (
-                        <Field key={k} label={k}>
-                          {typeof data[k] === 'boolean' ? (
-                            <input name={k} type="checkbox" defaultChecked={Boolean(data[k])} />
-                          ) : opts[k] ? (
-                            <Select
-                              name={k}
-                              defaultValue={String(data[k])}
-                              items={opts[k].map((v) => [v, v])}
-                            />
+                      {inputs.map((k) => (
+                        <Field key={k} label={labels[k]}>
+                          {opts[k] ? (
+                            <Select name={k} defaultValue={String(open[k])} items={opts[k].map((v) => [v, v])}/>
                           ) : (
-                            <input
-                              type={typeof data[k] === 'number' ? 'number' : 'text'}
-                              name={k}
-                              defaultValue={String(data[k])}
-                            />
+                            <input type={typeof open[k] === 'number' ? 'number' : 'text'} name={k} required={k!=='destination'} min={k==='retentionDays'?1:undefined} max={k==='retentionDays'?3650:undefined} defaultValue={String(open[k])}/>
                           )}
+                          {k==='retentionDays' && <small>{t('1–3650 days from deletion. Applies to documents already in Deleted.', 'हटाने की तारीख से 1–3650 दिन। पहले हटाए गए दस्तावेज़ों पर भी लागू।')}</small>}
                         </Field>
                       ))}
                     </div>
-                  </div>
-                ))}
+                  </div> : null;
+                })}
               </Form>
             </Modal>
           )}

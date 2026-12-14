@@ -39,6 +39,7 @@ export type Profile = {
   complex: boolean;
   types: string;
   maxBytes: number;
+  retentionDays: number;
   language: string;
 };
 export type Master = {
@@ -191,6 +192,13 @@ export function Button({
   variant?: 'primary' | 'outline' | 'ghost' | 'danger' | 'soft';
 }) {
   return <button type="button" {...props} className={'btn ' + variant + ' ' + className} />;
+}
+export function Switch({label, checked, onChange, disabled}:{
+  label:string; checked:boolean; onChange:(value:boolean)=>void; disabled?:boolean
+}) {
+  return <Button variant="ghost" className="setting-switch" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={()=>onChange(!checked)}>
+    {checked ? t('On','चालू') : t('Off','बंद')}<span aria-hidden="true"/>
+  </Button>
 }
 export function Tip({ children }: { children: ReactNode }) {
   return (

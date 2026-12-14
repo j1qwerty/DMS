@@ -13,7 +13,7 @@ public static class Admin
             templates = await w.Db.Set<Template>().ToListAsync(),
             people = await w.Db.Users.Where(u => w.Dept == null || u.Department == w.Dept || u.Id == w.User.Id)
                 .Select(u => new { u.Id, u.Name, u.Department, capture = u.Active && !u.Locked && u.Role.Active && u.Role.Grants.Any(g => g.Code == "documents.capture") }).ToArrayAsync(),
-            notices = await w.Db.Set<Notice>().Where(n => n.StaffId == w.User.Id && !n.Read).OrderByDescending(n => n.Id).Take(20).ToListAsync()
+            notices = await w.Db.Set<Notice>().Where(n => n.StaffId == w.User.Id && !n.Read && (n.EntryId == null || w.Visible.Any(r => r.Id == n.EntryId))).OrderByDescending(n => n.Id).Take(20).ToListAsync()
         }).Gate("signed");
         api.MapPost("/notices/{id:int}", async (Work w, int id) => { Found(await w.Db.Set<Notice>().FirstOrDefaultAsync(n => n.Id == id && n.StaffId == w.User.Id)).Read = true; }).Gate("signed");
         api.MapGet("/users", async (Work w, string? q, int? page, int? take) => await Paged(w.Db.Users.Where(x =>
@@ -99,6 +99,7 @@ public static class Admin
     static void Settings(Work w, Config b)
     {
         w.Need(w.Root); Match(w.C, b.Version);
+        Check(b.RetentionDays is >= 1 and <= 3650, "Keep deleted documents for 1 to 3650 days");
         Check(b.MinLength is >= 8 and <= 128 && b.ExpiryDays is >= 0 and <= 3650 && b.History is >= 0 and <= 20 && b.FailLimit is >= 2 and <= 50
             && b.LockMinutes is >= 1 and <= 1440 && b.IdleMinutes is >= 2 and <= 1440 && b.JwtMinutes is >= 1 and <= 60 && b.SessionHours is >= 1 and <= 720
             && b.Timeout is >= 5 and <= 600 && b.Attempts is >= 1 and <= 20 && b.ReportRows is >= 100 and <= 50000 && b.BackupHour is >= 0 and <= 23);

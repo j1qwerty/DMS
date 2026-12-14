@@ -313,7 +313,7 @@ public static class Registry
             Snapshot = Pack(new { r.Title, r.Metadata, r.Legacy, r.TemplateId })
         });
         w.Detail = Pack(new { r.Number, r.Revision, action, from = r.Status, to, reason }); r.Updated = Now; r.Version++; r.Status = to;
-        if (reason != "" || action is "approve" or "submit") r.Reason = reason;
+        if (action is not ("delete" or "recover") && (reason != "" || action is "approve" or "submit")) r.Reason = reason;
     }
     static async Task Move(Work w, int id, string action, Decision b)
     {
@@ -330,7 +330,7 @@ public static class Registry
             ("Rejected" or "Verified" or "Indexed", "reopen") when w.C.Reopen => "Draft",
             ("Uploaded", "archive") => "Archived",
             ("Archived", "restore") => "Uploaded",
-            ("Draft", "delete") => "Draft",
+            (_, "delete") => r.Status,
             _ => throw new Problem("Transition unavailable", 409)
         };
         if (action is "reject" or "rework" or "reopen" or "restore" or "delete") Check(reason != "", "A reason is required");
@@ -350,7 +350,15 @@ public static class Registry
                 (x.Action == "publish" || x.Action == "edit" || x.Action == "upload" || x.Action == "index" || x.Action == "submit" || x.Action == "correct")));
             w.Db.Add(new Notice { StaffId = r.Maker, EntryId = id, Message = r.Number + " · " + next + " " + reason });
         }
-        if (action == "delete") { Check(r.BatchId == null && r.Physical == "Available" && r.Shelf == null); r.Deleted = true; }
+        if (action == "delete")
+        {
+            Check(reason.Length <= 1000, "Use a reason of at most 1000 characters");
+            Check(r.Physical == "Available", "Return the issued record before deleting it", 409);
+            Check(!await w.Db.Set<Delivery>().AnyAsync(d => d.EntryId == id && d.Status == "In Progress"),
+                "Finish the active e-Office upload before deleting this record", 409);
+            r.Deleted = true;
+            r.DeletedAt = Now;
+        }
         Track(w, r, action, next, reason, action is "reopen" or "start");
         await w.Db.SaveChangesAsync(); await Operations.Progress(w, r);
     }
