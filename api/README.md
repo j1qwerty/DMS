@@ -1,0 +1,40 @@
+# Fresh DMS API
+
+ASP.NET Core 10, SQL Server and private storage. This is an independent greenfield application. Use [the implementation ledger](../docs/FRESH-IMPLEMENTATION.md) for scope and verification.
+
+## Local installation
+
+Use PowerShell 7, .NET 10, SQL Server 2022 or later and an empty dedicated database. Do not point this installer at an existing application. Install Tesseract with both eng and hin traineddata. Install Edge for local PDF reports. Keep the document root outside the web root.
+
+```powershell
+Set-Location api
+dotnet restore --locked-mode
+$env:ASPNETCORE_ENVIRONMENT='Development'
+$env:ConnectionStrings__Dms='Server=localhost;Database=FreshDms;Integrated Security=true;TrustServerCertificate=true'
+$env:Vault=Join-Path $env:LOCALAPPDATA FreshDms
+$env:SigningKey=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
+$env:BootstrapPassword=Read-Host 'Temporary admin password' -MaskInput
+dotnet run --no-launch-profile -- --init
+Remove-Item Env:BootstrapPassword
+dotnet run --no-launch-profile --urls http://localhost:5299
+```
+
+Run the installer once. It creates schema version 1, seven roles, reference masters and the first account (login admin unless BootstrapLogin overrides it). Use a temporary password of 12 or more characters with a capital, lowercase letter, digit and symbol. Sign in through the web app and change it. To restart, restore the same environment through a secret store. Changing the signing key invalidates JWTs. The API fails to start without a key. The database, key, trusted storage mount, OCR binary and approved external profiles are infrastructure inputs. Business settings are SQL rows.
+
+Open [Scalar](http://localhost:5299/scalar), [OpenAPI](http://localhost:5299/openapi/v1.json) and [health](http://localhost:5299/health). Requests use /api, Bearer authentication and X-Dms set to 1 on writes. POST /api/login with login and password, then /api/password with current and password, then log in again. The refresh credential is HttpOnly, same-site and rotated on POST /api/refresh. Use the returned token in Scalar. GET /api/catalog resolves IDs. POST /api/records accepts a unique request UUID, title, department, institution, affiliation, kind, size and fields object. Read version before mutations. On 409 reload and reconcile. Errors use Problem Details. Dates use inclusive lower and exclusive upper bounds.
+
+Upload in 2 MiB or smaller application/octet-stream chunks to PUT /api/records/{id}/uploads/{uuid}?offset=0. Read the same URL without offset for resume. POST its /finish child with original name, mime, bytes, sha, version, batchId and optional replaces. Search /api/records?q=... and use hits[].assetId and page with /api/files/{id}/pages/{page}. Original preview and download are separate grants. Search uses SQL Server Unicode substring predicates on all retained versions. SQL collation controls case and accents. It is not a benchmarked full-text index. Native and machine text are independently searchable. Manual corrections do not erase their source. The viewer uses normalized page coordinates. Failed jobs need retry. Configure Tesseract by executable path. An optional PaddleBridge must accept the same arguments and emit word-level TSV. No bridge binary or purchaser credentials are bundled.
+
+## Windows deployment and recovery
+
+1. Provision a dedicated Windows service identity and SQL catalog. Use a separate installer principal. Back up first. EnsureCreated refuses an existing schema. For subsequent upgrades, generate a reviewed versioned SQL migration and rollback, rehearse on a restored copy and record its checksum before changing production. Never rerun initialization to upgrade.
+2. Publish using dotnet publish -c Release -o publish, then copy web/dist contents into publish/wwwroot. Host with the ASP.NET Core Hosting Bundle on IIS using HTTPS only, a trusted certificate, same-origin cookies, application pool AlwaysRunning, preload enabled and a private writeable temp directory. Disable public HTTP. Run one worker initially. Configure SQL encryption with trusted certificate, a persistent random SigningKey and Vault on encrypted private NTFS. Disallow script execution and public access there. Give the service account read and write access only where needed. Install English/Hindi OCR data, Nirmala UI and Edge under the service identity. PDF reports use headless Edge with script disabled. Do not allow user supplied HTML.
+3. Grant the runtime principal SELECT, INSERT, UPDATE and DELETE only on operational tables as needed, sequence UPDATE on RecordSerial and SELECT/INSERT on Audit, Operations and Changes. Explicitly DENY UPDATE and DELETE on those history tables. Deny ALTER, CONTROL, TRUNCATE and schema ownership. Triggers also reject history mutations and record renumbering. Require a malware scanning policy and sandbox document processing before untrusted ingestion. Reconcile abandoned staging and orphan files against SQL before manual quarantine. Never prune audit.
+4. Manual and File Export require a confirmed reference. For REST API or SFTP provision an allowlisted profile under Destinations__NAME__Host, Secret, and for SFTP User, Path and HostKeySha256 (uppercase hex). Configure firewall egress. REST posts ZIP with a bearer secret and stable Idempotency-Key. SFTP refuses overwrite. Confirm purchaser schema, receipt semantics, credentials and sandbox before enabling a network profile. Ambiguous outcomes need operator reconciliation. No automatic real transfers on startup.
+5. Monitor /health, IIS latency, Windows service restarts, SQL errors, disk free space, clock drift, failed files and age of Running/Queued rows. Watch oldest pending deliveries. Alert on stale jobs, any repeated failure, expired certificates or backups older than 24 hours. Rehearse worker restart. Before scale out use shared private storage and signing keys, distributed access to SignalR invalidations and worker leases, and benchmark indexed search. Polling is the fallback. Set business hours and response targets with the owner.
+6. Schedule a daily coordinated snapshot at the approved backup hour. Drain clients and stop the app pool and workers. Take an encrypted SQL full backup with CHECKSUM and RESTORE VERIFYONLY, snapshot the entire vault plus service configuration and encrypted keys, record UTC time and checksum manifest, then resume. Transfer encrypted copies off host with separate access and immutable retention. Review job results daily. Do not store the only decryption key with the backup.
+7. Restore quarterly to an isolated host with outbound delivery blocked. Restore SQL and matching vault, run DBCC CHECKDB, compare all Assets.Sha with SHA-256 of the files at Assets.Path, verify history triggers, account access and sample PDF pages. Reconcile staged uploads, OCR leases and ambiguous external attempts before switching traffic. Record actual RPO/RTO. For rollback switch back to the previous matched deployment and snapshot after reconciling new writes. Neither HA nor restoration is certified by this guide.
+
+## Disposable verification
+
+Only after all source changes, use a new local test database, unique storage directory and temporary passwords. With BootstrapPassword still available to the test process, set FRESH_DISPOSABLE=yes and invoke scripts/smoke.ps1 -Pdf C:\fixtures\two-pages.pdf -Phrase 'Cedar Index' in PowerShell 7. The script changes the temporary administrator password and inserts test records. It must never run against production or shared test accounts. See the ledger for remaining checks.

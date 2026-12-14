@@ -24,7 +24,7 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 | 09 | FR-04/05/08/09/11 | built | Wire register, maps, filters, metadata, review and timeline. Deep-link hit by record, file version, page and phrase. Draw highlights on actual zoomed PDF/image and highlight text in synchronized OCR pane. Navigate multiple hits and pages. |
 | 10 | FR-06/07, CA, BA | partial | Build assignment workspace, camera and studio. Retain originals, adjust corners, transform, order and compose pages. Encrypt durable browser queue with retry, restart, cancellation and assignment checks. |
 | 11 | FR-10/12/13/14/15 | built | Wire delivery, reports, audit, physical and bulk workflows to authorized routes. Cover confirmations, mobile layouts, Hindi and feature toggles. |
-| 12 | §18, NF-01–14 | planned | Supply isolated setup, Windows deployment, backup/restore, scale and monitoring runbook, test fixtures and reproducible verification steps. Identify commissioning decisions. |
+| 12 | §18, NF-01–14 | built | Supply isolated setup, Windows deployment, backup/restore, scale and monitoring runbook, test fixtures and reproducible verification steps. Identify commissioning decisions. |
 | 13 | §19 | pending | Luna low only after implementation. Record evidence, fix defects and push final ledger. |
 
 ## Acceptance sequence for the testing agent

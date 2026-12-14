@@ -1,120 +1,160 @@
 using ImageMagick;
 using UglyToad.PdfPig;
 
-public static class Documents {
-    public record Finish(string Name,string Mime,string Sha,long Bytes,int Version,int? Replaces,int? BatchId,string? Provenance);
-    public record PageEdit(int Version,int RecordVersion,string? Text,string? Review);
-    public record Retry(int Version,int RecordVersion);
-    public static string Root(IConfiguration env)=>Path.GetFullPath(env["Vault"]??".vault");
-    static string Part(Work w,int id,Guid key)=>Path.Combine(Root(w.Env),"staging",$"{w.User.Id}-{id}-{key:N}.part");
-    public static string PathOf(IConfiguration env,Asset a)=>Path.Combine(Root(env),a.Path);
-    public static async Task<string> Hash(string path){
-        await using var file=File.OpenRead(path);return Convert.ToHexString(await SHA256.HashDataAsync(file));
+public static class Documents
+{
+    public record Finish(string Name, string Mime, string Sha, long Bytes, int Version, int? Replaces, int? BatchId, string? Provenance);
+    public record PageEdit(int Version, int RecordVersion, string? Text, string? Review);
+    public record Retry(int Version, int RecordVersion);
+    public static string Root(IConfiguration env) => Path.GetFullPath(env["Vault"] ?? ".vault");
+    static string Part(Work w, int id, Guid key) => Path.Combine(Root(w.Env), "staging", $"{w.User.Id}-{id}-{key:N}.part");
+    public static string PathOf(IConfiguration env, Asset a) => Path.Combine(Root(env), a.Path);
+    public static async Task<string> Hash(string path)
+    {
+        await using var file = File.OpenRead(path); return Convert.ToHexString(await SHA256.HashDataAsync(file));
     }
-    public static void Map(RouteGroupBuilder api){
-        const string upload="/records/{id:int}/uploads/{key:guid}";
-        api.MapGet(upload,async(Work w,int id,Guid key)=>{
-            await w.Record(id);var file=new FileInfo(Part(w,id,key));
-            return new{offset=file.Exists?file.Length:0,complete=await w.Db.Assets.AnyAsync(a=>a.EntryId==id&&a.ActorId==w.User.Id&&a.Request==key)};
+    public static void Map(RouteGroupBuilder api)
+    {
+        const string upload = "/records/{id:int}/uploads/{key:guid}";
+        api.MapGet(upload, async (Work w, int id, Guid key) =>
+        {
+            await w.Record(id); var file = new FileInfo(Part(w, id, key));
+            return new { offset = file.Exists ? file.Length : 0, complete = await w.Db.Assets.AnyAsync(a => a.EntryId == id && a.ActorId == w.User.Id && a.Request == key) };
         }).Gate("documents.capture");
-        api.MapPut(upload,Chunk).Accepts<Stream>("application/octet-stream").Gate("documents.capture").WithSummary("Append up to 2 MiB at an exact byte offset");
-        api.MapDelete(upload,async(Work w,int id,Guid key)=>{await w.Record(id);File.Delete(Part(w,id,key));}).Gate("documents.capture");
-        api.MapPost(upload+"/finish",Complete).Gate("documents.capture");
-        api.MapGet("/files/{id:int}/preview",async(Work w,int id)=>await Content(w,id,false)).Gate("documents.preview").Produces(200,typeof(Stream),"application/octet-stream");
-        api.MapGet("/files/{id:int}/download",async(Work w,int id)=>await Content(w,id,true)).Gate("documents.download").Produces(200,typeof(Stream),"application/octet-stream");
-        api.MapGet("/files/{id:int}/pages/{page:int}",async(Work w,int id,int page)=>{
-            await Get(w,id);return Found(await w.Db.Set<Leaf>().SingleOrDefaultAsync(p=>p.AssetId==id&&p.Page==page));
+        api.MapPut(upload, Chunk).Accepts<Stream>("application/octet-stream").Gate("documents.capture").WithSummary("Append up to 2 MiB at an exact byte offset");
+        api.MapDelete(upload, async (Work w, int id, Guid key) => { await w.Record(id); File.Delete(Part(w, id, key)); }).Gate("documents.capture");
+        api.MapPost(upload + "/finish", Complete).Gate("documents.capture");
+        api.MapGet("/files/{id:int}/preview", async (Work w, int id) => await Content(w, id, false)).Gate("documents.preview").Produces(200, typeof(Stream), "application/octet-stream");
+        api.MapGet("/files/{id:int}/download", async (Work w, int id) => await Content(w, id, true)).Gate("documents.download").Produces(200, typeof(Stream), "application/octet-stream");
+        api.MapGet("/files/{id:int}/pages/{page:int}", async (Work w, int id, int page) =>
+        {
+            await Get(w, id); return Found(await w.Db.Set<Leaf>().SingleOrDefaultAsync(p => p.AssetId == id && p.Page == page));
         }).Gate("documents.preview");
-        api.MapGet("/files/{id:int}/matches",async(Work w,int id,string q)=>{
-            await Get(w,id);Check(q.Length is >0 and <=250);
-            return await w.Db.Set<Leaf>().Where(p=>p.AssetId==id&&(p.Native.Contains(q)||p.Machine.Contains(q)||(p.Correction!=null&&p.Correction.Contains(q)))).OrderBy(p=>p.Page).Select(p=>p.Page).ToArrayAsync();
+        api.MapGet("/files/{id:int}/matches", async (Work w, int id, string q) =>
+        {
+            await Get(w, id); Check(q.Length is > 0 and <= 250);
+            return await w.Db.Set<Leaf>().Where(p => p.AssetId == id && (p.Native.Contains(q) || p.Machine.Contains(q) || (p.Correction != null && p.Correction.Contains(q)))).OrderBy(p => p.Page).Select(p => p.Page).ToArrayAsync();
         }).Gate("documents.preview");
-        api.MapGet("/files/{id:int}/image/{page:int}",async(Work w,int id,int page)=>{
-            var (a,_)=await Get(w,id);Check(a.Mime=="image/tiff"&&page>0&&page<=a.Count);
-            using var frames=new MagickImageCollection(PathOf(w.Env,a));
-            return Results.File(frames[page-1].ToByteArray(MagickFormat.Png),"image/png");
+        api.MapGet("/files/{id:int}/image/{page:int}", async (Work w, int id, int page) =>
+        {
+            var (a, _) = await Get(w, id); Check(a.Mime == "image/tiff" && page > 0 && page <= a.Count);
+            using var frames = new MagickImageCollection(PathOf(w.Env, a));
+            return Results.File(frames[page - 1].ToByteArray(MagickFormat.Png), "image/png");
         }).Gate("documents.preview");
-        api.MapPut("/files/{id:int}/pages/{page:int}",async(Work w,int id,int page,PageEdit b)=>{
-            var (a,r)=await Get(w,id);Match(r,b.RecordVersion);Check(a.Current&&a.State=="Completed");
-            var p=Found(await w.Db.Set<Leaf>().SingleOrDefaultAsync(p=>p.AssetId==id&&p.Page==page));Match(p,b.Version);
-            if(b.Review!=null){
-                w.Need(w.Can("documents.review")&&r.Maker!=w.User.Id&&a.ActorId!=w.User.Id);
-                Check(r.Status is "Captured" or "Indexed" or "Pending Verification"&&b.Review is "Approved" or "Rejected");
-                p.Review=b.Review;Registry.Track(w,r,"page "+b.Review,r.Status);
-            }else{
-                w.Need(w.Can("documents.correct"));await Registry.Editable(w,r);
-                Check(p.Review!="Approved"&&b.Text is {Length:<=200000});p.Correction=b.Text;
-                Registry.Track(w,r,"correct",r.Status,"",true);
+        api.MapPut("/files/{id:int}/pages/{page:int}", async (Work w, int id, int page, PageEdit b) =>
+        {
+            var (a, r) = await Get(w, id); Match(r, b.RecordVersion); Check(a.Current && a.State == "Completed");
+            var p = Found(await w.Db.Set<Leaf>().SingleOrDefaultAsync(p => p.AssetId == id && p.Page == page)); Match(p, b.Version);
+            if (b.Review != null)
+            {
+                w.Need(w.Can("documents.review") && r.Maker != w.User.Id && a.ActorId != w.User.Id);
+                Check(r.Status is "Captured" or "Indexed" or "Pending Verification" && b.Review is "Approved" or "Rejected");
+                p.Review = b.Review; Registry.Track(w, r, "page " + b.Review, r.Status);
+            }
+            else
+            {
+                w.Need(w.Can("documents.correct")); await Registry.Editable(w, r);
+                Check(p.Review != "Approved" && b.Text is { Length: <= 200000 }); p.Correction = b.Text;
+                Registry.Track(w, r, "correct", r.Status, "", true);
             }
             p.Version++;
         }).Gate("documents.preview");
-        api.MapPost("/files/{id:int}/retry",async(Work w,int id,Retry b)=>{
-            var (a,r)=await Get(w,id);Match(r,b.RecordVersion);Match(a,b.Version);await Registry.Editable(w,r,true);
-            Check(a.Current&&a.State is "Completed" or "Failed"&&!await w.Db.Set<Leaf>().AnyAsync(p=>p.AssetId==id&&p.Review=="Approved"));
-            a.State="Queued";a.Progress=0;a.Version++;a.Error="";
-            Registry.Track(w,r,"recognize","In Progress","",true);
+        api.MapPost("/files/{id:int}/retry", async (Work w, int id, Retry b) =>
+        {
+            var (a, r) = await Get(w, id); Match(r, b.RecordVersion); Match(a, b.Version); await Registry.Editable(w, r, true);
+            Check(a.Current && a.State is "Completed" or "Failed" && !await w.Db.Set<Leaf>().AnyAsync(p => p.AssetId == id && p.Review == "Approved"));
+            a.State = "Queued"; a.Progress = 0; a.Version++; a.Error = "";
+            Registry.Track(w, r, "recognize", "In Progress", "", true);
         }).Gate("documents.retry");
     }
-    static async Task<(Asset,Entry)> Get(Work w,int id){
-        var a=Found(await w.Db.Assets.FindAsync(id));return(a,await w.Record(a.EntryId));
+    static async Task<(Asset, Entry)> Get(Work w, int id)
+    {
+        var a = Found(await w.Db.Assets.FindAsync(id)); return (a, await w.Record(a.EntryId));
     }
-    static async Task<IResult> Content(Work w,int id,bool download){
-        var (a,r)=await Get(w,id);
-        w.Detail=Pack(new{r.Number,a.Edition,a.Sha});
-        return Results.File(PathOf(w.Env,a),a.Mime,download?a.Name:null,enableRangeProcessing:true);
+    static async Task<IResult> Content(Work w, int id, bool download)
+    {
+        var (a, r) = await Get(w, id);
+        w.Detail = Pack(new { r.Number, a.Edition, a.Sha });
+        return Results.File(PathOf(w.Env, a), a.Mime, download ? a.Name : null, enableRangeProcessing: true);
     }
-    static async Task<object> Chunk(Work w,int id,Guid key,long offset,HttpRequest request){
-        var r=await w.Record(id);await Registry.Editable(w,r,true);
-        Check(request.ContentType=="application/octet-stream"&&request.ContentLength is >0 and <=2097152&&offset>=0&&offset+request.ContentLength<=w.C.MaxBytes,"Invalid chunk size");
-        var path=Part(w,id,key);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await using var file=new FileStream(path,FileMode.OpenOrCreate,FileAccess.Write,FileShare.None,81920,true);
-        Check(file.Length==offset,"Offset changed",409);file.Position=offset;
-        try{await request.Body.CopyToAsync(file,request.HttpContext.RequestAborted);}
-        catch{file.SetLength(offset);throw;}
-        return new{offset=file.Position};
+    static async Task<object> Chunk(Work w, int id, Guid key, long offset, HttpRequest request)
+    {
+        var r = await w.Record(id); await Registry.Editable(w, r, true);
+        Check(request.ContentType == "application/octet-stream" && request.ContentLength is > 0 and <= 2097152 && offset >= 0 && offset + request.ContentLength <= w.C.MaxBytes, "Invalid chunk size");
+        var path = Part(w, id, key); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await using var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 81920, true);
+        Check(file.Length == offset, "Offset changed", 409); file.Position = offset;
+        try { await request.Body.CopyToAsync(file, request.HttpContext.RequestAborted); }
+        catch { file.SetLength(offset); throw; }
+        return new { offset = file.Position };
     }
-    static async Task<object> Complete(Work w,int id,Guid key,Finish b){
-        var r=await w.Record(id);
-        var prior=await w.Db.Assets.FirstOrDefaultAsync(x=>x.Request==key&&x.EntryId==id&&x.ActorId==w.User.Id);
-        if(prior!=null)return new{prior.Id,r.Version};
-        Match(r,b.Version);Check(r.BatchId==b.BatchId,"Assignment changed",409);await Registry.Editable(w,r,true);
-        Check(key!=Guid.Empty&&b.Bytes>0&&b.Bytes<=w.C.MaxBytes&&b.Name==Path.GetFileName(b.Name)&&b.Name.Length is >0 and <=200&&!b.Name.Any(char.IsControl));
-        var ext=Path.GetExtension(b.Name).TrimStart('.').ToLowerInvariant();
-        Check(w.C.Types.Split(',').Contains(ext),"Unsupported file type");
-        var path=Part(w,id,key);
-        Check(File.Exists(path)&&new FileInfo(path).Length==b.Bytes,"Incomplete upload");
-        var sha=await Hash(path);Check(sha.Equals(b.Sha,StringComparison.OrdinalIgnoreCase),"Checksum mismatch");
-        var mime=ext switch{"pdf"=>"application/pdf","jpg" or "jpeg"=>"image/jpeg","png"=>"image/png",_=>"image/tiff"};
-        Check(b.Mime==mime||string.IsNullOrEmpty(b.Mime),"File type mismatch");
+    static async Task<object> Complete(Work w, int id, Guid key, Finish b)
+    {
+        var r = await w.Record(id);
+        var prior = await w.Db.Assets.FirstOrDefaultAsync(x => x.Request == key && x.EntryId == id && x.ActorId == w.User.Id);
+        if (prior != null) return new { prior.Id, r.Version };
+        Match(r, b.Version); Check(r.BatchId == b.BatchId, "Assignment changed", 409); await Registry.Editable(w, r, true);
+        Check(key != Guid.Empty && b.Bytes > 0 && b.Bytes <= w.C.MaxBytes && b.Name == Path.GetFileName(b.Name) && b.Name.Length is > 0 and <= 200 && !b.Name.Any(char.IsControl));
+        var ext = Path.GetExtension(b.Name).TrimStart('.').ToLowerInvariant();
+        Check(w.C.Types.Split(',').Contains(ext), "Unsupported file type");
+        var path = Part(w, id, key);
+        Check(File.Exists(path) && new FileInfo(path).Length == b.Bytes, "Incomplete upload");
+        var sha = await Hash(path); Check(sha.Equals(b.Sha, StringComparison.OrdinalIgnoreCase), "Checksum mismatch");
+        var mime = ext switch { "pdf" => "application/pdf", "jpg" or "jpeg" => "image/jpeg", "png" => "image/png", _ => "image/tiff" };
+        Check(b.Mime == mime || string.IsNullOrEmpty(b.Mime), "File type mismatch");
         int count;
-        try{
-            using var stream=File.OpenRead(path);var header=new byte[8];stream.ReadExactly(header);
-            if(ext=="pdf"){
-                Check(header.AsSpan().StartsWith("%PDF-"u8));using var doc=PdfDocument.Open(path);count=doc.NumberOfPages;
-            }else{
-                Check(mime switch{"image/png"=>header.SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}),"image/jpeg"=>header[0]==255&&header[1]==216&&header[2]==255,
-                    _=>header.AsSpan().StartsWith("II*\0"u8)||header.AsSpan().StartsWith("MM\0*"u8)});
-                using var frames=new MagickImageCollection(path);count=frames.Count;
-                Check(frames.All(i=>(long)i.Width*i.Height<=120000000));
+        try
+        {
+            using var stream = File.OpenRead(path); var header = new byte[8]; stream.ReadExactly(header);
+            if (ext == "pdf")
+            {
+                Check(header.AsSpan().StartsWith("%PDF-"u8)); using var doc = PdfDocument.Open(path); count = doc.NumberOfPages;
             }
-            Check(count is >0 and <=3000);
-        }catch(Exception){throw new Problem("Unreadable or invalid document");}
-        int edition=1;
-        if(b.Replaces!=null){
-            var prev=Found(await w.Db.Assets.Include(x=>x.Pages).SingleOrDefaultAsync(a=>a.Id==b.Replaces&&a.EntryId==id&&a.Current));
-            Check(prev.Pages.All(p=>p.Review!="Approved")&&prev.State is not ("Queued" or "Running"),"Version locked");
-            prev.Current=false;prev.Version++;edition=prev.Edition+1;
+            else
+            {
+                Check(mime switch
+                {
+                    "image/png" => header.SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
+                    "image/jpeg" => header[0] == 255 && header[1] == 216 && header[2] == 255,
+                    _ => header.AsSpan().StartsWith("II*\0"u8) || header.AsSpan().StartsWith("MM\0*"u8)
+                });
+                using var frames = new MagickImageCollection(path); count = frames.Count;
+                Check(frames.All(i => (long)i.Width * i.Height <= 120000000));
+            }
+            Check(count is > 0 and <= 3000);
         }
-        Check((b.Provenance?.Length??0)<=64000);
-        var a=new Asset{Request=key,EntryId=id,ActorId=w.User.Id,Edition=edition,Bytes=b.Bytes,Sha=sha,Count=count,
-            Name=b.Name,Mime=mime,Path=Path.Combine(w.C.Folder,Guid.NewGuid().ToString("N")+"."+ext),Provenance=b.Provenance??""};
-        var dest=PathOf(w.Env,a);Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        File.Copy(path,dest);
-        try{
-            Check(await Hash(dest)==sha,"Checksum mismatch");
-            w.Db.Add(a);Registry.Track(w,r,"upload","In Progress","",true);await w.Db.SaveChangesAsync();await Operations.Progress(w,r);
-        }catch{File.Delete(dest);throw;}
-        w.Detail=Pack(new{r.Number,a.Id,a.Sha,a.Edition});w.AfterCommit=()=>File.Delete(path);
-        return new{a.Id,r.Version};
+        catch (Exception) { throw new Problem("Unreadable or invalid document"); }
+        int edition = 1;
+        if (b.Replaces != null)
+        {
+            var prev = Found(await w.Db.Assets.Include(x => x.Pages).SingleOrDefaultAsync(a => a.Id == b.Replaces && a.EntryId == id && a.Current));
+            Check(prev.Pages.All(p => p.Review != "Approved") && prev.State is not ("Queued" or "Running"), "Version locked");
+            prev.Current = false; prev.Version++; edition = prev.Edition + 1;
+        }
+        Check((b.Provenance?.Length ?? 0) <= 64000);
+        var a = new Asset
+        {
+            Request = key,
+            EntryId = id,
+            ActorId = w.User.Id,
+            Edition = edition,
+            Bytes = b.Bytes,
+            Sha = sha,
+            Count = count,
+            Name = b.Name,
+            Mime = mime,
+            Path = Path.Combine(w.C.Folder, Guid.NewGuid().ToString("N") + "." + ext),
+            Provenance = b.Provenance ?? ""
+        };
+        var dest = PathOf(w.Env, a); Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        File.Copy(path, dest);
+        try
+        {
+            Check(await Hash(dest) == sha, "Checksum mismatch");
+            w.Db.Add(a); Registry.Track(w, r, "upload", "In Progress", "", true); await w.Db.SaveChangesAsync(); await Operations.Progress(w, r);
+        }
+        catch { File.Delete(dest); throw; }
+        w.Detail = Pack(new { r.Number, a.Id, a.Sha, a.Edition }); w.AfterCommit = () => File.Delete(path);
+        return new { a.Id, r.Version };
     }
 }

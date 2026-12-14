@@ -5,87 +5,116 @@ using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.WordExtractor;
 using PDFtoImage;
 
-public sealed class ReaderWorker(IServiceScopeFactory factory,ILogger<ReaderWorker> log): BackgroundService {
-    public record Word(string Text,double X,double Y,double W,double H);
-    protected override async Task ExecuteAsync(CancellationToken stop){
-        while(!stop.IsCancellationRequested){
-            try{
-                using var scope=factory.CreateScope();
-                if(await Run(scope.ServiceProvider.GetRequiredService<Work>(),stop))continue;
-            }catch(OperationCanceledException)when(stop.IsCancellationRequested){break;}
-            catch(Exception e){log.LogError("Index worker unavailable: {Kind}",e.GetType().Name);}
-            await Task.Delay(2500,stop);
-        }
-    }
-    async Task<bool> Run(Work w,CancellationToken stop){
-        var db=w.Db;var stale=Now.AddMinutes(-10);
-        var a=await db.Assets.Where(x=>x.State=="Queued"||x.State=="Running"&&x.Heartbeat<stale).OrderBy(x=>x.Id).FirstOrDefaultAsync(stop);
-        if(a==null)return false;
-        a.Version++;a.State="Running";a.Heartbeat=Now;await db.SaveChangesAsync(stop);
-        var entry=await db.Records.SingleAsync(e=>e.Id==a.EntryId,stop);
-        w.TargetDept=entry.Department;w.C=await db.Set<Config>().SingleAsync(stop);
-        var path=Documents.PathOf(w.Env,a);
-        try{
-            Check(await Documents.Hash(path)==a.Sha,"Checksum mismatch");
-            using var pdf=a.Mime=="application/pdf"?PdfDocument.Open(path):null;
-            using var frames=pdf==null?new MagickImageCollection(path):null;
-            for(int i=a.Progress+1;i<=a.Count;i++){
-                stop.ThrowIfCancellationRequested();
-                var leaf=await db.Set<Leaf>().FirstOrDefaultAsync(p=>p.AssetId==a.Id&&p.Page==i,stop);
-                if(leaf==null){leaf=new Leaf{AssetId=a.Id,Page=i};db.Add(leaf);}
-                var tmp=Path.Combine(Documents.Root(w.Env),Guid.NewGuid()+".png");
-                try{
-                    if(pdf!=null){
-                        var page=pdf.GetPage(i);
-                        var words=page.GetWords(NearestNeighbourWordExtractor.Instance).OrderByDescending(x=>Math.Round(x.BoundingBox.Bottom/4)).ThenBy(x=>x.BoundingBox.Left)
-                            .Select(x=>new Word(x.Text,x.BoundingBox.Left/page.Width,1-x.BoundingBox.Top/page.Height,x.BoundingBox.Width/page.Width,x.BoundingBox.Height/page.Height)).ToArray();
-                        if(words.Length!=0){leaf.Native=string.Join(" ",words.Select(v=>v.Text));leaf.NativeBoxes=Pack(words);}
-                        using var src=File.OpenRead(path);
-                        var dpi=Math.Clamp((int)(3000*72/Math.Max(1,Math.Max(page.Width,page.Height))),10,220);
-                        Conversion.SavePng(tmp,src,page:i-1,options:new RenderOptions(Dpi:dpi));
-                    }else{
-                        var frame=frames![i-1];frame.AutoOrient();frame.Write(tmp,MagickFormat.Png);
-                    }
-                    try{
-                        var (boxes,confidence,warn)=await Recognize(w,tmp,stop);
-                        if(boxes.Length>0){leaf.Machine=string.Join(" ",boxes.Select(v=>v.Text));leaf.Boxes=Pack(boxes);leaf.Confidence=confidence;}
-                        if(warn!="")a.Error=warn;
-                        if(boxes.Length==0&&leaf.Native=="")a.Error="No text detected. Review required.";
-                    }catch(Exception e)when(e is not OperationCanceledException){
-                        a.Error="Recognition unavailable. Review or retry.";
-                        log.LogWarning("OCR file {File} page {Page}: {Error}",a.Id,i,e.GetType().Name);
-                        if(leaf.Native==""&&leaf.Machine==""&&leaf.Correction==null){await db.SaveChangesAsync(stop);throw;}
-                    }
-                    leaf.Version++;a.Progress=i;a.Heartbeat=Now;a.Version++;await db.SaveChangesAsync(stop);
-                }finally{File.Delete(tmp);}
+public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWorker> log) : BackgroundService
+{
+    public record Word(string Text, double X, double Y, double W, double H);
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                using var scope = factory.CreateScope();
+                if (await Run(scope.ServiceProvider.GetRequiredService<Work>(), stop)) continue;
             }
-            a.State="Completed";
-        }catch(Exception e)when(!stop.IsCancellationRequested){
-            a.State="Failed";a.Error=e is Problem p?p.Message:"Recognition failed. Check the OCR service and retry.";
-            log.LogWarning("Index file {Id} failed: {Kind}",a.Id,e.GetType().Name);
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
+            catch (Exception e) { log.LogError("Index worker unavailable: {Kind}", e.GetType().Name); }
+            await Task.Delay(2500, stop);
         }
-        a.Version++;w.Log("index."+a.State,"/files/"+a.Id,a.State=="Completed"?200:500,a.Request.ToString());
-        await db.SaveChangesAsync(stop);await w.Notify();return true;
     }
-    static async Task<(Word[],double,string)> Recognize(Work w,string image,CancellationToken stop){
-        var info=new MagickImageInfo(image);var lang=w.C.Ocr;
-        var exe=w.C.Engine=="PaddleOCR"?w.Env["PaddleBridge"]??throw new Problem("Configure the OCR bridge"):
-            w.Env["Tesseract"]??(OperatingSystem.IsWindows()?@"C:\Program Files\Tesseract-OCR\tesseract.exe":"tesseract");
-        using var proc=new Process{StartInfo=new ProcessStartInfo(exe){
-            UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true,
-            StandardOutputEncoding=Encoding.UTF8,ArgumentList={image,"stdout","-l",lang,"tsv"}}};
-        proc.Start();
-        var output=proc.StandardOutput.ReadToEndAsync(stop);var errors=proc.StandardError.ReadToEndAsync(stop);
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(TimeSpan.FromMinutes(3));
-        try{await proc.WaitForExitAsync(timeout.Token);}catch{proc.Kill(true);throw;}
-        var warning=(await errors).Contains("Failed loading language")?"Some recognition languages are missing.":"";
-        Check(proc.ExitCode==0,"Recognition unavailable");
-        var words=new List<Word>();double confidence=0;
-        foreach(var row in (await output).Split('\n')){
-            var v=row.Split('\t',12);if(v.Length!=12||v[0]!="5"||string.IsNullOrWhiteSpace(v[11]))continue;
-            double Num(int i)=>double.Parse(v[i],CultureInfo.InvariantCulture);
-            words.Add(new Word(v[11].Trim(),Num(6)/info.Width,Num(7)/info.Height,Num(8)/info.Width,Num(9)/info.Height));confidence+=Num(10);
+    async Task<bool> Run(Work w, CancellationToken stop)
+    {
+        var db = w.Db; var stale = Now.AddMinutes(-10);
+        var a = await db.Assets.Where(x => x.State == "Queued" || x.State == "Running" && x.Heartbeat < stale).OrderBy(x => x.Id).FirstOrDefaultAsync(stop);
+        if (a == null) return false;
+        a.Version++; a.State = "Running"; a.Heartbeat = Now; await db.SaveChangesAsync(stop);
+        var entry = await db.Records.SingleAsync(e => e.Id == a.EntryId, stop);
+        w.TargetDept = entry.Department; w.C = await db.Set<Config>().SingleAsync(stop);
+        var path = Documents.PathOf(w.Env, a);
+        try
+        {
+            Check(await Documents.Hash(path) == a.Sha, "Checksum mismatch");
+            using var pdf = a.Mime == "application/pdf" ? PdfDocument.Open(path) : null;
+            using var frames = pdf == null ? new MagickImageCollection(path) : null;
+            for (int i = a.Progress + 1; i <= a.Count; i++)
+            {
+                stop.ThrowIfCancellationRequested();
+                var leaf = await db.Set<Leaf>().FirstOrDefaultAsync(p => p.AssetId == a.Id && p.Page == i, stop);
+                if (leaf == null) { leaf = new Leaf { AssetId = a.Id, Page = i }; db.Add(leaf); }
+                var tmp = Path.Combine(Documents.Root(w.Env), Guid.NewGuid() + ".png");
+                try
+                {
+                    if (pdf != null)
+                    {
+                        var page = pdf.GetPage(i);
+                        var words = page.GetWords(NearestNeighbourWordExtractor.Instance).OrderByDescending(x => Math.Round(x.BoundingBox.Bottom / 4)).ThenBy(x => x.BoundingBox.Left)
+                            .Select(x => new Word(x.Text, x.BoundingBox.Left / page.Width, 1 - x.BoundingBox.Top / page.Height, x.BoundingBox.Width / page.Width, x.BoundingBox.Height / page.Height)).ToArray();
+                        if (words.Length != 0) { leaf.Native = string.Join(" ", words.Select(v => v.Text)); leaf.NativeBoxes = Pack(words); }
+                        using var src = File.OpenRead(path);
+                        var dpi = Math.Clamp((int)(3000 * 72 / Math.Max(1, Math.Max(page.Width, page.Height))), 10, 220);
+                        Conversion.SavePng(tmp, src, page: i - 1, options: new RenderOptions(Dpi: dpi));
+                    }
+                    else
+                    {
+                        var frame = frames![i - 1]; frame.AutoOrient(); frame.Write(tmp, MagickFormat.Png);
+                    }
+                    try
+                    {
+                        var (boxes, confidence, warn) = await Recognize(w, tmp, stop);
+                        if (boxes.Length > 0) { leaf.Machine = string.Join(" ", boxes.Select(v => v.Text)); leaf.Boxes = Pack(boxes); leaf.Confidence = confidence; }
+                        if (warn != "") a.Error = warn;
+                        if (boxes.Length == 0 && leaf.Native == "") a.Error = "No text detected. Review required.";
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        a.Error = "Recognition unavailable. Review or retry.";
+                        log.LogWarning("OCR file {File} page {Page}: {Error}", a.Id, i, e.GetType().Name);
+                        if (leaf.Native == "" && leaf.Machine == "" && leaf.Correction == null) { await db.SaveChangesAsync(stop); throw; }
+                    }
+                    leaf.Version++; a.Progress = i; a.Heartbeat = Now; a.Version++; await db.SaveChangesAsync(stop);
+                }
+                finally { File.Delete(tmp); }
+            }
+            a.State = "Completed";
         }
-        return(words.ToArray(),confidence/Math.Max(1,words.Count),warning);
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            a.State = "Failed"; a.Error = e is Problem p ? p.Message : "Recognition failed. Check the OCR service and retry.";
+            log.LogWarning("Index file {Id} failed: {Kind}", a.Id, e.GetType().Name);
+        }
+        a.Version++; w.Log("index." + a.State, "/files/" + a.Id, a.State == "Completed" ? 200 : 500, a.Request.ToString());
+        await db.SaveChangesAsync(stop); await w.Notify(); return true;
+    }
+    static async Task<(Word[], double, string)> Recognize(Work w, string image, CancellationToken stop)
+    {
+        var info = new MagickImageInfo(image); var lang = w.C.Ocr;
+        var exe = w.C.Engine == "PaddleOCR" ? w.Env["PaddleBridge"] ?? throw new Problem("Configure the OCR bridge") :
+            w.Env["Tesseract"] ?? (OperatingSystem.IsWindows() ? @"C:\Program Files\Tesseract-OCR\tesseract.exe" : "tesseract");
+        using var proc = new Process
+        {
+            StartInfo = new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+                RedirectStandardOutput = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                ArgumentList = { image, "stdout", "-l", lang, "tsv" }
+            }
+        };
+        proc.Start();
+        var output = proc.StandardOutput.ReadToEndAsync(stop); var errors = proc.StandardError.ReadToEndAsync(stop);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop); timeout.CancelAfter(TimeSpan.FromMinutes(3));
+        try { await proc.WaitForExitAsync(timeout.Token); } catch { proc.Kill(true); throw; }
+        var warning = (await errors).Contains("Failed loading language") ? "Some recognition languages are missing." : "";
+        Check(proc.ExitCode == 0, "Recognition unavailable");
+        var words = new List<Word>(); double confidence = 0;
+        foreach (var row in (await output).Split('\n'))
+        {
+            var v = row.Split('\t', 12); if (v.Length != 12 || v[0] != "5" || string.IsNullOrWhiteSpace(v[11])) continue;
+            double Num(int i) => double.Parse(v[i], CultureInfo.InvariantCulture);
+            words.Add(new Word(v[11].Trim(), Num(6) / info.Width, Num(7) / info.Height, Num(8) / info.Width, Num(9) / info.Height)); confidence += Num(10);
+        }
+        return (words.ToArray(), confidence / Math.Max(1, words.Count), warning);
     }
 }
