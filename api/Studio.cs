@@ -84,7 +84,7 @@ public static class Studio
         // A concurrent publish must see either this complete layout or a conflict.
         a.Version++;r.Version++;
         w.Detail=Pack(new{r.Number,a.Edition,file=id,operation=e.Action,from=e.Index+1,to=e.To+1,e.Source,e.First,e.Last,e.Mode,pages=pages.Count,d.Version});
-        w.EventName="studio."+e.Action;
+        w.Edition=a.Edition;w.EventName="studio."+e.Action;
         return Result(a,d);
     }
     static async Task Decide(Work w,int id,Review b){
@@ -96,7 +96,7 @@ public static class Studio
         if(b.Decision=="Rejected")Check(!string.IsNullOrWhiteSpace(b.Reason),"A reason is required");
         a.Review=b.Decision;a.Version++;
         Registry.Track(w,r,"PDF "+b.Decision,r.Status,b.Reason??"");
-        w.EventName="studio.review."+b.Decision;
+        w.Edition=a.Edition;w.EventName="studio.review."+b.Decision;
     }
     static async Task<object> Build(Work w,int id,Publish b){
         Check(b.Request!=Guid.Empty&&!string.IsNullOrWhiteSpace(b.Reason),"Describe the changes");
@@ -157,7 +157,7 @@ public static class Studio
         await w.Db.SaveChangesAsync();
         foreach(var p in file.Pages)Documents.Remember(w,file,p,"Inherited",p.Correction!,"[]");
         await Operations.Progress(w,r);
-        w.EventName="studio.publish";
+        w.Edition=file.Edition;w.EventName="studio.publish";
         w.Detail=Pack(new{r.Number,r.Revision,previous=id,file.Id,file.Edition,file.Count,file.Sha,b.Compress,b.Reason});
         return new{file.Id,file.Edition};
     }

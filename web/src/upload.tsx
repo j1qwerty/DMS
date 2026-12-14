@@ -1,3 +1,4 @@
+import {flush,captureEvent} from './captureEvents'
 import { openDB } from 'idb';
 import { useEffect, useState } from 'react';
 import { CloudUpload } from 'lucide-react';
@@ -154,7 +155,7 @@ async function drain(owner: number) {
 export function QueueAgent({ owner }: { owner: number }) {
   useEffect(() => {
     signedIn = owner;
-    const run = () => void drain(owner);
+    const run = () => {void flush(owner);void drain(owner)};
     run();
     window.addEventListener('online', run);
     return () => {
@@ -196,6 +197,7 @@ export function Queue() {
                   run={async () => {
                     if (running.has(j.key)) return;
                     const { meta } = await read(j);
+                    captureEvent(user.id,meta.id,'cancel',0,0)
                     if (navigator.onLine)
                       await request('/records/' + meta.id + '/uploads/' + j.key, 'DELETE');
                     await (await db).delete('jobs', j.key);

@@ -209,7 +209,7 @@ public static class Registry
                 .OrderByDescending(t => t.Affiliation.HasValue).Select(t => (int?)t.Id).FirstOrDefaultAsync();
             w.Db.Add(r);
         }
-        w.TargetDept = r.Department; r.Title = b.Title.Trim(); r.Legacy = Clean(b.Legacy);
+        w.Subject=r;w.TargetDept = r.Department; r.Title = b.Title.Trim(); r.Legacy = Clean(b.Legacy);
         if (w.C.Barcode) r.Label = Clean(b.Label); else Check(string.IsNullOrEmpty(b.Label), "Unavailable", 404);
         r.Metadata = Pack(b.Fields ?? []); await Validate(w, r, false);
         await w.Db.SaveChangesAsync();
@@ -268,6 +268,7 @@ public static class Registry
     }
     public static void Track(Work w, Entry r, string action, string to, string reason = "", bool revision = false)
     {
+        w.Subject=r;
         if (revision) r.Revision++;
         w.Db.Add(new Change
         {

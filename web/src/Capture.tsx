@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import {captureEvent} from './captureEvents'
 import PageStrip,{reordered} from './PageStrip'
 import { Link } from 'react-router-dom';
 import { Camera, RotateCw, ArrowUp, ArrowDown, Copy, Trash2, Undo } from 'lucide-react';
@@ -92,7 +93,7 @@ function CameraInput({ add }: { add: (files: Blob[]) => Promise<void> }) {
     </div>
   );
 }
-function Outline({ points, change }: { points: Quad; change?: (p: Quad) => void }) {
+function Outline({ points, change, commit }: { points: Quad; change?: (p: Quad) => void; commit?:()=>void }) {
   const drag = useRef(-1);
   return (
     <svg
@@ -110,7 +111,7 @@ function Outline({ points, change }: { points: Quad; change?: (p: Quad) => void 
         ];
         change(next);
       }}
-      onPointerUp={() => (drag.current = -1)}
+      onPointerUp={() => {if(drag.current>=0)commit?.();drag.current=-1}}
       onPointerCancel={() => (drag.current = -1)}
     >
       <polygon points={points.map((p) => p.map((n) => n * 100).join(',')).join(' ')} />
@@ -159,6 +160,7 @@ function Studio({ r }: { r: Detail }) {
   const [preview, render] = useState(''),
     [error, fail] = useState(''),
     [retake, replace] = useState(false),[insert,inserting]=useState(false);
+  const log=(action:string,pos=index+1,destination?:number,count=pages.length)=>captureEvent(user.id,r.id,action,pos,count,destination)
   const current = pages[index],
     urls = useRef<string[]>([]);
   const map = catalog.masters.some((m) => m.id === r.size && m.code === 'A0');
@@ -227,6 +229,7 @@ function Studio({ r }: { r: Detail }) {
         select(list.length);
         list.push(...scans);
       }
+      log(retake?'replace':insert?'insert':'import',retake||insert?index+1:pages.length+1,undefined,scans.length)
       set(list);
       camera(false);
     } catch (e) {
@@ -234,12 +237,14 @@ function Studio({ r }: { r: Detail }) {
     }
   }
   function update(changes: Partial<Scan>) {
+    if(changes.mode||changes.turns!=null)log(changes.corners?'reset':changes.mode?'enhance':'rotate');
     set(pages.map((p, i) => (i === index ? { ...p, ...changes } : p)));
   }
   function move(delta: number) {
     const list = [...pages];
     list.splice(index, 1);
     list.splice(index + delta, 0, current);
+    log('move',index+1,index+delta+1);
     set(list);
     select(index + delta);
   }
@@ -290,7 +295,7 @@ function Studio({ r }: { r: Detail }) {
         {error && <ErrorBox error={error} />}
         {current && (
           <>
-            <PageStrip pages={pages} index={index} select={select} id={p=>p.id} move={(from,to)=>{set(reordered(pages,from,to));select(to)}} render={p=><img draggable={false} src={p.view} alt="" style={{transform:'rotate('+(p.turns*90)+'deg)'}}/>}/>
+            <PageStrip pages={pages} index={index} select={select} id={p=>p.id} move={(from,to)=>{log('move',from+1,to+1);set(reordered(pages,from,to));select(to)}} render={p=><img draggable={false} src={p.view} alt="" style={{transform:'rotate('+(p.turns*90)+'deg)'}}/>}/>
             <div className="row">
               <Button
                 variant="outline"
@@ -318,7 +323,7 @@ function Studio({ r }: { r: Detail }) {
                   const list = [...pages];
                   list.splice(index + 1, 0, { ...current, id: crypto.randomUUID() });
                   set(list);
-                  select(index + 1);
+                  log('duplicate');select(index + 1);
                 }}
               >
                 <Copy />
@@ -344,7 +349,7 @@ function Studio({ r }: { r: Detail }) {
                 variant="ghost"
                 onClick={() => {
                   if (confirm(t('Remove this page?', 'पृष्ठ हटाएँ?'))) {
-                    set(pages.filter((_, i) => i !== index));
+                    log('remove');set(pages.filter((_, i) => i !== index));
                     select(Math.max(0, index - 1));
                   }
                 }}
@@ -356,7 +361,7 @@ function Studio({ r }: { r: Detail }) {
             <div className="grid2">
               <div className="camera">
                 <img src={current.view} alt={t('Original', 'मूल')} />
-                <Outline points={current.corners} change={(corners) => update({ corners })} />
+                <Outline points={current.corners} commit={()=>log('crop')} change={(corners) => update({ corners })} />
               </div>
               <div className="stack">
                 <Select
@@ -411,7 +416,7 @@ function Studio({ r }: { r: Detail }) {
                     pages.map(({ id, corners, mode, turns }) => ({ id, corners, mode, turns })),
                   ),
                 );
-                set([]);
+                log('compose');set([]);
                 select(0);
               }}
             >

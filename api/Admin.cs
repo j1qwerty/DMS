@@ -44,10 +44,7 @@ public static class Admin
         api.MapPut("/settings", Settings).Gate("settings.manage");
         api.MapPost("/masters", SaveMaster).Gate("masters.manage");
         api.MapPost("/templates", SaveTemplate).Gate("templates.manage");
-        api.MapGet("/audit", async (Work w, string? q, int? actor, DateTimeOffset? from, DateTimeOffset? to, int? page, int? take) =>
-            await Paged(w.Db.Logs.Where(a => (w.Dept == null || a.Department == w.Dept) && (actor == null || a.ActorId == actor)
-            && (from == null || a.At >= from) && (to == null || a.At < to) && (q == null || a.Action.Contains(q) || a.Actor.Contains(q) || a.Target.Contains(q) || a.Correlation.Contains(q)))
-            .OrderByDescending(a => a.Id), page, take)).Gate("audit.view");
+
     }
     public static async Task<Master> Ref(Work w, string group, int id)
     {

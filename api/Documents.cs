@@ -55,6 +55,7 @@ public static class Documents
         {
             var (a, r) = await Get(w, id); Match(r, b.RecordVersion); Check(a.Current && a.State == "Completed");
             var p = Found(await w.Db.Set<Leaf>().SingleOrDefaultAsync(p => p.AssetId == id && p.Page == page)); Match(p, b.Version);
+            w.EventName=b.Review==null?"ocr.correct":"review.page";
             if (b.Review != null)
             {
                 w.Need(w.Can("documents.review") && r.Maker != w.User.Id && a.ActorId != w.User.Id);
@@ -81,13 +82,13 @@ public static class Documents
             Check(b.Page==null || a.State=="Completed" && b.Page>=1 && b.Page<=a.Count);
             a.RetryPage=b.Page;a.RequestedBy=w.User.Id;
             a.State = "Queued"; a.Progress = 0; a.Version++; a.Error = "";
-            w.Detail=Pack(new{r.Number,a.Id,a.Edition,b.Page,result="queued"});
+            w.EventName=b.Page==null?"ocr.retry-file":"ocr.retry-page";w.Detail=Pack(new{r.Number,a.Id,a.Edition,b.Page,result="queued"});
             r.Version++;
         }).Gate("documents.retry");
     }
     static async Task<(Asset, Entry)> Get(Work w, int id)
     {
-        var a = Found(await w.Db.Assets.FindAsync(id)); return (a, await w.Record(a.EntryId));
+        var a = Found(await w.Db.Assets.FindAsync(id)); w.Edition=a.Edition;return (a, await w.Record(a.EntryId));
     }
     static async Task<IResult> Content(Work w, int id, bool download)
     {
@@ -178,6 +179,7 @@ public static class Documents
             await w.Db.SaveChangesAsync(); if(!b.SourceOnly)await Operations.Progress(w, r);
         }
         catch { File.Delete(dest); throw; }
+        w.Edition=a.Edition;w.EventName=b.SourceOnly?"studio.import":b.Replaces==null?"documents.upload":"documents.replace";
         w.Detail = Pack(new { r.Number, a.Id, a.Sha, a.Edition }); w.AfterCommit = () => File.Delete(path);
         return new { a.Id, r.Version, a.Count };
     }

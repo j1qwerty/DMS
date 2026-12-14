@@ -27,7 +27,7 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 | 12 | §18, NF-01–14 | built | Supply isolated setup, Windows deployment, backup/restore, scale and monitoring runbook, test fixtures and reproducible verification steps. Identify commissioning decisions. |
 | 13 | FR-07.5, SE-04/05 | built | Keep prior OCR on equal, blank or failed reruns. Add a page editor with before/after comparison, manual precedence, history, restore and a separate per-page retry. No PDF mutation for OCR alone. |
 | 14 | FR-07.1/2/5 | built | Add sortable thumbnails for scans and persisted files, page insert, append, replace, duplicate, rotation, enhancements, delete, undo and version-aware publishing. Reject stale work and preserve approved pages, originals, previous PDF bytes, OCR lineage and user attribution. |
-| 15 | FR-13 | planned | Provide Activities with tabs, date, department, user, result, resource, action and free-text filters. Record server actions and editor operations without copying document text or secrets into logs. |
+| 15 | FR-13 | built | Provide Activities with tabs, date, department, user, result, resource, action and free-text filters. Record server actions and editor operations without copying document text or secrets into logs. |
 | 16 | §19 | on hold | No testing until explicit owner authorization. Then use Luna low only. Record actual results and limitations. |
 
 ## Acceptance sequence for the testing agent

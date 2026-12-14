@@ -1,3 +1,4 @@
+import Activities from './Activities'
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Plus, ShieldCheck, Copy } from 'lucide-react';
@@ -12,7 +13,6 @@ import {
   Modal,
   Select,
   Tip,
-  fmt,
   save,
   t,
   useApp,
@@ -75,7 +75,7 @@ export default function Admin() {
     ['masters', t('Masters', 'मास्टर'), 'masters.manage', <Masters />],
     ['templates', t('Templates', 'टेम्पलेट'), 'templates.manage', <Templates />],
     ['import', t('Bulk import', 'सामूहिक आयात'), 'records.import', <Import />],
-    ['audit', t('Audit log', 'ऑडिट'), 'audit.view', <Audit />],
+    ['audit', t('Audit log', 'ऑडिट'), 'audit.view', <Activities embedded />],
     ['settings', t('Settings', 'सेटिंग'), 'settings.manage', <Settings />],
   ];
   if (flags.physical)
@@ -615,49 +615,6 @@ function Settings() {
         </div>
       )}
     </Load>
-  );
-}
-function Audit() {
-  const { url } = useParamsState(),
-    q = useRead<
-      Page<{
-        at: string;
-        actor: string;
-        action: string;
-        target: string;
-        result: string;
-        detail: string;
-        correlation: string;
-      }>
-    >('/audit' + url);
-  return (
-    <div className="stack">
-      <Search />
-      <Load query={q}>
-        {(p) => (
-          <DataTable
-            rows={p.items}
-            page={p}
-            columns={[
-              [t('When', 'समय'), (x) => fmt(x.at)],
-              [t('Actor', 'कर्ता'), (x) => x.actor],
-              [t('Action', 'कार्य'), (x) => x.action],
-              [t('Resource', 'संसाधन'), (x) => x.target],
-              [t('Result', 'परिणाम'), (x) => x.result],
-              [
-                t('Detail', 'विवरण'),
-                (x) => (
-                  <details>
-                    <summary>{x.correlation}</summary>
-                    <pre>{x.detail}</pre>
-                  </details>
-                ),
-              ],
-            ]}
-          />
-        )}
-      </Load>
-    </div>
   );
 }
 function Import() {

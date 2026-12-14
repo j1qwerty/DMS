@@ -72,13 +72,26 @@ app.Use(async (ctx, next) =>
     await next();
 });
 app.UseDefaultFiles(); app.UseStaticFiles();
-app.UseRouting(); app.UseRateLimiter(); app.UseAuthentication(); app.UseAuthorization();
+app.UseRouting();
+app.Use(async (ctx,next)=>{
+    try{await next();}
+    finally{
+        // Binding errors and throttled requests can terminate before the endpoint filter runs.
+        if(ctx.Request.Path.StartsWithSegments("/api") && !ctx.Items.ContainsKey("audited") && ctx.Response.StatusCode>=400){
+            var work=ctx.RequestServices.GetRequiredService<Work>();
+            work.Method=ctx.Request.Method;work.Channel="API";work.Address=ctx.Connection.RemoteIpAddress?.ToString();
+            work.Log("system.denied",ctx.Request.Path.Value!,ctx.Response.StatusCode,ctx.TraceIdentifier);
+            await work.Db.SaveChangesAsync();
+        }
+    }
+});
+app.UseRateLimiter(); app.UseAuthentication(); app.UseAuthorization();
 app.MapOpenApi();
 app.MapScalarApiReference();
 app.MapGet("/health", async (Db db) => await db.Database.CanConnectAsync() ? Results.Ok() : Results.StatusCode(503));
 app.MapHub<Pulse>("/pulse").RequireAuthorization();
 var api = app.MapGroup("/api").AddEndpointFilter(Work.Handle);
-Identity.Map(api); Admin.Map(api); Registry.Map(api); Documents.Map(api); Studio.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
+Identity.Map(api); Admin.Map(api); Activities.Map(api); Registry.Map(api); Documents.Map(api); Studio.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
 app.MapFallbackToFile("index.html");
 app.Run();
 
@@ -122,6 +135,12 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
     public void Scope(int department) => Check(Dept == null || Dept == department, "Unavailable", 404);
     public IQueryable<Entry> Visible => db.Records.Where(x => !x.Deleted && (Dept == null || x.Department == Dept));
     public int? TargetDept;
+    public Entry? Subject;
+    public int? Edition;
+    public string Method="WORKER";
+    public string Channel="Worker";
+    public string? Address;
+    public string? Category;
     public string Detail = "";
     public string? EventName;
     public Action? AfterCommit;
@@ -129,7 +148,7 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
     public bool Forced => User.First || (C.ExpiryDays > 0 && User.Changed.AddDays(C.ExpiryDays) <= Now);
     public async Task<Entry> Record(int id)
     {
-        var r = Found(await Visible.SingleOrDefaultAsync(x => x.Id == id)); TargetDept = r.Department; return r;
+        var r = Found(await Visible.SingleOrDefaultAsync(x => x.Id == id)); TargetDept = r.Department; Subject=r;return r;
     }
     public async Task Connect(System.Security.Claims.ClaimsPrincipal principal, bool limited)
     {
@@ -150,6 +169,8 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
     {
         db.Logs.Add(new Audit
         {
+            Category = Category??Activities.Category(action,target), RecordNumber=Subject?.Number, EntryId=Subject?.Id, Revision=Subject?.Revision, Edition=Edition,
+            Method=Method, Channel=Channel, ClientAddress=Address,
             ActorId = User?.Id,
             Actor = User?.Name ?? "Anonymous",
             Role = User?.Role?.Name ?? "",
@@ -164,9 +185,12 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
     public static async ValueTask<object?> Handle(EndpointFilterInvocationContext call, EndpointFilterDelegate next)
     {
         var ctx = call.HttpContext; var w = ctx.RequestServices.GetRequiredService<Work>(); var db = w.Db;
+        ctx.Items["audited"]=true;
         var gate = Found(ctx.GetEndpoint()?.Metadata.GetMetadata<Access>());
         var req = ctx.Request; bool write = req.Method != "GET";
-        string target = req.Path.Value!, action = req.Method + " " + gate.Key;
+        string target = req.Path.Value!, action=Activities.Describe(req,gate);
+        w.Method=req.Method; w.Channel=req.Headers["X-Dms-Client"]=="web"?"Web":"API";
+        w.Address=ctx.Connection.RemoteIpAddress?.ToString();
         await using var tx = await db.Database.BeginTransactionAsync();
         try
         {
@@ -182,8 +206,8 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
             var code = (response as IStatusCodeHttpResult)?.StatusCode ?? 200;
             w.Log(w.EventName??action, target, code, ctx.TraceIdentifier);
             await db.SaveChangesAsync(); await tx.CommitAsync();
-            try { w.AfterCommit?.Invoke(); } catch (IOException) { }
-            if (write && code < 400 && gate.Key is not ("session" or "public" or "signed"))
+            try { w.AfterCommit?.Invoke(); } catch (Exception ex) when(ex is IOException or UnauthorizedAccessException) { }
+            if (write && code < 400 && gate.Key is not ("session" or "public" or "signed") && w.Channel!="Capture")
                 await w.Notify();
             return response;
         }
@@ -199,7 +223,7 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
                 _ => new Problem("Operation failed", 500)
             };
             if (p.Status == 500) ctx.RequestServices.GetRequiredService<ILogger<Work>>().LogError("Request {Trace} failed: {Kind} {Location}", ctx.TraceIdentifier, ex.GetType().Name, ex.StackTrace);
-            w.Log(action, target, p.Status, ctx.TraceIdentifier, p.Message);
+            w.Log(w.EventName??action, target, p.Status, ctx.TraceIdentifier, p.Message);
             await db.SaveChangesAsync();
             return Results.Problem(statusCode: p.Status, detail: p.Message);
         }

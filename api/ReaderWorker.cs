@@ -29,7 +29,7 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
         if (a == null) return false;
         a.Version++; a.State = "Running"; a.Heartbeat = Now; await db.SaveChangesAsync(stop);
         var entry = await db.Records.SingleAsync(e => e.Id == a.EntryId, stop);
-        w.TargetDept = entry.Department; w.C = await db.Set<Config>().SingleAsync(stop);
+        w.TargetDept = entry.Department;w.Subject=entry;w.Edition=a.Edition;w.Category="ocr"; w.C = await db.Set<Config>().SingleAsync(stop);
         var path = Documents.PathOf(w.Env, a);
         var actorId=a.RequestedBy??a.ActorId;
         w.User=await db.Users.Include(u=>u.Role).SingleAsync(u=>u.Id==actorId,stop);

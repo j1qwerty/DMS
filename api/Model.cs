@@ -66,6 +66,14 @@ public class Rotation
 [Index(nameof(At)), Index(nameof(Department), nameof(At))]
 public class Audit : Row
 {
+    [MaxLength(32)] public string Category {get;set;}="";
+    [MaxLength(100)] public string? RecordNumber {get;set;}
+    public int? EntryId {get;set;}
+    public int? Edition {get;set;}
+    public int? Revision {get;set;}
+    public string Channel {get;set;}="API";
+    public string Method {get;set;}="";
+    public string? ClientAddress {get;set;}
     public int? ActorId { get; set; }
     public string Actor { get; set; } = "";
     public string Role { get; set; } = "";
@@ -352,6 +360,7 @@ public class Db(DbContextOptions<Db> options) : DbContext(options)
         Link<TextRevision,Asset>("AssetId"); Link<Asset,Asset>("ParentId");
         Link<LayoutDraft,Asset>("AssetId");
         foreach (var e in b.Model.GetEntityTypes()) foreach (var fk in e.GetForeignKeys()) fk.DeleteBehavior = DeleteBehavior.NoAction;
+        b.Entity<Audit>().HasIndex(x=>new{x.Category,x.Id});b.Entity<Audit>().HasIndex(x=>new{x.EntryId,x.Id});
         b.Entity<Audit>().ToTable("Audit", x => x.UseSqlOutputClause(false));
         b.Entity<TextRevision>().ToTable("TextRevisions", x=>x.UseSqlOutputClause(false));
         b.Entity<Change>().ToTable("Changes", x => x.UseSqlOutputClause(false));

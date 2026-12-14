@@ -100,7 +100,7 @@ export async function request<T = void>(
   const response = await fetch('/api' + path, {
     method,
     headers: {
-      'X-Dms': '1',
+      'X-Dms': '1', 'X-Dms-Client':'web',
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
       ...(body !== undefined
         ? { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' }
@@ -561,7 +561,7 @@ export function DataTable<T>({
               className="icon"
               variant="outline"
               disabled={page.page <= 1}
-              onClick={() => change({ page: page.page - 1 }, false)}
+              onClick={() => change({ page: page.page - 1,...('before' in page?{before:String(page.before)}:{}) }, false)}
             >
               <ChevronLeft />
             </Button>
@@ -570,7 +570,7 @@ export function DataTable<T>({
               className="icon"
               variant="outline"
               disabled={page.page * page.take >= page.total}
-              onClick={() => change({ page: page.page + 1 }, false)}
+              onClick={() => change({ page: page.page + 1,...('before' in page?{before:String(page.before)}:{}) }, false)}
             >
               <ChevronRight />
             </Button>
