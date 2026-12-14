@@ -198,6 +198,11 @@ public class Asset : Versioned
     public string Path { get; set; } = "";
     public string Mime { get; set; } = "";
     public int Edition { get; set; } = 1;
+    public int? ParentId { get; set; }
+    public bool SourceOnly { get; set; }
+    public int? RetryPage { get; set; }
+    public int? RequestedBy { get; set; }
+    public string Review { get; set; } = "Original";
     public bool Current { get; set; } = true;
     public string Sha { get; set; } = "";
     public long Bytes { get; set; }
@@ -221,6 +226,17 @@ public class Leaf : Versioned
     public string NativeBoxes { get; set; } = "[]";
     public string Review { get; set; } = "Pending";
     public double Confidence { get; set; }
+}
+[Index(nameof(AssetId),nameof(Page),nameof(Id))]
+public class TextRevision : Row
+{
+    public int AssetId { get; set; }
+    public int Page { get; set; }
+    public int ActorId { get; set; }
+    public string Actor { get; set; } = "";
+    public string Origin { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string Boxes { get; set; } = "[]";
 }
 public class Batch : Versioned
 {
@@ -326,6 +342,9 @@ public class Db(DbContextOptions<Db> options) : DbContext(options)
         Link<Place, Place>("Parent"); Link<Receipt, Employee>("EmployeeId"); Link<Line, Entry>("EntryId"); Link<Delivery, Entry>("EntryId");
         foreach (var e in b.Model.GetEntityTypes()) foreach (var fk in e.GetForeignKeys()) fk.DeleteBehavior = DeleteBehavior.NoAction;
         b.Entity<Audit>().ToTable("Audit", x => x.UseSqlOutputClause(false));
+        Link<TextRevision,Asset>("AssetId");
+        Link<Asset,Asset>("ParentId");
+        b.Entity<TextRevision>().ToTable("TextRevisions", x=>x.UseSqlOutputClause(false));
         b.Entity<Change>().ToTable("Changes", x => x.UseSqlOutputClause(false));
         b.Entity<Operation>().ToTable("Operations", x => x.UseSqlOutputClause(false));
         b.Entity<Entry>().ToTable("Records", x => x.UseSqlOutputClause(false));

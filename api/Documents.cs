@@ -5,7 +5,12 @@ public static class Documents
 {
     public record Finish(string Name, string Mime, string Sha, long Bytes, int Version, int? Replaces, int? BatchId, string? Provenance);
     public record PageEdit(int Version, int RecordVersion, string? Text, string? Review);
-    public record Retry(int Version, int RecordVersion);
+    public record Retry(int Version, int RecordVersion, int? Page = null);
+    public static void Remember(Work w,Asset asset,Leaf leaf,string origin,string text,string boxes)
+    {
+        w.Db.Add(new TextRevision{AssetId=asset.Id,Page=leaf.Page,Origin=origin,Text=text,Boxes=boxes,
+            ActorId=w.User?.Id??asset.RequestedBy??asset.ActorId,Actor=w.User?.Name??"OCR"});
+    }
     public static string Root(IConfiguration env) => Path.GetFullPath(env["Vault"] ?? ".vault");
     static string Part(Work w, int id, Guid key) => Path.Combine(Root(w.Env), "staging", $"{w.User.Id}-{id}-{key:N}.part");
     public static string PathOf(IConfiguration env, Asset a) => Path.Combine(Root(env), a.Path);
@@ -30,6 +35,11 @@ public static class Documents
         {
             await Get(w, id); return Found(await w.Db.Set<Leaf>().SingleOrDefaultAsync(p => p.AssetId == id && p.Page == page));
         }).Gate("documents.preview");
+        api.MapGet("/files/{id:int}/pages/{page:int}/history",async (Work w,int id,int page)=>{
+            await Get(w,id);
+            return await w.Db.Set<TextRevision>().Where(x=>x.AssetId==id&&x.Page==page).OrderByDescending(x=>x.Id)
+                .Select(x=>new{x.Id,x.ActorId,x.Actor,x.At,x.Origin,x.Text}).ToListAsync();
+        }).Gate("documents.preview").WithSummary("Read immutable page text revisions");
         api.MapGet("/files/{id:int}/matches", async (Work w, int id, string q) =>
         {
             await Get(w, id); Check(q.Length is > 0 and <= 250);
@@ -54,7 +64,12 @@ public static class Documents
             else
             {
                 w.Need(w.Can("documents.correct")); await Registry.Editable(w, r);
-                Check(p.Review != "Approved" && b.Text is { Length: <= 200000 }); p.Correction = b.Text;
+                Check(p.Review != "Approved" && !string.IsNullOrWhiteSpace(b.Text) && b.Text.Length<=200000,"Enter page text");
+                if(b.Text==(p.Correction??(p.Machine.Length>0?p.Machine:p.Native))){
+                    w.Detail=Pack(new{id,page,result="unchanged"});return;
+                }
+                p.Correction=b.Text;p.Review="Pending";
+                Remember(w,a,p,"Manual",b.Text!,p.Machine.Length>0?p.Boxes:p.NativeBoxes);
                 Registry.Track(w, r, "correct", r.Status, "", true);
             }
             p.Version++;
@@ -62,9 +77,12 @@ public static class Documents
         api.MapPost("/files/{id:int}/retry", async (Work w, int id, Retry b) =>
         {
             var (a, r) = await Get(w, id); Match(r, b.RecordVersion); Match(a, b.Version); await Registry.Editable(w, r, true);
-            Check(a.Current && a.State is "Completed" or "Failed" && !await w.Db.Set<Leaf>().AnyAsync(p => p.AssetId == id && p.Review == "Approved"));
+            Check(a.Current && a.State is "Completed" or "Failed" && !await w.Db.Set<Leaf>().AnyAsync(p => p.AssetId == id && (b.Page==null||p.Page==b.Page) && p.Review == "Approved"));
+            Check(b.Page==null || a.State=="Completed" && b.Page>=1 && b.Page<=a.Count);
+            a.RetryPage=b.Page;a.RequestedBy=w.User.Id;
             a.State = "Queued"; a.Progress = 0; a.Version++; a.Error = "";
-            Registry.Track(w, r, "recognize", "In Progress", "", true);
+            w.Detail=Pack(new{r.Number,a.Id,a.Edition,b.Page,result="queued"});
+            r.Version++;
         }).Gate("documents.retry");
     }
     static async Task<(Asset, Entry)> Get(Work w, int id)
@@ -129,6 +147,7 @@ public static class Documents
         {
             var prev = Found(await w.Db.Assets.Include(x => x.Pages).SingleOrDefaultAsync(a => a.Id == b.Replaces && a.EntryId == id && a.Current));
             Check(prev.Pages.All(p => p.Review != "Approved") && prev.State is not ("Queued" or "Running"), "Version locked");
+            Check(prev.Sha!=sha,"This version is identical",409);
             prev.Current = false; prev.Version++; edition = prev.Edition + 1;
         }
         Check((b.Provenance?.Length ?? 0) <= 64000);
@@ -138,6 +157,7 @@ public static class Documents
             EntryId = id,
             ActorId = w.User.Id,
             Edition = edition,
+            ParentId = b.Replaces,
             Bytes = b.Bytes,
             Sha = sha,
             Count = count,

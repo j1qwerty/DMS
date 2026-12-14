@@ -754,7 +754,7 @@ function RecordBody({ r }: { r: Detail }) {
                       {t('Download', 'डाउनलोड')}
                     </Action>
                   )}
-                  {editable && f.current && can('documents.retry') && (
+                  {editable && f.current && ['Completed','Failed'].includes(f.state) && can('documents.retry') && (
                     <Action
                       ask={t('Rerun recognition?', 'पाठ फिर पहचानें?')}
                       variant="ghost"
@@ -765,7 +765,7 @@ function RecordBody({ r }: { r: Detail }) {
                         })
                       }
                     >
-                      OCR
+                      {t("Redo file OCR","फ़ाइल OCR फिर करें")}
                     </Action>
                   )}
                 </div>

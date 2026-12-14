@@ -31,16 +31,22 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
         var entry = await db.Records.SingleAsync(e => e.Id == a.EntryId, stop);
         w.TargetDept = entry.Department; w.C = await db.Set<Config>().SingleAsync(stop);
         var path = Documents.PathOf(w.Env, a);
+        var actorId=a.RequestedBy??a.ActorId;
+        w.User=await db.Users.Include(u=>u.Role).SingleAsync(u=>u.Id==actorId,stop);
+        var isRetry=a.RequestedBy!=null;
         try
         {
             Check(await Documents.Hash(path) == a.Sha, "Checksum mismatch");
             using var pdf = a.Mime == "application/pdf" ? PdfDocument.Open(path) : null;
             using var frames = pdf == null ? new MagickImageCollection(path) : null;
-            for (int i = a.Progress + 1; i <= a.Count; i++)
+            for (int i = a.RetryPage??(a.Progress + 1); i <= (a.RetryPage??a.Count); i++)
             {
                 stop.ThrowIfCancellationRequested();
                 var leaf = await db.Set<Leaf>().FirstOrDefaultAsync(p => p.AssetId == a.Id && p.Page == i, stop);
+                bool isNew=leaf==null;
                 if (leaf == null) { leaf = new Leaf { AssetId = a.Id, Page = i }; db.Add(leaf); }
+                string outcome="unchanged";
+                bool changed=false;
                 var tmp = Path.Combine(Documents.Root(w.Env), Guid.NewGuid() + ".png");
                 try
                 {
@@ -49,7 +55,10 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                         var page = pdf.GetPage(i);
                         var words = page.GetWords(NearestNeighbourWordExtractor.Instance).OrderByDescending(x => Math.Round(x.BoundingBox.Bottom / 4)).ThenBy(x => x.BoundingBox.Left)
                             .Select(x => new Word(x.Text, x.BoundingBox.Left / page.Width, 1 - x.BoundingBox.Top / page.Height, x.BoundingBox.Width / page.Width, x.BoundingBox.Height / page.Height)).ToArray();
-                        if (words.Length != 0) { leaf.Native = string.Join(" ", words.Select(v => v.Text)); leaf.NativeBoxes = Pack(words); }
+                        if (words.Length != 0&&leaf.Native.Length==0) {
+                            leaf.Native = string.Join(" ", words.Select(v => v.Text)); leaf.NativeBoxes = Pack(words);
+                            Documents.Remember(w,a,leaf,"PDF",leaf.Native,leaf.NativeBoxes);changed=true;
+                        }
                         using var src = File.OpenRead(path);
                         var dpi = Math.Clamp((int)(3000 * 72 / Math.Max(1, Math.Max(page.Width, page.Height))), 10, 220);
                         Conversion.SavePng(tmp, src, page: i - 1, options: new RenderOptions(Dpi: dpi));
@@ -61,28 +70,38 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                     try
                     {
                         var (boxes, confidence, warn) = await Recognize(w, tmp, stop);
-                        if (boxes.Length > 0) { leaf.Machine = string.Join(" ", boxes.Select(v => v.Text)); leaf.Boxes = Pack(boxes); leaf.Confidence = confidence; }
+                        var candidate=string.Join(" ",boxes.Select(v=>v.Text));
+                        if (candidate.Length>0 && !string.Equals(candidate,leaf.Machine,StringComparison.Ordinal)){
+                            leaf.Machine=candidate;leaf.Boxes=Pack(boxes);leaf.Confidence=confidence;
+                            Documents.Remember(w,a,leaf,w.C.Engine,candidate,leaf.Boxes);
+                            changed=true;
+                            outcome=leaf.Correction!=null?"manual retained":isNew?"recognized":"updated";
+                        } else if(candidate.Length==0) outcome="empty result retained prior text";
                         if (warn != "") a.Error = warn;
                         if (boxes.Length == 0 && leaf.Native == "") a.Error = "No text detected. Review required.";
                     }
                     catch (Exception e) when (e is not OperationCanceledException)
                     {
-                        a.Error = "Recognition unavailable. Review or retry.";
+                        outcome="failed retained prior text"; a.Error = "Recognition unavailable. Review or retry.";
                         log.LogWarning("OCR file {File} page {Page}: {Error}", a.Id, i, e.GetType().Name);
                         if (leaf.Native == "" && leaf.Machine == "" && leaf.Correction == null) { await db.SaveChangesAsync(stop); throw; }
                     }
-                    leaf.Version++; a.Progress = i; a.Heartbeat = Now; a.Version++; await db.SaveChangesAsync(stop);
+                    if(changed&&!isNew)leaf.Version++;
+                    if(isRetry&&changed&&leaf.Correction==null)leaf.Review="Pending";
+                    if(isRetry||changed)w.Log("ocr."+outcome,$"/files/{a.Id}/pages/{i}",outcome.StartsWith("failed")?500:200,a.Request.ToString(),
+                        Pack(new{entry.Number,a.Edition,page=i,leaf.Version,source=w.C.Engine}));
+                    a.Progress = i; a.Heartbeat = Now; a.Version++; await db.SaveChangesAsync(stop);
                 }
                 finally { File.Delete(tmp); }
             }
-            a.State = "Completed";
+            a.State = "Completed";a.Progress=a.Count??a.Progress;
         }
         catch (Exception e) when (!stop.IsCancellationRequested)
         {
             a.State = "Failed"; a.Error = e is Problem p ? p.Message : "Recognition failed. Check the OCR service and retry.";
             log.LogWarning("Index file {Id} failed: {Kind}", a.Id, e.GetType().Name);
         }
-        a.Version++; w.Log("index." + a.State, "/files/" + a.Id, a.State == "Completed" ? 200 : 500, a.Request.ToString());
+        a.RetryPage=null;a.RequestedBy=null;a.Version++; w.Log("index." + a.State, "/files/" + a.Id, a.State == "Completed" ? 200 : 500, a.Request.ToString());
         await db.SaveChangesAsync(stop); await w.Notify(); return true;
     }
     static async Task<(Word[], double, string)> Recognize(Work w, string image, CancellationToken stop)

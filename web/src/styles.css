@@ -1125,3 +1125,5 @@ fieldset label {
     left: 0;
   }
 }
+
+.proof,.revision-text{overflow:auto;max-height:55dvh;white-space:pre-wrap}.proof canvas,.proof img{width:100%;height:auto}.revision-text{max-height:240px}

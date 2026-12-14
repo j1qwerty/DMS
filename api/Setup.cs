@@ -20,7 +20,7 @@ public static class Setup
         var config = new Config(); Identity.Policy(config, password);
         if (!await db.Database.EnsureCreatedAsync()) throw new InvalidOperationException("Use an empty dedicated catalog. Refusing to initialize an existing schema.");
         await using var tx = await db.Database.BeginTransactionAsync();
-        foreach (var table in new[] { "Audit", "Changes", "Operations" })
+        foreach (var table in new[] { "Audit", "Changes", "Operations", "TextRevisions" })
             await db.Database.ExecuteSqlRawAsync($"CREATE TRIGGER [protect_{table}] ON [{table}] INSTEAD OF UPDATE, DELETE AS THROW 51000, 'Append only', 1;");
         await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER fixed_number ON Records AFTER UPDATE AS IF UPDATE([Number]) THROW 51001, 'Immutable number', 1;");
         db.Add(config);
