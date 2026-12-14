@@ -14,7 +14,7 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 | Step | SRS / trace IDs | State | Concrete implementation and exit condition |
 |---|---|---|---|
 | 01 | All | built | Commit this plan before writing application code. Choose an independent SQL catalog, HTTPS deployment and same-origin API. |
-| 02 | FR-01/02/13, RB, AU, AL, NF-01/02/03/08/12 | planned | Create api project, SQL schema installer, uniqueness, foreign keys, sequence, append-only triggers, policy and seven role seeds. Add JWT login, mandatory change, history, lockout, idle, rotation, logout, audit and request guards. Expose OpenAPI and Scalar at /scalar. |
+| 02 | FR-01/02/13, RB, AU, AL, NF-01/02/03/08/12 | built | Create api project, SQL schema installer, uniqueness, foreign keys, sequence, append-only triggers, policy and seven role seeds. Add JWT login, mandatory change, history, lockout, idle, rotation, logout, audit and request guards. Expose OpenAPI and Scalar at /scalar. |
 | 03 | FR-14, AD, FL | planned | Add scoped user directory and access administration, protected matrix, deactivation, bilingual masters, versioned templates, typed hot settings. Prevent delegation outside caller scope. Hide disabled actions and reject direct requests. |
 | 04 | FR-03/04/05/08/09/11, DA, RM, MA, ME, VE, SE | planned | Implement registry create, partial save, versioned typed fields, A0 rule, transitions, decision checks and notifications. Add dashboard, filters, exact-source all-version search and detail history. A revision race has one winner. |
 | 05 | FR-07/11, CA, SE, NF-05/09 | planned | Upload in resumable hashed chunks, verify signatures and decode in quarantine. Store original, immutable versions, page text and normalized word boxes. Extract PDF text and recognize scans page by page. Save progress, corrections, review and retry. Never run OCR on a read. |
@@ -46,4 +46,3 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 ## Execution evidence
 
 No checks run during planning.
-
