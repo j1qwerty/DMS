@@ -40,6 +40,7 @@ import {
   LockKeyhole,
   BookOpen,
   ArrowRight,
+  ArrowLeft,
   CheckCheck,
 } from 'lucide-react';
 import {
@@ -63,6 +64,7 @@ import {
   t,
   token,
   useApp,
+  useBack,
   useRead,
   message,
   ErrorBox,
@@ -484,6 +486,7 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
     ],
   ];
   const visible = routes.filter((r) => r[3].split('|').some(can) && (!r[5] || flags[r[5]]));
+  const { back, available } = useBack('/' + (visible[0]?.[0] ?? ''));
   const close = () => {
     if (dialog === 'tour') localStorage[key] = '1';
     show('');
@@ -553,9 +556,21 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
           >
             <Menu />
           </Button>
+          <Button
+            className="app-back"
+            variant="ghost"
+            aria-label={t('Back', 'पीछे जाएँ')}
+            title={t('Back', 'पीछे जाएँ')}
+            disabled={!available}
+            onClick={back}
+          >
+            <ArrowLeft />
+            <span>{t('Back', 'पीछे')}</span>
+          </Button>
           {can('records.view') && (
             <form
               className="quick"
+              key={loc.pathname + loc.search}
               onSubmit={(e) => {
                 e.preventDefault();
                 nav(
@@ -566,6 +581,9 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
               <Search />
               <input
                 name="q"
+                defaultValue={
+                  loc.pathname === '/search' ? (new URLSearchParams(loc.search).get('q') ?? '') : ''
+                }
                 aria-label={t('File search', 'फ़ाइल खोज')}
                 placeholder={t('Search all files, text and metadata', 'फ़ाइल, पाठ और मेटाडेटा खोजें')}
               />
@@ -604,7 +622,21 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
                   )
                 }
               />
-              {can('records.view') && <Route path="/maps/*" element={<Navigate replace to={loc.pathname === '/maps' ? '/records?category=maps' : loc.pathname.replace('/maps/', '/records/') + loc.search} />} />}
+              {can('records.view') && (
+                <Route
+                  path="/maps/*"
+                  element={
+                    <Navigate
+                      replace
+                      to={
+                        loc.pathname === '/maps'
+                          ? '/records?category=maps'
+                          : loc.pathname.replace('/maps/', '/records/') + loc.search
+                      }
+                    />
+                  }
+                />
+              )}
               {visible.map(([path, , , , el]) => (
                 <Route key={path} path={'/' + path + '/*'} element={el} />
               ))}

@@ -8,7 +8,7 @@ import {
   type FormEvent,
 } from 'react';
 import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Pop from '@radix-ui/react-popover';
 import {
@@ -193,12 +193,31 @@ export function Button({
 }) {
   return <button type="button" {...props} className={'btn ' + variant + ' ' + className} />;
 }
-export function Switch({label, checked, onChange, disabled}:{
-  label:string; checked:boolean; onChange:(value:boolean)=>void; disabled?:boolean
+export function Switch({
+  label,
+  checked,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  disabled?: boolean;
 }) {
-  return <Button variant="ghost" className="setting-switch" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={()=>onChange(!checked)}>
-    {checked ? t('On','चालू') : t('Off','बंद')}<span aria-hidden="true"/>
-  </Button>
+  return (
+    <Button
+      variant="ghost"
+      className="setting-switch"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+    >
+      {checked ? t('On', 'चालू') : t('Off', 'बंद')}
+      <span aria-hidden="true" />
+    </Button>
+  );
 }
 export function Tip({ children }: { children: ReactNode }) {
   return (
@@ -432,17 +451,61 @@ export function Action({
     </Button>
   );
 }
+// BrowserRouter assigns an index to each in-app entry. A direct link starts at zero.
+export function useBack(home = '/') {
+  const nav = useNavigate(),
+    { pathname, search } = useLocation();
+  const params = new URLSearchParams(search);
+  const nested = pathname.split('/').filter(Boolean).length > 1;
+  let fallback = home;
+  if (params.has('ocrTab')) {
+    params.delete('ocrTab');
+    fallback = pathname + '?' + params;
+  } else if (params.has('studio')) {
+    params.delete('studio');
+    params.delete('sheet');
+    fallback = pathname + (params.size ? '?' + params : '');
+  } else if (search) fallback = pathname;
+  else if (nested) fallback = '/' + pathname.split('/')[1];
+  const index = window.history.state?.idx ?? 0;
+  return {
+    available: index > 0 || fallback !== pathname + search,
+    back: () => {
+      if (index > 0) nav(-1);
+      else if (fallback !== pathname + search) nav(fallback, { replace: true });
+    },
+  };
+}
 export function useParamsState() {
-  const [params, set] = useSearchParams();
-  function change(values: Record<string, string | number>, reset = true) {
+  const [params, update] = useSearchParams();
+  const nav = useNavigate(),
+    loc = useLocation();
+  const set = (input: URLSearchParams | Record<string, string>) => {
+    const next = new URLSearchParams(input);
+    if (next.toString() !== params.toString()) update(next);
+  };
+  function change(values: Record<string, string | number>, reset = true, replace = false) {
     const next = new URLSearchParams(params);
     if (reset) next.delete('page');
     for (const [k, v] of Object.entries(values))
       if (v === '') next.delete(k);
       else next.set(k, String(v));
-    set(next);
+    if (next.toString() === params.toString()) return;
+    // Closing an editor can pop all of its internal tab/page entries in one step.
+    const panels = { ...loc.state?.panels } as Record<string, number>;
+    for (const name of ['new', 'studio', 'ocrTab']) {
+      if (!next.has(name)) delete panels[name];
+      else if (!params.has(name)) panels[name] = window.history.state?.idx ?? 0;
+    }
+    update(next, { replace, state: { panels } });
   }
-  return { params, change, set, url: '?' + params.toString() };
+  function dismiss(name: string, extra: Record<string, string | number> = {}) {
+    const origin = loc.state?.panels?.[name];
+    const distance = (window.history.state?.idx ?? 0) - origin;
+    if (Number.isInteger(origin) && distance > 0) nav(-distance);
+    else change({ [name]: '', ...extra }, false, true);
+  }
+  return { params, change, set, dismiss, url: '?' + params.toString() };
 }
 export type Column<T> = [string, (item: T) => ReactNode];
 export function DataTable<T>({

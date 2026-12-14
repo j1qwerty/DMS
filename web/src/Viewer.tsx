@@ -143,16 +143,17 @@ export default function Viewer({
   map: boolean;
   editable: boolean;
 }) {
-  const { params, change } = useParamsState(),
+  const { params, change, dismiss } = useParamsState(),
     { can, label } = useApp();
   const phrase = params.get('q') ?? '',
     page = Math.min(file.count ?? 1, Math.max(1, Number(params.get('page')) || 1));
   const [zoom, magnify] = useState(map ? 1.35 : 1),
     [angle, turn] = useState(0),
-    [wide, expand] = useState(false),
-    [edit, setEdit] = useState<'edit' | 'history' | null>(null);
-  const [source, choose] = useState(''),
-    [active, setActive] = useState(0);
+    [wide, expand] = useState(false);
+  const edit = params.get('ocrTab');
+  const setEdit = (value: string) => change({ ocrTab: value }, false);
+  const source = params.get('textSource');
+  const [active, setActive] = useState(0);
   const wrapper = useRef<HTMLDivElement>(null);
   const base = '/files/' + file.id;
   const pdf = file.mime === 'application/pdf';
@@ -168,9 +169,7 @@ export default function Viewer({
         true,
         true,
       );
-      return pdf
-        ? await getDocument({ data: await blob.arrayBuffer() }).promise
-        : blob;
+      return pdf ? await getDocument({ data: await blob.arrayBuffer() }).promise : blob;
     },
   });
   useEffect(() => {
@@ -219,9 +218,8 @@ export default function Viewer({
     ? highlights(selected.text, phrase, JSON.parse(selected.boxes ?? '[]') as Word[])
     : [];
   function move(p: number) {
-    choose('');
     setActive(0);
-    change({ page: p }, false);
+    change({ page: p, textSource: '' }, false);
   }
   function next(delta: number) {
     const i = active + delta;
@@ -286,8 +284,10 @@ export default function Viewer({
         <Select
           aria-label={t('File version', 'फ़ाइल संस्करण')}
           value={file.id}
-          items={record.files.filter(x => !x.sourceOnly).map((x) => [x.id, label(x.size) + ' · ' + x.name + ' · v' + x.edition])}
-          onChange={(e) => change({ file: e.target.value, page: 1 }, false)}
+          items={record.files
+            .filter((x) => !x.sourceOnly)
+            .map((x) => [x.id, label(x.size) + ' · ' + x.name + ' · v' + x.edition])}
+          onChange={(e) => change({ file: e.target.value, page: 1, textSource: '' }, false)}
         />
         <div className="row">
           {icon(t('Previous', 'पिछला'), ChevronLeft, () => move(page - 1), page === 1)}
@@ -353,9 +353,11 @@ export default function Viewer({
             key={phrase}
             onSubmit={(e) => {
               e.preventDefault();
-              choose('');
               setActive(0);
-              change({ q: String(new FormData(e.currentTarget).get('phrase')).trim() }, false);
+              change(
+                { q: String(new FormData(e.currentTarget).get('phrase')).trim(), textSource: '' },
+                false,
+              );
             }}
           >
             <input
@@ -404,7 +406,7 @@ export default function Viewer({
                     variant={s.id === selected?.id ? 'soft' : 'ghost'}
                     key={s.id}
                     onClick={() => {
-                      choose(s.id);
+                      change({ textSource: s.id }, false);
                       setActive(0);
                     }}
                   >
@@ -501,12 +503,12 @@ export default function Viewer({
                   recordVersion={record.version}
                   base={base}
                   allow={canEdit}
-                  startHistory={edit === 'history'}
-                  close={() => setEdit(null)}
+                  history={edit === 'history' || !canEdit}
+                  show={(value) => setEdit(value ? 'history' : 'edit')}
+                  close={() => dismiss('ocrTab')}
                   saved={() => {
-                    choose('corrected');
                     setActive(0);
-                    setEdit(null);
+                    dismiss('ocrTab');
                   }}
                 >
                   {content.data instanceof Blob ? (
@@ -529,7 +531,8 @@ function TextEditor({
   recordVersion,
   base,
   allow,
-  startHistory,
+  history,
+  show,
   close,
   saved,
   children,
@@ -538,7 +541,8 @@ function TextEditor({
   recordVersion: number;
   base: string;
   allow: boolean;
-  startHistory: boolean;
+  history: boolean;
+  show: (value: boolean) => void;
   close: () => void;
   saved: () => void;
   children: React.ReactNode;
@@ -546,8 +550,7 @@ function TextEditor({
   const [snapshot] = useState(() => ({ leaf: initial, recordVersion }));
   const { leaf } = snapshot;
   const original = leaf.correction ?? (leaf.machine || leaf.native);
-  const [text, update] = useState(original),
-    [history, show] = useState(startHistory);
+  const [text, update] = useState(original);
   const path = base + '/pages/' + leaf.page;
   const revisions = useRead<Revision[]>(path + '/history');
   return (

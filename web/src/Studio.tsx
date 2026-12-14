@@ -31,6 +31,7 @@ import {
   save,
   t,
   useApp,
+  useParamsState,
   useRead,
 } from './core';
 import PageStrip from './PageStrip';
@@ -176,9 +177,11 @@ function Layout({
   url: string;
 }) {
   const { can, user, catalog } = useApp();
-  const mapSize = catalog.masters.find(m => m.group === 'Size' && m.code === 'A0')?.id;
-  const [selected, select] = useState(0),
-    [dialog, set] = useState(''),
+  const mapSize = catalog.masters.find((m) => m.group === 'Size' && m.code === 'A0')?.id;
+  const { params, change } = useParamsState();
+  const selected = Math.max(0, Math.trunc(Number(params.get('sheet')) || 1) - 1);
+  const select = (i: number) => change({ sheet: i + 1 }, false);
+  const [dialog, set] = useState(''),
     [busy, wait] = useState(false),
     [error, fail] = useState(''),
     [compare, toggle] = useState(false);
@@ -190,9 +193,13 @@ function Layout({
   const fileFor = (id: number) => record.files.find((f) => f.id === id);
   const ready = draft.pages.every((s) => {
     const f = fileFor(s.file);
-    return f?.state === 'Completed' || (f?.sourceOnly && f.state === 'Failed' && f.progress === f.count);
+    return (
+      f?.state === 'Completed' || (f?.sourceOnly && f.state === 'Failed' && f.progress === f.count)
+    );
   });
-  const failed = record.files.filter(f => f.state === 'Failed' && draft.pages.some(p => p.file === f.id));
+  const failed = record.files.filter(
+    (f) => f.state === 'Failed' && draft.pages.some((p) => p.file === f.id),
+  );
   const [frozen, freeze] = useState({
     version: draft.version,
     recordVersion: record.version,
@@ -215,9 +222,11 @@ function Layout({
     fail('');
     try {
       const edit = { ...snapshot, ...op };
-      const result = imported ? await source(record, imported, file.id, edit) : await request<Draft>(url, 'PUT', edit);
+      const result = imported
+        ? await source(record, imported, file.id, edit)
+        : await request<Draft>(url, 'PUT', edit);
       cache.setQueryData(['api', url], result);
-      select(Math.max(0, Math.min(focus, result.pages.length - 1)));
+      change({ sheet: Math.max(0, Math.min(focus, result.pages.length - 1)) + 1 }, false, true);
       reset(crypto.randomUUID());
       set('');
       await invalidate();
@@ -289,10 +298,24 @@ function Layout({
           </div>
         </div>
         {error && <ErrorBox error={error} retry={() => void invalidate()} />}
-        {failed.map(f => <div key={f.id} className="warningbar">
+        {failed.map((f) => (
+          <div key={f.id} className="warningbar">
             {f.name} · {f.error || t('Recognition failed', 'पाठ पहचान विफल')}
-            {can('documents.retry') && <Action variant="outline" run={() => save('/files/' + f.id + '/retry', {version:f.version, recordVersion:record.version})}>{t('Retry OCR', 'OCR फिर करें')}</Action>}
-          </div>)}
+            {can('documents.retry') && (
+              <Action
+                variant="outline"
+                run={() =>
+                  save('/files/' + f.id + '/retry', {
+                    version: f.version,
+                    recordVersion: record.version,
+                  })
+                }
+              >
+                {t('Retry OCR', 'OCR फिर करें')}
+              </Action>
+            )}
+          </div>
+        ))}
         {!ready && !failed.length && (
           <div className="spread">
             <p>
@@ -404,7 +427,13 @@ function Layout({
       </section>
       {dialog === 'publish' ? (
         <Modal
-          title={t('Publish edition ', 'प्रकाशित संस्करण ') + (file.edition + 1) + ' · ' + draft.pages.length + t(' pages', ' पृष्ठ')}
+          title={
+            t('Publish edition ', 'प्रकाशित संस्करण ') +
+            (file.edition + 1) +
+            ' · ' +
+            draft.pages.length +
+            t(' pages', ' पृष्ठ')
+          }
           close={() => set('')}
         >
           <Form
@@ -493,10 +522,15 @@ function Layout({
                     choose(e.target.value);
                     pick(undefined);
                   }}
-                  items={record.files.filter(f => (f.size === mapSize) === (file.size === mapSize)).map((f) => [
-                    f.id,
-                    f.name + (f.sourceOnly ? t(' · Source',' · स्रोत') : ' · v' + f.edition) + ' · ' + f.count,
-                  ])}
+                  items={record.files
+                    .filter((f) => (f.size === mapSize) === (file.size === mapSize))
+                    .map((f) => [
+                      f.id,
+                      f.name +
+                        (f.sourceOnly ? t(' · Source', ' · स्रोत') : ' · v' + f.edition) +
+                        ' · ' +
+                        f.count,
+                    ])}
                 />
               </Field>
               {!src && can('documents.capture') && (

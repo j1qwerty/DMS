@@ -6,7 +6,6 @@ import {
   Search,
   Download,
   Eye,
-  ChevronLeft,
   Trash2,
   Undo2,
   Pencil,
@@ -84,8 +83,8 @@ export type RecordRow = {
   legacy: string;
   label: string;
   first?: number;
-  documentPages?:number;
-  mapPages?:number;
+  documentPages?: number;
+  mapPages?: number;
   documents?: number;
   maps?: number;
   firstMap?: number;
@@ -128,58 +127,179 @@ const queryString = (values: Record<string, string | number>) =>
 export default function Records({ area = 'records' }: { area?: Area }) {
   const id = Number(useLocation().pathname.split('/')[2]);
   const { params } = useParamsState();
-  const {can}=useApp();
-  if(id) return <RecordPage id={id}/>;
-  if(area!=='records'||!(can('records.delete')||can('records.restore'))) return <Register area={area}/>;
-  const deleted = params.get('tab')==='deleted';
-  return <>
-    <div className="tabs">
-      <Link className={!deleted?'active':''} to="/records">{t('All documents','सभी दस्तावेज़')}</Link>
-      <Link className={deleted?'active':''} to="/records?tab=deleted">{t('Deleted','हटाए गए')}</Link>
+  const { can } = useApp();
+  if (id) return <RecordPage id={id} />;
+  if (area !== 'records' || !(can('records.delete') || can('records.restore')))
+    return <Register area={area} />;
+  const deleted = params.get('tab') === 'deleted';
+  return (
+    <>
+      <div className="tabs">
+        <Link className={!deleted ? 'active' : ''} to="/records">
+          {t('All documents', 'सभी दस्तावेज़')}
+        </Link>
+        <Link className={deleted ? 'active' : ''} to="/records?tab=deleted">
+          {t('Deleted', 'हटाए गए')}
+        </Link>
+      </div>
+      {deleted ? <Deleted /> : <Register area={area} />}
+    </>
+  );
+}
+type DeletedRow = RecordRow & {
+  deletedAt: string;
+  expires: string;
+  deletion?: { actor: string; reason: string };
+};
+function Removal({
+  row,
+  recover = false,
+  close,
+  done,
+}: {
+  row: RecordRow;
+  recover?: boolean;
+  close: () => void;
+  done: () => void;
+}) {
+  const { user } = useApp();
+  const action = recover
+    ? t('Restore document', 'दस्तावेज़ बहाल करें')
+    : t('Move to Deleted', 'हटाए गए में भेजें');
+  return (
+    <Modal title={action} close={close}>
+      <Form
+        action={action}
+        submit={async (d) => {
+          const reason = String(d.get('reason') ?? '').trim();
+          if (!reason) throw Error(t('A reason is required', 'कारण आवश्यक है'));
+          await save('/records/' + row.id + (recover ? '/recover' : '/delete'), {
+            version: row.version,
+            reason,
+          });
+          toast.success(
+            recover
+              ? t('Document restored', 'दस्तावेज़ बहाल हुआ')
+              : t('Moved to Deleted', 'हटाए गए में भेजा गया'),
+          );
+          done();
+        }}
+      >
+        <strong>
+          {row.title} · {row.number}
+        </strong>
+        <p>
+          {recover
+            ? t(
+                'All files and versions will return to the previous workflow stage.',
+                'सभी फ़ाइलें और संस्करण पिछली स्थिति में वापस आएँगे।',
+              )
+            : t(
+                'This removes the entire record, including its documents, maps and earlier versions. Recovery is available for ',
+                'यह पूरा अभिलेख, मानचित्र और पुराने संस्करण हटाता है। बहाली की अवधि ',
+              ) +
+              user.retentionDays +
+              t(
+                ' days. After that, files are permanently deleted.',
+                ' दिन है। इसके बाद फ़ाइलें स्थायी रूप से मिट जाएँगी।',
+              )}
+        </p>
+        <Field
+          label={
+            recover
+              ? t('Reason for restoring *', 'बहाली का कारण *')
+              : t('Reason for deletion *', 'हटाने का कारण *')
+          }
+        >
+          <textarea name="reason" rows={3} maxLength={1000} required />
+        </Field>
+      </Form>
+    </Modal>
+  );
+}
+function Deleted() {
+  const { params, change, url } = useParamsState(),
+    { can } = useApp();
+  const query = useRead<Page<DeletedRow>>('/records/deleted' + url);
+  const [row, select] = useState<DeletedRow>();
+  return (
+    <div className="stack">
+      <Header
+        title={t('Deleted documents', 'हटाए गए दस्तावेज़')}
+        sub={t(
+          'Restore a document before its deadline to recover all its versions.',
+          'सभी संस्करण बहाल करने के लिए अंतिम तारीख से पहले दस्तावेज़ बहाल करें।',
+        )}
+      />
+      <form
+        className="row"
+        key={url}
+        onSubmit={(e) => {
+          e.preventDefault();
+          change({ q: String(new FormData(e.currentTarget).get('q') ?? '') });
+        }}
+      >
+        <input
+          className="grow"
+          name="q"
+          aria-label={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
+          defaultValue={params.get('q') ?? ''}
+          placeholder={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
+        />
+        <Button type="submit">
+          <Search />
+          {t('Search', 'खोजें')}
+        </Button>
+      </form>
+      <Load query={query}>
+        {(p) => (
+          <DataTable
+            rows={p.items}
+            page={p}
+            identify={(r) => r.id}
+            columns={[
+              [
+                t('File name', 'फ़ाइल का नाम'),
+                (r) => (
+                  <>
+                    <b>{r.title}</b>
+                    <small>{r.number}</small>
+                  </>
+                ),
+              ],
+              [t('Status', 'स्थिति'), (r) => <Badge value={r.status} />],
+              [
+                t('Deleted by', 'हटाने वाला'),
+                (r) => (
+                  <>
+                    {r.deletion?.actor}
+                    <small>{fmt(r.deletedAt)}</small>
+                  </>
+                ),
+              ],
+              [t('Reason', 'कारण'), (r) => r.deletion?.reason],
+              [t('Restore before', 'बहाली की समय सीमा'), (r) => fmt(r.expires)],
+              [
+                t('Actions', 'कार्य'),
+                (r) =>
+                  Date.parse(r.expires) <= Date.now() ? (
+                    t('Expired', 'अवधि समाप्त')
+                  ) : can('records.restore') ? (
+                    <Button variant="outline" onClick={() => select(r)}>
+                      <Undo2 />
+                      {t('Restore', 'बहाल करें')}
+                    </Button>
+                  ) : null,
+              ],
+            ]}
+          />
+        )}
+      </Load>
+      {row && (
+        <Removal row={row} recover close={() => select(undefined)} done={() => select(undefined)} />
+      )}
     </div>
-    {deleted ? <Deleted/> : <Register area={area}/>}
-  </>;
-}
-type DeletedRow = RecordRow & {deletedAt:string;expires:string;deletion?:{actor:string;reason:string}};
-function Removal({row,recover=false,close,done}:{row:RecordRow;recover?:boolean;close:()=>void;done:()=>void}) {
-  const {user}=useApp();
-  const action = recover ? t('Restore document','दस्तावेज़ बहाल करें') : t('Move to Deleted','हटाए गए में भेजें');
-  return <Modal title={action} close={close}>
-    <Form action={action} submit={async (d)=>{
-      const reason=String(d.get('reason')??'').trim();
-      if(!reason) throw Error(t('A reason is required','कारण आवश्यक है'));
-      await save('/records/'+row.id+(recover?'/recover':'/delete'),{version:row.version,reason});
-      toast.success(recover?t('Document restored','दस्तावेज़ बहाल हुआ'):t('Moved to Deleted','हटाए गए में भेजा गया'));
-      done();
-    }}>
-      <strong>{row.title} · {row.number}</strong>
-      <p>{recover?t('All files and versions will return to the previous workflow stage.','सभी फ़ाइलें और संस्करण पिछली स्थिति में वापस आएँगे।'):t('This removes the entire record, including its documents, maps and earlier versions. Recovery is available for ','यह पूरा अभिलेख, मानचित्र और पुराने संस्करण हटाता है। बहाली की अवधि ')+user.retentionDays+t(' days. After that, files are permanently deleted.',' दिन है। इसके बाद फ़ाइलें स्थायी रूप से मिट जाएँगी।')}</p>
-      <Field label={recover?t('Reason for restoring *','बहाली का कारण *'):t('Reason for deletion *','हटाने का कारण *')}>
-        <textarea name="reason" rows={3} maxLength={1000} required/>
-      </Field>
-    </Form>
-  </Modal>
-}
-function Deleted(){
-  const {params,change,url}=useParamsState(),{can}=useApp();
-  const query=useRead<Page<DeletedRow>>('/records/deleted'+url);
-  const [row,select]=useState<DeletedRow>();
-  return <div className="stack">
-    <Header title={t('Deleted documents','हटाए गए दस्तावेज़')} sub={t('Restore a document before its deadline to recover all its versions.','सभी संस्करण बहाल करने के लिए अंतिम तारीख से पहले दस्तावेज़ बहाल करें।')} />
-    <form className="row" key={url} onSubmit={e=>{e.preventDefault();change({q:String(new FormData(e.currentTarget).get('q')??'')})}}>
-      <input className="grow" name="q" aria-label={t('File name or record number','फ़ाइल का नाम या अभिलेख संख्या')} defaultValue={params.get('q')??''} placeholder={t('File name or record number','फ़ाइल का नाम या अभिलेख संख्या')}/>
-      <Button type="submit"><Search/>{t('Search','खोजें')}</Button>
-    </form>
-    <Load query={query}>{p=><DataTable rows={p.items} page={p} identify={r=>r.id} columns={[
-      [t('File name','फ़ाइल का नाम'),r=><><b>{r.title}</b><small>{r.number}</small></>],
-      [t('Status','स्थिति'),r=><Badge value={r.status}/>],
-      [t('Deleted by','हटाने वाला'),r=><>{r.deletion?.actor}<small>{fmt(r.deletedAt)}</small></>],
-      [t('Reason','कारण'),r=>r.deletion?.reason],
-      [t('Restore before','बहाली की समय सीमा'),r=>fmt(r.expires)],
-      [t('Actions','कार्य'),r=>Date.parse(r.expires)<=Date.now()?t('Expired','अवधि समाप्त'):can('records.restore')?<Button variant="outline" onClick={()=>select(r)}><Undo2/>{t('Restore','बहाल करें')}</Button>:null]
-    ]}/>}</Load>
-    {row&&<Removal row={row} recover close={()=>select(undefined)} done={()=>select(undefined)}/>}
-  </div>
+  );
 }
 export function Filters({ area }: { area: Area }) {
   const { params, set } = useParamsState(),
@@ -250,7 +370,11 @@ export function Filters({ area }: { area: Area }) {
             ([k]) => area !== 'review' || ['Indexed', 'Pending Verification'].includes(String(k)),
           ),
         )}
-        {field('size', t('Paper size', 'आकार'), choices('Size').filter(([,name]) => flags.maps || name !== 'A0'))}
+        {field(
+          'size',
+          t('Paper size', 'आकार'),
+          choices('Size').filter(([, name]) => flags.maps || name !== 'A0'),
+        )}
         {flags.maps &&
           field('category', t('Contains', 'संलग्न फ़ाइलें'), [
             ['maps', t('Maps', 'मानचित्र')],
@@ -312,9 +436,9 @@ export function recordQuery(params: URLSearchParams, area: Area) {
 }
 function Register({ area }: { area: Area }) {
   const { can, flags, label, person } = useApp(),
-    { params, change } = useParamsState(),
+    { params, change, dismiss } = useParamsState(),
     nav = useNavigate();
-  const [removing,remove]=useState<RecordRow>();
+  const [removing, remove] = useState<RecordRow>();
   const q = useRead<Page<RecordRow> & { hits: Hit[] }>(recordQuery(params, area)),
     [selected, select] = useState<number[]>([]);
   const title = {
@@ -329,11 +453,11 @@ function Register({ area }: { area: Area }) {
         title={title}
         sub={
           area === 'review'
-              ? t(
-                  'Indexed records are ready for submission. Decide submitted revisions only.',
-                  'अनुक्रमित अभिलेख पहले जमा करें। फिर सत्यापन करें।',
-                )
-              : undefined
+            ? t(
+                'Indexed records are ready for submission. Decide submitted revisions only.',
+                'अनुक्रमित अभिलेख पहले जमा करें। फिर सत्यापन करें।',
+              )
+            : undefined
         }
       >
         {can('records.create') && area !== 'review' && (
@@ -378,21 +502,49 @@ function Register({ area }: { area: Area }) {
                 page: h?.page ?? 1,
                 q: params.get('q') ?? '',
               });
-            const attachments = (r:RecordRow, maps:boolean) => {
+            const attachments = (r: RecordRow, maps: boolean) => {
               const count = maps ? r.maps : r.documents;
               const id = maps ? r.firstMap : r.first;
               if (!count || !id) return '—';
               const pages = maps ? r.mapPages : r.documentPages;
-              const caption = number(count) + (count === 1 ? t(' file',' फ़ाइल') : t(' files',' फ़ाइलें')) + (maps ? ' · A0' : '');
-              const info = <><span className="attachment-count"><FileText />{caption}</span><small>{number(pages ?? 0)} {pages === 1 ? t('page','पृष्ठ') : t('pages','पृष्ठ')}</small></>;
-              return can('documents.preview') ? <Link to={base+r.id+'?'+queryString({file:id,page:1,q:params.get('q') ?? ''})} aria-label={(maps ? t('Maps','मानचित्र') : t('Documents','दस्तावेज़')) + ' · ' + caption}>{info}</Link> : info;
+              const caption =
+                number(count) +
+                (count === 1 ? t(' file', ' फ़ाइल') : t(' files', ' फ़ाइलें')) +
+                (maps ? ' · A0' : '');
+              const info = (
+                <>
+                  <span className="attachment-count">
+                    <FileText />
+                    {caption}
+                  </span>
+                  <small>
+                    {number(pages ?? 0)} {pages === 1 ? t('page', 'पृष्ठ') : t('pages', 'पृष्ठ')}
+                  </small>
+                </>
+              );
+              return can('documents.preview') ? (
+                <Link
+                  to={
+                    base + r.id + '?' + queryString({ file: id, page: 1, q: params.get('q') ?? '' })
+                  }
+                  aria-label={
+                    (maps ? t('Maps', 'मानचित्र') : t('Documents', 'दस्तावेज़')) + ' · ' + caption
+                  }
+                >
+                  {info}
+                </Link>
+              ) : (
+                info
+              );
             };
             const columns: Column<RecordRow>[] = [
               [
                 t('File name', 'फ़ाइल का नाम'),
                 (r) => (
                   <>
-                    <Link className="record-name" to={base + r.id}>{r.title}</Link>
+                    <Link className="record-name" to={base + r.id}>
+                      {r.title}
+                    </Link>
                     <small>{r.number}</small>
                     {r.legacy && <small>{r.legacy}</small>}
                     {p.hits
@@ -417,7 +569,7 @@ function Register({ area }: { area: Area }) {
                 ),
               ],
               [t('Type', 'प्रकार'), (r) => label(r.kind)],
-              [t('Documents','दस्तावेज़'), (r) => attachments(r,false)],
+              [t('Documents', 'दस्तावेज़'), (r) => attachments(r, false)],
               [
                 t('Status', 'स्थिति'),
                 (r) => (
@@ -438,8 +590,29 @@ function Register({ area }: { area: Area }) {
                 ),
               ],
             ];
-            if (flags.maps) columns.splice(4,0,[t('Maps','मानचित्र'), (r) => attachments(r,true)]);
-            if (flags.delivery) columns.splice(flags.maps ? 6 : 5,0,['e-Office', (r) => r.office?.receipt ? <><small>{t('Receipt ID','रसीद आईडी')}</small><b>{r.office.receipt}</b></> : r.office ? <Badge value={r.office.status === 'Pending' ? t('Queued','कतार में') : r.office.status} /> : r.status === 'Verified' ? t('Ready to queue','कतार के लिए तैयार') : '—']);
+            if (flags.maps)
+              columns.splice(4, 0, [t('Maps', 'मानचित्र'), (r) => attachments(r, true)]);
+            if (flags.delivery)
+              columns.splice(flags.maps ? 6 : 5, 0, [
+                'e-Office',
+                (r) =>
+                  r.office?.receipt ? (
+                    <>
+                      <small>{t('Receipt ID', 'रसीद आईडी')}</small>
+                      <b>{r.office.receipt}</b>
+                    </>
+                  ) : r.office ? (
+                    <Badge
+                      value={
+                        r.office.status === 'Pending' ? t('Queued', 'कतार में') : r.office.status
+                      }
+                    />
+                  ) : r.status === 'Verified' ? (
+                    t('Ready to queue', 'कतार के लिए तैयार')
+                  ) : (
+                    '—'
+                  ),
+              ]);
             if (flags.barcode) columns.push([t('Barcode', 'बारकोड'), (r) => r.label]);
             columns.push([
               t('Open', 'खोलें'),
@@ -467,7 +640,16 @@ function Register({ area }: { area: Area }) {
                         <Download />
                       </Action>
                     )}
-                    {area==='records' && can('records.delete') && <Button variant="ghost" aria-label={t('Delete','हटाएँ')+' '+r.number} title={t('Delete','हटाएँ')} onClick={()=>remove(r)}><Trash2/></Button>}
+                    {area === 'records' && can('records.delete') && (
+                      <Button
+                        variant="ghost"
+                        aria-label={t('Delete', 'हटाएँ') + ' ' + r.number}
+                        title={t('Delete', 'हटाएँ')}
+                        onClick={() => remove(r)}
+                      >
+                        <Trash2 />
+                      </Button>
+                    )}
                     <Link aria-label={t('Details', 'विवरण')} to={base + r.id}>
                       <ArrowRight />
                     </Link>
@@ -496,25 +678,23 @@ function Register({ area }: { area: Area }) {
           }}
         </Load>
       </div>
-      {removing && <Removal row={removing} close={()=>remove(undefined)} done={()=>{select(selected.filter(id=>id!==removing.id));remove(undefined)}}/>}
-      {params.has('new') && (
-        <Editor
-          close={() => change({ new: '' })}
-          done={(id) => nav(base + id, { replace: true })}
+      {removing && (
+        <Removal
+          row={removing}
+          close={() => remove(undefined)}
+          done={() => {
+            select(selected.filter((id) => id !== removing.id));
+            remove(undefined);
+          }}
         />
+      )}
+      {params.has('new') && (
+        <Editor close={() => dismiss('new')} done={(id) => nav(base + id, { replace: true })} />
       )}
     </>
   );
 }
-function Editor({
-  r,
-  close,
-  done,
-}: {
-  r?: Detail;
-  close: () => void;
-  done: (id: number) => void;
-}) {
+function Editor({ r, close, done }: { r?: Detail; close: () => void; done: (id: number) => void }) {
   const { choices, catalog, flags } = useApp(),
     [key] = useState(() => crypto.randomUUID());
   const [kind, setKind] = useState(r?.kind ?? Number(choices('Kind')[0]?.[0])),
@@ -627,13 +807,12 @@ function Editor({
                 items={choices(g).filter(
                   ([id]) =>
                     g !== 'Size' ||
-                    id === r?.size || catalog.masters.find((m) => m.id === id)?.code !== 'A0',
+                    id === r?.size ||
+                    catalog.masters.find((m) => m.id === id)?.code !== 'A0',
                 )}
                 defaultValue={
                   r?.[g.toLowerCase() as 'size'] ??
-                  (g === 'Size'
-                    ? choices('Size').find(([, v]) => v === 'A4')?.[0]
-                    : undefined)
+                  (g === 'Size' ? choices('Size').find(([, v]) => v === 'A4')?.[0] : undefined)
                 }
                 onChange={(e) => {
                   if (g === 'Kind') setKind(+e.target.value);
@@ -682,13 +861,12 @@ export function RecordPage({ id }: { id: number }) {
 }
 function RecordBody({ r }: { r: Detail }) {
   const { can, catalog, flags, label, person } = useApp(),
-    { params, change } = useParamsState(),
+    { params, change, dismiss } = useParamsState(),
     nav = useNavigate();
   const [dialog, show] = useState(''),
     close = () => show('');
-  const mapSize = catalog.masters.find(m => m.group === 'Size' && m.code === 'A0')?.id;
-  const editable =
-    ['Draft', 'In Progress', 'Captured', 'Rework'].includes(r.status);
+  const mapSize = catalog.masters.find((m) => m.group === 'Size' && m.code === 'A0')?.id;
+  const editable = ['Draft', 'In Progress', 'Captured', 'Rework'].includes(r.status);
   const selected = r.files.find((f) => f.id === Number(params.get('file')));
   const current = r.files.filter((f) => f.current);
   const schema = catalog.templates.find((x) => x.id === r.templateId),
@@ -702,43 +880,40 @@ function RecordBody({ r }: { r: Detail }) {
     ['approve', 'review.approve', ['Pending Verification'], t('Approve', 'स्वीकार')],
     ['reject', 'review.reject', ['Pending Verification'], t('Reject', 'अस्वीकार')],
     ['rework', 'review.rework', ['Pending Verification'], t('Send for rework', 'सुधार हेतु भेजें')],
-    ['deliver', 'delivery.queue', ['Verified'], t('Queue for e-Office upload', 'ई-ऑफिस अपलोड कतार में जोड़ें')],
+    [
+      'deliver',
+      'delivery.queue',
+      ['Verified'],
+      t('Queue for e-Office upload', 'ई-ऑफिस अपलोड कतार में जोड़ें'),
+    ],
     ['archive', 'records.archive', ['Uploaded'], t('Archive', 'संग्रहित करें')],
     ['restore', 'records.restore', ['Archived'], t('Restore', 'बहाल करें')],
     ['reopen', 'records.restore', ['Verified', 'Rejected', 'Indexed'], t('Reopen', 'पुनः खोलें')],
   ];
   const studio = r.files.find((f) => f.id === Number(params.get('studio')));
   const review = r.files.find((f) => dialog === 'pdf-' + f.id);
-  if (studio?.current && (flags.maps || studio.size !== mapSize) && editable && can('studio.edit') && can('documents.preview'))
+  if (
+    studio?.current &&
+    (flags.maps || studio.size !== mapSize) &&
+    editable &&
+    can('studio.edit') &&
+    can('documents.preview')
+  )
     return (
       <Suspense fallback={<div className="skeleton" />}>
         <Studio
           record={r}
           file={studio}
-          close={() => change({ studio: '' }, false)}
-          published={(id) => change({ studio: '', file: id, page: 1, q: '' }, false)}
+          close={() => dismiss('studio', { sheet: '' })}
+          published={(id) =>
+            change({ studio: '', sheet: '', file: id, page: 1, q: '', textSource: '' }, false, true)
+          }
         />
       </Suspense>
     );
   const command = commands.find((c) => c[0] === dialog);
   return (
     <div className="stack">
-      <div className="spread">
-        <Button
-          variant="ghost"
-          onClick={() =>
-            selected
-              ? change({ file: '', page: '', q: '' })
-              : window.history.state?.idx
-                ? nav(-1)
-                : nav('/search')
-          }
-        >
-          <ChevronLeft />
-          {selected ? r.number : t('Back to register', 'रजिस्टर')}
-        </Button>
-        <Badge value={r.status} />
-      </div>
       <Header
         title={r.title}
         sub={
@@ -753,13 +928,29 @@ function RecordBody({ r }: { r: Detail }) {
           fmt(r.at)
         }
       >
+        <Badge value={r.status} />
+        {selected && (
+          <Button
+            variant="outline"
+            onClick={() =>
+              change({ file: '', page: '', q: '', textSource: '', ocrTab: '' }, false, true)
+            }
+          >
+            {t('Close viewer', 'व्यूअर बंद करें')}
+          </Button>
+        )}
         {editable && can('records.edit') && (
           <Button variant="outline" onClick={() => show('edit')}>
             <Pencil />
             {t('Edit', 'संपादन')}
           </Button>
         )}
-        {can('records.delete') && <Button variant="danger" onClick={()=>show('delete')}><Trash2/>{t('Delete','हटाएँ')}</Button>}
+        {can('records.delete') && (
+          <Button variant="danger" onClick={() => show('delete')}>
+            <Trash2 />
+            {t('Delete', 'हटाएँ')}
+          </Button>
+        )}
         {commands
           .filter(
             ([op, key, states]) =>
@@ -798,7 +989,9 @@ function RecordBody({ r }: { r: Detail }) {
           <section className="card stack">
             <div className="spread">
               <h2>
-                {flags.maps ? t('Documents, maps & versions', 'दस्तावेज़, मानचित्र और संस्करण') : t('Files & versions', 'फ़ाइल और संस्करण')}
+                {flags.maps
+                  ? t('Documents, maps & versions', 'दस्तावेज़, मानचित्र और संस्करण')
+                  : t('Files & versions', 'फ़ाइल और संस्करण')}
               </h2>
               <small>
                 {current.some((f) => f.count == null)
@@ -808,100 +1001,119 @@ function RecordBody({ r }: { r: Detail }) {
                 MB
               </small>
             </div>
-            {flags.maps && <small>{t('Documents and A0 maps are separate files. Each has its own pages and version history.', 'दस्तावेज़ और A0 मानचित्र अलग फ़ाइलें हैं। दोनों के पृष्ठ और संस्करण अलग रहते हैं।')}</small>}
-            {r.files.filter(f => !f.sourceOnly).sort((a,b)=>Number(a.size===mapSize)-Number(b.size===mapSize)).map((f) => (
-              <article key={f.id} className="fileitem">
-                <div className="spread">
-                  <b>
-                    {f.size === mapSize && flags.maps ? t('Map','मानचित्र') : t('Document','दस्तावेज़')} · {label(f.size)} · v{f.edition}
-                    <small>{f.name}</small>
-                  </b>
-                  <Badge
-                    value={
-                      f.sourceOnly
-                        ? t('Source', 'स्रोत')
-                        : !f.current
-                          ? t('Previous', 'पुराना')
-                          : f.state
-                    }
-                  />
-                </div>
-                <small>
-                  {f.count ?? '—'} {t('pages', 'पृष्ठ')} · {number(f.bytes)} B · {person(f.actorId)} ·{' '}
-                  {fmt(f.at)}
-                </small>
-                {f.parentId && (
+            {flags.maps && (
+              <small>
+                {t(
+                  'Documents and A0 maps are separate files. Each has its own pages and version history.',
+                  'दस्तावेज़ और A0 मानचित्र अलग फ़ाइलें हैं। दोनों के पृष्ठ और संस्करण अलग रहते हैं।',
+                )}
+              </small>
+            )}
+            {r.files
+              .filter((f) => !f.sourceOnly)
+              .sort((a, b) => Number(a.size === mapSize) - Number(b.size === mapSize))
+              .map((f) => (
+                <article key={f.id} className="fileitem">
+                  <div className="spread">
+                    <b>
+                      {f.size === mapSize && flags.maps
+                        ? t('Map', 'मानचित्र')
+                        : t('Document', 'दस्तावेज़')}{' '}
+                      · {label(f.size)} · v{f.edition}
+                      <small>{f.name}</small>
+                    </b>
+                    <Badge
+                      value={
+                        f.sourceOnly
+                          ? t('Source', 'स्रोत')
+                          : !f.current
+                            ? t('Previous', 'पुराना')
+                            : f.state
+                      }
+                    />
+                  </div>
                   <small>
-                    {t('Based on', 'मूल')}{' '}
-                    <Button variant="ghost" onClick={() => change({ file: f.parentId!, page: 1 })}>
-                      v{r.files.find((x) => x.id === f.parentId)?.edition}
-                    </Button>{' '}
-                    · {f.review}
+                    {f.count ?? '—'} {t('pages', 'पृष्ठ')} · {number(f.bytes)} B · {person(f.actorId)}{' '}
+                    · {fmt(f.at)}
                   </small>
-                )}
-                <details>
-                  <summary>SHA-256</summary>
-                  <code>{f.sha}</code>
-                  {f.provenance && <p>{f.provenance}</p>}
-                </details>
-                {f.error && <p>{f.error}</p>}
-                {['Queued', 'Running'].includes(f.state) && (
-                  <progress value={f.progress} max={f.count ?? 1} />
-                )}
-                <div className="row">
-                  {can('documents.preview') && (
-                    <Button variant="outline" onClick={() => change({ file: f.id, page: 1 })}>
-                      <Eye />
-                      {t('Preview', 'पूर्वावलोकन')}
-                    </Button>
-                  )}
-                  {can('documents.download') && (
-                    <Action
-                      variant="ghost"
-                      run={() => download('/files/' + f.id + '/download', f.name)}
-                    >
-                      <Download />
-                      {t('Download', 'डाउनलोड')}
-                    </Action>
-                  )}
-                  {editable &&
-                    f.current &&
-                    f.state === 'Completed' &&
-                    (flags.maps || f.size !== mapSize) &&
-                    can('studio.edit') &&
-                    can('documents.preview') && (
-                      <Button variant="soft" onClick={() => change({ studio: f.id }, false)}>
-                        {t('Edit pages', 'पृष्ठ संपादन')}
-                      </Button>
-                    )}
-                  {f.current &&
-                    f.review === 'Pending' &&
-                    can('documents.review') &&
-                    ['Captured', 'Indexed', 'Pending Verification'].includes(r.status) && (
-                      <Button variant="outline" onClick={() => show('pdf-' + f.id)}>
-                        {t('Review PDF', 'PDF समीक्षा')}
-                      </Button>
-                    )}
-                  {editable &&
-                    (f.current || f.sourceOnly) &&
-                    ['Completed', 'Failed'].includes(f.state) &&
-                    can('documents.retry') && (
-                      <Action
-                        ask={t('Rerun recognition?', 'पाठ फिर पहचानें?')}
+                  {f.parentId && (
+                    <small>
+                      {t('Based on', 'मूल')}{' '}
+                      <Button
                         variant="ghost"
-                        run={() =>
-                          save('/files/' + f.id + '/retry', {
-                            version: f.version,
-                            recordVersion: r.version,
-                          })
-                        }
+                        onClick={() => change({ file: f.parentId!, page: 1, textSource: '' })}
                       >
-                        {t('Redo file OCR', 'फ़ाइल OCR फिर करें')}
+                        v{r.files.find((x) => x.id === f.parentId)?.edition}
+                      </Button>{' '}
+                      · {f.review}
+                    </small>
+                  )}
+                  <details>
+                    <summary>SHA-256</summary>
+                    <code>{f.sha}</code>
+                    {f.provenance && <p>{f.provenance}</p>}
+                  </details>
+                  {f.error && <p>{f.error}</p>}
+                  {['Queued', 'Running'].includes(f.state) && (
+                    <progress value={f.progress} max={f.count ?? 1} />
+                  )}
+                  <div className="row">
+                    {can('documents.preview') && (
+                      <Button
+                        variant="outline"
+                        onClick={() => change({ file: f.id, page: 1, textSource: '' })}
+                      >
+                        <Eye />
+                        {t('Preview', 'पूर्वावलोकन')}
+                      </Button>
+                    )}
+                    {can('documents.download') && (
+                      <Action
+                        variant="ghost"
+                        run={() => download('/files/' + f.id + '/download', f.name)}
+                      >
+                        <Download />
+                        {t('Download', 'डाउनलोड')}
                       </Action>
                     )}
-                </div>
-              </article>
-            ))}
+                    {editable &&
+                      f.current &&
+                      f.state === 'Completed' &&
+                      (flags.maps || f.size !== mapSize) &&
+                      can('studio.edit') &&
+                      can('documents.preview') && (
+                        <Button variant="soft" onClick={() => change({ studio: f.id }, false)}>
+                          {t('Edit pages', 'पृष्ठ संपादन')}
+                        </Button>
+                      )}
+                    {f.current &&
+                      f.review === 'Pending' &&
+                      can('documents.review') &&
+                      ['Captured', 'Indexed', 'Pending Verification'].includes(r.status) && (
+                        <Button variant="outline" onClick={() => show('pdf-' + f.id)}>
+                          {t('Review PDF', 'PDF समीक्षा')}
+                        </Button>
+                      )}
+                    {editable &&
+                      (f.current || f.sourceOnly) &&
+                      ['Completed', 'Failed'].includes(f.state) &&
+                      can('documents.retry') && (
+                        <Action
+                          ask={t('Rerun recognition?', 'पाठ फिर पहचानें?')}
+                          variant="ghost"
+                          run={() =>
+                            save('/files/' + f.id + '/retry', {
+                              version: f.version,
+                              recordVersion: r.version,
+                            })
+                          }
+                        >
+                          {t('Redo file OCR', 'फ़ाइल OCR फिर करें')}
+                        </Action>
+                      )}
+                  </div>
+                </article>
+              ))}
             {!current.length && <p>{t('No files attached.', 'कोई फ़ाइल संलग्न नहीं।')}</p>}
             {editable && can('documents.capture') && (
               <>
@@ -920,7 +1132,9 @@ function RecordBody({ r }: { r: Detail }) {
               <h2>e-Office</h2>
               {r.deliveries.map((d) => (
                 <p key={d.revision}>
-                  v{d.revision} · {d.mode} · <Badge value={d.status === 'Pending' ? 'Upload Pending' : d.status} /> {d.receipt && ' · ' + d.receipt}
+                  v{d.revision} · {d.mode} ·{' '}
+                  <Badge value={d.status === 'Pending' ? 'Upload Pending' : d.status} />{' '}
+                  {d.receipt && ' · ' + d.receipt}
                 </p>
               ))}
             </section>
@@ -989,7 +1203,9 @@ function RecordBody({ r }: { r: Detail }) {
         </Modal>
       )}
       {dialog === 'edit' && <Editor r={r} close={close} done={close} />}
-      {dialog==='delete' && <Removal row={r} close={close} done={()=>nav('/records',{replace:true})}/>}
+      {dialog === 'delete' && (
+        <Removal row={r} close={close} done={() => nav('/records', { replace: true })} />
+      )}
       {command && (
         <Modal title={command[3]} close={close}>
           <Form

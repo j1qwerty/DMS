@@ -34,7 +34,7 @@ type Meta = {
   version: number;
   batchId: number | null;
   replaces: number | null;
-  size?:number;
+  size?: number;
   provenance: string;
   id: number;
   number: string;
@@ -81,7 +81,7 @@ export async function enqueue(
   file: File,
   replaces: number | null,
   provenance = '',
-  size?:number,
+  size?: number,
 ) {
   const raw = await file.arrayBuffer(),
     sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', raw)), (n) =>
@@ -227,7 +227,7 @@ export function Upload({ record }: { record: Detail }) {
     [replacement, replace] = useState(''),
     [file, pick] = useState<File>(),
     [reset, clear] = useState(0);
-  const map = catalog.masters.find(m=>m.group==='Size' && m.code==='A0')?.id;
+  const map = catalog.masters.find((m) => m.group === 'Size' && m.code === 'A0')?.id;
   const sizes = choices('Size').filter(([id]) => flags.maps || id !== map);
   return (
     <>
@@ -273,19 +273,50 @@ export function Upload({ record }: { record: Detail }) {
         </Field>
         {file && (
           <div className="grid2">
-          <Field label={t('Version', 'संस्करण')}>
-            <Select
-              name="replaces" value={replacement} onChange={e=>replace(e.target.value)}
-              placeholder={t('New file', 'नई फ़ाइल')}
-              items={record.files
-                .filter((f) => f.current && (flags.maps || f.size !== map))
-                .map((f) => [f.id, t('Replace ', 'बदलें ') + catalog.masters.find(m=>m.id===f.size)?.code + ' · ' + f.name])}
-            />
-          </Field>
-          {!replacement && <Field label={t('Attachment size','संलग्न फ़ाइल का आकार')}>
-            <Select name="size" required defaultValue={record.size === map && !flags.maps ? sizes.find(([,v])=>v==='A4')?.[0] : record.size} items={sizes.map(([id,name])=>[id, id === map ? t('Map · A0','मानचित्र · A0') : t('Document · ','दस्तावेज़ · ')+name])}/>
-            {flags.maps && <small>{t('Choose Map · A0 to keep a large-format scan with this document.', 'इस दस्तावेज़ के साथ बड़ा स्कैन रखने के लिए मानचित्र · A0 चुनें।')}</small>}
-          </Field>}
+            <Field label={t('Version', 'संस्करण')}>
+              <Select
+                name="replaces"
+                value={replacement}
+                onChange={(e) => replace(e.target.value)}
+                placeholder={t('New file', 'नई फ़ाइल')}
+                items={record.files
+                  .filter((f) => f.current && (flags.maps || f.size !== map))
+                  .map((f) => [
+                    f.id,
+                    t('Replace ', 'बदलें ') +
+                      catalog.masters.find((m) => m.id === f.size)?.code +
+                      ' · ' +
+                      f.name,
+                  ])}
+              />
+            </Field>
+            {!replacement && (
+              <Field label={t('Attachment size', 'संलग्न फ़ाइल का आकार')}>
+                <Select
+                  name="size"
+                  required
+                  defaultValue={
+                    record.size === map && !flags.maps
+                      ? sizes.find(([, v]) => v === 'A4')?.[0]
+                      : record.size
+                  }
+                  items={sizes.map(([id, name]) => [
+                    id,
+                    id === map
+                      ? t('Map · A0', 'मानचित्र · A0')
+                      : t('Document · ', 'दस्तावेज़ · ') + name,
+                  ])}
+                />
+                {flags.maps && (
+                  <small>
+                    {t(
+                      'Choose Map · A0 to keep a large-format scan with this document.',
+                      'इस दस्तावेज़ के साथ बड़ा स्कैन रखने के लिए मानचित्र · A0 चुनें।',
+                    )}
+                  </small>
+                )}
+              </Field>
+            )}
           </div>
         )}
       </Form>
