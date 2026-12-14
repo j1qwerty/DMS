@@ -102,6 +102,7 @@ public class Work(Db db,IConfiguration env,IHubContext<Pulse> pulse) {
     public IQueryable<Entry> Visible=>db.Records.Where(x=>!x.Deleted&&(Dept==null||x.Department==Dept));
     public int? TargetDept;
     public string Detail="";
+    public Action? AfterCommit;
     public bool Forced=>User.First||(C.ExpiryDays>0&&User.Changed.AddDays(C.ExpiryDays)<=Now);
     public async Task<Entry> Record(int id) {
         var r=Found(await Visible.SingleOrDefaultAsync(x=>x.Id==id));TargetDept=r.Department;return r;
@@ -141,6 +142,7 @@ public class Work(Db db,IConfiguration env,IHubContext<Pulse> pulse) {
             var code=(response as IStatusCodeHttpResult)?.StatusCode??200;
             w.Log(action,target,code,ctx.TraceIdentifier);
             await db.SaveChangesAsync();await tx.CommitAsync();
+            try{w.AfterCommit?.Invoke();}catch(IOException){}
             if(write && code<400 && gate.Key is not ("session" or "public" or "signed"))
                 await w.Notify();
             return response;
