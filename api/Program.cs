@@ -6,6 +6,11 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 
+LoadLocalEnvironment();
+if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")) &&
+    string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT")))
+    Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
+
 var builder = WebApplication.CreateBuilder(args);
 var cs = builder.Configuration.GetConnectionString("Dms") ?? @"Server=localhost;Database=FreshDms;Integrated Security=true;TrustServerCertificate=true";
 builder.Services.AddDbContext<Db>(o => o.UseSqlServer(cs));
@@ -110,6 +115,28 @@ var api = app.MapGroup("/api").AddEndpointFilter(Work.Handle);
 Identity.Map(api); Admin.Map(api); Activities.Map(api); Registry.Map(api); Documents.Map(api); Studio.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
 app.MapFallbackToFile("index.html");
 app.Run();
+
+static void LoadLocalEnvironment()
+{
+    var currentDirectory = Directory.GetCurrentDirectory();
+    var candidates = new[] { Path.Combine(currentDirectory, ".env"), Path.Combine(currentDirectory, "api", ".env") };
+    var path = candidates.FirstOrDefault(File.Exists);
+    if (path == null) return;
+
+    foreach (var raw in File.ReadLines(path))
+    {
+        var line = raw.Trim();
+        if (line.Length == 0 || line.StartsWith('#')) continue;
+        var separator = line.IndexOf('=');
+        if (separator < 1) continue;
+        var key = line[..separator].Trim();
+        if (key.Length == 0 || Environment.GetEnvironmentVariable(key) != null) continue;
+        var value = line[(separator + 1)..].Trim();
+        if (value.Length >= 2 && ((value[0] == '"' && value[^1] == '"') || (value[0] == '\'' && value[^1] == '\'')))
+            value = value[1..^1];
+        Environment.SetEnvironmentVariable(key, value);
+    }
+}
 
 public class Pulse(Work work) : Hub
 {

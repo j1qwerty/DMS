@@ -18,7 +18,7 @@ public sealed class DemoAccess(IHostEnvironment host, IConfiguration config)
     const string Marker = "demo:";
     readonly Dictionary<string, string> defaultHashes = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool Enabled => host.IsDevelopment() && config.GetValue<bool>("EnableDemoAccounts");
+    public bool Enabled => host.IsDevelopment() && config.GetValue("EnableDemoAccounts", true);
     public static bool IsDemo(Staff user) => user.Hash.StartsWith(Marker, StringComparison.Ordinal);
     public static string Mark(string hash) => Marker + hash;
     public static string Unmark(string hash) => hash.StartsWith(Marker, StringComparison.Ordinal) ? hash[Marker.Length..] : hash;

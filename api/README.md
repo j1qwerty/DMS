@@ -6,6 +6,8 @@ ASP.NET Core 10, SQL Server and private storage. This is an independent greenfie
 
 Use PowerShell 7, .NET 10, SQL Server 2022 or later and an empty dedicated database. Do not point this installer at an existing application. Install the Tesseract executable. English and Hindi language models are bundled in api/tessdata and copied alongside the API during build and publish. Set Tessdata only to override that directory. Install Edge for local PDF reports. Keep the document root outside the web root.
 
+The API reads a local `.env` file from the current directory or `api/.env`. Copy `.env.example` to `.env` to set SQL, storage and demo-account options. `.env` is ignored by Git. If neither `ASPNETCORE_ENVIRONMENT` nor `DOTNET_ENVIRONMENT` is set, the API defaults to Development. Process environment variables override values in `.env`.
+
 ```powershell
 Set-Location api
 dotnet restore --locked-mode
