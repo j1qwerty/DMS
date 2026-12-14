@@ -65,6 +65,8 @@ import {
   token,
   useApp,
   useRead,
+  message,
+  ErrorBox,
   type Profile,
   type Session,
   type Flags,
@@ -172,27 +174,27 @@ function Password({ user, logout }: { user: Profile; logout: () => void }) {
     </Form>
   );
 }
+const sessionHint = 'fresh.session';
+
 function App() {
-  const [user, setUser] = useState<Profile | null | undefined>(undefined),
+  const [user, setUser] = useState<Profile | null | undefined>(() =>
+    localStorage.getItem(sessionHint) ? undefined : null),
     [, render] = useState(0);
   const update = () => render((n) => n + 1);
-  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
   function signed(s: Session) {
+    localStorage.setItem(sessionHint, "1");
     setToken(s.token);
     setUser(s.profile);
     if (!localStorage.lang) root.lang = s.profile.language;
   }
   function logout() {
+    localStorage.removeItem(sessionHint);
     setToken('');
     cache.clear();
     setUser(null);
   }
   useEffect(() => {
-    void fetch('/api/demo-accounts')
-      .then((r) => (r.ok ? r.json() : []))
-      .then(setDemoAccounts)
-      .catch(() => setDemoAccounts([]));
-    refresh().then(signed).catch(logout);
+    if (localStorage.getItem(sessionHint)) void refresh().then(signed).catch(logout);
     window.addEventListener('signedout', logout);
     return () => window.removeEventListener('signedout', logout);
   }, []);
@@ -264,44 +266,7 @@ function App() {
                     />
                   </Field>
                 </Form>
-                {demoAccounts.length > 0 && (
-                  <section className="stack demo-accounts">
-                    <h2>
-                      {t(
-                        'Demo accounts · change the password after sign-in',
-                        'डेमो खाते · लॉगिन के बाद पासवर्ड बदलें',
-                      )}
-                    </h2>
-                    <div className="demo-grid">
-                      {demoAccounts.map((a) => (
-                        <button
-                          className="demo-account"
-                          type="button"
-                          key={a.login}
-                          onClick={async () => {
-                            try {
-                              signed(
-                                await request<Session>(
-                                  '/login',
-                                  'POST',
-                                  { login: a.login, password: a.password },
-                                  false,
-                                ),
-                              );
-                            } catch (e) {
-                              toast.error(e instanceof Error ? e.message : String(e));
-                            }
-                          }}
-                        >
-                          <b>{a.role}</b>
-                          <small>{a.login}</small>
-                          <code>{a.password}</code>
-                          <span>{t('One-click sign-in', 'एक क्लिक से लॉगिन')}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
+                {import.meta.env.DEV && <DemoSignIn signed={signed} />}
               </>
             )}
           </article>
@@ -310,6 +275,62 @@ function App() {
     );
   return <Workspace initial={user} update={update} logout={logout} />;
 }
+function DemoSignIn({ signed }: { signed: (value: Session) => void }) {
+  const [accounts, setAccounts] = useState<DemoAccount[] | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState('');
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    void fetch('/api/demo-accounts', { signal: abort.signal, cache: 'no-store' })
+      .then(async (response) => {
+        if (response.status === 404) return [];
+        if (!response.ok) throw Error(t('Could not reach the local API. Start it on port 5299 and retry.', 'स्थानीय API उपलब्ध नहीं है। पोर्ट 5299 पर शुरू करें और फिर कोशिश करें।'));
+        return (await response.json()) as DemoAccount[];
+      })
+      .then(setAccounts)
+      .catch((error: unknown) => {
+        if (!abort.signal.aborted) setError(message(error));
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) setLoading(false);
+      });
+    return () => abort.abort();
+  }, [attempt]);
+
+  async function signIn(account: DemoAccount) {
+    setPending(account.login);
+    setError('');
+    try {
+      signed(await request<Session>('/login', 'POST', { login: account.login, password: account.password }, false));
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setPending('');
+    }
+  }
+
+  if (!loading && !error && !accounts?.length) return null;
+  return (
+    <div className="stack demo-accounts" aria-labelledby="demo-accounts-title">
+      <h2 id="demo-accounts-title">{t('Demo accounts', 'डेमो खाते')}</h2>
+      {loading && <small role="status">{t('Loading demo accounts…', 'डेमो खाते लोड हो रहे हैं…')}</small>}
+      {error && <ErrorBox error={error} retry={() => {setError('');setLoading(true);retry(n => n + 1);}} />}
+      {!!accounts?.length && <div className="demo-grid">
+        {accounts.map(account => (
+          <button className="demo-account" type="button" key={account.login} disabled={!!pending} onClick={() => void signIn(account)}>
+            <b>{account.role}</b>
+            <small>{account.login}</small>
+            <code>{account.password}</code>
+            <span>{pending === account.login ? t('Signing in…', 'साइन इन हो रहा है…') : t('One-click sign-in', 'एक क्लिक से लॉगिन')}</span>
+          </button>
+        ))}
+      </div>}
+    </div>
+  );
+}
+
 function Workspace({
   initial,
   logout,
