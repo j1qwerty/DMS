@@ -13,11 +13,7 @@ public static class Studio
     public record Review(int Version, int RecordVersion, string Decision, string? Reason);
     public static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/files/{id:int}/studio", async (Work w, int id) =>
-        {
-            var (a, _, draft) = await Open(w, id);
-            return Result(a, draft);
-        }).Gate("studio.edit").WithSummary("Load the saved layout of this file edition");
+        api.MapGet("/files/{id:int}/studio", Read).Gate("studio.edit").WithSummary("Load the saved layout of this file edition");
         api.MapPut("/files/{id:int}/studio", Change).Gate("studio.edit").WithSummary("Edit page order, replace, insert, remove, duplicate, rotate, enhance, undo, redo or reset");
         api.MapPost("/files/{id:int}/publish", Build).Gate("studio.publish").WithSummary("Publish a new PDF from the saved layout, retaining every prior edition");
         api.MapPost("/files/{id:int}/review", Decide).Gate("documents.review").WithSummary("Review a published PDF independently of record verification");
@@ -49,7 +45,12 @@ public static class Studio
         var approved = await w.Db.Set<Leaf>().Where(x => x.AssetId == a.Id && x.Review == "Approved").Select(x => x.Page).ToArrayAsync();
         Check(approved.All(n => pages.Contains(new Sheet($"{a.Id}.{n}", a.Id, n))), "Approved pages must remain unchanged", 409);
     }
-    static async Task<object> Change(Work w, int id, Edit e)
+    internal static async Task<object> Read(Work w, int id)
+    {
+        var (a, _, draft) = await Open(w, id);
+        return Result(a, draft);
+    }
+    internal static async Task<object> Change(Work w, int id, Edit e)
     {
         var (a, r, existing) = await Open(w, id); Match(r, e.RecordVersion);
         Check((existing?.Version ?? 0) == e.Version, "Layout changed. Reload.", 409);
@@ -120,7 +121,8 @@ public static class Studio
         await Protect(w, original, pages);
         var ids = pages.Select(p => p.File).Distinct().ToArray();
         var sources = await w.Db.Assets.Where(a => a.EntryId == r.Id && ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id);
-        Check(sources.Count == ids.Length && sources.Values.All(a => a.State == "Completed"), "Wait for source recognition to finish");
+        Check(sources.Count == ids.Length && sources.Values.All(a => a.State == "Completed" ||
+            a.SourceOnly && a.State == "Failed" && a.Progress == a.Count), "Wait for page processing to finish");
         foreach (var src in sources.Values) Check(await Documents.Hash(Documents.PathOf(w.Env, src)) == src.Sha, "Source checksum changed");
         var leaves = await w.Db.Set<Leaf>().Where(x => ids.Contains(x.AssetId)).ToDictionaryAsync(x => (x.AssetId, x.Page));
         Check(pages.All(p => leaves.TryGetValue((p.File, p.Page), out var l) && l.Review != "Rejected"), "Replace rejected or missing pages");
@@ -163,7 +165,7 @@ public static class Studio
                 else
                 {
                     var bytes = Raster(w, src, sheet.Page, b.Compress ? 1500 : 2600, sheet.Mode, b.Compress ? 65u : 93u);
-                    using var stream = new MemoryStream(bytes); using var image = XImage.FromStream(stream);
+                    using var stream = new MemoryStream(bytes, 0, bytes.Length, false, true); using var image = XImage.FromStream(stream);
                     page = output.AddPage();
                     page.Width = XUnit.FromPoint(image.PixelWidth * .4); page.Height = XUnit.FromPoint(image.PixelHeight * .4);
                     using (var graphics = XGraphics.FromPdfPage(page)) graphics.DrawImage(image, 0, 0, page.Width.Point, page.Height.Point);
@@ -177,6 +179,8 @@ public static class Studio
         }
         finally { foreach (var doc in imports.Values) doc.Dispose(); }
         file.Bytes = new FileInfo(path).Length; Check(file.Bytes > 0 && file.Bytes <= w.C.MaxBytes, "PDF exceeds the upload limit");
+        using (var check = UglyToad.PdfPig.PdfDocument.Open(path))
+            Check(check.NumberOfPages == pages.Count, "The saved PDF is incomplete. Your previous edition is unchanged.", 409);
         file.Sha = await Documents.Hash(path);
         Check(file.Sha != original.Sha, "Identical edition", 409);
         original.Current = false; original.Version++;

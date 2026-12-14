@@ -4,7 +4,7 @@ using UglyToad.PdfPig;
 
 public static class Documents
 {
-    public record Finish(string Name, string Mime, string Sha, long Bytes, int Version, int? Replaces, int? BatchId, string? Provenance, bool SourceOnly = false);
+    public record Finish(string Name, string Mime, string Sha, long Bytes, int Version, int? Replaces, int? BatchId, string? Provenance, bool SourceOnly = false, int? StudioFile = null, Studio.Edit? Edit = null);
     public record PageEdit(int Version, int RecordVersion, string? Text, string? Review);
     public record Retry(int Version, int RecordVersion, int? Page = null);
     public static void Remember(Work w, Asset asset, Leaf leaf, string origin, string text, string boxes)
@@ -139,7 +139,17 @@ public static class Documents
     {
         var r = await w.Record(id);
         var prior = await w.Db.Assets.FirstOrDefaultAsync(x => x.Request == key && x.EntryId == id && x.ActorId == w.User.Id);
-        if (prior != null) return new { prior.Id, r.Version, prior.Count };
+        if (prior != null)
+        {
+            if (b.StudioFile is int target)
+            {
+                Check(prior.SourceOnly && await w.Db.Assets.AnyAsync(x => x.Id == target && x.EntryId == id));
+                return await Studio.Read(w, target);
+            }
+            return new { prior.Id, r.Version, prior.Count };
+        }
+        Check((b.StudioFile == null && b.Edit == null) ||
+            (b.SourceOnly && b.StudioFile != null && b.Edit?.Action is "insert" or "append" or "replace"), "Invalid layout import");
         Match(r, b.Version); Check(r.BatchId == b.BatchId, "Assignment changed", 409); await Registry.Editable(w, r, true);
         Check(key != Guid.Empty && b.Bytes > 0 && b.Bytes <= w.C.MaxBytes && b.Name == Path.GetFileName(b.Name) && b.Name.Length is > 0 and <= 200 && !b.Name.Any(char.IsControl));
         var ext = Path.GetExtension(b.Name).TrimStart('.').ToLowerInvariant();
@@ -211,6 +221,12 @@ public static class Documents
         catch { File.Delete(dest); throw; }
         w.Edition = a.Edition; w.EventName = b.SourceOnly ? "studio.import" : b.Replaces == null ? "documents.upload" : "documents.replace";
         w.Detail = Pack(new { r.Number, a.Id, a.Sha, a.Edition }); w.AfterCommit = () => File.Delete(path);
+        if (b.StudioFile is int file)
+        {
+            Check(await w.Db.Assets.AnyAsync(x => x.Id == file && x.EntryId == id), "Choose a file in this record");
+            w.Log("studio.import", $"/files/{a.Id}", 200, key.ToString());
+            return await Studio.Change(w, file, b.Edit! with { Source = a.Id });
+        }
         return new { a.Id, r.Version, a.Count };
     }
 }

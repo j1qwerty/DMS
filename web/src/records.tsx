@@ -742,7 +742,7 @@ function RecordBody({ r }: { r: Detail }) {
                 MB
               </small>
             </div>
-            {r.files.map((f) => (
+            {r.files.filter(f => !f.sourceOnly).map((f) => (
               <article key={f.id} className="fileitem">
                 <div className="spread">
                   <b>

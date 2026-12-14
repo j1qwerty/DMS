@@ -88,13 +88,13 @@ public static class Registry
         {
             Check(s.Length <= 250);
             var textEntries = from leaf in Documents.TextMatches(w.Db, s)
-                              join file in w.Db.Assets on leaf.AssetId equals file.Id
+                              join file in w.Db.Assets.Where(a => !a.SourceOnly) on leaf.AssetId equals file.Id
                               select file.EntryId;
             var masters = w.Db.Masters.Where(m => m.En.Contains(s) || m.Hi.Contains(s) || m.Code.Contains(s)).Select(m => m.Id);
             q = q.Where(r => r.Number.Contains(s) || r.Title.Contains(s) || (r.Legacy != null && r.Legacy.Contains(s)) || (w.C.Barcode && r.Label != null && r.Label.Contains(s))
                 || masters.Contains(r.Department) || masters.Contains(r.Institution) || masters.Contains(r.Kind) || masters.Contains(r.Affiliation)
                 || r.Fields.Any(v => v.Value.Contains(s)) || w.Db.Set<Delivery>().Any(d => d.EntryId == r.Id && d.Receipt.Contains(s))
-                || textEntries.Contains(r.Id) || r.Files.Any(a => a.Name.Contains(s)));
+                || textEntries.Contains(r.Id) || r.Files.Any(a => !a.SourceOnly && a.Name.Contains(s)));
         }
         return q;
     }
@@ -136,7 +136,7 @@ public static class Registry
         var hits = new List<SearchHit>();
         if (s.Length > 0 && ids.Length > 0 && w.Can("documents.preview"))
         {
-            var files = w.Db.Assets.Where(a => ids.Contains(a.EntryId));
+            var files = w.Db.Assets.Where(a => !a.SourceOnly && ids.Contains(a.EntryId));
             var pageHits = await (from p in Documents.TextMatches(w.Db, s)
                                   join a in files on p.AssetId equals a.Id
                                   group p by new { a.EntryId, a.Id, a.Current, a.Name, a.Edition } into g

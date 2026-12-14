@@ -286,7 +286,7 @@ export default function Viewer({
         <Select
           aria-label={t('File version', 'फ़ाइल संस्करण')}
           value={file.id}
-          items={record.files.map((x) => [x.id, x.name + ' · v' + x.edition])}
+          items={record.files.filter(x => !x.sourceOnly).map((x) => [x.id, x.name + ' · v' + x.edition])}
           onChange={(e) => change({ file: e.target.value, page: 1 }, false)}
         />
         <div className="row">

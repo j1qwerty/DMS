@@ -108,7 +108,7 @@ function Image({
     </span>
   );
 }
-async function source(record: Detail, file: File) {
+async function source(record: Detail, file: File, studioFile: number, edit: Operation) {
   const raw = await file.arrayBuffer();
   const sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', raw)), (v) =>
     v.toString(16).padStart(2, '0'),
@@ -120,7 +120,9 @@ async function source(record: Detail, file: File) {
     const piece = file.slice(offset, offset + 2097152);
     offset = (await request<{ offset: number }>(path + '?offset=' + offset, 'PUT', piece)).offset;
   }
-  return request<{ id: number; count: number }>(path + '/finish', 'POST', {
+  return request<Draft>(path + '/finish', 'POST', {
+    studioFile,
+    edit,
     name: file.name,
     bytes: file.size,
     sha,
@@ -185,7 +187,11 @@ function Layout({
   const index = Math.min(selected, draft.pages.length - 1),
     page = draft.pages[index];
   const fileFor = (id: number) => record.files.find((f) => f.id === id);
-  const ready = draft.pages.every((s) => fileFor(s.file)?.state === 'Completed');
+  const ready = draft.pages.every((s) => {
+    const f = fileFor(s.file);
+    return f?.state === 'Completed' || (f?.sourceOnly && f.state === 'Failed' && f.progress === f.count);
+  });
+  const failed = record.files.filter(f => f.state === 'Failed' && draft.pages.some(p => p.file === f.id));
   const [frozen, freeze] = useState({
     version: draft.version,
     recordVersion: record.version,
@@ -201,12 +207,14 @@ function Layout({
     op: Operation,
     focus = index,
     snapshot = { version: draft.version, recordVersion: record.version, index },
+    imported?: File,
   ) {
     if (busy) return;
     wait(true);
     fail('');
     try {
-      const result = await request<Draft>(url, 'PUT', { ...snapshot, ...op });
+      const edit = { ...snapshot, ...op };
+      const result = imported ? await source(record, imported, file.id, edit) : await request<Draft>(url, 'PUT', edit);
       cache.setQueryData(['api', url], result);
       select(Math.max(0, Math.min(focus, result.pages.length - 1)));
       reset(crypto.randomUUID());
@@ -280,7 +288,11 @@ function Layout({
           </div>
         </div>
         {error && <ErrorBox error={error} retry={() => void invalidate()} />}
-        {!ready && (
+        {failed.map(f => <div key={f.id} className="warningbar">
+            {f.name} · {f.error || t('Recognition failed', 'पाठ पहचान विफल')}
+            {can('documents.retry') && <Action variant="outline" run={() => save('/files/' + f.id + '/retry', {version:f.version, recordVersion:record.version})}>{t('Retry OCR', 'OCR फिर करें')}</Action>}
+          </div>)}
+        {!ready && !failed.length && (
           <div className="spread">
             <p>
               {t(
@@ -391,7 +403,7 @@ function Layout({
       </section>
       {dialog === 'publish' ? (
         <Modal
-          title={t('Publish edition ', 'प्रकाशित संस्करण ') + (file.edition + 1)}
+          title={t('Publish edition ', 'प्रकाशित संस्करण ') + (file.edition + 1) + ' · ' + draft.pages.length + t(' pages', ' पृष्ठ')}
           close={() => set('')}
         >
           <Form
@@ -457,18 +469,18 @@ function Layout({
                   throw Error(
                     t('The record changed. Reopen this dialog.', 'अभिलेख बदल गया। फिर खोलें।'),
                   );
-                if (upload && upload.size > user.maxBytes)
+                if (upload && (!upload.size || upload.size > user.maxBytes))
                   throw Error(t('File too large', 'फ़ाइल बहुत बड़ी है'));
-                const origin = src ? +src : upload ? (await source(record, upload)).id : 0;
                 await apply(
                   {
                     action: dialog,
-                    source: origin,
+                    source: src ? Number(src) : undefined,
                     first: Number(d.get('first')),
                     last: Number(d.get('last')) || undefined,
                   },
                   dialog === 'append' ? draft.pages.length : index,
                   frozen,
+                  src ? undefined : upload,
                 );
               }}
             >
