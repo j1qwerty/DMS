@@ -6,7 +6,7 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 
 1. Check out fresh and read this ledger and git status. Keep unrelated work. Pick the first planned step whose dependencies are present. Search this document by SRS ID. Use a new isolated database and document root. Never connect to a historical database.
 2. For each step below, implement the listed files and interactions. Author automated checks alongside the changes. Mark **built** only for source present, **partial** for missing items. Record exceptions at the bottom. Commit only the intended paths with a conventional message and push origin fresh at each milestone.
-3. Do not execute tests, builds, lint, smoke requests or browser runs during implementation. Once all features are written, delegate verification only to GPT-6 Luna low. Give that agent the acceptance sequence below. Record actual commands, environment, pass/fail and skips. Fix findings on fresh and have Luna repeat affected checks. A successful build alone never means accepted.
+3. Do not execute tests, builds, lint, smoke requests or browser runs during implementation. Wait for a new explicit instruction from the owner to start testing, even after implementation. Then delegate verification only to GPT-6 Luna low. Give that agent the acceptance sequence below. Record actual commands, environment, pass/fail and skips. Fix findings on fresh and have Luna repeat affected checks. A successful build alone never means accepted.
 4. Keep the model, API descriptions, React contract, navigation and action gating aligned. A missing permission means denied. Scope first, then aggregate, search, preview and export. When adding a new write, verify revision, authorization and state on the server, commit history and audit atomically, then invalidate reads.
 
 ## Work queue
@@ -25,7 +25,10 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 | 10 | FR-06/07, CA, BA | partial | Build assignment workspace, camera and studio. Retain originals, adjust corners, transform, order and compose pages. Encrypt durable browser queue with retry, restart, cancellation and assignment checks. |
 | 11 | FR-10/12/13/14/15 | built | Wire delivery, reports, audit, physical and bulk workflows to authorized routes. Cover confirmations, mobile layouts, Hindi and feature toggles. |
 | 12 | §18, NF-01–14 | built | Supply isolated setup, Windows deployment, backup/restore, scale and monitoring runbook, test fixtures and reproducible verification steps. Identify commissioning decisions. |
-| 13 | §19 | pending | Luna low only after implementation. Record evidence, fix defects and push final ledger. |
+| 13 | FR-07.5, SE-04/05 | planned | Keep prior OCR on equal, blank or failed reruns. Add a page editor with before/after comparison, manual precedence, history, restore and a separate per-page retry. No PDF mutation for OCR alone. |
+| 14 | FR-07.1/2/5 | planned | Add sortable thumbnails for scans and persisted files, page insert, append, replace, duplicate, rotation, enhancements, delete, undo and version-aware publishing. Reject stale work and preserve approved pages, originals, previous PDF bytes, OCR lineage and user attribution. |
+| 15 | FR-13 | planned | Provide Activities with tabs, date, department, user, result, resource, action and free-text filters. Record server actions and editor operations without copying document text or secrets into logs. |
+| 16 | §19 | on hold | No testing until explicit owner authorization. Then use Luna low only. Record actual results and limitations. |
 
 ## Acceptance sequence for the testing agent
 
@@ -45,4 +48,4 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 
 ## Execution evidence
 
-No checks run during planning.
+The owner deferred all tests until a separate instruction. Dependency installation and source formatting are not test evidence.
