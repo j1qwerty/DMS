@@ -365,7 +365,7 @@ function Delivery() {
                   t('Status', 'स्थिति'),
                   (x) => (
                     <>
-                      <Badge value={x.job.status} />
+                      <Badge value={x.job.status === 'Pending' ? 'Upload Pending' : x.job.status} />
                       <small>{x.job.error || x.job.receipt}</small>
                     </>
                   ),

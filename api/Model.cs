@@ -98,6 +98,7 @@ public class Config : Versioned
     public string Prefix { get; set; } = "REC-{YYYY}-{SEQ:8}";
     public int MaxBytes { get; set; } = 50000000;
     public string Types { get; set; } = "pdf,jpg,jpeg,png,tif,tiff";
+    public int RetentionDays { get; set; } = 30;
     public bool Maps { get; set; } = true;
     public bool Physical { get; set; }
     public bool Barcode { get; set; }
@@ -159,6 +160,9 @@ public class Entry : Versioned
     [MaxLength(40)] public string Status { get; set; } = "Draft";
     public string Reason { get; set; } = "";
     public bool Deleted { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+    public DateTimeOffset? PurgeStartedAt { get; set; }
+    public DateTimeOffset? PurgedAt { get; set; }
     public int? BatchId { get; set; }
     public int? Shelf { get; set; }
     public string Position { get; set; } = "";
@@ -207,6 +211,7 @@ public class Asset : Versioned
     public string Mime { get; set; } = "";
     public int Edition { get; set; } = 1;
     public int? ParentId { get; set; }
+    public int Size { get; set; }
     public bool SourceOnly { get; set; }
     public int? RetryPage { get; set; }
     public int? RequestedBy { get; set; }
@@ -359,9 +364,11 @@ public class Db(DbContextOptions<Db> options) : DbContext(options)
         Link<Entry, Batch>("BatchId"); Link<Entry, Place>("Shelf"); Link<Entry, Staff>("Maker");
         Link<Batch, Staff>("Operator"); Link<Batch, Master>("Institution"); Link<Notice, Staff>("StaffId");
         Link<Place, Place>("Parent"); Link<Receipt, Employee>("EmployeeId"); Link<Line, Entry>("EntryId"); Link<Delivery, Entry>("EntryId");
+        Link<Asset, Master>("Size");
         Link<TextRevision, Asset>("AssetId"); Link<Asset, Asset>("ParentId");
         Link<LayoutDraft, Asset>("AssetId");
         foreach (var e in b.Model.GetEntityTypes()) foreach (var fk in e.GetForeignKeys()) fk.DeleteBehavior = DeleteBehavior.NoAction;
+        b.Entity<Entry>().HasIndex(x => new { x.Deleted, x.PurgedAt, x.DeletedAt });
         b.Entity<Audit>().HasIndex(x => new { x.Category, x.Id }); b.Entity<Audit>().HasIndex(x => new { x.EntryId, x.Id });
         b.Entity<Audit>().ToTable("Audit", x => x.UseSqlOutputClause(false));
         b.Entity<TextRevision>().ToTable("TextRevisions", x => x.UseSqlOutputClause(false));

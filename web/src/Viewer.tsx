@@ -144,7 +144,7 @@ export default function Viewer({
   editable: boolean;
 }) {
   const { params, change } = useParamsState(),
-    { can } = useApp();
+    { can, label } = useApp();
   const phrase = params.get('q') ?? '',
     page = Math.min(file.count ?? 1, Math.max(1, Number(params.get('page')) || 1));
   const [zoom, magnify] = useState(map ? 1.35 : 1),
@@ -286,7 +286,7 @@ export default function Viewer({
         <Select
           aria-label={t('File version', 'फ़ाइल संस्करण')}
           value={file.id}
-          items={record.files.filter(x => !x.sourceOnly).map((x) => [x.id, x.name + ' · v' + x.edition])}
+          items={record.files.filter(x => !x.sourceOnly).map((x) => [x.id, label(x.size) + ' · ' + x.name + ' · v' + x.edition])}
           onChange={(e) => change({ file: e.target.value, page: 1 }, false)}
         />
         <div className="row">

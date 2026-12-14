@@ -13,8 +13,9 @@ internal static class DemoRecords
         new("Water tower maintenance log", "Pump inspection and routine maintenance", "Pending Verification", "Letter"),
         new("Depot electrical safety certificate", "Switchboard and earthing inspection", "Verified", "A4"),
         new("Platform lighting renewal", "Lighting completion report", "Upload Pending", "A4"),
-        new("East yard land survey", "Parcel boundaries and drainage", "Draft", "A0", false),
-        new("Workshop equipment inventory", "Retired equipment transfer list", "Draft", "A4", false)
+        new("East yard land survey", "Parcel boundaries and drainage", "Draft", "A4", false),
+        new("Workshop equipment inventory", "Retired equipment transfer list", "Draft", "A4", false),
+        new("Cedar yard redevelopment", "Drainage layout and survey notes", "Captured", "A4")
     ];
 
     public static async Task Seed(Db db, IConfiguration env, Staff maker, Staff reviewer, Staff uploader)
@@ -59,7 +60,7 @@ internal static class DemoRecords
             {
                 Number = keys[index], Request = Guid.NewGuid(), Title = sample.Title,
                 Department = department.Id, Institution = institution.Id, Kind = kind.Id,
-                Affiliation = affiliation.Id, Size = sizes[sample.Size].Id, TemplateId = template.Id,
+                Affiliation = affiliation.Id, Size = sizes[sample.Size == "A0" ? "A4" : sample.Size].Id, TemplateId = template.Id,
                 Metadata = Pack(new { subject = sample.Subject }),
                 Fields = [new IndexedValue { Key = "subject", Value = sample.Subject }],
                 Status = sample.Status, Maker = maker.Id, BatchId = index <= 2 ? batch.Id : null
@@ -69,7 +70,11 @@ internal static class DemoRecords
             History("create", "", "Draft", maker);
             if (sample.Attach)
             {
-                record.Files.Add(await WriteDocument(env, sample, record.Number, maker.Id));
+                record.Files.Add(await WriteDocument(env, sample, record.Number, maker.Id, sizes[sample.Size].Id));
+                if (sample.Title == "Cedar yard redevelopment")
+                    record.Files.Add(await WriteDocument(env, sample with { Title = "Drainage layout", Size = "A0" }, record.Number + "-map", maker.Id, sizes["A0"].Id));
+                if (sample.Size == "A0")
+                    record.Files.Add(await WriteDocument(env, sample with { Title = "Track survey notes", Size = "A4" }, record.Number + "-notes", maker.Id, record.Size));
                 History("capture", "In Progress", "Captured", maker);
                 if (sample.Status != "Captured")
                 {
@@ -112,11 +117,11 @@ internal static class DemoRecords
         return row;
     }
 
-    static async Task<Asset> WriteDocument(IConfiguration env, Sample sample, string code, int maker)
+    static async Task<Asset> WriteDocument(IConfiguration env, Sample sample, string code, int maker, int size)
     {
         var file = new Asset
         {
-            Request = Guid.NewGuid(), ActorId = maker, Count = 2, Progress = 2, State = "Completed",
+            Request = Guid.NewGuid(), ActorId = maker, Size = size, Count = 2, Progress = 2, State = "Completed",
             Name = code + ".pdf", Path = Path.Combine("demo", code + ".pdf"), Mime = "application/pdf",
             Provenance = "Generated development sample"
         };

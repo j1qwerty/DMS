@@ -18,7 +18,6 @@ import {
   History,
   LayoutDashboard,
   Files,
-  Map,
   Layers,
   ScanLine,
   ClipboardCheck,
@@ -447,7 +446,6 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
   const routes: [string, string, typeof Files, string, React.ReactNode, (keyof Flags)?][] = [
     ['overview', t('Overview', 'अवलोकन'), LayoutDashboard, 'dashboard.view', <Overview />],
     ['records', t('Documents', 'दस्तावेज़'), Files, 'records.view', <Records />],
-    ['maps', t('Maps', 'मानचित्र'), Map, 'records.view', <Records area="maps" />, 'maps'],
     ['search', t('File search', 'फ़ाइल खोज'), Search, 'records.view', <Records area="search" />],
     ['batches', t('Batches', 'बैच'), Layers, 'batches.view', <Desk area="batches" />],
     ['capture', t('Capture', 'स्कैन'), ScanLine, 'documents.capture', <Capture />],
@@ -606,6 +604,7 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
                   )
                 }
               />
+              {can('records.view') && <Route path="/maps/*" element={<Navigate replace to={loc.pathname === '/maps' ? '/records?category=maps' : loc.pathname.replace('/maps/', '/records/') + loc.search} />} />}
               {visible.map(([path, , , , el]) => (
                 <Route key={path} path={'/' + path + '/*'} element={el} />
               ))}
@@ -733,7 +732,7 @@ function Overview() {
               ClipboardCheck,
             ],
             [
-              t('Upload pending', 'अपलोड लंबित'),
+              t('e-Office upload pending', 'ई-ऑफिस अपलोड लंबित'),
               count('Upload Pending'),
               '/search?status=Upload+Pending',
               Send,

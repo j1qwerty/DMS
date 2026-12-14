@@ -48,6 +48,7 @@ export type Asset = {
   edition: number;
   parentId: number | null;
   sourceOnly: boolean;
+  size: number;
   review: string;
   state: string;
   progress: number;
@@ -80,6 +81,12 @@ export type RecordRow = {
   legacy: string;
   label: string;
   first?: number;
+  documentPages?:number;
+  mapPages?:number;
+  documents?: number;
+  maps?: number;
+  firstMap?: number;
+  office?: { status: string; receipt: string } | null;
   physical?: string;
 };
 export type Detail = Omit<RecordRow, 'physical'> & {
@@ -112,7 +119,7 @@ type Schema = {
   pattern?: string;
   options?: { code: string; en: string; hi: string }[];
 };
-type Area = 'records' | 'maps' | 'review' | 'search';
+type Area = 'records' | 'review' | 'search';
 const queryString = (values: Record<string, string | number>) =>
   new URLSearchParams(Object.entries(values).map(([k, v]) => [k, String(v)])).toString();
 export default function Records({ area = 'records' }: { area?: Area }) {
@@ -188,10 +195,9 @@ export function Filters({ area }: { area: Area }) {
             ([k]) => area !== 'review' || ['Indexed', 'Pending Verification'].includes(String(k)),
           ),
         )}
-        {area !== 'maps' && field('size', t('Paper size', 'आकार'), choices('Size'))}
-        {area === 'search' &&
-          flags.maps &&
-          field('category', t('Category', 'श्रेणी'), [
+        {field('size', t('Paper size', 'आकार'), choices('Size').filter(([,name]) => flags.maps || name !== 'A0'))}
+        {flags.maps &&
+          field('category', t('Contains', 'संलग्न फ़ाइलें'), [
             ['maps', t('Maps', 'मानचित्र')],
             ['documents', t('Documents', 'दस्तावेज़')],
           ])}
@@ -241,8 +247,6 @@ export function recordQuery(params: URLSearchParams, area: Area) {
   const p = new URLSearchParams(params);
   p.delete('new');
   if (area === 'review') p.set('review', 'true');
-  if (area === 'maps' || area === 'records')
-    p.set('category', area === 'maps' ? 'maps' : 'documents');
   for (const k of ['from', 'to'])
     if (p.get(k)) {
       const d = new Date(p.get(k)! + 'T00:00:00');
@@ -259,7 +263,6 @@ function Register({ area }: { area: Area }) {
     [selected, select] = useState<number[]>([]);
   const title = {
     records: t('Documents', 'दस्तावेज़'),
-    maps: t('Maps', 'मानचित्र'),
     review: t('Verification', 'सत्यापन'),
     search: t('File search', 'फ़ाइल खोज'),
   }[area];
@@ -269,9 +272,7 @@ function Register({ area }: { area: Area }) {
       <Header
         title={title}
         sub={
-          area === 'maps'
-            ? t('A0 large-format register', 'A0 बड़े आकार के अभिलेख')
-            : area === 'review'
+          area === 'review'
               ? t(
                   'Indexed records are ready for submission. Decide submitted revisions only.',
                   'अनुक्रमित अभिलेख पहले जमा करें। फिर सत्यापन करें।',
@@ -282,7 +283,7 @@ function Register({ area }: { area: Area }) {
         {can('records.create') && area !== 'review' && (
           <Button onClick={() => change({ new: 1 })}>
             <Plus />
-            {area === 'maps' ? t('New map', 'नया मानचित्र') : t('New record', 'नया अभिलेख')}
+            {t('New record', 'नया अभिलेख')}
           </Button>
         )}
       </Header>
@@ -321,13 +322,22 @@ function Register({ area }: { area: Area }) {
                 page: h?.page ?? 1,
                 q: params.get('q') ?? '',
               });
+            const attachments = (r:RecordRow, maps:boolean) => {
+              const count = maps ? r.maps : r.documents;
+              const id = maps ? r.firstMap : r.first;
+              if (!count || !id) return '—';
+              const pages = maps ? r.mapPages : r.documentPages;
+              const caption = number(count) + (count === 1 ? t(' file',' फ़ाइल') : t(' files',' फ़ाइलें')) + (maps ? ' · A0' : '');
+              const info = <><span className="attachment-count"><FileText />{caption}</span><small>{number(pages ?? 0)} {pages === 1 ? t('page','पृष्ठ') : t('pages','पृष्ठ')}</small></>;
+              return can('documents.preview') ? <Link to={base+r.id+'?'+queryString({file:id,page:1,q:params.get('q') ?? ''})} aria-label={(maps ? t('Maps','मानचित्र') : t('Documents','दस्तावेज़')) + ' · ' + caption}>{info}</Link> : info;
+            };
             const columns: Column<RecordRow>[] = [
               [
-                t('Record', 'अभिलेख'),
+                t('File name', 'फ़ाइल का नाम'),
                 (r) => (
                   <>
-                    <Link to={base + r.id}>{r.number}</Link>
-                    <small>{r.title}</small>
+                    <Link className="record-name" to={base + r.id}>{r.title}</Link>
+                    <small>{r.number}</small>
                     {r.legacy && <small>{r.legacy}</small>}
                     {p.hits
                       .filter((h) => h.entryId === r.id)
@@ -350,7 +360,8 @@ function Register({ area }: { area: Area }) {
                   </>
                 ),
               ],
-              [t('Type', 'प्रकार'), (r) => label(r.kind) + ' · ' + label(r.size)],
+              [t('Type', 'प्रकार'), (r) => label(r.kind)],
+              [t('Documents','दस्तावेज़'), (r) => attachments(r,false)],
               [
                 t('Status', 'स्थिति'),
                 (r) => (
@@ -371,6 +382,8 @@ function Register({ area }: { area: Area }) {
                 ),
               ],
             ];
+            if (flags.maps) columns.splice(4,0,[t('Maps','मानचित्र'), (r) => attachments(r,true)]);
+            if (flags.delivery) columns.splice(flags.maps ? 6 : 5,0,['e-Office', (r) => r.office?.receipt ? <><small>{t('Receipt ID','रसीद आईडी')}</small><b>{r.office.receipt}</b></> : r.office ? <Badge value={r.office.status === 'Pending' ? t('Queued','कतार में') : r.office.status} /> : r.status === 'Verified' ? t('Ready to queue','कतार के लिए तैयार') : '—']);
             if (flags.barcode) columns.push([t('Barcode', 'बारकोड'), (r) => r.label]);
             columns.push([
               t('Open', 'खोलें'),
@@ -428,7 +441,6 @@ function Register({ area }: { area: Area }) {
       </div>
       {params.has('new') && (
         <Editor
-          maps={area === 'maps'}
           close={() => change({ new: '' })}
           done={(id) => nav(base + id, { replace: true })}
         />
@@ -438,12 +450,10 @@ function Register({ area }: { area: Area }) {
 }
 function Editor({
   r,
-  maps,
   close,
   done,
 }: {
   r?: Detail;
-  maps: boolean;
   close: () => void;
   done: (id: number) => void;
 }) {
@@ -536,7 +546,7 @@ function Editor({
         }}
       >
         <div className="grid2">
-          <Field wide label={t('Title *', 'शीर्षक *')}>
+          <Field wide label={t('File name *', 'फ़ाइल का नाम *')}>
             <input name="title" required maxLength={500} defaultValue={r?.title} />
           </Field>
           {(['Department', 'Institution', 'Kind', 'Affiliation', 'Size'] as const).map((g, i) => (
@@ -548,7 +558,7 @@ function Editor({
                   t('Institution', 'संस्था'),
                   t('Record type', 'प्रकार'),
                   t('Affiliation', 'संबद्धता'),
-                  t('Paper size', 'आकार'),
+                  t('Default document size', 'दस्तावेज़ का मूल आकार'),
                 ][i] + ' *'
               }
             >
@@ -559,11 +569,11 @@ function Editor({
                 items={choices(g).filter(
                   ([id]) =>
                     g !== 'Size' ||
-                    (catalog.masters.find((m) => m.id === id)?.code === 'A0') === maps,
+                    id === r?.size || catalog.masters.find((m) => m.id === id)?.code !== 'A0',
                 )}
                 defaultValue={
                   r?.[g.toLowerCase() as 'size'] ??
-                  (g === 'Size' && !maps
+                  (g === 'Size'
                     ? choices('Size').find(([, v]) => v === 'A4')?.[0]
                     : undefined)
                 }
@@ -618,9 +628,9 @@ function RecordBody({ r }: { r: Detail }) {
     nav = useNavigate();
   const [dialog, show] = useState(''),
     close = () => show('');
-  const map = catalog.masters.find((m) => m.id === r.size)?.code === 'A0';
+  const mapSize = catalog.masters.find(m => m.group === 'Size' && m.code === 'A0')?.id;
   const editable =
-    ['Draft', 'In Progress', 'Captured', 'Rework'].includes(r.status) && (!map || flags.maps);
+    ['Draft', 'In Progress', 'Captured', 'Rework'].includes(r.status);
   const selected = r.files.find((f) => f.id === Number(params.get('file')));
   const current = r.files.filter((f) => f.current);
   const schema = catalog.templates.find((x) => x.id === r.templateId),
@@ -634,7 +644,7 @@ function RecordBody({ r }: { r: Detail }) {
     ['approve', 'review.approve', ['Pending Verification'], t('Approve', 'स्वीकार')],
     ['reject', 'review.reject', ['Pending Verification'], t('Reject', 'अस्वीकार')],
     ['rework', 'review.rework', ['Pending Verification'], t('Send for rework', 'सुधार हेतु भेजें')],
-    ['deliver', 'delivery.queue', ['Verified'], t('Queue delivery', 'भेजने हेतु जोड़ें')],
+    ['deliver', 'delivery.queue', ['Verified'], t('Queue for e-Office upload', 'ई-ऑफिस अपलोड कतार में जोड़ें')],
     ['archive', 'records.archive', ['Uploaded'], t('Archive', 'संग्रहित करें')],
     ['restore', 'records.restore', ['Archived'], t('Restore', 'बहाल करें')],
     ['reopen', 'records.restore', ['Verified', 'Rejected', 'Indexed'], t('Reopen', 'पुनः खोलें')],
@@ -642,7 +652,7 @@ function RecordBody({ r }: { r: Detail }) {
   ];
   const studio = r.files.find((f) => f.id === Number(params.get('studio')));
   const review = r.files.find((f) => dialog === 'pdf-' + f.id);
-  if (studio?.current && editable && can('studio.edit') && can('documents.preview'))
+  if (studio?.current && (flags.maps || studio.size !== mapSize) && editable && can('studio.edit') && can('documents.preview'))
     return (
       <Suspense fallback={<div className="skeleton" />}>
         <Studio
@@ -720,7 +730,7 @@ function RecordBody({ r }: { r: Detail }) {
             key={selected.id}
             record={r}
             file={selected}
-            map={map && flags.maps}
+            map={selected.size === mapSize && flags.maps}
             editable={editable}
           />
         </Suspense>
@@ -730,9 +740,7 @@ function RecordBody({ r }: { r: Detail }) {
           <section className="card stack">
             <div className="spread">
               <h2>
-                {map && flags.maps
-                  ? t('Map editions', 'मानचित्र संस्करण')
-                  : t('Files & versions', 'फ़ाइल और संस्करण')}
+                {flags.maps ? t('Documents, maps & versions', 'दस्तावेज़, मानचित्र और संस्करण') : t('Files & versions', 'फ़ाइल और संस्करण')}
               </h2>
               <small>
                 {current.some((f) => f.count == null)
@@ -742,11 +750,13 @@ function RecordBody({ r }: { r: Detail }) {
                 MB
               </small>
             </div>
-            {r.files.filter(f => !f.sourceOnly).map((f) => (
+            {flags.maps && <small>{t('Documents and A0 maps are separate files. Each has its own pages and version history.', 'दस्तावेज़ और A0 मानचित्र अलग फ़ाइलें हैं। दोनों के पृष्ठ और संस्करण अलग रहते हैं।')}</small>}
+            {r.files.filter(f => !f.sourceOnly).sort((a,b)=>Number(a.size===mapSize)-Number(b.size===mapSize)).map((f) => (
               <article key={f.id} className="fileitem">
                 <div className="spread">
                   <b>
-                    {f.name} · v{f.edition}
+                    {f.size === mapSize && flags.maps ? t('Map','मानचित्र') : t('Document','दस्तावेज़')} · {label(f.size)} · v{f.edition}
+                    <small>{f.name}</small>
                   </b>
                   <Badge
                     value={
@@ -799,6 +809,7 @@ function RecordBody({ r }: { r: Detail }) {
                   {editable &&
                     f.current &&
                     f.state === 'Completed' &&
+                    (flags.maps || f.size !== mapSize) &&
                     can('studio.edit') &&
                     can('documents.preview') && (
                       <Button variant="soft" onClick={() => change({ studio: f.id }, false)}>
@@ -837,7 +848,7 @@ function RecordBody({ r }: { r: Detail }) {
             {editable && can('documents.capture') && (
               <>
                 <Upload record={r} />
-                {!map && (
+                {r.size !== mapSize && (
                   <Link className="btn soft" to={'/capture?record=' + r.id}>
                     <ScanLine />
                     {t('Open capture studio', 'स्कैन स्टूडियो')}
@@ -851,7 +862,7 @@ function RecordBody({ r }: { r: Detail }) {
               <h2>e-Office</h2>
               {r.deliveries.map((d) => (
                 <p key={d.revision}>
-                  v{d.revision} · {d.mode} · {d.status} · {d.receipt}
+                  v{d.revision} · {d.mode} · <Badge value={d.status === 'Pending' ? 'Upload Pending' : d.status} /> {d.receipt && ' · ' + d.receipt}
                 </p>
               ))}
             </section>
@@ -919,7 +930,7 @@ function RecordBody({ r }: { r: Detail }) {
           </Form>
         </Modal>
       )}
-      {dialog === 'edit' && <Editor r={r} maps={map} close={close} done={close} />}
+      {dialog === 'edit' && <Editor r={r} close={close} done={close} />}
       {command && (
         <Modal title={command[3]} close={close}>
           <Form

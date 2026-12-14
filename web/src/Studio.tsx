@@ -175,7 +175,8 @@ function Layout({
   published: (id: number) => void;
   url: string;
 }) {
-  const { can, user } = useApp();
+  const { can, user, catalog } = useApp();
+  const mapSize = catalog.masters.find(m => m.group === 'Size' && m.code === 'A0')?.id;
   const [selected, select] = useState(0),
     [dialog, set] = useState(''),
     [busy, wait] = useState(false),
@@ -492,9 +493,9 @@ function Layout({
                     choose(e.target.value);
                     pick(undefined);
                   }}
-                  items={record.files.map((f) => [
+                  items={record.files.filter(f => (f.size === mapSize) === (file.size === mapSize)).map((f) => [
                     f.id,
-                    f.name + ' · v' + f.edition + ' · ' + f.count,
+                    f.name + (f.sourceOnly ? t(' · Source',' · स्रोत') : ' · v' + f.edition) + ' · ' + f.count,
                   ])}
                 />
               </Field>

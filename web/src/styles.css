@@ -1253,3 +1253,16 @@ fieldset label {
   max-width: min(100%, 52vh);
   max-height: 100%;
 }
+
+.attachment-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--soft);
+}
+.attachment-count svg { width: 15px; }
+
+.record-name { display: inline-block; min-width: 11rem; }

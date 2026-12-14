@@ -58,7 +58,9 @@ public static class Registry
         {
             Check(f.Category is "maps" or "documents" && (f.Category != "maps" || w.C.Maps), "Unavailable", 404);
             var a0 = w.Db.Masters.Where(m => m.Group == "Size" && m.Code == "A0").Select(m => m.Id);
-            q = q.Where(r => a0.Contains(r.Size) == (f.Category == "maps"));
+            q = f.Category == "maps"
+                ? q.Where(r => r.Files.Any(a => a.Current && a0.Contains(a.Size)))
+                : q.Where(r => r.Files.Any(a => a.Current && !a0.Contains(a.Size)));
         }
         if (f.Number != null) q = q.Where(r => r.Number.StartsWith(f.Number));
         if (f.Status != null) { var statuses = f.Status.Split(','); q = q.Where(r => statuses.Contains(r.Status)); }
@@ -66,7 +68,7 @@ public static class Registry
         if (f.Institution != null) q = q.Where(r => r.Institution == f.Institution);
         if (f.Kind != null) q = q.Where(r => r.Kind == f.Kind);
         if (f.Affiliation != null) q = q.Where(r => r.Affiliation == f.Affiliation);
-        if (f.Size != null) q = q.Where(r => r.Size == f.Size);
+        if (f.Size != null) q = q.Where(r => r.Size == f.Size || r.Files.Any(a => a.Current && a.Size == f.Size));
         if (f.Batch != null) q = q.Where(r => r.BatchId == f.Batch);
         if (f.Shelf != null) { Check(w.C.Physical, "Unavailable", 404); q = q.Where(r => r.Shelf == f.Shelf); }
         if (f.Maker != null) q = q.Where(r => r.Maker == f.Maker);
@@ -108,6 +110,8 @@ public static class Registry
             _ => q.OrderByDescending(r => r.Number.StartsWith(s)).ThenByDescending(r => r.Id)
         };
         int n = Math.Clamp(f.Take ?? 20, 1, 100), page = Math.Clamp(f.Page ?? 1, 1, 10000000);
+        var mapSize = await w.Db.Masters.Where(m => m.Group == "Size" && m.Code == "A0").Select(m => m.Id).SingleAsync();
+        var delivery = w.C.Delivery;
         var rows = await sorted.Skip((page - 1) * n).Take(n).Select(r => new
         {
             r.Id,
@@ -129,7 +133,14 @@ public static class Registry
             label = w.C.Barcode ? r.Label : null,
             physical = w.C.Physical ? r.Physical : null,
             files = r.Files.Count(a => a.Current),
-            first = r.Files.OrderByDescending(a => a.Current).ThenByDescending(a => a.Id).Select(a => (int?)a.Id).FirstOrDefault()
+            documentPages = r.Files.Where(a => a.Current && a.Size != mapSize).Sum(a => a.Count ?? 0),
+            mapPages = r.Files.Where(a => a.Current && a.Size == mapSize).Sum(a => a.Count ?? 0),
+            documents = r.Files.Count(a => a.Current && a.Size != mapSize),
+            maps = r.Files.Count(a => a.Current && a.Size == mapSize),
+            firstMap = r.Files.Where(a => a.Current && a.Size == mapSize).OrderByDescending(a => a.Id).Select(a => (int?)a.Id).FirstOrDefault(),
+            first = r.Files.Where(a => a.Current).OrderBy(a => a.Size == mapSize).ThenByDescending(a => a.Id).Select(a => (int?)a.Id).FirstOrDefault(),
+            office = w.Db.Set<Delivery>().Where(d => delivery && d.EntryId == r.Id && d.Revision == r.Revision)
+                .Select(d => new { d.Status, d.Receipt }).FirstOrDefault()
         }).ToListAsync();
         var ids = rows.Select(x => x.Id).ToArray();
         // Return an entry point for every matching edition, even if a prior file has thousands of hits.
@@ -195,6 +206,7 @@ public static class Registry
                 a.Mime,
                 a.ParentId,
                 a.SourceOnly,
+                a.Size,
                 a.Review,
                 a.Provenance
             }).ToListAsync(),
@@ -222,7 +234,7 @@ public static class Registry
         {
             await Admin.Ref(w, "Department", b.Department); await Admin.Ref(w, "Institution", b.Institution);
             await Admin.Ref(w, "Kind", b.Kind); await Admin.Ref(w, "Affiliation", b.Affiliation);
-            var size = await Admin.Ref(w, "Size", b.Size); Check(size.Code != "A0" || w.C.Maps, "Unavailable", 404);
+            var size = await Admin.Ref(w, "Size", b.Size); Check(size.Code != "A0", "Choose a document size, then attach an A0 map to the record");
             r.Department = b.Department; r.Institution = b.Institution; r.Kind = b.Kind; r.Affiliation = b.Affiliation; r.Size = b.Size;
             r.TemplateId = await w.Db.Set<Template>().Where(t => t.Active && t.Kind == b.Kind && (t.Affiliation == null || t.Affiliation == b.Affiliation))
                 .OrderByDescending(t => t.Affiliation.HasValue).Select(t => (int?)t.Id).FirstOrDefaultAsync();
@@ -256,7 +268,6 @@ public static class Registry
             var b = Found(await w.Db.Set<Batch>().FindAsync(r.BatchId)); Check(b.Status is not ("On Hold" or "Cancelled" or "Completed"), "Batch is closed", 409);
             if (capture) w.Need(b.Operator == w.User.Id);
         }
-        if (!w.C.Maps) Check(!await w.Db.Masters.AnyAsync(m => m.Id == r.Size && m.Code == "A0"), "Unavailable", 404);
     }
     public static async Task Validate(Work w, Entry r, bool required)
     {

@@ -128,7 +128,7 @@ public static class Physical
                 Check(row.Request != Guid.Empty && !string.IsNullOrWhiteSpace(row.Title) && refs.Add(row.Request.ToString()), "Duplicate request or missing title");
                 await Admin.Ref(w, "Department", row.Department); await Admin.Ref(w, "Institution", row.Institution); await Admin.Ref(w, "Kind", row.Kind);
                 await Admin.Ref(w, "Affiliation", row.Affiliation); var size = await Admin.Ref(w, "Size", row.Size);
-                Check(size.Code != "A0" || w.C.Maps); Check(w.C.Barcode || string.IsNullOrEmpty(row.Label));
+                Check(size.Code != "A0", "Attach A0 maps to documents after import"); Check(w.C.Barcode || string.IsNullOrEmpty(row.Label));
                 if (!string.IsNullOrWhiteSpace(row.Legacy)) Check(refs.Add("legacy:" + row.Legacy.Trim()) && !await w.Db.Records.AnyAsync(r => r.Legacy == row.Legacy && r.Request != row.Request), "Duplicate reference");
                 if (!string.IsNullOrWhiteSpace(row.Label)) Check(refs.Add("label:" + row.Label.Trim()) && !await w.Db.Records.AnyAsync(r => r.Label == row.Label && r.Request != row.Request), "Duplicate identifier");
                 var template = await w.Db.Set<Template>().Where(t => t.Active && t.Kind == row.Kind && (t.Affiliation == null || t.Affiliation == row.Affiliation)).OrderByDescending(t => t.Affiliation.HasValue).FirstOrDefaultAsync();

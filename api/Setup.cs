@@ -10,10 +10,41 @@ public static class Setup
         ["Verified"] = "सत्यापित",
         ["Rejected"] = "अस्वीकृत",
         ["Rework"] = "पुनः कार्य",
-        ["Upload Pending"] = "अपलोड लंबित",
+        ["Upload Pending"] = "ई-ऑफिस अपलोड लंबित",
         ["Uploaded"] = "अपलोड किया गया",
         ["Archived"] = "संग्रहित"
     };
+    // Incremental upgrade from the original fresh schema. Existing A0 scans keep their size.
+    public static async Task Upgrade(Db db)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            DECLARE @lock int;
+            EXEC @lock = sp_getapplock @Resource='FreshDms.Schema', @LockMode='Exclusive', @LockOwner='Transaction';
+            IF @lock < 0 THROW 51002, 'Could not acquire schema lock', 1;
+            IF OBJECT_ID('dbo.Records') IS NULL OR OBJECT_ID('dbo.LayoutDraft') IS NULL
+                THROW 51003, 'Initialize an empty Fresh DMS catalog with --init first.', 1;
+            IF COL_LENGTH('dbo.Assets','Size') IS NULL
+            BEGIN
+                ALTER TABLE dbo.Assets ADD Size int NULL;
+                EXEC('UPDATE a SET Size = r.Size FROM dbo.Assets a JOIN dbo.Records r ON r.Id = a.EntryId');
+                EXEC('ALTER TABLE dbo.Assets ALTER COLUMN Size int NOT NULL');
+                EXEC('ALTER TABLE dbo.Assets ADD CONSTRAINT FK_Assets_Masters_Size FOREIGN KEY (Size) REFERENCES dbo.Masters(Id)');
+                EXEC('CREATE INDEX IX_Assets_Size ON dbo.Assets(Size)');
+            END
+            IF COL_LENGTH('dbo.Config','RetentionDays') IS NULL
+                ALTER TABLE dbo.Config ADD RetentionDays int NOT NULL DEFAULT 30;
+            IF COL_LENGTH('dbo.Records','DeletedAt') IS NULL
+            BEGIN
+                ALTER TABLE dbo.Records ADD DeletedAt datetimeoffset NULL, PurgeStartedAt datetimeoffset NULL, PurgedAt datetimeoffset NULL;
+                EXEC('UPDATE dbo.Records SET DeletedAt = SYSDATETIMEOFFSET() WHERE Deleted = 1');
+                EXEC('CREATE INDEX IX_Records_Deleted_PurgedAt_DeletedAt ON dbo.Records(Deleted, PurgedAt, DeletedAt)');
+            END
+            UPDATE dbo.Masters SET En = 'e-Office upload pending', Hi = N'ई-ऑफिस अपलोड लंबित', Version = Version + 1
+                WHERE [Group] = 'Status' AND Code = 'Upload Pending' AND En = 'Upload Pending' AND Hi = N'अपलोड लंबित';
+            """);
+        await tx.CommitAsync();
+    }
     public static async Task Install(Db db, IConfiguration env)
     {
         var password = env["BootstrapPassword"];
@@ -49,7 +80,7 @@ public static class Setup
         void Add(string group, string code, string en, string hi, int sort = 0, string color = "neutral") =>
             db.Masters.Add(new Master { Group = group, Code = code, En = en, Hi = hi, Sort = sort, Color = color });
         int i = 0;
-        foreach (var item in Status) Add("Status", item.Key, item.Key, item.Value, i++, item.Key switch
+        foreach (var item in Status) Add("Status", item.Key, item.Key == "Upload Pending" ? "e-Office upload pending" : item.Key, item.Value, i++, item.Key switch
         {
             "Rejected" or "Rework" => "danger",
             "Uploaded" or "Verified" => "success",

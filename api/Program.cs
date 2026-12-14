@@ -73,6 +73,12 @@ if (args.Contains("--init"))
     await Setup.Install(scope.ServiceProvider.GetRequiredService<Db>(), builder.Configuration);
     return;
 }
+if (args.Contains("--upgrade") || app.Environment.IsDevelopment())
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await Setup.Upgrade(scope.ServiceProvider.GetRequiredService<Db>());
+    if (args.Contains("--upgrade")) return;
+}
 var demo = app.Services.GetRequiredService<DemoAccess>();
 if (demo.Enabled)
 {

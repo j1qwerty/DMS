@@ -4,7 +4,7 @@ using UglyToad.PdfPig;
 
 public static class Documents
 {
-    public record Finish(string Name, string Mime, string Sha, long Bytes, int Version, int? Replaces, int? BatchId, string? Provenance, bool SourceOnly = false, int? StudioFile = null, Studio.Edit? Edit = null);
+    public record Finish(string Name, string Mime, string Sha, long Bytes, int Version, int? Replaces, int? BatchId, string? Provenance, bool SourceOnly = false, int? StudioFile = null, Studio.Edit? Edit = null, int? Size = null);
     public record PageEdit(int Version, int RecordVersion, string? Text, string? Review);
     public record Retry(int Version, int RecordVersion, int? Page = null);
     public static void Remember(Work w, Asset asset, Leaf leaf, string origin, string text, string boxes)
@@ -182,14 +182,21 @@ public static class Documents
         }
         catch (Exception) { throw new Problem("Unreadable or invalid document"); }
         if (b.SourceOnly) { w.Need(w.Can("studio.edit")); Check(b.Replaces == null); }
+        var size = b.Size ?? r.Size;
+        if (b.StudioFile is int studioId)
+            size = Found(await w.Db.Assets.SingleOrDefaultAsync(a => a.Id == studioId && a.EntryId == id)).Size;
         int edition = 1;
         if (b.Replaces != null)
         {
             var prev = Found(await w.Db.Assets.Include(x => x.Pages).SingleOrDefaultAsync(a => a.Id == b.Replaces && a.EntryId == id && a.Current));
             Check(prev.Pages.All(p => p.Review != "Approved") && prev.State is not ("Queued" or "Running"), "Version locked");
             Check(prev.Sha != sha, "This version is identical", 409);
+            Check(b.Size == null || b.Size == prev.Size, "A replacement must keep its paper size");
+            size = prev.Size;
             prev.Current = false; prev.Version++; edition = prev.Edition + 1;
         }
+        var paper = await Admin.Ref(w, "Size", size);
+        Check(paper.Code != "A0" || w.C.Maps, "Map uploads are disabled", 404);
         Check((b.Provenance?.Length ?? 0) <= 64000);
         var a = new Asset
         {
@@ -197,6 +204,7 @@ public static class Documents
             EntryId = id,
             ActorId = w.User.Id,
             Edition = edition,
+            Size = size,
             ParentId = b.Replaces,
             SourceOnly = b.SourceOnly,
             Current = !b.SourceOnly,
@@ -220,7 +228,7 @@ public static class Documents
         }
         catch { File.Delete(dest); throw; }
         w.Edition = a.Edition; w.EventName = b.SourceOnly ? "studio.import" : b.Replaces == null ? "documents.upload" : "documents.replace";
-        w.Detail = Pack(new { r.Number, a.Id, a.Sha, a.Edition }); w.AfterCommit = () => File.Delete(path);
+        w.Detail = Pack(new { r.Number, a.Id, a.Sha, a.Edition, paper = paper.Code }); w.AfterCommit = () => File.Delete(path);
         if (b.StudioFile is int file)
         {
             Check(await w.Db.Assets.AnyAsync(x => x.Id == file && x.EntryId == id), "Choose a file in this record");

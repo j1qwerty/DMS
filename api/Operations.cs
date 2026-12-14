@@ -114,7 +114,7 @@ public static class Operations
     static async Task Enqueue(Work w, int id, Job b)
     {
         var r = await w.Record(id); Match(r, b.Version); Check(r.Status == "Verified", "Verification required");
-        var files = await w.Db.Assets.Where(x => x.EntryId == id && x.Current && x.State == "Completed").Select(x => new { x.Id, x.Sha, x.Edition }).ToListAsync();
+        var files = await w.Db.Assets.Where(x => x.EntryId == id && x.Current && x.State == "Completed").Select(x => new { x.Id, x.Sha, x.Edition, x.Size }).ToListAsync();
         Check(files.Count != 0);
         var d = new Delivery
         {

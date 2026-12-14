@@ -323,7 +323,7 @@ function Studio({ r }: { r: Detail }) {
     );
   if (map)
     return (
-      <Link to={'/maps/' + r.id}>
+      <Link to={'/records/' + r.id}>
         {t('Use large-format map import', 'बड़े आकार के मानचित्र का आयात करें')}
       </Link>
     );

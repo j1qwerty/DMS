@@ -30,6 +30,7 @@ public static class Studio
         w.Need(w.Can("documents.preview") && w.Can("studio.edit"));
         var a = Found(await w.Db.Assets.FindAsync(id)); var r = await w.Record(a.EntryId);
         await Registry.Editable(w, r, true);
+        if (!w.C.Maps) Check(!await w.Db.Masters.AnyAsync(m => m.Id == a.Size && m.Code == "A0"), "Unavailable", 404);
         Check(a.Current && a.Count > 0 && a.State == "Completed", "Open a current, processed edition", 409);
         return (a, r, await w.Db.Set<LayoutDraft>().SingleOrDefaultAsync(x => x.AssetId == id));
     }
@@ -71,6 +72,8 @@ public static class Studio
                 Check(pages.Count > 1, "Keep at least one page"); pages.RemoveAt(e.Index); break;
             case "insert" or "append" or "replace":
                 var src = Found(await w.Db.Assets.SingleOrDefaultAsync(x => x.EntryId == a.EntryId && x.Id == e.Source));
+                var mapSize = await w.Db.Masters.Where(m => m.Group == "Size" && m.Code == "A0").Select(m => m.Id).SingleAsync();
+                Check((src.Size == mapSize) == (a.Size == mapSize), "Keep A0 maps as separate attachments on the same record");
                 var end = e.Last ?? src.Count ?? 0; Check(e.First > 0 && end >= e.First && end <= src.Count);
                 if (e.Action == "replace") pages.RemoveAt(e.Index);
                 var pos = e.Action == "append" ? pages.Count : e.Index;
@@ -123,6 +126,8 @@ public static class Studio
         var sources = await w.Db.Assets.Where(a => a.EntryId == r.Id && ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id);
         Check(sources.Count == ids.Length && sources.Values.All(a => a.State == "Completed" ||
             a.SourceOnly && a.State == "Failed" && a.Progress == a.Count), "Wait for page processing to finish");
+        var mapId = await w.Db.Masters.Where(m => m.Group == "Size" && m.Code == "A0").Select(m => m.Id).SingleAsync();
+        Check(sources.Values.All(a => (a.Size == mapId) == (original.Size == mapId)), "Publish maps and documents separately");
         foreach (var src in sources.Values) Check(await Documents.Hash(Documents.PathOf(w.Env, src)) == src.Sha, "Source checksum changed");
         var leaves = await w.Db.Set<Leaf>().Where(x => ids.Contains(x.AssetId)).ToDictionaryAsync(x => (x.AssetId, x.Page));
         Check(pages.All(p => leaves.TryGetValue((p.File, p.Page), out var l) && l.Review != "Rejected"), "Replace rejected or missing pages");
@@ -131,6 +136,7 @@ public static class Studio
         {
             EntryId = r.Id,
             ParentId = id,
+            Size = original.Size,
             Request = b.Request,
             ActorId = w.User.Id,
             Name = Path.GetFileNameWithoutExtension(original.Name) + ".pdf",
