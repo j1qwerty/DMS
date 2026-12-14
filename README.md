@@ -36,9 +36,7 @@ build-passing commits are in the [manual test plan](docs/MANUAL-TEST-PLAN.md).
 Product overview:
 [`docs/OVERVIEW.md`](docs/OVERVIEW.md).
 
-Barcode features belong to the Record Room section only and can be switched off with
-one setting (default on). See `docs/BARCODE-SWITCH.md`. Open work, including the
-API changes still to do, is tracked in `docs/TODO-DMS-RECORDROOM.md`.
+Barcode, Record Room, A0 Maps and Support are runtime feature groups. See [feature visibility](docs/BARCODE-SWITCH.md); existing code defaults groups off absent overrides. The latest requirements call for Super Admin control and barcode-independent core workflows. See SRS and traceability.
 
 ## Repository layout
 
@@ -47,23 +45,14 @@ API changes still to do, is tracked in `docs/TODO-DMS-RECORDROOM.md`.
 | `record-room-frontend/` | React + TypeScript frontend, API-backed in `http` mode |
 | `jhs_digitization-og-php-app/` | Legacy CodeIgniter PHP reference source when present — reference-only, do not edit |
 | `dotnet-api/` | .NET 10 + SQL Server backend implementing the frontend service contract |
-| `docs/` | Overview, final scope, PRD, feature inventory, architecture, data model, frontend spec, QA, security, gap report; `docs/docs-og/` and `docs/skills/` kept; superseded docs in `docs/ignore/` |
+| `docs/` | SRS, traceability, active references, historical snapshots and removal candidates; `docs/docs-og/` preserved untouched |
 
 ## Where to start
 
-1. `docs/OVERVIEW.md` — product overview: scope, physical hierarchy, identifiers and barcodes
-2. `docs/FINAL-SCOPE.md` — product scope and sequencing background
-3. `docs/PRD.md` — master build spec (records, permissions and handover; implementation plan)
-4. `docs/Recordroom-features.md` — feature inventory + verified v2 library shortlist + sequencing
-5. `docs/ARCHITECTURE.md`, `docs/DATA-MODEL.md`, `docs/FRONTEND-SPEC.md`
-6. `docs/GAP-REPORT-FRONTEND.md` and `docs/GAP-REPORT-BACKEND.md` — approved implementation findings and dependencies
-7. `docs/MANUAL-TEST-PLAN.md` — manual checks organized by implementation commit
-8. `docs/WORK-PLAN.md`, `docs/TODO-DMS-RECORDROOM.md` — product history and delivery planning
-9. `docs/QA.md`, `docs/SECURITY.md`, `docs/scanned-document-storage.md`, `docs/BARCODE-SWITCH.md`
-10. `docs/TASTE-SKILL-REFERENCE.md` — design taste reference used for the frontend
-
-Stale/superseded docs moved to `docs/ignore/` — review and delete at leisure.
-Design system: `docs/skills/design.md`; workflow prefs: `docs/skills/react-pnpm-skill (1).md`.
+1. [Software requirements specification](docs/SRS.md) — canonical current and requested workflows, roles, states, feature flags and acceptance.
+2. [Requirement traceability](docs/SRS-TRACEABILITY.md) — existing implementation vs requested scope, code references and priority.
+3. [Documentation index](docs/README.md) — current, historical and removal-candidate documents. Original docs/docs-og remains protected.
+4. [Current gap implementation status](docs/GAP-IMPLEMENTATION-STATUS.md), [manual acceptance](docs/MANUAL-TEST-PLAN.md), [project and OCR guide](docs/PROJECT-AND-OCR.md).
 
 ## Frontend (the current build)
 
@@ -130,9 +119,4 @@ only — a bare IP cannot get a normal TLS certificate):
 
 ## Roadmap
 
-v1 is the current build — its roadmap items are done (contract, API, deploy).
-**v2 outstanding work is tracked in one file: `docs/FINAL-SCOPE.md`** (sequence,
-gates, waiting on user). Confirmed v2 milestones already landed: scan studio,
-Hindi OCR, custody returns, derivative review. Out of scope unless separately
-approved (`docs/PRD.md` §3.2, §31): replacement of the broader ERP/HRMS systems,
-3D digital twin, uncontrolled public access, AI-generated legal decisions.
+The [SRS](docs/SRS.md) and [traceability matrix](docs/SRS-TRACEABILITY.md) define the latest requested scope and gaps. Existing gap reports/status and manual plan remain separate evidence. Historical scope and roadmap snapshots are preserved under [docs/stale/](docs/stale/). This documentation update does not implement new features or certify runtime acceptance.
