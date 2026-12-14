@@ -1,0 +1,103 @@
+import {createContext,useContext,useState,useEffect,type ReactNode,type ButtonHTMLAttributes,type FormEvent} from 'react'
+import {QueryClient,useQuery,type UseQueryResult} from '@tanstack/react-query'
+import {useSearchParams} from 'react-router-dom'
+import * as Dialog from '@radix-ui/react-dialog'
+import * as Pop from '@radix-ui/react-popover'
+import {X,CircleHelp,ChevronLeft,ChevronRight,FolderOpen,LoaderCircle,TriangleAlert,Columns3} from 'lucide-react'
+import {toast} from 'sonner'
+
+export type Flags={maps:boolean;barcode:boolean;physical:boolean;delivery:boolean}
+export type Profile={id:number;name:string;role:string;department:number|null;login:string;forced:boolean;rights:string[];flags:Flags;idleMinutes:number;seen:string;minLength:number;complex:boolean;types:string;maxBytes:number;language:string}
+export type Master={id:number;group:string;code:string;en:string;hi:string;active:boolean;sort:number;color:string;version:number}
+export type Person={id:number;name:string;department:number|null;capture:boolean}
+export type Catalog={masters:Master[];templates:{id:number;kind:number;affiliation:number|null;revision:number;schema:string;active:boolean}[];people:Person[];notices:{id:number;message:string;entryId:number|null}[]}
+export type Session={token:string;profile:Profile}
+export type Page<T>={items:T[];total:number;page:number;take:number}
+export type Choice=[string|number,string]
+export const cache=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:12000,refetchOnWindowFocus:false}}})
+export let token=''
+export function setToken(value:string){token=value}
+let rotating:Promise<Session>|undefined
+export function refresh():Promise<Session>{
+ if(!rotating)rotating=request<Session>('/refresh','POST',undefined,false).then(s=>{setToken(s.token);return s}).finally(()=>{rotating=undefined})
+ return rotating
+}
+export async function request<T=void>(path:string,method='GET',body?:unknown,retry=true,binary=false):Promise<T>{
+ const raw=body instanceof Blob
+ const response=await fetch('/api'+path,{method,headers:{'X-Dms':'1',...(token?{Authorization:'Bearer '+token}:{}),...(body!==undefined?{'Content-Type':raw?'application/octet-stream':'application/json'}:{})},body:raw?body:JSON.stringify(body)})
+ if(response.status===401&&retry&&token){
+   try{await refresh()}catch{window.dispatchEvent(new Event('signedout'));throw Error(t('Session expired','सत्र समाप्त'))}
+   return request<T>(path,method,body,false,binary)
+ }
+ if(!response.ok){const info=await response.json().catch(()=>({}));throw Error(info.detail||info.title||response.statusText||String(response.status))}
+ if(binary)return await response.blob() as T
+ const text=await response.text();return text?JSON.parse(text):undefined
+}
+export function useRead<T>(path:string,ms?:number,enabled=true){
+ return useQuery<T>({queryKey:['api',path],queryFn:()=>request<T>(path),refetchInterval:ms,enabled})
+}
+export function invalidate(){return cache.invalidateQueries({queryKey:['api']})}
+export async function save<T=void>(path:string,body?:unknown,method='POST'){const result=await request<T>(path,method,body);void invalidate();return result}
+export async function download(path:string,name:string){const blob=await request<Blob>(path,'GET',undefined,true,true);const a=document.createElement('a');a.download=name;a.href=URL.createObjectURL(blob);a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+export function t(en:string,hi:string){return document.documentElement.lang==='hi'?hi:en}
+export const fmt=(value:string)=>new Date(value).toLocaleString(t('en-IN','hi-IN'),{dateStyle:'medium',timeStyle:'short'})
+export const number=(v:number)=>v.toLocaleString(t('en-IN','hi-IN'))
+export function message(error:unknown){return error instanceof Error?error.message:String(error)}
+export const AppContext=createContext<{user:Profile;catalog:Catalog}>(null!)
+export function useApp(){
+ const {user,catalog}=useContext(AppContext)
+ const label=(id?:number|null)=>{const m=catalog.masters.find(m=>m.id===id);return m?t(m.en,m.hi):'—'}
+ const person=(id?:number|null)=>catalog.people.find(p=>p.id===id)?.name??(id?'#'+id:'—')
+ const choices=(group:string):Choice[]=>catalog.masters.filter(m=>m.group===group&&m.active).map(m=>[group==='Status'?m.code:m.id,t(m.en,m.hi)])
+ return {user,catalog,label,person,choices,can:(key:string)=>user.rights.includes(key),flags:user.flags}
+}
+export function Button({variant='primary',className='',...props}:ButtonHTMLAttributes<HTMLButtonElement>&{variant?:'primary'|'outline'|'ghost'|'danger'|'soft'}){
+ return <button type="button" {...props} className={'btn '+variant+' '+className}/>
+}
+export function Tip({children}:{children:ReactNode}){return <Pop.Root><Pop.Trigger asChild><Button aria-label={t('Help','सहायता')} variant="ghost" className="icon"><CircleHelp size={16}/></Button></Pop.Trigger><Pop.Portal><Pop.Content className="popover" collisionPadding={12}>{children}</Pop.Content></Pop.Portal></Pop.Root>}
+export function Header({title,sub,children}:{title:ReactNode;sub?:ReactNode;children?:ReactNode}){return <header className="heading"><div><h1>{title}</h1>{sub&&<p>{sub}</p>}</div><div className="row">{children}</div></header>}
+export function Badge({value}:{value:string}){const {catalog}=useApp();const def=catalog.masters.find(m=>m.group==='Status'&&m.code===value);return <span className={'badge '+(def?.color??(value==='Failed'?'danger':value==='Completed'?'success':'neutral'))}>{def?t(def.en,def.hi):value}</span>}
+export function Field({label,children,wide=false}:{label:ReactNode;children:ReactNode;wide?:boolean}){return <label className={'field '+(wide?'wide':'')}>{label}{children}</label>}
+export function Select({items,placeholder,...props}:React.SelectHTMLAttributes<HTMLSelectElement>&{items:Choice[];placeholder?:string}){
+ return <select {...props}>{placeholder!==undefined&&<option value="">{placeholder}</option>}{items.map(([id,v])=><option key={id} value={id}>{v}</option>)}</select>
+}
+export function Modal({title,close,children,wide=false,dirty=false}:{title:string;close:()=>void;children:ReactNode;wide?:boolean;dirty?:boolean}){
+ const [edited,set]=useState(false)
+ useEffect(()=>{if(!edited&&!dirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[edited,dirty])
+ return <Dialog.Root open onOpenChange={v=>{if(!v&&(!(edited||dirty)||confirm(t('Discard unsaved changes?','बदलाव छोड़ें?'))))close()}}><Dialog.Portal><Dialog.Overlay className="overlay"/><Dialog.Content aria-describedby={undefined} className={'modal '+(wide?'large':'')} onChangeCapture={()=>set(true)}><div className="spread"><Dialog.Title>{title}</Dialog.Title><Dialog.Close asChild><Button variant="ghost" className="icon" aria-label={t('Close','बंद करें')}><X/></Button></Dialog.Close></div>{children}</Dialog.Content></Dialog.Portal></Dialog.Root>
+}
+export function ErrorBox({error,retry}:{error:unknown;retry?:()=>void}){return <div role="alert" className="error"><TriangleAlert size={18}/>{message(error)}{retry&&<Button variant="outline" onClick={retry}>{t('Retry','पुनः प्रयास')}</Button>}</div>}
+export function Load<T>({query,children}:{query:UseQueryResult<T>;children:(data:NonNullable<T>)=>ReactNode}){
+ if(query.isError)return <ErrorBox error={query.error} retry={()=>void query.refetch()}/>
+ if(query.data==null)return <div className="skeleton" role="status">{t('Loading…','लोड हो रहा है…')}</div>
+ return children(query.data)
+}
+export function Form({submit,children,action=t('Save','सहेजें'),confirmText,disabled=false}:{submit:(data:FormData)=>Promise<unknown>;children?:ReactNode;action?:string;confirmText?:string;disabled?:boolean}){
+ const [busy,set]=useState(false),[error,fail]=useState('')
+ async function send(e:FormEvent<HTMLFormElement>){e.preventDefault();if(busy||confirmText&&!confirm(confirmText))return
+ const data=new FormData(e.currentTarget);set(true);fail('')
+ try{await submit(data)}catch(e){fail(message(e))}finally{set(false)}}
+ return <form onSubmit={send} className="stack">{children}{error&&<ErrorBox error={error}/>}<div className="row end"><Button type="submit" disabled={busy||disabled}>{busy&&<LoaderCircle className="spin"/>}{action}</Button></div></form>
+}
+export function Action({run,ask,children,...props}:React.ComponentProps<typeof Button>&{run:()=>Promise<unknown>;ask?:string}){
+ const [busy,set]=useState(false)
+ return <Button {...props} disabled={props.disabled||busy} onClick={async()=>{if(ask&&!confirm(ask))return;set(true);try{await run()}catch(e){toast.error(message(e))}finally{set(false)}}}>{busy?<LoaderCircle className="spin"/>:children}</Button>
+}
+export function useParamsState(){
+ const [params,set]=useSearchParams()
+ function change(values:Record<string,string|number>,reset=true){const next=new URLSearchParams(params);if(reset)next.delete('page');for(const [k,v] of Object.entries(values))if(v==='')next.delete(k);else next.set(k,String(v));set(next)}
+ return {params,change,set,url:'?'+params.toString()}
+}
+export type Column<T>=[string,(item:T)=>ReactNode]
+export function DataTable<T>({columns,rows,page,empty,select,selected,identify}:{columns:Column<T>[];rows:T[];page?:Omit<Page<T>,'items'>;empty?:string;select?:(v:number[])=>void;selected?:number[];identify?:(r:T)=>number}){
+ const [hidden,hide]=useState<string[]>([]);const {change}=useParamsState()
+ const shown=columns.filter(([label])=>!hidden.includes(label))
+ const toggle=(values:number[],on:boolean)=>select?.(on?[...new Set([...(selected??[]),...values])]:(selected??[]).filter(v=>!values.includes(v)))
+ const ids=rows.map((r,i)=>identify?.(r)??i)
+ return <div className="tablewrap">{rows.length?<div className="scroll"><table><thead><tr>{select&&<th><input type="checkbox" aria-label={t('Select page','पृष्ठ चुनें')} checked={ids.every(id=>selected?.includes(id))} onChange={e=>toggle(ids,e.target.checked)}/></th>}{shown.map(([label])=><th key={label}>{label}</th>)}<th><Pop.Root><Pop.Trigger asChild><Button variant="ghost" className="icon" aria-label={t('Columns','कॉलम')}><Columns3/></Button></Pop.Trigger><Pop.Portal><Pop.Content className="popover stack" collisionPadding={10}>{columns.map(([c])=><label className="row" key={c}><input type="checkbox" checked={!hidden.includes(c)} onChange={e=>hide(e.target.checked?hidden.filter(v=>v!==c):[...hidden,c])}/>{c}</label>)}</Pop.Content></Pop.Portal></Pop.Root></th></tr></thead><tbody>{rows.map((r,i)=><tr key={ids[i]}>{select&&<td><input type="checkbox" checked={selected?.includes(ids[i])??false} aria-label={String(ids[i])} onChange={e=>toggle([ids[i]],e.target.checked)}/></td>}{shown.map(([c,render])=><td key={c}>{render(r)}</td>)}<td/></tr>)}</tbody></table></div>:<div className="empty"><FolderOpen/>{empty??t('Nothing here yet. Try a different filter.','कोई परिणाम नहीं। फ़िल्टर बदलें।')}</div>}
+ {page&&<footer className="spread pager"><span>{page.total?number((page.page-1)*page.take+1)+'–'+number(Math.min(page.page*page.take,page.total)):0} / {number(page.total)}</span><div className="row"><Select aria-label={t('Rows per page','प्रति पृष्ठ')} value={page.take} items={[10,20,50,100].map(n=>[n,String(n)])} onChange={e=>change({take:e.target.value})}/><Button aria-label={t('Previous','पिछला')} className="icon" variant="outline" disabled={page.page<=1} onClick={()=>change({page:page.page-1},false)}><ChevronLeft/></Button><Button aria-label={t('Next','अगला')} className="icon" variant="outline" disabled={page.page*page.take>=page.total} onClick={()=>change({page:page.page+1},false)}><ChevronRight/></Button></div></footer>}</div>
+}
+export function Timeline({events}:{events:{actor:string;action:string;at:string;note?:string;reason?:string;after?:string;revision?:number}[]}){
+ return <ol className="timeline">{events.map((e,i)=><li key={i}><strong>{e.actor}</strong> · {e.action} {e.revision&&<small>v{e.revision}</small>} {e.after&&<Badge value={e.after}/>}<p>{e.note||e.reason}</p><small>{fmt(e.at)}</small></li>)}</ol>
+}
+export function History({area,id}:{area:string;id:number}){const q=useRead<React.ComponentProps<typeof Timeline>['events']>('/history/'+area+'/'+id);return <Load query={q}>{events=><Timeline events={events}/>}</Load>}
