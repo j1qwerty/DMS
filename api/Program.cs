@@ -12,6 +12,7 @@ if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_ENV
     Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
 var cs = builder.Configuration.GetConnectionString("Dms") ?? @"Server=localhost;Database=FreshDms;Integrated Security=true;TrustServerCertificate=true";
 builder.Services.AddDbContext<Db>(o => o.UseSqlServer(cs));
 builder.Services.AddScoped<Work>();
@@ -27,6 +28,7 @@ var secret = builder.Configuration["SigningKey"] ?? "";
 if (secret.Length < 40 && builder.Environment.IsDevelopment())
     secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
 if (secret.Length < 40) throw new InvalidOperationException("Provision a random SigningKey of at least 40 characters outside Development.");
+builder.Configuration["SigningKey"] = secret;
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.MapInboundClaims = false;
