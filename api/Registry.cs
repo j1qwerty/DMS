@@ -138,7 +138,7 @@ public static class Registry {
         }
         if(!w.C.Maps)Check(!await w.Db.Masters.AnyAsync(m=>m.Id==r.Size&&m.Code=="A0"),"Unavailable",404);
     }
-    static async Task Validate(Work w,Entry r,bool required){
+    public static async Task Validate(Work w,Entry r,bool required){
         var values=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(r.Metadata,Json)!;
         var fields=r.TemplateId==null?Array.Empty<Field>():JsonSerializer.Deserialize<Field[]>(Found(await w.Db.Set<Template>().FindAsync(r.TemplateId)).Schema,Json)!;
         Check(values.Keys.All(k=>fields.Any(f=>f.Key==k)),"Unknown metadata field");
