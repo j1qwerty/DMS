@@ -1,4 +1,5 @@
 using ImageMagick;
+using System.Text.RegularExpressions;
 using UglyToad.PdfPig;
 
 public static class Documents
@@ -26,6 +27,23 @@ public static class Documents
     {
         await using var file = File.OpenRead(path); return Convert.ToHexString(await SHA256.HashDataAsync(file));
     }
+    public static IQueryable<Leaf> TextMatches(Db db, string query)
+    {
+        var phrase = Regex.Replace(query.Trim(), @"\s+", " ");
+        var pages = db.Set<Leaf>();
+        if (!phrase.Contains(' '))
+            return pages.Where(p => p.Native.Contains(phrase) || p.Machine.Contains(phrase) ||
+                (p.Correction != null && p.Correction.Contains(phrase)));
+
+        // Normalize separators in SQL for earlier PDF indexes and multiline manual corrections.
+        return pages.Where(p =>
+            p.Native.Replace("\t", " ").Replace("\r", " ").Replace("\n", " ").Replace("\u00a0", " ")
+                .Replace("  ", " ").Replace("  ", " ").Replace("  ", " ").Replace("  ", " ").Contains(phrase) ||
+            p.Machine.Replace("\t", " ").Replace("\r", " ").Replace("\n", " ").Replace("\u00a0", " ")
+                .Replace("  ", " ").Replace("  ", " ").Replace("  ", " ").Replace("  ", " ").Contains(phrase) ||
+            (p.Correction != null && p.Correction.Replace("\t", " ").Replace("\r", " ").Replace("\n", " ").Replace("\u00a0", " ")
+                .Replace("  ", " ").Replace("  ", " ").Replace("  ", " ").Replace("  ", " ").Contains(phrase)));
+    }
     public static void Map(RouteGroupBuilder api)
     {
         const string upload = "/records/{id:int}/uploads/{key:guid}";
@@ -51,8 +69,8 @@ public static class Documents
         }).Gate("documents.preview").WithSummary("Read immutable page text revisions");
         api.MapGet("/files/{id:int}/matches", async (Work w, int id, string q) =>
         {
-            await Get(w, id); Check(q.Length is > 0 and <= 250);
-            return await w.Db.Set<Leaf>().Where(p => p.AssetId == id && (p.Native.Contains(q) || p.Machine.Contains(q) || (p.Correction != null && p.Correction.Contains(q)))).OrderBy(p => p.Page).Select(p => p.Page).ToArrayAsync();
+            await Get(w, id); Check(!string.IsNullOrWhiteSpace(q) && q.Length <= 250);
+            return await TextMatches(w.Db, q).Where(p => p.AssetId == id).OrderBy(p => p.Page).Select(p => p.Page).ToArrayAsync();
         }).Gate("documents.preview");
         api.MapGet("/files/{id:int}/image/{page:int}", async (Work w, int id, int page) =>
         {

@@ -87,11 +87,14 @@ public static class Registry
         if (!string.IsNullOrEmpty(s))
         {
             Check(s.Length <= 250);
+            var textEntries = from leaf in Documents.TextMatches(w.Db, s)
+                              join file in w.Db.Assets on leaf.AssetId equals file.Id
+                              select file.EntryId;
             var masters = w.Db.Masters.Where(m => m.En.Contains(s) || m.Hi.Contains(s) || m.Code.Contains(s)).Select(m => m.Id);
             q = q.Where(r => r.Number.Contains(s) || r.Title.Contains(s) || (r.Legacy != null && r.Legacy.Contains(s)) || (w.C.Barcode && r.Label != null && r.Label.Contains(s))
                 || masters.Contains(r.Department) || masters.Contains(r.Institution) || masters.Contains(r.Kind) || masters.Contains(r.Affiliation)
                 || r.Fields.Any(v => v.Value.Contains(s)) || w.Db.Set<Delivery>().Any(d => d.EntryId == r.Id && d.Receipt.Contains(s))
-                || r.Files.Any(a => a.Name.Contains(s) || a.Pages.Any(p => p.Native.Contains(s) || p.Machine.Contains(s) || (p.Correction != null && p.Correction.Contains(s)))));
+                || textEntries.Contains(r.Id) || r.Files.Any(a => a.Name.Contains(s)));
         }
         return q;
     }
@@ -130,13 +133,23 @@ public static class Registry
         }).ToListAsync();
         var ids = rows.Select(x => x.Id).ToArray();
         // Return an entry point for every matching edition, even if a prior file has thousands of hits.
-        List<SearchHit> hits = s == "" || !w.Can("documents.preview") ? [] : await w.Db.Assets
-            .Where(a => ids.Contains(a.EntryId))
-            .Select(a => new { a.Id, a.EntryId, a.Current, a.Name, a.Edition, Pages = a.Pages.Where(p => p.Native.Contains(s) || p.Machine.Contains(s) || (p.Correction != null && p.Correction.Contains(s))) })
-            .Where(a => a.Name.Contains(s) || a.Pages.Any())
-            .OrderByDescending(a => a.Current).ThenByDescending(a => a.Id)
-            .Select(a => new SearchHit(a.EntryId, a.Id, a.Pages.Min(p => (int?)p.Page) ?? 1, a.Name, a.Edition, a.Pages.Count()))
-            .ToListAsync();
+        var hits = new List<SearchHit>();
+        if (s.Length > 0 && ids.Length > 0 && w.Can("documents.preview"))
+        {
+            var files = w.Db.Assets.Where(a => ids.Contains(a.EntryId));
+            var pageHits = await (from p in Documents.TextMatches(w.Db, s)
+                                  join a in files on p.AssetId equals a.Id
+                                  group p by new { a.EntryId, a.Id, a.Current, a.Name, a.Edition } into g
+                                  orderby g.Key.Current descending, g.Key.Id descending
+                                  select new SearchHit(g.Key.EntryId, g.Key.Id, g.Min(p => p.Page), g.Key.Name, g.Key.Edition, g.Count()))
+                .ToListAsync();
+            hits.AddRange(pageHits);
+            var matchedIds = pageHits.Select(h => h.AssetId).ToArray();
+            hits.AddRange(await files.Where(a => a.Name.Contains(s) && !matchedIds.Contains(a.Id))
+                .OrderByDescending(a => a.Current).ThenByDescending(a => a.Id)
+                .Select(a => new SearchHit(a.EntryId, a.Id, 1, a.Name, a.Edition, 0))
+                .ToListAsync());
+        }
         return new { items = rows, hits, total = await q.CountAsync(), page, take = n };
     }
     static async Task<object> Detail(Work w, int id)

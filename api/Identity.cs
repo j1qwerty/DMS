@@ -29,9 +29,9 @@ public static class Identity
         var salt = RandomNumberGenerator.GetBytes(16);
         return Convert.ToBase64String(salt.Concat(Derive(p, salt)).ToArray());
     }
-    static bool Verify(string p, string hash)
+    internal static bool Verify(string p, string hash)
     {
-        var data = Convert.FromBase64String(hash);
+        var data = Convert.FromBase64String(DemoAccess.Unmark(hash));
         return p.Length <= 256 && CryptographicOperations.FixedTimeEquals(data[16..], Derive(p, data[..16]));
     }
     public static void Policy(Config c, string p)
@@ -44,16 +44,17 @@ public static class Identity
         Policy(c, p);
         Check(!u.History.Prepend(u.Hash).Take(c.History + 1).Any(h => Verify(p, h)), "Choose a new password");
         u.History = u.History.Prepend(u.Hash).Take(c.History).ToList();
-        u.Hash = Hash(p); u.First = first; u.Changed = Now; u.Version++; u.Failures = 0; u.Until = null;
+        u.Hash = DemoAccess.IsDemo(u) ? DemoAccess.Mark(Hash(p)) : Hash(p); u.First = first; u.Changed = Now; u.Version++; u.Failures = 0; u.Until = null;
     }
     static IResult Deny() => Results.Problem(statusCode: 401, detail: "Sign in again or contact your administrator");
     static async Task<IResult> Login(Work w, Credentials body, HttpContext ctx)
     {
-        var u = await w.Db.Users.Include(x => x.Role).ThenInclude(x => x.Grants).SingleOrDefaultAsync(x => x.Login == body.Login.Trim());
+        var u = await w.Db.Users.Include(x => x.Role).ThenInclude(x => x.Grants).SingleOrDefaultAsync(x => x.Login == (body.Login ?? "").Trim());
         if (u == null) { _ = Hash("unknown"); return Deny(); }
         w.User = u;
+        if (!w.Demo.Allows(u, body.Password, ctx)) return Deny();
         if (!u.Active || u.Locked || !u.Role.Active || u.Until > Now) return Deny();
-        if (!Verify(body.Password, u.Hash))
+        if (string.IsNullOrEmpty(body.Password) || !Verify(body.Password, u.Hash))
         {
             if (++u.Failures >= w.C.FailLimit) { u.Version++; u.Until = Now.AddMinutes(w.C.LockMinutes); u.Failures = 0; w.Detail = "Temporary lock"; w.Log("session.lock", "/api/login", 403, ctx.TraceIdentifier); }
             return Deny();
@@ -72,7 +73,7 @@ public static class Identity
         if (token == null) return Deny();
         w.Session = await w.Sessions.SingleAsync(x => x.Id == token.SessionId);
         w.User = w.Session.Staff;
-        if (token.Spent || !w.Valid())
+        if (token.Spent || !w.Valid() || (DemoAccess.IsDemo(w.User) && !DemoAccess.Local(ctx)))
         {
             w.Session.Revoked = true; w.EventName = token.Spent ? "session.replay" : "session.expired"; w.Detail = token.Spent ? "Refresh reuse" : "Expired session"; return Deny();
         }

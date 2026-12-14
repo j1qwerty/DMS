@@ -125,7 +125,7 @@ export async function request<T = void>(
   }
   if (binary) return (await response.blob()) as T;
   const text = await response.text();
-  return text ? JSON.parse(text) : undefined;
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 export function useRead<T>(path: string, ms?: number, enabled = true) {
   return useQuery<T>({

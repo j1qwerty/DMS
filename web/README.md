@@ -1,6 +1,6 @@
 # Record Room web
 
-Use Node 22.12+ and pnpm 10.15.0. Start the [new API](../api/README.md) first. From web run pnpm install --frozen-lockfile and pnpm dev. Open http://localhost:5173. Vite proxies /api and /pulse to the new API at localhost:5299. Production uses the same HTTPS origin for both. The client has no demo adapter or standalone login credentials.
+Use Node 22.12+ and pnpm 10.15.0. Start the [new API](../api/README.md) first. From web run pnpm install --frozen-lockfile and pnpm dev. Open http://localhost:5173. Vite proxies /api and /pulse to the new API at localhost:5299. Production uses the same HTTPS origin for both. Development can show local one-click role sign-ins from the API. See [demo setup and role credentials](../api/README.md#local-installation).
 
 Create an entry under Documents or Maps. Attach a PDF or open the studio. Once recognition completes, finish capture, index and submit. A different staff member verifies and an authorized operator queues delivery. Use File search for all document sizes and editions. Choose a page result, select OCR or PDF text, and use the arrow controls to move through matches. Text from scans requires successful server recognition. The PDF viewer paints overlays and never changes original bytes.
 

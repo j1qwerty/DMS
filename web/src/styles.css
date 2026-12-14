@@ -302,7 +302,7 @@ input[type='file']::file-selector-button {
 }
 aside,
 .drawer,
-.login section {
+.login > section {
   background: var(--rail);
   color: var(--rail-ink);
 }
@@ -752,7 +752,7 @@ td .btn {
   grid-template-columns: 1fr 1fr;
   min-height: 100dvh;
 }
-.login section {
+.login > section {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -761,14 +761,14 @@ td .btn {
   isolation: isolate;
   padding: clamp(38px, 6vw, 110px);
 }
-.login section h1 {
+.login > section h1 {
   font-size: clamp(35px, 4.5vw, 80px);
   line-height: 1.05;
   letter-spacing: -0.055em;
   margin-top: 18px;
   color: white;
 }
-.login section > div:last-child small {
+.login > section > div:last-child small {
   color: var(--gold);
   letter-spacing: 0.16em;
 }
@@ -799,8 +799,6 @@ td .btn {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
   gap: 8px;
-  max-height: 235px;
-  overflow: auto;
 }
 .demo-account {
   display: grid;
@@ -882,7 +880,7 @@ td .btn {
   .grid2 {
     grid-template-columns: minmax(0, 1fr);
   }
-  .login section,
+  .login > section,
   .account > span:last-child {
     display: none;
   }

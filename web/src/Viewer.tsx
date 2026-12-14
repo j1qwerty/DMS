@@ -169,7 +169,7 @@ export default function Viewer({
         true,
       );
       return pdf
-        ? await getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise
+        ? await getDocument({ data: await blob.arrayBuffer() }).promise
         : blob;
     },
   });

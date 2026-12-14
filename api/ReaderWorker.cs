@@ -55,7 +55,7 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                         if (pdf != null)
                         {
                             var page = pdf.GetPage(i);
-                            var words = page.GetWords(NearestNeighbourWordExtractor.Instance).OrderByDescending(x => Math.Round(x.BoundingBox.Bottom / 4)).ThenBy(x => x.BoundingBox.Left)
+                            var words = page.GetWords(NearestNeighbourWordExtractor.Instance).Where(w => !string.IsNullOrWhiteSpace(w.Text)).OrderByDescending(x => Math.Round(x.BoundingBox.Bottom / 4)).ThenBy(x => x.BoundingBox.Left)
                                 .Select(x => new Word(x.Text, x.BoundingBox.Left / page.Width, 1 - x.BoundingBox.Top / page.Height, x.BoundingBox.Width / page.Width, x.BoundingBox.Height / page.Height)).ToArray();
                             if (words.Length != 0 && leaf.Native.Length == 0)
                             {

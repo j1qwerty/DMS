@@ -10,6 +10,7 @@ var builder = WebApplication.CreateBuilder(args);
 var cs = builder.Configuration.GetConnectionString("Dms") ?? @"Server=localhost;Database=FreshDms;Integrated Security=true;TrustServerCertificate=true";
 builder.Services.AddDbContext<Db>(o => o.UseSqlServer(cs));
 builder.Services.AddScoped<Work>();
+builder.Services.AddSingleton<DemoAccess>();
 builder.Services.AddSignalR();
 builder.Services.AddRateLimiter(o =>
 {
@@ -42,7 +43,7 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
     };
     foreach (var path in doc.Paths) foreach (var op in path.Value.Operations!.Values)
     {
-        if (path.Key is not ("/api/login" or "/api/refresh" or "/health"))
+        if (path.Key is not ("/api/login" or "/api/refresh" or "/api/demo-accounts" or "/health"))
             op.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", doc)] = [] }];
         op.Responses ??= new();
         foreach (var (code, text) in new[] { ("400", "Invalid data"), ("401", "Sign in again"), ("403", "Permission denied"), ("404", "Unavailable"), ("409", "Stale revision or duplicate") })
@@ -59,18 +60,15 @@ var app = builder.Build();
 if (OperatingSystem.IsWindows()) PdfSharp.Fonts.GlobalFontSettings.UseWindowsFontsUnderWindows = true;
 if (args.Contains("--init"))
 {
-    await using var connection = new Microsoft.Data.SqlClient.SqlConnection(cs);
-    var options = new DbContextOptionsBuilder<Db>().UseSqlServer(connection).Options;
-    await using var installer = new Db(options);
-    await Setup.Install(installer, builder.Configuration);
+    await using var scope = app.Services.CreateAsyncScope();
+    await Setup.Install(scope.ServiceProvider.GetRequiredService<Db>(), builder.Configuration);
     return;
 }
-if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("EnableDemoAccounts"))
+var demo = app.Services.GetRequiredService<DemoAccess>();
+if (demo.Enabled)
 {
-    await using var connection = new Microsoft.Data.SqlClient.SqlConnection(cs);
-    var options = new DbContextOptionsBuilder<Db>().UseSqlServer(connection).Options;
-    await using var seeder = new Db(options);
-    await Setup.SeedDemoUsers(seeder, builder.Configuration);
+    await using var scope = app.Services.CreateAsyncScope();
+    await demo.Seed(scope.ServiceProvider.GetRequiredService<Db>());
 }
 if (!app.Environment.IsDevelopment()) app.UseHsts();
 app.Use(async (ctx, next) =>
@@ -101,9 +99,10 @@ app.UseRateLimiter(); app.UseAuthentication(); app.UseAuthorization();
 app.MapOpenApi();
 app.MapScalarApiReference();
 app.MapGet("/health", async (Db db) => await db.Database.CanConnectAsync() ? Results.Ok() : Results.StatusCode(503));
-app.MapGet("/api/demo-accounts", (IHostEnvironment host, IConfiguration cfg) => host.IsDevelopment() && cfg.GetValue<bool>("EnableDemoAccounts")
-    ? Results.Ok(Setup.DemoAccounts.Select(x => new { x.Login, x.Password, x.Role }))
-    : Results.NotFound()).AllowAnonymous();
+app.MapGet("/api/demo-accounts", async (DemoAccess access, Db db, HttpContext context) =>
+    access.Enabled && DemoAccess.Local(context)
+        ? Results.Ok(await access.Accounts(db))
+        : Results.NotFound()).AllowAnonymous();
 app.MapHub<Pulse>("/pulse").RequireAuthorization();
 var api = app.MapGroup("/api").AddEndpointFilter(Work.Handle);
 Identity.Map(api); Admin.Map(api); Activities.Map(api); Registry.Map(api); Documents.Map(api); Studio.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
@@ -136,9 +135,10 @@ public static class Rules
         return new { items = await q.Skip((p - 1) * n).Take(n).ToListAsync(), total = await q.CountAsync(), page = p, take = n };
     }
 }
-public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
+public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse, DemoAccess demo)
 {
     public Db Db => db;
+    public DemoAccess Demo => demo;
     public IConfiguration Env => env;
     public Config C = null!;
     public Staff User = null!;
@@ -179,7 +179,7 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
         User = Session.Staff;
         Check(Valid(), "Session expired", 401);
     }
-    public bool Valid() => !Session.Revoked && User.Active && !User.Locked && (User.Until == null || User.Until <= Now) && User.Role.Active && Session.Revision == User.Version && Session.RoleVersion == User.Role.Version && Session.At.AddHours(C.SessionHours) > Now && Session.Seen.AddMinutes(C.IdleMinutes) > Now;
+    public bool Valid() => (Demo.Enabled || !DemoAccess.IsDemo(User)) && !Session.Revoked && User.Active && !User.Locked && (User.Until == null || User.Until <= Now) && User.Role.Active && Session.Revision == User.Version && Session.RoleVersion == User.Role.Version && Session.At.AddHours(C.SessionHours) > Now && Session.Seen.AddMinutes(C.IdleMinutes) > Now;
     public void Log(string action, string target, int result, string correlation, string? detail = null)
     {
         db.Logs.Add(new Audit
@@ -220,6 +220,7 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse)
             if (gate.Key != "public")
             {
                 await w.Connect(ctx.User, gate.Key == "session");
+                if (DemoAccess.IsDemo(w.User)) w.Need(DemoAccess.Local(ctx));
                 Check(gate.Flag switch { "maps" => w.C.Maps, "physical" => w.C.Physical, "barcode" => w.C.Barcode, "delivery" => w.C.Delivery, _ => true }, "Unavailable", 404);
                 w.Need(gate.Key is "session" or "signed" || w.Can(gate.Key));
             }

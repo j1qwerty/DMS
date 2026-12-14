@@ -22,12 +22,26 @@ $env:BootstrapLogin='superadmin'
 $env:BootstrapPassword='Bootstrap@123'
 dotnet run --no-launch-profile -- --init
 Remove-Item Env:BootstrapPassword
-dotnet run --no-launch-profile --urls http://localhost:5299
+dotnet run --no-launch-profile --urls http://127.0.0.1:5299
 ```
 
 For an already installed local catalog, do not run `--init` again. Reuse the same signing key, enable the demo-account setting, and start the API normally. The instance-based random generator above works on PowerShell/.NET versions that do not provide the newer static `GetBytes` or `Fill` methods. Enter PowerShell commands one line at a time without a trailing backslash.
 
-Run the installer once on an empty database. It creates schema version 1, seven roles, reference masters and the Super Admin account using `BootstrapLogin` and `BootstrapPassword`. The sample Development commands add separate demo accounts. The login screen lists each demo username and initial password with one-click sign-in. Demo users must change their password at first login. Keep `EnableDemoAccounts` enabled only for local Development. On an initialized development database, startup adds missing demo accounts without resetting existing passwords. Do not use these predictable passwords in production. For deployment set `EnableDemoAccounts=false` and provide a unique bootstrap login and strong password using a secret store. Keep the same SigningKey for the lifetime of sessions.
+Run the installer once on an empty database. It creates the base schema and a separate bootstrap Super Admin who changes their password at first sign-in. Then leave the API running and start Vite from `web/` with `pnpm dev`. Open [the sign-in screen](http://localhost:5173/). If Vite shows `ECONNREFUSED` for `/api/demo-accounts`, wait for the API to report that it is listening on port 5299 and click **Retry** on the login page.
+
+With `EnableDemoAccounts=true` in Development, the API seeds these local demo identities and presents their credentials on the Vite sign-in screen. Each card signs directly into the role. Previously changed passwords are preserved, and those accounts are omitted from the shortcut list.
+
+| Role | Username | Default password |
+| --- | --- | --- |
+| Super Admin | `demo-superadmin` | `SuperAdmin@123` |
+| Administrator | `demo-admin` | `Admin@123` |
+| Data Entry Operator | `maker` | `Maker@123` |
+| Verifier | `reviewer` | `Reviewer@123` |
+| Upload Operator | `uploader` | `Uploader@123` |
+| Viewer | `viewer` | `Viewer@123` |
+| Auditor | `auditor` | `Auditor@123` |
+
+Demo credentials work through the local Development API only. The sample data includes eight engineering records, A0 map and A4/Letter samples, two-page searchable PDFs, a metadata template, an assigned capture batch, records ready for review, and a pending delivery. Try searching for **Cedar Index** to open page 2 of one of the PDFs. The seeder uses stable demo record numbers to avoid duplication and leaves edits in place. Use a strong, unique bootstrap password on deployed installations and keep the signing key stable across restarts.
 
 Open [Scalar](http://localhost:5299/scalar), [OpenAPI](http://localhost:5299/openapi/v1.json) and [health](http://localhost:5299/health). Requests use /api, Bearer authentication and X-Dms set to 1 on writes. POST /api/login with login and password, then /api/password with current and password, then log in again. The refresh credential is HttpOnly, same-site and rotated on POST /api/refresh. Use the returned token in Scalar. GET /api/catalog resolves IDs. POST /api/records accepts a unique request UUID, title, department, institution, affiliation, kind, size and fields object. Read version before mutations. On 409 reload and reconcile. Errors use Problem Details. Dates use inclusive lower and exclusive upper bounds.
 
@@ -43,7 +57,36 @@ Upload in 2 MiB or smaller application/octet-stream chunks to PUT /api/records/{
 6. Schedule a daily coordinated snapshot at the approved backup hour. Drain clients and stop the app pool and workers. Take an encrypted SQL full backup with CHECKSUM and RESTORE VERIFYONLY, snapshot the entire vault plus service configuration and encrypted keys, record UTC time and checksum manifest, then resume. Transfer encrypted copies off host with separate access and immutable retention. Review job results daily. Do not store the only decryption key with the backup.
 7. Restore quarterly to an isolated host with outbound delivery blocked. Restore SQL and matching vault, run DBCC CHECKDB, compare all Assets.Sha with SHA-256 of the files at Assets.Path, verify history triggers, account access and sample PDF pages. Reconcile staged uploads, OCR leases and ambiguous external attempts before switching traffic. Record actual RPO/RTO. For rollback switch back to the previous matched deployment and snapshot after reconciling new writes. Neither HA nor restoration is certified by this guide.
 
-## Disposable verification
+## API integration tests
+
+The xUnit tests use a running Development API and SQL Server. Use a separate catalog and vault so seed-dependent cases are repeatable and your regular dev app can stay on port 5299. Run the following from `api/` to create the catalog and start the test API:
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT='Development'
+$env:EnableDemoAccounts='true'
+$suffix=[Guid]::NewGuid().ToString('N').Substring(0,12)
+$env:ConnectionStrings__Dms="Server=localhost;Database=FreshDms_Test_$suffix;Integrated Security=true;TrustServerCertificate=true"
+$env:Vault=Join-Path ([IO.Path]::GetTempPath()) "FreshDms_Test_$suffix"
+$artifacts=Join-Path ([IO.Path]::GetTempPath()) "FreshDms_Test_Build_$suffix"
+$env:SigningKey=[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
+$env:BootstrapLogin='test-bootstrap'
+$env:BootstrapPassword=Read-Host 'Temporary bootstrap password (12+ characters)' -MaskInput
+dotnet run --artifacts-path $artifacts --no-launch-profile -- --init
+Remove-Item Env:BootstrapPassword
+dotnet run --artifacts-path $artifacts --no-launch-profile --urls http://127.0.0.1:5399
+```
+
+Keep the test API running. In another PowerShell window, run:
+
+```powershell
+Set-Location D:\code\recordroom\api
+$env:DMS_TEST_URL='http://127.0.0.1:5399'
+dotnet test tests/Dms.Api.Tests.csproj
+```
+
+The suite covers the seven sign-in cards, session refresh and logout, role permissions, sample review and activity data, PDF text lookup and preview, and Scalar/OpenAPI. Stop the test API when finished.
+
+## Optional workflow smoke test
 
 Only after all source changes, use a new local test database, unique storage directory and temporary passwords. With BootstrapPassword still available to the test process, set FRESH_DISPOSABLE=yes and invoke scripts/smoke.ps1 -Pdf C:\fixtures\two-pages.pdf -Phrase 'Cedar Index' in PowerShell 7. The script changes the temporary administrator password and inserts test records. It must never run against production or shared test accounts. See the ledger for remaining checks.
 

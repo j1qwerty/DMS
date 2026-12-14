@@ -178,11 +178,12 @@ const sessionHint = 'fresh.session';
 
 function App() {
   const [user, setUser] = useState<Profile | null | undefined>(() =>
-    localStorage.getItem(sessionHint) ? undefined : null),
+      localStorage.getItem(sessionHint) ? undefined : null,
+    ),
     [, render] = useState(0);
   const update = () => render((n) => n + 1);
   function signed(s: Session) {
-    localStorage.setItem(sessionHint, "1");
+    localStorage.setItem(sessionHint, '1');
     setToken(s.token);
     setUser(s.profile);
     if (!localStorage.lang) root.lang = s.profile.language;
@@ -286,7 +287,13 @@ function DemoSignIn({ signed }: { signed: (value: Session) => void }) {
     void fetch('/api/demo-accounts', { signal: abort.signal, cache: 'no-store' })
       .then(async (response) => {
         if (response.status === 404) return [];
-        if (!response.ok) throw Error(t('Could not reach the local API. Start it on port 5299 and retry.', 'स्थानीय API उपलब्ध नहीं है। पोर्ट 5299 पर शुरू करें और फिर कोशिश करें।'));
+        if (!response.ok)
+          throw Error(
+            t(
+              'Could not reach the local API. Start it on port 5299 and retry.',
+              'स्थानीय API उपलब्ध नहीं है। पोर्ट 5299 पर शुरू करें और फिर कोशिश करें।',
+            ),
+          );
         return (await response.json()) as DemoAccount[];
       })
       .then(setAccounts)
@@ -303,7 +310,14 @@ function DemoSignIn({ signed }: { signed: (value: Session) => void }) {
     setPending(account.login);
     setError('');
     try {
-      signed(await request<Session>('/login', 'POST', { login: account.login, password: account.password }, false));
+      signed(
+        await request<Session>(
+          '/login',
+          'POST',
+          { login: account.login, password: account.password },
+          false,
+        ),
+      );
     } catch (error) {
       setError(message(error));
     } finally {
@@ -315,18 +329,41 @@ function DemoSignIn({ signed }: { signed: (value: Session) => void }) {
   return (
     <div className="stack demo-accounts" aria-labelledby="demo-accounts-title">
       <h2 id="demo-accounts-title">{t('Demo accounts', 'डेमो खाते')}</h2>
-      {loading && <small role="status">{t('Loading demo accounts…', 'डेमो खाते लोड हो रहे हैं…')}</small>}
-      {error && <ErrorBox error={error} retry={() => {setError('');setLoading(true);retry(n => n + 1);}} />}
-      {!!accounts?.length && <div className="demo-grid">
-        {accounts.map(account => (
-          <button className="demo-account" type="button" key={account.login} disabled={!!pending} onClick={() => void signIn(account)}>
-            <b>{account.role}</b>
-            <small>{account.login}</small>
-            <code>{account.password}</code>
-            <span>{pending === account.login ? t('Signing in…', 'साइन इन हो रहा है…') : t('One-click sign-in', 'एक क्लिक से लॉगिन')}</span>
-          </button>
-        ))}
-      </div>}
+      {loading && (
+        <small role="status">{t('Loading demo accounts…', 'डेमो खाते लोड हो रहे हैं…')}</small>
+      )}
+      {error && (
+        <ErrorBox
+          error={error}
+          retry={() => {
+            setError('');
+            setLoading(true);
+            retry((n) => n + 1);
+          }}
+        />
+      )}
+      {!!accounts?.length && (
+        <div className="demo-grid">
+          {accounts.map((account) => (
+            <button
+              className="demo-account"
+              type="button"
+              key={account.login}
+              disabled={!!pending}
+              onClick={() => void signIn(account)}
+            >
+              <b>{account.role}</b>
+              <small>{account.login}</small>
+              <code>{account.password}</code>
+              <span>
+                {pending === account.login
+                  ? t('Signing in…', 'साइन इन हो रहा है…')
+                  : t('One-click sign-in', 'एक क्लिक से लॉगिन')}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
