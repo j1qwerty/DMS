@@ -1325,3 +1325,54 @@ fieldset label {
     margin-left: auto;
   }
 }
+
+.register-table :is(th, td) {
+  padding-inline: 9px;
+}
+.register-table :is(th, td):last-child {
+  padding-inline: 2px;
+}
+.register-table .record-actions {
+  gap: 3px;
+  flex-wrap: nowrap;
+}
+.register-table .record-actions .btn {
+  padding: 5px;
+  min-width: 30px;
+}
+.register-table .record-actions button[title] {
+  color: var(--bad);
+}
+.register-table .register-department,
+.register-table .register-maker {
+  display: block;
+  min-width: 7rem;
+  overflow-wrap: normal;
+}
+.register-table .badge {
+  white-space: normal;
+  min-width: 6.75rem;
+  max-width: 9rem;
+  overflow-wrap: normal;
+}
+.register-table .badge::before {
+  flex: none;
+}
+.register-table td:has(.record-name) {
+  min-width: 12rem;
+}
+.register-table td:has(.record-actions) {
+  min-width: 4.5rem;
+}
+.register-table td small {
+  overflow-wrap: normal;
+}
+.register-table .attachment-count {
+  padding: 4px 6px;
+  gap: 4px;
+}
+@media (max-width: 1380px) {
+  .register-table .attachment-count svg {
+    display: none;
+  }
+}

@@ -11,7 +11,6 @@ import {
   Pencil,
   ScanLine,
   FileText,
-  ArrowRight,
 } from 'lucide-react';
 import {
   Action,
@@ -545,7 +544,9 @@ function Register({ area }: { area: Area }) {
                     <Link className="record-name" to={base + r.id}>
                       {r.title}
                     </Link>
-                    <small>{r.number}</small>
+                    <small>
+                      {r.number} · {label(r.kind)}
+                    </small>
                     {r.legacy && <small>{r.legacy}</small>}
                     {p.hits
                       .filter((h) => h.entryId === r.id)
@@ -563,19 +564,18 @@ function Register({ area }: { area: Area }) {
                 t('Department', 'विभाग'),
                 (r) => (
                   <>
-                    {label(r.department)}
+                    <span className="register-department">{label(r.department)}</span>
                     <small>{label(r.institution)}</small>
                   </>
                 ),
               ],
-              [t('Type', 'प्रकार'), (r) => label(r.kind)],
               [t('Documents', 'दस्तावेज़'), (r) => attachments(r, false)],
               [
                 t('Status', 'स्थिति'),
                 (r) => (
                   <>
                     <Badge value={r.status} />
-                    {r.reason && <small>{r.reason}</small>}
+                    {r.reason && r.reason !== r.office?.receipt && <small>{r.reason}</small>}
                   </>
                 ),
               ],
@@ -583,7 +583,7 @@ function Register({ area }: { area: Area }) {
                 t('Maker', 'निर्माता'),
                 (r) => (
                   <>
-                    {person(r.maker)}
+                    <span className="register-maker">{person(r.maker)}</span>
                     <small>{fmt(r.at)}</small>
                     {r.batchId && <small>#{r.batchId}</small>}
                   </>
@@ -591,9 +591,9 @@ function Register({ area }: { area: Area }) {
               ],
             ];
             if (flags.maps)
-              columns.splice(4, 0, [t('Maps', 'मानचित्र'), (r) => attachments(r, true)]);
+              columns.splice(3, 0, [t('Maps', 'मानचित्र'), (r) => attachments(r, true)]);
             if (flags.delivery)
-              columns.splice(flags.maps ? 6 : 5, 0, [
+              columns.splice(flags.maps ? 5 : 4, 0, [
                 'e-Office',
                 (r) =>
                   r.office?.receipt ? (
@@ -615,15 +615,19 @@ function Register({ area }: { area: Area }) {
               ]);
             if (flags.barcode) columns.push([t('Barcode', 'बारकोड'), (r) => r.label]);
             columns.push([
-              t('Open', 'खोलें'),
+              t('Actions', 'कार्य'),
               (r) => {
                 const h = p.hits.find((h) => h.entryId === r.id);
                 return (
-                  <div className="row">
+                  <div className="row record-actions">
                     {r.first && can('documents.preview') && (
-                      <Link className="btn outline" to={href(r, h)}>
+                      <Link
+                        className="btn outline"
+                        to={href(r, h)}
+                        title={t('View', 'देखें')}
+                        aria-label={t('View', 'देखें') + ' ' + r.number}
+                      >
                         <Eye />
-                        {t('View', 'देखें')}
                       </Link>
                     )}
                     {r.first && can('documents.download') && (
@@ -650,15 +654,15 @@ function Register({ area }: { area: Area }) {
                         <Trash2 />
                       </Button>
                     )}
-                    <Link aria-label={t('Details', 'विवरण')} to={base + r.id}>
-                      <ArrowRight />
-                    </Link>
                   </div>
                 );
               },
             ]);
             return (
               <DataTable
+                className="register-table"
+                initiallyHidden={window.innerWidth < 1380 ? [t('Maker', 'निर्माता')] : []}
+                key={document.documentElement.lang}
                 columns={columns}
                 rows={p.items}
                 page={p}

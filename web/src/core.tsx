@@ -516,7 +516,11 @@ export function DataTable<T>({
   select,
   selected,
   identify,
+  initiallyHidden = [],
+  className = '',
 }: {
+  initiallyHidden?: string[];
+  className?: string;
   columns: Column<T>[];
   rows: T[];
   page?: Omit<Page<T>, 'items'>;
@@ -525,7 +529,7 @@ export function DataTable<T>({
   selected?: number[];
   identify?: (r: T) => number;
 }) {
-  const [hidden, hide] = useState<string[]>([]);
+  const [hidden, hide] = useState<string[]>(initiallyHidden);
   const { change } = useParamsState();
   const shown = columns.filter(([label]) => !hidden.includes(label));
   const toggle = (values: number[], on: boolean) =>
@@ -536,7 +540,7 @@ export function DataTable<T>({
     );
   const ids = rows.map((r, i) => identify?.(r) ?? i);
   return (
-    <div className="tablewrap">
+    <div className={'tablewrap ' + className}>
       {rows.length ? (
         <div className="scroll">
           <table>
