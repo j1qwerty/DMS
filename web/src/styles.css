@@ -787,6 +787,46 @@ td .btn {
   width: 100%;
   min-height: 46px;
 }
+.demo-accounts {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.demo-accounts h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+  max-height: 235px;
+  overflow: auto;
+}
+.demo-account {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--muted);
+  color: var(--ink);
+  min-width: 0;
+}
+.demo-account:hover {
+  border-color: var(--primary);
+  background: var(--soft);
+}
+.demo-account small,
+.demo-account code,
+.demo-account span {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.demo-account span {
+  color: var(--primary);
+  font-weight: 600;
+}
 .archive-art {
   display: grid;
   grid-template-columns: repeat(7, 1fr);

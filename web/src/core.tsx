@@ -67,6 +67,7 @@ export type Catalog = {
   notices: { id: number; message: string; entryId: number | null }[];
 };
 export type Session = { token: string; profile: Profile };
+export type DemoAccount = { login: string; password: string; role: string };
 export type Page<T> = { items: T[]; total: number; page: number; take: number };
 export type Choice = [string | number, string];
 export const cache = new QueryClient({

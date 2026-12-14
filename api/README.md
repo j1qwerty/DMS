@@ -12,14 +12,22 @@ dotnet restore --locked-mode
 $env:ASPNETCORE_ENVIRONMENT='Development'
 $env:ConnectionStrings__Dms='Server=localhost;Database=FreshDms;Integrated Security=true;TrustServerCertificate=true'
 $env:Vault=Join-Path $env:LOCALAPPDATA FreshDms
-$env:SigningKey=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
-$env:BootstrapPassword=Read-Host 'Temporary admin password' -MaskInput
+$keyBytes=New-Object byte[] 48
+$rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($keyBytes)
+$rng.Dispose()
+$env:SigningKey=[Convert]::ToBase64String($keyBytes)
+$env:EnableDemoAccounts='true'
+$env:BootstrapLogin='superadmin'
+$env:BootstrapPassword='Bootstrap@123'
 dotnet run --no-launch-profile -- --init
 Remove-Item Env:BootstrapPassword
 dotnet run --no-launch-profile --urls http://localhost:5299
 ```
 
-Run the installer once. It creates schema version 1, seven roles, reference masters and the first account (login admin unless BootstrapLogin overrides it). Use a temporary password of 12 or more characters with a capital, lowercase letter, digit and symbol. Sign in through the web app and change it. To restart, restore the same environment through a secret store. Changing the signing key invalidates JWTs. The API fails to start without a key. The database, key, trusted storage mount, OCR binary and approved external profiles are infrastructure inputs. Business settings are SQL rows.
+For an already installed local catalog, do not run `--init` again. Reuse the same signing key, enable the demo-account setting, and start the API normally. The instance-based random generator above works on PowerShell/.NET versions that do not provide the newer static `GetBytes` or `Fill` methods. Enter PowerShell commands one line at a time without a trailing backslash.
+
+Run the installer once on an empty database. It creates schema version 1, seven roles, reference masters and the Super Admin account using `BootstrapLogin` and `BootstrapPassword`. The sample Development commands add separate demo accounts. The login screen lists each demo username and initial password with one-click sign-in. Demo users must change their password at first login. Keep `EnableDemoAccounts` enabled only for local Development. On an initialized development database, startup adds missing demo accounts without resetting existing passwords. Do not use these predictable passwords in production. For deployment set `EnableDemoAccounts=false` and provide a unique bootstrap login and strong password using a secret store. Keep the same SigningKey for the lifetime of sessions.
 
 Open [Scalar](http://localhost:5299/scalar), [OpenAPI](http://localhost:5299/openapi/v1.json) and [health](http://localhost:5299/health). Requests use /api, Bearer authentication and X-Dms set to 1 on writes. POST /api/login with login and password, then /api/password with current and password, then log in again. The refresh credential is HttpOnly, same-site and rotated on POST /api/refresh. Use the returned token in Scalar. GET /api/catalog resolves IDs. POST /api/records accepts a unique request UUID, title, department, institution, affiliation, kind, size and fields object. Read version before mutations. On 409 reload and reconcile. Errors use Problem Details. Dates use inclusive lower and exclusive upper bounds.
 

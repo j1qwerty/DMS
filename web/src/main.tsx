@@ -68,6 +68,7 @@ import {
   type Profile,
   type Session,
   type Flags,
+  type DemoAccount,
 } from './core';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/noto-sans-devanagari';
@@ -175,6 +176,7 @@ function App() {
   const [user, setUser] = useState<Profile | null | undefined>(undefined),
     [, render] = useState(0);
   const update = () => render((n) => n + 1);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
   function signed(s: Session) {
     setToken(s.token);
     setUser(s.profile);
@@ -186,6 +188,10 @@ function App() {
     setUser(null);
   }
   useEffect(() => {
+    void fetch('/api/demo-accounts')
+      .then((r) => (r.ok ? r.json() : []))
+      .then(setDemoAccounts)
+      .catch(() => setDemoAccounts([]));
     refresh().then(signed).catch(logout);
     window.addEventListener('signedout', logout);
     return () => window.removeEventListener('signedout', logout);
@@ -258,6 +264,44 @@ function App() {
                     />
                   </Field>
                 </Form>
+                {demoAccounts.length > 0 && (
+                  <section className="stack demo-accounts">
+                    <h2>
+                      {t(
+                        'Demo accounts · change the password after sign-in',
+                        'डेमो खाते · लॉगिन के बाद पासवर्ड बदलें',
+                      )}
+                    </h2>
+                    <div className="demo-grid">
+                      {demoAccounts.map((a) => (
+                        <button
+                          className="demo-account"
+                          type="button"
+                          key={a.login}
+                          onClick={async () => {
+                            try {
+                              signed(
+                                await request<Session>(
+                                  '/login',
+                                  'POST',
+                                  { login: a.login, password: a.password },
+                                  false,
+                                ),
+                              );
+                            } catch (e) {
+                              toast.error(e instanceof Error ? e.message : String(e));
+                            }
+                          }}
+                        >
+                          <b>{a.role}</b>
+                          <small>{a.login}</small>
+                          <code>{a.password}</code>
+                          <span>{t('One-click sign-in', 'एक क्लिक से लॉगिन')}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
               </>
             )}
           </article>

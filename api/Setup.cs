@@ -1,5 +1,14 @@
 public static class Setup
 {
+    public record DemoAccount(string Login, string Password, string Role, string Name, string BuiltIn);
+    public static readonly DemoAccount[] DemoAccounts = [
+        new("demo-superadmin", "SuperAdmin@123", "Super Admin", "Demo Super Admin", "root"),
+        new("demo-admin", "Admin@123", "Administrator", "Demo Administrator", "admin"),
+        new("maker", "Maker@123", "Data Entry Operator", "Demo Maker", "maker"),
+        new("reviewer", "Reviewer@123", "Verifier", "Demo Verifier", "checker"),
+        new("uploader", "Uploader@123", "Upload Operator", "Demo Upload Operator", "delivery"),
+        new("viewer", "Viewer@123", "Viewer", "Demo Viewer", "viewer"),
+        new("auditor", "Auditor@123", "Auditor", "Demo Auditor", "audit")];
     public static readonly Dictionary<string, string> Status = new()
     {
         ["Draft"] = "प्रारूप",
@@ -41,7 +50,8 @@ public static class Setup
         Seed("maker", "Data Entry Operator", read + make); Seed("checker", "Verifier", read + verify);
         Seed("delivery", "Upload Operator", read + deliver); Seed("viewer", "Viewer", read);
         Seed("audit", "Auditor", read + " reports.view reports.export audit.view batches.view verification.view");
-        db.Add(new Staff { Login = env["BootstrapLogin"] ?? "admin", Name = "Super Admin", Role = root, Hash = Identity.Hash(password) });
+        var bootstrapLogin = env["BootstrapLogin"] ?? "admin";
+        db.Add(new Staff { Login = bootstrapLogin, Name = "Super Admin", Role = root, Hash = Identity.Hash(password) });
         void Add(string group, string code, string en, string hi, int sort = 0, string color = "neutral") =>
             db.Masters.Add(new Master { Group = group, Code = code, En = en, Hi = hi, Sort = sort, Color = color });
         int i = 0;
@@ -56,5 +66,20 @@ public static class Setup
         Add("Department", "GEN", "General", "सामान्य"); Add("Institution", "HQ", "Head office", "मुख्यालय");
         Add("Affiliation", "IN", "Internal", "आंतरिक"); Add("Kind", "FILE", "File", "फ़ाइल");
         await db.SaveChangesAsync(); await tx.CommitAsync();
+    }
+    public static async Task SeedDemoUsers(Db db, IConfiguration env)
+    {
+        if (!await db.Database.CanConnectAsync()) return;
+        var roles = await db.Set<Role>().ToDictionaryAsync(r => r.BuiltIn!);
+        foreach (var item in DemoAccounts)
+        {
+            var bootstrapLogin = env["BootstrapLogin"] ?? "admin";
+            if (string.Equals(item.Login, bootstrapLogin, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!roles.TryGetValue(item.BuiltIn, out var role)) continue;
+            var user = await db.Users.Include(x => x.Role).SingleOrDefaultAsync(x => x.Login == item.Login);
+            if (user == null) { db.Users.Add(new Staff { Login = item.Login, Name = item.Name, Role = role, Hash = Identity.Hash(item.Password), First = true }); }
+            else if (user.Role.BuiltIn != item.BuiltIn) throw new InvalidOperationException("A demo username is already assigned to a different role.");
+        }
+        await db.SaveChangesAsync();
     }
 }

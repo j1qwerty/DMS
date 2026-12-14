@@ -18,7 +18,7 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
 });
 var secret = builder.Configuration["SigningKey"] ?? "";
-if (secret.Length < 40 && !args.Contains("--init")) throw new InvalidOperationException("Provision a random SigningKey of at least 40 characters.");
+if (secret.Length < 40) throw new InvalidOperationException("Provision a random SigningKey of at least 40 characters.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.MapInboundClaims = false;
@@ -59,9 +59,18 @@ var app = builder.Build();
 if (OperatingSystem.IsWindows()) PdfSharp.Fonts.GlobalFontSettings.UseWindowsFontsUnderWindows = true;
 if (args.Contains("--init"))
 {
-    using var scope = app.Services.CreateScope();
-    await Setup.Install(scope.ServiceProvider.GetRequiredService<Db>(), builder.Configuration);
+    await using var connection = new Microsoft.Data.SqlClient.SqlConnection(cs);
+    var options = new DbContextOptionsBuilder<Db>().UseSqlServer(connection).Options;
+    await using var installer = new Db(options);
+    await Setup.Install(installer, builder.Configuration);
     return;
+}
+if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("EnableDemoAccounts"))
+{
+    await using var connection = new Microsoft.Data.SqlClient.SqlConnection(cs);
+    var options = new DbContextOptionsBuilder<Db>().UseSqlServer(connection).Options;
+    await using var seeder = new Db(options);
+    await Setup.SeedDemoUsers(seeder, builder.Configuration);
 }
 if (!app.Environment.IsDevelopment()) app.UseHsts();
 app.Use(async (ctx, next) =>
@@ -92,6 +101,9 @@ app.UseRateLimiter(); app.UseAuthentication(); app.UseAuthorization();
 app.MapOpenApi();
 app.MapScalarApiReference();
 app.MapGet("/health", async (Db db) => await db.Database.CanConnectAsync() ? Results.Ok() : Results.StatusCode(503));
+app.MapGet("/api/demo-accounts", (IHostEnvironment host, IConfiguration cfg) => host.IsDevelopment() && cfg.GetValue<bool>("EnableDemoAccounts")
+    ? Results.Ok(Setup.DemoAccounts.Select(x => new { x.Login, x.Password, x.Role }))
+    : Results.NotFound()).AllowAnonymous();
 app.MapHub<Pulse>("/pulse").RequireAuthorization();
 var api = app.MapGroup("/api").AddEndpointFilter(Work.Handle);
 Identity.Map(api); Admin.Map(api); Activities.Map(api); Registry.Map(api); Documents.Map(api); Studio.Map(api); Operations.Map(api); Physical.Map(api); Reports.Map(api);
