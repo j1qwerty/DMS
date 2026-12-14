@@ -28,7 +28,10 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 | 13 | FR-07.5, SE-04/05 | implemented | Keep prior OCR on equal, blank or failed reruns. Add a page editor with before/after comparison, manual precedence, history, restore and a separate per-page retry. No PDF mutation for OCR alone. |
 | 14 | FR-07.1/2/5 | implemented | Add sortable thumbnails for scans and persisted files, page insert, append, replace, duplicate, rotation, enhancements, delete, undo and version-aware publishing. Reject stale work and preserve approved pages, originals, previous PDF bytes, OCR lineage and user attribution. |
 | 15 | FR-13 | implemented | Provide Activities with tabs, date, department, user, result, resource, action and free-text filters. Record server actions and editor operations without copying document text or secrets into logs. |
-| 16 | §19 | on hold | No testing until explicit owner authorization. Then use Luna low only. Record actual results and limitations. |
+| 16 | §19 | partial | The owner authorized Luna Low testing of the fresh application. Record executed checks below. Full commissioning is pending. |
+| 17 | FR-04/05/10 | implemented | Per the revised owner requirement, group separately versioned regular PDFs and A0 map PDFs in one file-name row. Preserve existing IDs, sizes and layouts. Display current e-Office state and receipt. |
+| 18 | FR-07 | implemented | Commit source imports and layout changes atomically. Validate the assembled PDF page count, retain prior editions and exclude unpublished imports from the edition list. |
+| 19 | FR-04/13/14 | implemented | Require reasons for deletion and recovery. Show the Deleted tab and configurable deadline. Remove expired files and OCR content while preserving audit and custody history. Add switches and navigation history. |
 
 ## Acceptance sequence for the testing agent
 
@@ -42,7 +45,7 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 
 ## Fresh design decisions and external dependencies
 
-- Greenfield database. No automatic account promotion, legacy import or data deletion. Any migration needs a reviewed mapping and isolated dry run. One role per account, optional department restriction, explicit Super Admin bootstrap. Default upload cap 50,000,000 bytes. Disabled maps leave A0 readable through search. Batch completion uses verification. Camera capture is responsive web.
+- Greenfield database. No automatic account promotion or legacy import. Only explicitly deleted records enter the retention worker. Any migration needs a reviewed mapping and isolated dry run. One role per account, optional department restriction, explicit Super Admin bootstrap. Default upload cap 50,000,000 bytes. Disabled maps leave A0 readable through search. Batch completion uses verification. Camera capture is responsive web.
 - External service contract, authorized sandbox, credentials, retention, recovery objectives, representative load, production TLS and final language review require commissioning. File generation alone is never an external receipt.
 - Search all authorized retained attachment versions. Metadata uses current values. Machine text, corrected text and native PDF text retain provenance. Preserve source geometry and make unavailable geometry explicit.
 
@@ -57,4 +60,14 @@ Branch `fresh` · React and TypeScript in `web/` · ASP.NET Core 10, SQL Server 
 
 ## Execution evidence
 
-The owner deferred all tests until a separate instruction. Dependency installation and source formatting are not test evidence.
+The original test hold was lifted for Luna Low verification. Use a new isolated SQL Server catalog and vault for each API suite. See [API instructions](../api/README.md#api-integration-tests).
+
+The owner’s revised map model supersedes FR-04.4 separate map navigation for this branch. Each A0 attachment stays separate from regular document pages. Keep new records under Documents and use the map filter for related rows. Development applies the incremental upgrade on startup. See the API README for the deployed upgrade and rollback process.
+
+### 14 December 2026
+
+- Luna Low ran `dotnet test tests/Dms.Api.Tests.csproj` on a disposable Development API, SQL catalog and vault. The first run isolated a PDFsharp 6.5 license exception when constructing the output PDF. With the version pinned to 6.2.4 all 16 cases passed. A separate run with local copies of a four-page scanned PDF and JPEG produced a five-page second edition after recognition completed.
+- Luna Low ran `pnpm typecheck`, `pnpm test` and `pnpm build` in web. All passed, including three unit tests. Vite reported SignalR annotation and bundle size warnings.
+- Browser checks covered separate document and A0 links under one file name, pending e-Office status, viewer page and activity tab history, the Deleted tab and Settings switches. A desktop width of 1265 px exposed excessive wrapping. Compact actions and responsive column defaults were implemented. The visual recheck was interrupted.
+- Luna Low soft-deleted the disposable five-page example, backdated its deletion in the isolated database and restarted the API. The worker removed all three stored files, asset rows, pages and text revisions. The four change records remained, and the audit count increased from 41 to 42.
+- Luna Low initialized a separate catalog using the earlier fresh schema at 303195f and ran the current `--upgrade` successfully. A manual e-Office queue, run and confirmation in the disposable catalog returned Succeeded and the expected receipt ID in the register. No external transfers were performed.
