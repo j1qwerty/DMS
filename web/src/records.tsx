@@ -1,0 +1,121 @@
+import {lazy,Suspense,useState} from 'react'
+import {Link,useLocation,useNavigate} from 'react-router-dom'
+import {Plus,SlidersHorizontal,Search,Download,Eye,ChevronLeft,Pencil,ScanLine,FileText,ArrowRight} from 'lucide-react'
+import {Action,Badge,Button,DataTable,Field,Form,Header,Load,Modal,Select,Timeline,Tip,download,fmt,number,save,t,useApp,useParamsState,useRead,type Choice,type Column,type Page} from './core'
+import {Upload} from './upload'
+const Viewer=lazy(()=>import('./Viewer')),Placement=lazy(()=>import('./Placement'))
+export type Asset={id:number;name:string;current:boolean;edition:number;state:string;progress:number;error:string;sha:string;version:number;bytes:number;count:number|null;at:string;actorId:number;mime:string;provenance:string}
+export type RecordRow={id:number;number:string;title:string;department:number;institution:number;kind:number;size:number;status:string;maker:number;version:number;revision:number;batchId:number|null;at:string;updated:string;reason:string;legacy:string;label:string;first?:number;physical?:string}
+export type Detail=Omit<RecordRow,'physical'>&{affiliation:number;metadata:string;templateId:number|null;files:Asset[];events:React.ComponentProps<typeof Timeline>['events'];deliveries:{revision:number;status:string;mode:string;receipt:string}[];physical?:{shelf:number;physical:string;position:string}}
+type Hit={entryId:number;assetId:number;page:number;name:string;edition:number}
+type Schema={key:string;en:string;hi:string;type:string;required:boolean;help?:string;helpHi?:string;min?:number;max?:number;pattern?:string;options?:{code:string;en:string;hi:string}[]}
+type Area='records'|'maps'|'review'|'search'
+const queryString=(values:Record<string,string|number>)=>new URLSearchParams(Object.entries(values).map(([k,v])=>[k,String(v)])).toString()
+export default function Records({area='records'}:{area?:Area}){
+ const id=Number(useLocation().pathname.split('/')[2])
+ return id?<RecordPage id={id}/>:<Register area={area}/>
+}
+export function Filters({area}:{area:Area}){
+ const {params,set}=useParamsState(),{choices,catalog,flags}=useApp()
+ const [expanded,show]=useState(area==='search'||params.has('department'))
+ const people:Choice[]=catalog.people.map(p=>[p.id,p.name])
+ const field=(key:string,label:string,items?:Choice[],type='text')=><Field label={label}>{items?<Select items={items} name={key} placeholder={t('Any','सभी')} defaultValue={params.get(key)??''}/>:<input type={type} name={key} defaultValue={params.get(key)??''}/>}</Field>
+ return <form className="card stack" key={params.toString()} onSubmit={e=>{e.preventDefault();const next=new URLSearchParams();new FormData(e.currentTarget).forEach((v,k)=>{if(v)next.set(k,String(v))});set(next)}}>
+ <div className="row"><input className="grow" name="q" aria-label={t('Search','खोजें')} defaultValue={params.get('q')??''} placeholder={t('Record number, title, file name or text inside files','अभिलेख संख्या, शीर्षक, फ़ाइल नाम या पाठ')}/>
+ <Button variant={expanded?'soft':'outline'} aria-expanded={expanded} onClick={()=>show(!expanded)}><SlidersHorizontal/>{t('Filters','फ़िल्टर')}</Button><Button type="submit"><Search/>{t('Search','खोजें')}</Button></div>
+ <div className={expanded?'filters':'hidden'}>
+ {field('number',t('Record number','अभिलेख संख्या'))}{field('department',t('Department','विभाग'),choices('Department'))}{field('institution',t('Institution','संस्था'),choices('Institution'))}{field('kind',t('Record type','प्रकार'),choices('Kind'))}{field('affiliation',t('Affiliation','संबद्धता'),choices('Affiliation'))}
+ {field('status',t('Status','स्थिति'),choices('Status').filter(([k])=>area!=='review'||['Indexed','Pending Verification'].includes(String(k))))}
+ {area!=='maps'&&field('size',t('Paper size','आकार'),choices('Size'))}
+ {area==='search'&&flags.maps&&field('category',t('Category','श्रेणी'),[['maps',t('Maps','मानचित्र')],['documents',t('Documents','दस्तावेज़')]])}
+ {field('batch',t('Batch ID','बैच आईडी'),undefined,'number')}{field('maker',t('Maker','निर्माता'),people)}{field('capturedBy',t('Captured by','स्कैनकर्ता'),people)}{field('verifiedBy',t('Verified by','सत्यापनकर्ता'),people)}
+ {field('date',t('Date basis','तिथि प्रकार'),[['created',t('Created','निर्मित')],['captured',t('Captured','स्कैन')],['verified',t('Verified','सत्यापित')],['uploaded',t('Uploaded','अपलोड')]])}
+ {field('from',t('From','से'),undefined,'date')}{field('to',t('Through','तक'),undefined,'date')}
+ {field('field',t('Metadata field','मेटाडेटा फ़ील्ड'),[...new Set(catalog.templates.flatMap(x=>(JSON.parse(x.schema) as Schema[]).map(f=>f.key)))].map(k=>[k,k]))}{field('value',t('Field value','मान'),undefined,'text')}
+ {field('sort',t('Sort by','क्रम'),[['number',t('Number','संख्या')],['title',t('Title','शीर्षक')]])}
+ </div>{(expanded||params.size>0)&&<div className="spread"><small>{t('Search includes all accessible file versions.','सभी उपलब्ध फ़ाइल संस्करण खोजे जाते हैं।')}</small><Button variant="ghost" onClick={()=>set({})}>{t('Clear all','साफ करें')}</Button></div>}</form>
+}
+export function recordQuery(params:URLSearchParams,area:Area){
+ const p=new URLSearchParams(params);p.delete('new')
+ if(area==='review')p.set('review','true')
+ if(area==='maps'||area==='records')p.set('category',area==='maps'?'maps':'documents')
+ for(const k of ['from','to'])if(p.get(k)){const d=new Date(p.get(k)!+'T00:00:00');if(k==='to')d.setDate(d.getDate()+1);p.set(k,d.toISOString())}
+ return '/records?'+p
+}
+function Register({area}:{area:Area}){
+ const {can,flags,label,person}=useApp(),{params,change}=useParamsState(),nav=useNavigate()
+ const q=useRead<Page<RecordRow>&{hits:Hit[]}>(recordQuery(params,area)),[selected,select]=useState<number[]>([])
+ const title={records:t('Documents','दस्तावेज़'),maps:t('Maps','मानचित्र'),review:t('Verification','सत्यापन'),search:t('File search','फ़ाइल खोज')}[area]
+ const base='/'+area+'/'
+ return <><Header title={title} sub={area==='maps'?t('A0 large-format register','A0 बड़े आकार के अभिलेख'):area==='review'?t('Indexed records are ready for submission. Decide submitted revisions only.','अनुक्रमित अभिलेख पहले जमा करें। फिर सत्यापन करें।'):undefined}>{can('records.create')&&area!=='review'&&<Button onClick={()=>change({new:1})}><Plus/>{area==='maps'?t('New map','नया मानचित्र'):t('New record','नया अभिलेख')}</Button>}</Header>
+ <div className="stack"><Filters area={area}/>{selected.length>0&&<div className="spread card"><b>{selected.length} {t('selected','चुने गए')}</b><div className="row">{can('batches.assign')&&<Link to={'/batches?add='+selected.join(',')}>{t('Add to batch','बैच में जोड़ें')}</Link>}{flags.physical&&can('issue.issue')&&<Link to={'/physical?tab=receipts&issue='+selected.join(',')}>{t('Issue','निर्गम')}</Link>}<Button variant="outline" onClick={()=>select([])}>{t('Clear','हटाएँ')}</Button></div></div>}
+ <Load query={q}>{p=>{
+ const href=(r:RecordRow,h?:Hit)=>base+r.id+'?'+queryString({file:h?.assetId??r.first??'',page:h?.page??1,q:params.get('q')??''})
+ const columns:Column<RecordRow>[]=[
+ [t('Record','अभिलेख'),r=><><Link to={base+r.id}>{r.number}</Link><small>{r.title}</small>{r.legacy&&<small>{r.legacy}</small>}{p.hits.filter(h=>h.entryId===r.id).map(h=><Link className="hitlink" key={h.assetId+'-'+h.page} to={href(r,h)}><FileText/>{h.name} · v{h.edition} · {t('p.','पृ.')} {h.page}</Link>)}</>],
+ [t('Department','विभाग'),r=><>{label(r.department)}<small>{label(r.institution)}</small></>],
+ [t('Type','प्रकार'),r=>label(r.kind)+' · '+label(r.size)],[t('Status','स्थिति'),r=><><Badge value={r.status}/>{r.reason&&<small>{r.reason}</small>}</>],
+ [t('Maker','निर्माता'),r=><>{person(r.maker)}<small>{fmt(r.at)}</small>{r.batchId&&<small>#{r.batchId}</small>}</>]]
+ if(flags.barcode)columns.push([t('Barcode','बारकोड'),r=>r.label])
+ columns.push([t('Open','खोलें'),r=>{const h=p.hits.find(h=>h.entryId===r.id);return <div className="row">{r.first&&can('documents.preview')&&<Link className="btn outline" to={href(r,h)}><Eye/>{t('View','देखें')}</Link>}{r.first&&can('documents.download')&&<Action variant="ghost" aria-label={t('Download','डाउनलोड')} run={()=>download('/files/'+(h?.assetId??r.first)+'/download',h?.name??r.number)}><Download/></Action>}<Link aria-label={t('Details','विवरण')} to={base+r.id}><ArrowRight/></Link></div>}])
+ return <DataTable columns={columns} rows={p.items} page={p} identify={r=>r.id} select={can('batches.assign')||flags.physical&&can('issue.issue')?select:undefined} selected={selected} empty={t('No matching records. Change the filters or create a record.','कोई अभिलेख नहीं। फ़िल्टर बदलें या अभिलेख बनाएँ।')}/>
+ }}</Load></div>
+ {params.has('new')&&<Editor maps={area==='maps'} close={()=>change({new:''})} done={id=>nav(base+id,{replace:true})}/>}</>
+}
+function Editor({r,maps,close,done}:{r?:Detail;maps:boolean;close:()=>void;done:(id:number)=>void}){
+ const {choices,catalog,flags}=useApp(),[key]=useState(()=>crypto.randomUUID())
+ const [kind,setKind]=useState(r?.kind??Number(choices('Kind')[0]?.[0])),[aff,setAff]=useState(r?.affiliation??Number(choices('Affiliation')[0]?.[0]))
+ const valid=catalog.templates.filter(x=>x.active&&x.kind===kind)
+ const schema=r?catalog.templates.find(x=>x.id===r.templateId):valid.find(x=>x.affiliation===aff)??valid.find(x=>!x.affiliation)
+ const fields:Schema[]=JSON.parse(schema?.schema??'[]'),values=JSON.parse(r?.metadata??'{}') as Record<string,string|string[]>
+ const input=(f:Schema)=>{
+ const name='meta-'+f.key,initial=values[f.key],items:Choice[]=f.options?.map(o=>[o.code,t(o.en,o.hi)])??[]
+ if(f.type==='boolean')return <Select name={name} placeholder="—" items={[[1,t('Yes','हाँ')],[0,t('No','नहीं')]]} defaultValue={initial==null?'':Number(initial)}/>
+ if(f.type==='multiselect'||f.type==='dropdown')return <Select multiple={f.type==='multiselect'} name={name} items={items} placeholder={f.type==='dropdown'?'—':undefined} defaultValue={initial}/>
+ return <input type={f.type} name={name} defaultValue={initial} pattern={f.pattern??undefined} min={f.type==='number'?f.min:undefined} max={f.type==='number'?f.max:undefined} maxLength={f.type==='text'?f.max??undefined:undefined} step="any"/>
+ }
+ return <Modal wide title={r?r.number:t('Create draft','प्रारूप बनाएँ')} close={close}><Form action={t('Save draft','सहेजें')} submit={async d=>{
+ const metadata:Record<string,unknown>={}
+ for(const f of fields){const k='meta-'+f.key,v=d.get(k);if(v!==''&&v!=null)metadata[f.key]=f.type==='number'?Number(v):f.type==='boolean'?v==='1':f.type==='multiselect'?d.getAll(k):v}
+ const result=await save<{id:number}>(r?'/records/'+r.id:'/records',{request:key,version:r?.version??0,title:d.get('title'),legacy:d.get('legacy'),label:d.get('label'),department:r?.department??Number(d.get('Department')),institution:r?.institution??Number(d.get('Institution')),kind,affiliation:aff,size:r?.size??Number(d.get('Size')),fields:metadata},r?'PUT':'POST');done(result.id)
+ }}><div className="grid2"><Field wide label={t('Title *','शीर्षक *')}><input name="title" required maxLength={500} defaultValue={r?.title}/></Field>
+ {(['Department','Institution','Kind','Affiliation','Size'] as const).map((g,i)=><Field key={g} label={[t('Department','विभाग'),t('Institution','संस्था'),t('Record type','प्रकार'),t('Affiliation','संबद्धता'),t('Paper size','आकार')][i]+' *'}><Select required disabled={!!r} name={g} items={choices(g).filter(([id])=>g!=='Size'||(catalog.masters.find(m=>m.id===id)?.code==='A0')===maps)} defaultValue={r?.[g.toLowerCase() as 'size']??(g==='Size'&&!maps?choices('Size').find(([,v])=>v==='A4')?.[0]:undefined)} onChange={e=>{if(g==='Kind')setKind(+e.target.value);if(g==='Affiliation')setAff(+e.target.value)}}/></Field>)}
+ <Field label={t('Legacy reference','पुराना संदर्भ')}><input name="legacy" defaultValue={r?.legacy??''}/></Field>{flags.barcode&&<Field label={t('Barcode','बारकोड')}><input name="label" defaultValue={r?.label??''}/></Field>}</div>
+ {schema&&<div key={schema.id} className="stack"><h3>{t('Index fields','अनुक्रमण फ़ील्ड')} · v{schema.revision}<Tip>{t('Starred fields are required when indexing. You can save the draft now.','तारांकित फ़ील्ड अनुक्रमण के समय आवश्यक हैं।')}</Tip></h3><div className="grid2">{fields.map(f=><Field key={f.key} label={t(f.en,f.hi)+(f.required?' *':'')}>{input(f)}<small>{t(f.help??'',f.helpHi??'')}</small></Field>)}</div></div>}</Form></Modal>
+}
+export function RecordPage({id}:{id:number}){
+ const query=useRead<Detail>('/records/'+id,15000)
+ return <Load query={query}>{r=><RecordBody r={r}/>}</Load>
+}
+function RecordBody({r}:{r:Detail}){
+ const {can,catalog,flags,label,person}=useApp(),{params,change}=useParamsState(),nav=useNavigate()
+ const [dialog,show]=useState(''),close=()=>show('')
+ const map=catalog.masters.find(m=>m.id===r.size)?.code==='A0'
+ const editable=['Draft','In Progress','Captured','Rework'].includes(r.status)&&(!map||flags.maps)
+ const selected=r.files.find(f=>f.id===Number(params.get('file')))
+ const current=r.files.filter(f=>f.current)
+ const schema=catalog.templates.find(x=>x.id===r.templateId),fields:Schema[]=JSON.parse(schema?.schema??'[]'),values=JSON.parse(r.metadata)
+ const commands:[string,string,string[],string][]=[
+ ['start','records.edit',['Draft','Rework'],t('Start work','कार्य शुरू करें')],['capture','documents.capture',['In Progress'],t('Finish capture','स्कैन पूर्ण')],['index','records.index',['Captured'],t('Mark indexed','अनुक्रमित करें')],['submit','records.submit',['Indexed'],t('Submit for verification','सत्यापन हेतु भेजें')],
+ ['approve','review.approve',['Pending Verification'],t('Approve','स्वीकार')],['reject','review.reject',['Pending Verification'],t('Reject','अस्वीकार')],['rework','review.rework',['Pending Verification'],t('Send for rework','सुधार हेतु भेजें')],
+ ['deliver','delivery.queue',['Verified'],t('Queue delivery','भेजने हेतु जोड़ें')],['archive','records.archive',['Uploaded'],t('Archive','संग्रहित करें')],['restore','records.restore',['Archived'],t('Restore','बहाल करें')],['reopen','records.restore',['Verified','Rejected','Indexed'],t('Reopen','पुनः खोलें')],['delete','records.delete',['Draft'],t('Delete','हटाएँ')]]
+ const command=commands.find(c=>c[0]===dialog)
+ return <div className="stack"><div className="spread"><Button variant="ghost" onClick={()=>selected?change({file:'',page:'',q:''}):window.history.state?.idx?nav(-1):nav('/search')}><ChevronLeft/>{selected?r.number:t('Back to register','रजिस्टर')}</Button><Badge value={r.status}/></div>
+ <Header title={r.title} sub={r.number+' · '+t('Revision','संस्करण')+' '+r.revision+' · '+person(r.maker)+' · '+fmt(r.at)}>
+ {editable&&can('records.edit')&&<Button variant="outline" onClick={()=>show('edit')}><Pencil/>{t('Edit','संपादन')}</Button>}
+ {commands.filter(([op,key,states])=>can(key)&&states.includes(r.status)&&(op!=='deliver'||flags.delivery)).map(([op,,,text])=><Button key={op} variant={['delete','reject'].includes(op)?'danger':['rework','reopen'].includes(op)?'outline':'primary'} onClick={()=>show(op)}>{text}</Button>)}</Header>
+ {r.reason&&<div className="warningbar">{r.reason}</div>}
+ {selected&&can('documents.preview')&&<Suspense fallback={<div className="skeleton"/>}><Viewer key={selected.id} record={r} file={selected} map={map&&flags.maps} editable={editable}/></Suspense>}
+ <div className="split"><div className="stack"><section className="card stack"><div className="spread"><h2>{map&&flags.maps?t('Map editions','मानचित्र संस्करण'):t('Files & versions','फ़ाइल और संस्करण')}</h2><small>{current.some(f=>f.count==null)?'—':number(current.reduce((n,f)=>n+(f.count??0),0))} {t('pages','पृष्ठ')} · {(current.reduce((n,f)=>n+f.bytes,0)/1e6).toFixed(2)} MB</small></div>
+ {r.files.map(f=><article key={f.id} className="fileitem"><div className="spread"><b>{f.name} · v{f.edition}</b><Badge value={!f.current?t('Previous','पुराना'):f.state}/></div><small>{f.count??'—'} {t('pages','पृष्ठ')} · {number(f.bytes)} B · {person(f.actorId)} · {fmt(f.at)}</small><details><summary>SHA-256</summary><code>{f.sha}</code>{f.provenance&&<p>{f.provenance}</p>}</details>{f.error&&<p>{f.error}</p>}{['Queued','Running'].includes(f.state)&&<progress value={f.progress} max={f.count??1}/>}
+ <div className="row">{can('documents.preview')&&<Button variant="outline" onClick={()=>change({file:f.id,page:1})}><Eye/>{t('Preview','पूर्वावलोकन')}</Button>}{can('documents.download')&&<Action variant="ghost" run={()=>download('/files/'+f.id+'/download',f.name)}><Download/>{t('Download','डाउनलोड')}</Action>}{editable&&f.current&&can('documents.retry')&&<Action ask={t('Rerun recognition?','पाठ फिर पहचानें?')} variant="ghost" run={()=>save('/files/'+f.id+'/retry',{version:f.version,recordVersion:r.version})}>OCR</Action>}</div></article>)}
+ {!current.length&&<p>{t('No files attached.','कोई फ़ाइल संलग्न नहीं।')}</p>}{editable&&can('documents.capture')&&<><Upload record={r}/>{!map&&<Link className="btn soft" to={'/capture?record='+r.id}><ScanLine/>{t('Open capture studio','स्कैन स्टूडियो')}</Link>}</>}</section>
+ {flags.delivery&&r.deliveries.length>0&&<section className="card stack"><h2>e-Office</h2>{r.deliveries.map(d=><p key={d.revision}>v{d.revision} · {d.mode} · {d.status} · {d.receipt}</p>)}</section>}
+ {(flags.physical||flags.barcode)&&<Suspense><Placement r={r}/></Suspense>}</div>
+ <div className="stack"><section className="card stack"><h2>{t('Record details','अभिलेख विवरण')}</h2><div className="grid2">
+ {[[t('Department','विभाग'),label(r.department)],[t('Institution','संस्था'),label(r.institution)],[t('Type','प्रकार'),label(r.kind)],[t('Affiliation','संबद्धता'),label(r.affiliation)],[t('Paper size','आकार'),label(r.size)],[t('Reference','संदर्भ'),r.legacy],[t('Template','टेम्पलेट'),schema?'v'+schema.revision:'—'],[t('Batch','बैच'),r.batchId],...fields.map(f=>[t(f.en,f.hi),String(values[f.key]??'—')])].map(([k,v],i)=><div key={i}><small>{k}</small>{v||'—'}</div>)}</div></section>
+ <section className="card stack"><h2>{t('Verification & history','सत्यापन और इतिहास')}</h2><Timeline events={r.events}/></section></div></div>
+ {dialog==='edit'&&<Editor r={r} maps={map} close={close} done={close}/>}
+ {command&&<Modal title={command[3]} close={close}><Form action={command[3]} submit={async d=>{await save('/records/'+r.id+'/'+dialog,{version:r.version,reason:d.get('reason'),quality:d.has('quality'),metadata:d.has('metadata'),pages:d.has('pages')});close();if(dialog==='delete')nav('/records')}}>
+ <p>{r.number} · v{r.revision}</p>{dialog==='approve'&&[['quality',t('Document quality checked','गुणवत्ता जाँची')],['metadata',t('Metadata verified','मेटाडेटा सत्यापित')],['pages',t('Page count and checksums checked','पृष्ठ संख्या और चेकसम जाँचे')]].map(([k,v])=><label className="row" key={k}><input required type="checkbox" name={k}/>{v}</label>)}<Field label={t('Remarks','टिप्पणी')}><textarea name="reason" required={['reject','rework','restore','reopen','delete'].includes(dialog)}/></Field></Form></Modal>}</div>
+}

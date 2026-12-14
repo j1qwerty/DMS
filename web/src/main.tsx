@@ -9,6 +9,7 @@ import {AppContext,Button,Action,Form,Field,Header,Modal,Load,Badge,cache,fmt,in
 import '@fontsource-variable/inter'
 import '@fontsource-variable/noto-sans-devanagari'
 import './styles.css'
+import {QueueAgent} from './upload'
 import type {Catalog} from './core'
 
 const Records=lazy(()=>import('./records')),Admin=lazy(()=>import('./admin/Admin')),Desk=lazy(()=>import('./Desk')),Capture=lazy(()=>import('./Capture')),Physical=lazy(()=>import('./Physical'))
@@ -47,7 +48,7 @@ function Workspace({initial,logout,update}:{initial:Profile;logout:()=>void;upda
  const events=['pointerdown','keydown','wheel'];events.forEach(e=>window.addEventListener(e,active))
  return()=>{clearInterval(timer);void hub.stop();events.forEach(e=>window.removeEventListener(e,active))}
  },[user.id,user.idleMinutes,initial.seen])
- return <Load query={catalog}>{data=><AppContext.Provider value={{user,catalog:data}}>{warning&&<div role="alert" className="warningbar">{t('Your session will expire soon. Click to stay signed in.','सत्र जल्द समाप्त होगा। लॉगिन रखने के लिए क्लिक करें।')}</div>}<Shell update={update} logout={logout}/></AppContext.Provider>}</Load>
+ return <Load query={catalog}>{data=><AppContext.Provider value={{user,catalog:data}}>{warning&&<div role="alert" className="warningbar">{t('Your session will expire soon. Click to stay signed in.','सत्र जल्द समाप्त होगा। लॉगिन रखने के लिए क्लिक करें।')}</div>}<QueueAgent owner={user.id}/><Shell update={update} logout={logout}/></AppContext.Provider>}</Load>
 }
 function Shell({update,logout}:{update:()=>void;logout:()=>void}){
  const {user,catalog,can,flags}=useApp(),nav=useNavigate(),loc=useLocation()
