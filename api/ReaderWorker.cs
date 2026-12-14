@@ -118,9 +118,17 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,
                 StandardOutputEncoding = Encoding.UTF8,
-                ArgumentList = { image, "stdout", "-l", lang, "tsv" }
+                ArgumentList = { image, "stdout", "-l", lang }
             }
         };
+        if (w.C.Engine=="Tesseract")
+        {
+            // Set the data directory explicitly. Avoid relying on a machine-wide configs/tsv file.
+            var args=proc.StartInfo.ArgumentList;
+            args.Add("--tessdata-dir");args.Add(w.Env["Tessdata"]??Path.Combine(AppContext.BaseDirectory,"tessdata"));
+            args.Add("-c");args.Add("tessedit_create_tsv=1");
+        }
+        else proc.StartInfo.ArgumentList.Add("tsv");
         proc.Start();
         var output = proc.StandardOutput.ReadToEndAsync(stop); var errors = proc.StandardError.ReadToEndAsync(stop);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop); timeout.CancelAfter(TimeSpan.FromMinutes(3));

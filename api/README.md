@@ -4,7 +4,7 @@ ASP.NET Core 10, SQL Server and private storage. This is an independent greenfie
 
 ## Local installation
 
-Use PowerShell 7, .NET 10, SQL Server 2022 or later and an empty dedicated database. Do not point this installer at an existing application. Install Tesseract with both eng and hin traineddata. Install Edge for local PDF reports. Keep the document root outside the web root.
+Use PowerShell 7, .NET 10, SQL Server 2022 or later and an empty dedicated database. Do not point this installer at an existing application. Install the Tesseract executable. English and Hindi language models are bundled in api/tessdata and copied alongside the API during build and publish. Set Tessdata only to override that directory. Install Edge for local PDF reports. Keep the document root outside the web root.
 
 ```powershell
 Set-Location api
