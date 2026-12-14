@@ -157,7 +157,7 @@ function Removal({
   close,
   done,
 }: {
-  row: RecordRow;
+  row: Pick<RecordRow, 'id' | 'title' | 'number' | 'version'>;
   recover?: boolean;
   close: () => void;
   done: () => void;

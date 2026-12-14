@@ -142,4 +142,151 @@ public sealed class ApiTests
         Assert.True(bytes.AsSpan().StartsWith("%PDF-"u8));
         await Read(await client.GetAsync($"/api/files/{file}/download"), HttpStatusCode.Forbidden);
     }
+    static int Int(JsonElement row, string name = "id") => row.GetProperty(name).GetInt32();
+
+    static async Task<JsonElement> Sample(HttpClient client, string number)
+    {
+        var list = await Read(await client.GetAsync("/api/records?number=" + number));
+        return Assert.Single(list.GetProperty("items").EnumerateArray(), x => x.GetProperty("number").GetString() == number);
+    }
+
+    [Fact]
+    public async Task MixedAttachmentsAreIndependentAndCannotBeMerged()
+    {
+        using var client = NewClient();
+        await SignIn(client, "maker", "Maker@123");
+        var row = await Sample(client, "DEMO-RR-009");
+        Assert.Equal(1, Int(row, "documents"));
+        Assert.Equal(1, Int(row, "maps"));
+        var doc = Int(row, "first");
+        var map = Int(row, "firstMap");
+        Assert.NotEqual(doc, map);
+        var layout = await Read(await client.GetAsync($"/api/files/{doc}/studio"));
+        await Read(await client.PutAsJsonAsync($"/api/files/{doc}/studio", new
+        {
+            version = Int(layout, "version"), recordVersion = Int(row, "version"), action = "append", source = map
+        }), HttpStatusCode.BadRequest);
+        var byMap = await Read(await client.GetAsync("/api/records?category=maps&number=DEMO-RR-009"));
+        Assert.Equal(1, Int(byMap, "total"));
+        var job = await Sample(client, "DEMO-RR-006");
+        Assert.Equal("Upload Pending", job.GetProperty("status").GetString());
+        Assert.Equal("Pending", job.GetProperty("office").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task DeleteRequiresReasonAndRecoveryRestoresVisibilityAndWorkflow()
+    {
+        using var client = NewClient();
+        var profile = await SignIn(client, "demo-admin", "Admin@123");
+        var row = await Sample(client, "DEMO-RR-004");
+        var id = Int(row);
+        var url = $"/api/records/{id}";
+        var version = Int(row, "version");
+        await Read(await client.PostAsJsonAsync(url + "/delete", new { version, reason = "  " }), HttpStatusCode.BadRequest);
+        await Read(await client.PostAsJsonAsync(url + "/delete", new { version, reason = "Duplicate scan" }));
+        await Read(await client.GetAsync(url), HttpStatusCode.NotFound);
+        await Read(await client.GetAsync($"/api/files/{Int(row, "first")}/preview"), HttpStatusCode.NotFound);
+        var bin = await Read(await client.GetAsync("/api/records/deleted?q=DEMO-RR-004"));
+        var item = Assert.Single(bin.GetProperty("items").EnumerateArray());
+        Assert.Equal("Duplicate scan", item.GetProperty("deletion").GetProperty("reason").GetString());
+        Assert.Equal(item.GetProperty("deletedAt").GetDateTimeOffset().AddDays(Int(profile, "retentionDays")),
+            item.GetProperty("expires").GetDateTimeOffset());
+        await Read(await client.PostAsJsonAsync(url + "/recover", new { version, reason = "Stale" }), HttpStatusCode.Conflict);
+        await Read(await client.PostAsJsonAsync(url + "/recover", new { version = Int(item, "version"), reason = "Unique copy" }));
+        var restored = await Sample(client, "DEMO-RR-004");
+        Assert.Equal(Int(row, "first"), Int(restored, "first"));
+        Assert.Equal(row.GetProperty("status").GetString(), restored.GetProperty("status").GetString());
+        using var viewer = NewClient();
+        await SignIn(viewer, "viewer", "Viewer@123");
+        await Read(await viewer.GetAsync("/api/records/deleted"), HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task RetentionIsValidatedAndSwitchesPersist()
+    {
+        using var client = NewClient();
+        await SignIn(client, "demo-superadmin", "SuperAdmin@123");
+        var settings = await Read(await client.GetAsync("/api/settings"));
+        var body = JsonSerializer.Deserialize<Dictionary<string,object>>(settings)!;
+        body["retentionDays"] = 0;
+        await Read(await client.PutAsJsonAsync("/api/settings", body), HttpStatusCode.BadRequest);
+        body["retentionDays"] = 45;
+        body["maps"] = false;
+        await Read(await client.PutAsJsonAsync("/api/settings", body));
+        var changed = await Read(await client.GetAsync("/api/settings"));
+        body = JsonSerializer.Deserialize<Dictionary<string,object>>(settings)!;
+        body["version"] = Int(changed, "version");
+        await Read(await client.PutAsJsonAsync("/api/settings", body));
+        Assert.False(changed.GetProperty("maps").GetBoolean());
+        Assert.Equal(45, Int(changed, "retentionDays"));
+    }
+
+    [Fact]
+    public async Task StudioImageAppendIsAtomicAndPreservesEveryOriginalPage()
+    {
+        using var client = NewClient();
+        await SignIn(client, "maker", "Maker@123");
+        var row = await Sample(client, "DEMO-RR-001");
+        var id = Int(row);
+        var original = Int(row, "first");
+        var record = $"/api/records/{id}";
+        var studio = $"/api/files/{original}/studio";
+        var pdf = await client.GetByteArrayAsync($"/api/files/{original}/preview");
+        var image = await client.GetByteArrayAsync($"/api/files/{original}/render/1?width=700");
+        var initial = await Read(await client.GetAsync(studio));
+        var count = initial.GetProperty("pages").GetArrayLength();
+        var path = record + "/uploads/" + Guid.NewGuid();
+        using var content = new ByteArrayContent(image);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        await Read(await client.PutAsync(path + "?offset=0", content));
+        object Body(int last) => new
+        {
+            name = "append.jpg", mime = "image/jpeg", bytes = image.Length,
+            sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)),
+            version = Int(row, "version"), batchId = row.GetProperty("batchId"), sourceOnly = true, studioFile = original,
+            edit = new { action = "append", first = 1, last, version = Int(initial, "version"), recordVersion = Int(row, "version") }
+        };
+        var before = await Read(await client.GetAsync(record));
+        await Read(await client.PostAsJsonAsync(path + "/finish", Body(2)), HttpStatusCode.BadRequest);
+        var after = await Read(await client.GetAsync(record));
+        Assert.Equal(before.GetProperty("files").GetArrayLength(), after.GetProperty("files").GetArrayLength());
+        var layout = await Read(await client.PostAsJsonAsync(path + "/finish", Body(1)));
+        var pages = layout.GetProperty("pages");
+        Assert.Equal(count + 1, pages.GetArrayLength());
+        Assert.Equal(original, Int(pages[0], "file"));
+        var source = Int(pages[count], "file");
+        Assert.NotEqual(original, source);
+        for (var attempt = 0; attempt < 60; attempt++)
+        {
+            after = await Read(await client.GetAsync(record));
+            var scan = Assert.Single(after.GetProperty("files").EnumerateArray(), x => Int(x) == source);
+            if (scan.GetProperty("state").GetString() is "Completed" or "Failed") break;
+            await Task.Delay(1000);
+        }
+        var result = await Read(await client.PostAsJsonAsync($"/api/files/{original}/publish", new
+        {
+            version = Int(layout, "version"), recordVersion = Int(after, "version"), request = Guid.NewGuid(),
+            compress = false, reason = "Add final inspection sheet"
+        }));
+        var final = await Read(await client.GetAsync(record));
+        var current = Assert.Single(final.GetProperty("files").EnumerateArray(), f => f.GetProperty("current").GetBoolean());
+        Assert.Equal(Int(result), Int(current));
+        Assert.Equal(count + 1, Int(current, "count"));
+        Assert.Equal(pdf, await client.GetByteArrayAsync($"/api/files/{original}/preview"));
+        var merged = await client.GetByteArrayAsync($"/api/files/{Int(result)}/preview");
+        Assert.True(merged.AsSpan().StartsWith("%PDF-"u8));
+        Assert.True(merged.Length > pdf.Length);
+        for (var attempt = 0; attempt < 60; attempt++)
+        {
+            var indexed = await client.GetAsync($"/api/files/{Int(result)}/pages/2");
+            if (indexed.IsSuccessStatusCode)
+            {
+                var page = await Read(indexed);
+                Assert.Contains("Cedar Index", Regex.Replace(page.GetProperty("native").GetString()!, @"\s+", " "));
+                return;
+            }
+            await Task.Delay(1000);
+        }
+        Assert.Fail("The previous second page was not indexed in the published PDF.");
+    }
 }
