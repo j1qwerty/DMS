@@ -1,4 +1,4 @@
-import {flush,captureEvent} from './captureEvents'
+import { flush, captureEvent } from './captureEvents';
 import { openDB } from 'idb';
 import { useEffect, useState } from 'react';
 import { CloudUpload } from 'lucide-react';
@@ -45,7 +45,7 @@ const db = openDB('fresh-vault', 1, {
   },
 });
 const changed = () => window.dispatchEvent(new Event('queuechange'));
-async function keyFor(owner: number) {
+export async function keyFor(owner: number) {
   const database = await db;
   const current = await database.get('keys', owner);
   if (current) return current as CryptoKey;
@@ -155,7 +155,10 @@ async function drain(owner: number) {
 export function QueueAgent({ owner }: { owner: number }) {
   useEffect(() => {
     signedIn = owner;
-    const run = () => {void flush(owner);void drain(owner)};
+    const run = () => {
+      void flush(owner);
+      void drain(owner);
+    };
     run();
     window.addEventListener('online', run);
     return () => {
@@ -197,7 +200,7 @@ export function Queue() {
                   run={async () => {
                     if (running.has(j.key)) return;
                     const { meta } = await read(j);
-                    captureEvent(user.id,meta.id,'cancel',0,0)
+                    captureEvent(user.id, meta.id, 'cancel', 0, 0);
                     if (navigator.onLine)
                       await request('/records/' + meta.id + '/uploads/' + j.key, 'DELETE');
                     await (await db).delete('jobs', j.key);

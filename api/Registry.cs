@@ -4,6 +4,7 @@ public static class Registry
 {
     public record Draft(Guid Request, int Version, string Title, int Department, int Institution, int Kind, int Affiliation, int Size,
         string? Legacy, string? Label, Dictionary<string, JsonElement>? Fields);
+    public record SearchHit(int EntryId, int AssetId, int Page, string Name, int Edition, int MatchingPages);
     public record Decision(int Version, string? Reason, bool Quality = false, bool Metadata = false, bool Pages = false);
     public record Filter(string? Q, string? Number, string? Status, int? Department, int? Institution, int? Kind, int? Affiliation, int? Size,
         int? Batch, int? CapturedBy, int? VerifiedBy, string? Field, string? Value, DateTimeOffset? From, DateTimeOffset? To, string? Date,
@@ -128,11 +129,14 @@ public static class Registry
             first = r.Files.OrderByDescending(a => a.Current).ThenByDescending(a => a.Id).Select(a => (int?)a.Id).FirstOrDefault()
         }).ToListAsync();
         var ids = rows.Select(x => x.Id).ToArray();
-        var hits = s == "" || !w.Can("documents.preview") ? [] : await (from a in w.Db.Assets
-                                                                        from p in a.Pages
-                                                                        where ids.Contains(a.EntryId) && (p.Native.Contains(s) || p.Machine.Contains(s) || (p.Correction != null && p.Correction.Contains(s)))
-                                                                        orderby a.Current descending, a.Id descending, p.Page
-                                                                        select new { a.EntryId, p.AssetId, p.Page, a.Name, a.Edition }).Take(2000).ToListAsync();
+        // Return an entry point for every matching edition, even if a prior file has thousands of hits.
+        List<SearchHit> hits = s == "" || !w.Can("documents.preview") ? [] : await w.Db.Assets
+            .Where(a => ids.Contains(a.EntryId))
+            .Select(a => new { a.Id, a.EntryId, a.Current, a.Name, a.Edition, Pages = a.Pages.Where(p => p.Native.Contains(s) || p.Machine.Contains(s) || (p.Correction != null && p.Correction.Contains(s))) })
+            .Where(a => a.Name.Contains(s) || a.Pages.Any())
+            .OrderByDescending(a => a.Current).ThenByDescending(a => a.Id)
+            .Select(a => new SearchHit(a.EntryId, a.Id, a.Pages.Min(p => (int?)p.Page) ?? 1, a.Name, a.Edition, a.Pages.Count()))
+            .ToListAsync();
         return new { items = rows, hits, total = await q.CountAsync(), page, take = n };
     }
     static async Task<object> Detail(Work w, int id)
@@ -176,7 +180,9 @@ public static class Registry
                 a.At,
                 a.ActorId,
                 a.Mime,
-                a.ParentId, a.SourceOnly, a.Review,
+                a.ParentId,
+                a.SourceOnly,
+                a.Review,
                 a.Provenance
             }).ToListAsync(),
             events = await w.Db.Set<Change>().Where(e => e.EntryId == id).OrderByDescending(e => e.Id)
@@ -209,7 +215,7 @@ public static class Registry
                 .OrderByDescending(t => t.Affiliation.HasValue).Select(t => (int?)t.Id).FirstOrDefaultAsync();
             w.Db.Add(r);
         }
-        w.Subject=r;w.TargetDept = r.Department; r.Title = b.Title.Trim(); r.Legacy = Clean(b.Legacy);
+        w.Subject = r; w.TargetDept = r.Department; r.Title = b.Title.Trim(); r.Legacy = Clean(b.Legacy);
         if (w.C.Barcode) r.Label = Clean(b.Label); else Check(string.IsNullOrEmpty(b.Label), "Unavailable", 404);
         r.Metadata = Pack(b.Fields ?? []); await Validate(w, r, false);
         await w.Db.SaveChangesAsync();
@@ -268,7 +274,7 @@ public static class Registry
     }
     public static void Track(Work w, Entry r, string action, string to, string reason = "", bool revision = false)
     {
-        w.Subject=r;
+        w.Subject = r;
         if (revision) r.Revision++;
         w.Db.Add(new Change
         {
@@ -310,8 +316,8 @@ public static class Registry
             var files = w.Db.Assets.Where(x => x.EntryId == id && x.Current);
             Check(await files.AnyAsync() && !await files.AnyAsync(a => a.State != "Completed" || a.Count == null || a.Count == 0), "Wait for document processing");
             if (action != "capture") await Validate(w, r, true);
-            if(action=="submit")Check(!await files.AnyAsync(a=>a.Review=="Rejected"),"Rework the rejected PDF before submitting");
-            if (action == "approve") Check(!await files.AnyAsync(a=>a.Review!="Original"&&a.Review!="Approved"),"Review the published PDF before record verification");
+            if (action == "submit") Check(!await files.AnyAsync(a => a.Review == "Rejected"), "Rework the rejected PDF before submitting");
+            if (action == "approve") Check(!await files.AnyAsync(a => a.Review != "Original" && a.Review != "Approved"), "Review the published PDF before record verification");
             if (action == "approve") Check(b.Quality && b.Metadata && b.Pages && !await files.AnyAsync(a => a.Pages.Any(p => p.Review == "Rejected")), "Complete the review checklist");
         }
         if (action is "approve" or "reject" or "rework")

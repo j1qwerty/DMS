@@ -1126,6 +1126,92 @@ fieldset label {
   }
 }
 
-.proof,.revision-text{overflow:auto;max-height:55dvh;white-space:pre-wrap}.proof canvas,.proof img{width:100%;height:auto}.revision-text{max-height:240px}
+.proof,
+.revision-text {
+  overflow: auto;
+  max-height: 55dvh;
+  white-space: pre-wrap;
+}
+.proof canvas,
+.proof img {
+  width: 100%;
+  height: auto;
+}
+.revision-text {
+  max-height: 240px;
+}
 
-.strip{display:flex;gap:10px;padding:12px 3px;overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior:contain}.thumb{flex:0 0 102px;border:2px solid var(--line);border-radius:10px;background:var(--muted);overflow:hidden;scroll-snap-align:start;cursor:grab}.thumb.chosen{border-color:var(--primary);background:var(--soft)}.thumb.drop{border-color:var(--gold);box-shadow:inset 0 0 0 3px var(--gold)}.tile,.thumbnail,.stage-image{display:flex;align-items:center;justify-content:center;overflow:hidden}.tile{height:108px;padding:6px}.thumbnail{width:100%;height:100%}.tile img,.stage-image img{width:100%;height:100%;object-fit:contain;pointer-events:none}.grip{display:flex;justify-content:center;align-items:center;gap:5px;padding:6px;touch-action:none;font-size:12px;font-weight:600;color:var(--primary)}.grip svg{width:15px}.stage-image{width:100%;height:58vh;min-height:280px;padding:22px;border-radius:9px;background:var(--muted)}.stage-image img{max-width:min(100%,52vh);max-height:100%}
+.strip {
+  display: flex;
+  gap: 10px;
+  padding: 12px 3px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  overscroll-behavior: contain;
+}
+.thumb {
+  flex: 0 0 102px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  background: var(--muted);
+  overflow: hidden;
+  scroll-snap-align: start;
+  cursor: grab;
+}
+.thumb.chosen {
+  border-color: var(--primary);
+  background: var(--soft);
+}
+.thumb.drop {
+  border-color: var(--gold);
+  box-shadow: inset 0 0 0 3px var(--gold);
+}
+.tile,
+.thumbnail,
+.stage-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.tile {
+  height: 108px;
+  padding: 6px;
+}
+.thumbnail {
+  width: 100%;
+  height: 100%;
+}
+.tile img,
+.stage-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.grip {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  touch-action: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+}
+.grip svg {
+  width: 15px;
+}
+.stage-image {
+  width: 100%;
+  height: 58vh;
+  min-height: 280px;
+  padding: 22px;
+  border-radius: 9px;
+  background: var(--muted);
+}
+.stage-image img {
+  max-width: min(100%, 52vh);
+  max-height: 100%;
+}

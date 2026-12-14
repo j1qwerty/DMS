@@ -1,4 +1,4 @@
-import Activities from './Activities'
+import Activities from './Activities';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Plus, ShieldCheck, Copy } from 'lucide-react';

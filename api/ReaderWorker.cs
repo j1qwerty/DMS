@@ -29,79 +29,87 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
         if (a == null) return false;
         a.Version++; a.State = "Running"; a.Heartbeat = Now; await db.SaveChangesAsync(stop);
         var entry = await db.Records.SingleAsync(e => e.Id == a.EntryId, stop);
-        w.TargetDept = entry.Department;w.Subject=entry;w.Edition=a.Edition;w.Category="ocr"; w.C = await db.Set<Config>().SingleAsync(stop);
+        w.TargetDept = entry.Department; w.Subject = entry; w.Edition = a.Edition; w.Category = "ocr"; w.C = await db.Set<Config>().SingleAsync(stop);
         var path = Documents.PathOf(w.Env, a);
-        var actorId=a.RequestedBy??a.ActorId;
-        w.User=await db.Users.Include(u=>u.Role).SingleAsync(u=>u.Id==actorId,stop);
-        var isRetry=a.RequestedBy!=null;
+        var actorId = a.RequestedBy ?? a.ActorId;
+        w.User = await db.Users.Include(u => u.Role).SingleAsync(u => u.Id == actorId, stop);
+        var isRetry = a.RequestedBy != null;
         try
         {
             Check(await Documents.Hash(path) == a.Sha, "Checksum mismatch");
             using var pdf = a.Mime == "application/pdf" ? PdfDocument.Open(path) : null;
             using var frames = pdf == null ? new MagickImageCollection(path) : null;
-            for (int i = a.RetryPage??(a.Progress + 1); i <= (a.RetryPage??a.Count); i++)
+            for (int i = a.RetryPage ?? (a.Progress + 1); i <= (a.RetryPage ?? a.Count); i++)
             {
                 stop.ThrowIfCancellationRequested();
                 var leaf = await db.Set<Leaf>().FirstOrDefaultAsync(p => p.AssetId == a.Id && p.Page == i, stop);
-                bool isNew=leaf==null;
+                bool isNew = leaf == null;
                 if (leaf == null) { leaf = new Leaf { AssetId = a.Id, Page = i }; db.Add(leaf); }
-                string outcome="unchanged";
-                bool changed=false;
+                string outcome = "unchanged";
+                bool changed = false;
                 var tmp = Path.Combine(Documents.Root(w.Env), Guid.NewGuid() + ".png");
                 try
                 {
-                    if (pdf != null)
-                    {
-                        var page = pdf.GetPage(i);
-                        var words = page.GetWords(NearestNeighbourWordExtractor.Instance).OrderByDescending(x => Math.Round(x.BoundingBox.Bottom / 4)).ThenBy(x => x.BoundingBox.Left)
-                            .Select(x => new Word(x.Text, x.BoundingBox.Left / page.Width, 1 - x.BoundingBox.Top / page.Height, x.BoundingBox.Width / page.Width, x.BoundingBox.Height / page.Height)).ToArray();
-                        if (words.Length != 0&&leaf.Native.Length==0) {
-                            leaf.Native = string.Join(" ", words.Select(v => v.Text)); leaf.NativeBoxes = Pack(words);
-                            Documents.Remember(w,a,leaf,"PDF",leaf.Native,leaf.NativeBoxes);changed=true;
-                        }
-                        using var src = File.OpenRead(path);
-                        var dpi = Math.Clamp((int)(3000 * 72 / Math.Max(1, Math.Max(page.Width, page.Height))), 10, 220);
-                        Conversion.SavePng(tmp, src, page: i - 1, options: new RenderOptions(Dpi: dpi));
-                    }
-                    else
-                    {
-                        var frame = frames![i - 1]; frame.AutoOrient(); frame.Write(tmp, MagickFormat.Png);
-                    }
                     try
                     {
+                        if (pdf != null)
+                        {
+                            var page = pdf.GetPage(i);
+                            var words = page.GetWords(NearestNeighbourWordExtractor.Instance).OrderByDescending(x => Math.Round(x.BoundingBox.Bottom / 4)).ThenBy(x => x.BoundingBox.Left)
+                                .Select(x => new Word(x.Text, x.BoundingBox.Left / page.Width, 1 - x.BoundingBox.Top / page.Height, x.BoundingBox.Width / page.Width, x.BoundingBox.Height / page.Height)).ToArray();
+                            if (words.Length != 0 && leaf.Native.Length == 0)
+                            {
+                                leaf.Native = string.Join(" ", words.Select(v => v.Text)); leaf.NativeBoxes = Pack(words);
+                                Documents.Remember(w, a, leaf, "PDF", leaf.Native, leaf.NativeBoxes); changed = true;
+                            }
+                            using var src = File.OpenRead(path);
+                            var dpi = Math.Clamp((int)(3000 * 72 / Math.Max(1, Math.Max(page.Width, page.Height))), 10, 220);
+                            Conversion.SavePng(tmp, src, page: i - 1, options: new RenderOptions(Dpi: dpi));
+                        }
+                        else
+                        {
+                            var frame = frames![i - 1]; frame.AutoOrient(); frame.Write(tmp, MagickFormat.Png);
+                        }
                         var (boxes, confidence, warn) = await Recognize(w, tmp, stop);
-                        var candidate=string.Join(" ",boxes.Select(v=>v.Text));
-                        if (candidate.Length>0 && !string.Equals(candidate,leaf.Machine,StringComparison.Ordinal)){
-                            leaf.Machine=candidate;leaf.Boxes=Pack(boxes);leaf.Confidence=confidence;
-                            Documents.Remember(w,a,leaf,w.C.Engine,candidate,leaf.Boxes);
-                            changed=true;
-                            outcome=leaf.Correction!=null?"manual retained":isNew?"recognized":"updated";
-                        } else if(candidate.Length==0) outcome="empty result retained prior text";
+                        leaf.RecognitionFailed = false;
+                        var candidate = string.Join(" ", boxes.Select(v => v.Text));
+                        if (candidate.Length > 0 && !string.Equals(candidate, leaf.Machine, StringComparison.Ordinal))
+                        {
+                            leaf.Machine = candidate; leaf.Boxes = Pack(boxes); leaf.Confidence = confidence;
+                            Documents.Remember(w, a, leaf, w.C.Engine, candidate, leaf.Boxes);
+                            changed = true;
+                            outcome = leaf.Correction != null ? "manual retained" : isNew ? "recognized" : "updated";
+                        }
+                        else if (candidate.Length == 0) outcome = "empty result retained prior text";
                         if (warn != "") a.Error = warn;
                         if (boxes.Length == 0 && leaf.Native == "") a.Error = "No text detected. Review required.";
                     }
-                    catch (Exception e) when (e is not OperationCanceledException)
+                    catch (Exception e) when (!stop.IsCancellationRequested)
                     {
-                        outcome="failed retained prior text"; a.Error = "Recognition unavailable. Review or retry.";
+                        outcome = "failed retained prior text"; a.Error = "Recognition unavailable. Review or retry.";
                         log.LogWarning("OCR file {File} page {Page}: {Error}", a.Id, i, e.GetType().Name);
-                        if (leaf.Native == "" && leaf.Machine == "" && leaf.Correction == null) { await db.SaveChangesAsync(stop); throw; }
+                        leaf.RecognitionFailed = true;
                     }
-                    if(changed&&!isNew)leaf.Version++;
-                    if(isRetry&&changed&&leaf.Correction==null)leaf.Review="Pending";
-                    if(isRetry||changed)w.Log("ocr."+outcome,$"/files/{a.Id}/pages/{i}",outcome.StartsWith("failed")?500:200,a.Request.ToString(),
-                        Pack(new{entry.Number,a.Edition,page=i,leaf.Version,source=w.C.Engine}));
+                    if (changed && !isNew) leaf.Version++;
+                    if (isRetry && changed && leaf.Correction == null) leaf.Review = "Pending";
+                    w.Log("ocr." + outcome, $"/files/{a.Id}/pages/{i}", outcome.StartsWith("failed") ? 500 : 200, a.Request.ToString(),
+                        Pack(new { entry.Number, a.Edition, page = i, leaf.Version, source = w.C.Engine }));
                     a.Progress = i; a.Heartbeat = Now; a.Version++; await db.SaveChangesAsync(stop);
                 }
                 finally { File.Delete(tmp); }
+                // Keep the worker's tracked graph bounded on long files.
+                foreach (var tracked in db.ChangeTracker.Entries().Where(x => x.Entity is Leaf or TextRevision or Audit).ToArray())
+                    tracked.State = EntityState.Detached;
             }
-            a.State = "Completed";a.Progress=a.Count??a.Progress;
+            var missing = await db.Set<Leaf>().AnyAsync(p => p.AssetId == a.Id && p.RecognitionFailed && p.Native == "" && p.Machine == "" && p.Correction == null, stop);
+            a.State = missing ? "Failed" : "Completed"; a.Progress = a.Count ?? a.Progress;
         }
         catch (Exception e) when (!stop.IsCancellationRequested)
         {
             a.State = "Failed"; a.Error = e is Problem p ? p.Message : "Recognition failed. Check the OCR service and retry.";
             log.LogWarning("Index file {Id} failed: {Kind}", a.Id, e.GetType().Name);
         }
-        a.RetryPage=null;a.RequestedBy=null;a.Version++; w.Log("index." + a.State, "/files/" + a.Id, a.State == "Completed" ? 200 : 500, a.Request.ToString());
+        a.RetryPage = null; a.RequestedBy = null; a.Version++; w.Log("index." + a.State, "/files/" + a.Id, a.State == "Completed" ? 200 : 500, a.Request.ToString());
         await db.SaveChangesAsync(stop); await w.Notify(); return true;
     }
     static async Task<(Word[], double, string)> Recognize(Work w, string image, CancellationToken stop)
@@ -121,12 +129,12 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                 ArgumentList = { image, "stdout", "-l", lang }
             }
         };
-        if (w.C.Engine=="Tesseract")
+        if (w.C.Engine == "Tesseract")
         {
             // Set the data directory explicitly. Avoid relying on a machine-wide configs/tsv file.
-            var args=proc.StartInfo.ArgumentList;
-            args.Add("--tessdata-dir");args.Add(w.Env["Tessdata"]??Path.Combine(AppContext.BaseDirectory,"tessdata"));
-            args.Add("-c");args.Add("tessedit_create_tsv=1");
+            var args = proc.StartInfo.ArgumentList;
+            args.Add("--tessdata-dir"); args.Add(w.Env["Tessdata"] ?? Path.Combine(AppContext.BaseDirectory, "tessdata"));
+            args.Add("-c"); args.Add("tessedit_create_tsv=1");
         }
         else proc.StartInfo.ArgumentList.Add("tsv");
         proc.Start();

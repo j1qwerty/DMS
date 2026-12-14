@@ -76,7 +76,7 @@ import { QueueAgent } from './upload';
 import type { Catalog } from './core';
 
 const Records = lazy(() => import('./records')),
-  Activities = lazy(()=>import('./admin/Activities')),
+  Activities = lazy(() => import('./admin/Activities')),
   Admin = lazy(() => import('./admin/Admin')),
   Desk = lazy(() => import('./Desk')),
   Capture = lazy(() => import('./Capture')),
@@ -372,7 +372,7 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
       <Physical />,
       'physical',
     ],
-    ['activities',t('Activities','गतिविधियाँ'),History,'audit.view',<Activities/>],
+    ['activities', t('Activities', 'गतिविधियाँ'), History, 'audit.view', <Activities />],
     ['reports', t('Reports', 'रिपोर्ट'), ChartColumn, 'reports.view', <Desk area="reports" />],
     [
       'admin',

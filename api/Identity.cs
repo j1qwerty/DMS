@@ -27,7 +27,7 @@ public static class Identity
     public static string Hash(string p)
     {
         var salt = RandomNumberGenerator.GetBytes(16);
-        return Convert.ToBase64String([.. salt, .. Derive(p, salt)]);
+        return Convert.ToBase64String(salt.Concat(Derive(p, salt)).ToArray());
     }
     static bool Verify(string p, string hash)
     {
@@ -55,8 +55,7 @@ public static class Identity
         if (!u.Active || u.Locked || !u.Role.Active || u.Until > Now) return Deny();
         if (!Verify(body.Password, u.Hash))
         {
-            u.Version++;
-            if (++u.Failures >= w.C.FailLimit) { u.Until = Now.AddMinutes(w.C.LockMinutes); u.Failures = 0; w.Detail = "Temporary lock";w.Log("session.lock","/api/login",403,ctx.TraceIdentifier); }
+            if (++u.Failures >= w.C.FailLimit) { u.Version++; u.Until = Now.AddMinutes(w.C.LockMinutes); u.Failures = 0; w.Detail = "Temporary lock"; w.Log("session.lock", "/api/login", 403, ctx.TraceIdentifier); }
             return Deny();
         }
         if (u.Failures > 0 || u.Until != null) { u.Failures = 0; u.Until = null; }
@@ -75,7 +74,7 @@ public static class Identity
         w.User = w.Session.Staff;
         if (token.Spent || !w.Valid())
         {
-            w.Session.Revoked = true; w.EventName=token.Spent?"session.replay":"session.expired"; w.Detail = token.Spent ? "Refresh reuse" : "Expired session"; return Deny();
+            w.Session.Revoked = true; w.EventName = token.Spent ? "session.replay" : "session.expired"; w.Detail = token.Spent ? "Refresh reuse" : "Expired session"; return Deny();
         }
         token.Spent = true; w.Session.Version++;
         return Issue(w, ctx);

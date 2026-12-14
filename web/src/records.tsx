@@ -38,7 +38,7 @@ import {
   type Page,
 } from './core';
 import { Upload } from './upload';
-const Studio = lazy(()=>import('./Studio'));
+const Studio = lazy(() => import('./Studio'));
 const Viewer = lazy(() => import('./Viewer')),
   Placement = lazy(() => import('./Placement'));
 export type Asset = {
@@ -46,7 +46,9 @@ export type Asset = {
   name: string;
   current: boolean;
   edition: number;
-  parentId:number|null;sourceOnly:boolean;review:string;
+  parentId: number | null;
+  sourceOnly: boolean;
+  review: string;
   state: string;
   progress: number;
   error: string;
@@ -89,7 +91,14 @@ export type Detail = Omit<RecordRow, 'physical'> & {
   deliveries: { revision: number; status: string; mode: string; receipt: string }[];
   physical?: { shelf: number; physical: string; position: string };
 };
-type Hit = { entryId: number; assetId: number; page: number; name: string; edition: number };
+type Hit = {
+  matchingPages: number;
+  entryId: number;
+  assetId: number;
+  page: number;
+  name: string;
+  edition: number;
+};
 type Schema = {
   key: string;
   en: string;
@@ -326,6 +335,7 @@ function Register({ area }: { area: Area }) {
                         <Link className="hitlink" key={h.assetId + '-' + h.page} to={href(r, h)}>
                           <FileText />
                           {h.name} · v{h.edition} · {t('p.', 'पृ.')} {h.page}
+                          {h.matchingPages > 1 && ' +' + (h.matchingPages - 1)}
                         </Link>
                       ))}
                   </>
@@ -630,9 +640,19 @@ function RecordBody({ r }: { r: Detail }) {
     ['reopen', 'records.restore', ['Verified', 'Rejected', 'Indexed'], t('Reopen', 'पुनः खोलें')],
     ['delete', 'records.delete', ['Draft'], t('Delete', 'हटाएँ')],
   ];
-  const studio=r.files.find(f=>f.id===Number(params.get('studio')))
-  const review=r.files.find(f=>dialog==='pdf-'+f.id)
-  if(studio?.current&&editable&&can('studio.edit')&&can('documents.preview'))return <Suspense fallback={<div className="skeleton"/>}><Studio record={r} file={studio} close={()=>change({studio:''},false)} published={id=>change({studio:'',file:id,page:1,q:''},false)}/></Suspense>
+  const studio = r.files.find((f) => f.id === Number(params.get('studio')));
+  const review = r.files.find((f) => dialog === 'pdf-' + f.id);
+  if (studio?.current && editable && can('studio.edit') && can('documents.preview'))
+    return (
+      <Suspense fallback={<div className="skeleton" />}>
+        <Studio
+          record={r}
+          file={studio}
+          close={() => change({ studio: '' }, false)}
+          published={(id) => change({ studio: '', file: id, page: 1, q: '' }, false)}
+        />
+      </Suspense>
+    );
   const command = commands.find((c) => c[0] === dialog);
   return (
     <div className="stack">
@@ -728,13 +748,29 @@ function RecordBody({ r }: { r: Detail }) {
                   <b>
                     {f.name} · v{f.edition}
                   </b>
-                  <Badge value={f.sourceOnly?t('Source','स्रोत'):!f.current ? t('Previous', 'पुराना') : f.state} />
+                  <Badge
+                    value={
+                      f.sourceOnly
+                        ? t('Source', 'स्रोत')
+                        : !f.current
+                          ? t('Previous', 'पुराना')
+                          : f.state
+                    }
+                  />
                 </div>
                 <small>
                   {f.count ?? '—'} {t('pages', 'पृष्ठ')} · {number(f.bytes)} B · {person(f.actorId)} ·{' '}
                   {fmt(f.at)}
                 </small>
-                {f.parentId&&<small>{t('Based on','मूल')} <Button variant="ghost" onClick={()=>change({file:f.parentId!,page:1})}>v{r.files.find(x=>x.id===f.parentId)?.edition}</Button> · {f.review}</small>}
+                {f.parentId && (
+                  <small>
+                    {t('Based on', 'मूल')}{' '}
+                    <Button variant="ghost" onClick={() => change({ file: f.parentId!, page: 1 })}>
+                      v{r.files.find((x) => x.id === f.parentId)?.edition}
+                    </Button>{' '}
+                    · {f.review}
+                  </small>
+                )}
                 <details>
                   <summary>SHA-256</summary>
                   <code>{f.sha}</code>
@@ -760,22 +796,40 @@ function RecordBody({ r }: { r: Detail }) {
                       {t('Download', 'डाउनलोड')}
                     </Action>
                   )}
-                  {editable && f.current && f.state==='Completed'&&can('studio.edit')&&can('documents.preview')&&<Button variant="soft" onClick={()=>change({studio:f.id},false)}>{t('Edit pages','पृष्ठ संपादन')}</Button>}
-                  {f.current&&f.review==='Pending'&&can('documents.review')&&['Captured','Indexed','Pending Verification'].includes(r.status)&&<Button variant="outline" onClick={()=>show('pdf-'+f.id)}>{t('Review PDF','PDF समीक्षा')}</Button>}
-                  {editable && f.current && ['Completed','Failed'].includes(f.state) && can('documents.retry') && (
-                    <Action
-                      ask={t('Rerun recognition?', 'पाठ फिर पहचानें?')}
-                      variant="ghost"
-                      run={() =>
-                        save('/files/' + f.id + '/retry', {
-                          version: f.version,
-                          recordVersion: r.version,
-                        })
-                      }
-                    >
-                      {t("Redo file OCR","फ़ाइल OCR फिर करें")}
-                    </Action>
-                  )}
+                  {editable &&
+                    f.current &&
+                    f.state === 'Completed' &&
+                    can('studio.edit') &&
+                    can('documents.preview') && (
+                      <Button variant="soft" onClick={() => change({ studio: f.id }, false)}>
+                        {t('Edit pages', 'पृष्ठ संपादन')}
+                      </Button>
+                    )}
+                  {f.current &&
+                    f.review === 'Pending' &&
+                    can('documents.review') &&
+                    ['Captured', 'Indexed', 'Pending Verification'].includes(r.status) && (
+                      <Button variant="outline" onClick={() => show('pdf-' + f.id)}>
+                        {t('Review PDF', 'PDF समीक्षा')}
+                      </Button>
+                    )}
+                  {editable &&
+                    (f.current || f.sourceOnly) &&
+                    ['Completed', 'Failed'].includes(f.state) &&
+                    can('documents.retry') && (
+                      <Action
+                        ask={t('Rerun recognition?', 'पाठ फिर पहचानें?')}
+                        variant="ghost"
+                        run={() =>
+                          save('/files/' + f.id + '/retry', {
+                            version: f.version,
+                            recordVersion: r.version,
+                          })
+                        }
+                      >
+                        {t('Redo file OCR', 'फ़ाइल OCR फिर करें')}
+                      </Action>
+                    )}
                 </div>
               </article>
             ))}
@@ -836,7 +890,35 @@ function RecordBody({ r }: { r: Detail }) {
           </section>
         </div>
       </div>
-      {review&&<Modal title={review.name+' · v'+review.edition} close={close}><Form confirmText={t('Save PDF review?','PDF समीक्षा सहेजें?')} submit={async d=>{await save('/files/'+review.id+'/review',{version:review.version,recordVersion:r.version,decision:d.get('decision'),reason:d.get('reason')});close()}}><Field label={t('Decision','निर्णय')}><Select name="decision" items={[['Approved',t('Approve PDF','PDF स्वीकार करें')],['Rejected',t('Reject PDF','PDF अस्वीकार करें')]]}/></Field><Field label={t('Remarks','टिप्पणी')}><textarea name="reason"/></Field></Form></Modal>}
+      {review && (
+        <Modal title={review.name + ' · v' + review.edition} close={close}>
+          <Form
+            confirmText={t('Save PDF review?', 'PDF समीक्षा सहेजें?')}
+            submit={async (d) => {
+              await save('/files/' + review.id + '/review', {
+                version: review.version,
+                recordVersion: r.version,
+                decision: d.get('decision'),
+                reason: d.get('reason'),
+              });
+              close();
+            }}
+          >
+            <Field label={t('Decision', 'निर्णय')}>
+              <Select
+                name="decision"
+                items={[
+                  ['Approved', t('Approve PDF', 'PDF स्वीकार करें')],
+                  ['Rejected', t('Reject PDF', 'PDF अस्वीकार करें')],
+                ]}
+              />
+            </Field>
+            <Field label={t('Remarks', 'टिप्पणी')}>
+              <textarea name="reason" />
+            </Field>
+          </Form>
+        </Modal>
+      )}
       {dialog === 'edit' && <Editor r={r} maps={map} close={close} done={close} />}
       {command && (
         <Modal title={command[3]} close={close}>

@@ -13,7 +13,9 @@ import {
   Minimize,
   ArrowUp,
   ArrowDown,
-  PencilLine,History,RefreshCw,
+  PencilLine,
+  History,
+  RefreshCw,
 } from 'lucide-react';
 import {
   Action,
@@ -39,6 +41,8 @@ type Leaf = {
   native: string;
   machine: string;
   correction: string | null;
+  correctionBoxes: string | null;
+  recognitionFailed: boolean;
   boxes: string;
   nativeBoxes: string;
   review: string;
@@ -146,7 +150,7 @@ export default function Viewer({
   const [zoom, magnify] = useState(map ? 1.35 : 1),
     [angle, turn] = useState(0),
     [wide, expand] = useState(false),
-    [edit, setEdit] = useState<'edit'|'history'|null>(null);
+    [edit, setEdit] = useState<'edit' | 'history' | null>(null);
   const [source, choose] = useState(''),
     [active, setActive] = useState(0);
   const wrapper = useRef<HTMLDivElement>(null);
@@ -186,13 +190,18 @@ export default function Viewer({
     !!phrase,
   );
   const data = leaf.data;
-  const canEdit=editable&&file.current&&file.state==='Completed'&&can('documents.correct')&&data?.review!=='Approved';
+  const canEdit =
+    editable &&
+    file.current &&
+    file.state === 'Completed' &&
+    can('documents.correct') &&
+    data?.review !== 'Approved';
   const sources = [
     {
       id: 'corrected',
       label: t('Corrected', 'संशोधित'),
       text: data?.correction ?? '',
-      boxes: data?.machine?data.boxes:data?.nativeBoxes,
+      boxes: data?.correctionBoxes ?? (data?.machine ? data.boxes : data?.nativeBoxes),
     },
     { id: 'ocr', label: 'OCR', text: data?.machine ?? '', boxes: data?.boxes },
     {
@@ -403,6 +412,14 @@ export default function Viewer({
                   </Button>
                 ))}
               </div>
+              {data.recognitionFailed && (
+                <p>
+                  {t(
+                    'Recognition failed. Previously saved text is shown.',
+                    'पहचान विफल हुई। पहले सहेजा गया पाठ दिखाया गया है।',
+                  )}
+                </p>
+              )}
               {selected?.id === 'ocr' && (
                 <small>
                   {t('OCR confidence', 'OCR विश्वास')} · {Math.round(data.confidence)}%{' '}
@@ -424,9 +441,39 @@ export default function Viewer({
               )}
               <div className="row">
                 <small>{data.review}</small>
-                {canEdit&&<Button onClick={()=>setEdit('edit')}><PencilLine/>{t('Edit OCR text','OCR पाठ सुधारें')}</Button>}
-                <Button variant="outline" onClick={()=>setEdit('history')}><History/>{t('Text history','पाठ इतिहास')}</Button>
-                {editable&&file.current&&file.state==='Completed'&&data.review!=='Approved'&&can('documents.retry')&&<Action variant="ghost" ask={t('Run OCR again on this page? Saved corrections will be kept.','इस पृष्ठ पर OCR फिर चलाएँ? सुधार सुरक्षित रहेंगे।')} run={()=>save(base+'/retry',{version:file.version,recordVersion:record.version,page})}><RefreshCw/>{t('Redo page OCR','पृष्ठ OCR फिर करें')}</Action>}
+                {canEdit && (
+                  <Button onClick={() => setEdit('edit')}>
+                    <PencilLine />
+                    {t('Edit OCR text', 'OCR पाठ सुधारें')}
+                  </Button>
+                )}
+                <Button variant="outline" onClick={() => setEdit('history')}>
+                  <History />
+                  {t('Text history', 'पाठ इतिहास')}
+                </Button>
+                {editable &&
+                  file.current &&
+                  ['Completed', 'Failed'].includes(file.state) &&
+                  data.review !== 'Approved' &&
+                  can('documents.retry') && (
+                    <Action
+                      variant="ghost"
+                      ask={t(
+                        'Run OCR again on this page? Saved corrections will be kept.',
+                        'इस पृष्ठ पर OCR फिर चलाएँ? सुधार सुरक्षित रहेंगे।',
+                      )}
+                      run={() =>
+                        save(base + '/retry', {
+                          version: file.version,
+                          recordVersion: record.version,
+                          page,
+                        })
+                      }
+                    >
+                      <RefreshCw />
+                      {t('Redo page OCR', 'पृष्ठ OCR फिर करें')}
+                    </Action>
+                  )}
                 {file.current &&
                   can('documents.review') &&
                   ['Indexed', 'Captured', 'Pending Verification'].includes(record.status) &&
@@ -447,9 +494,28 @@ export default function Viewer({
                     </Action>
                   ))}
               </div>
-              {edit&&<TextEditor key={page} initial={data} recordVersion={record.version} base={base} allow={canEdit} startHistory={edit==='history'} close={()=>setEdit(null)} saved={()=>{choose('corrected');setActive(0);setEdit(null)}}>
-                {content.data instanceof Blob?<PageImage blob={content.data}/>:content.data?<Canvas pdf={content.data} page={page} zoom={1} rotation={angle}/>:null}
-              </TextEditor>}
+              {edit && (
+                <TextEditor
+                  key={page}
+                  initial={data}
+                  recordVersion={record.version}
+                  base={base}
+                  allow={canEdit}
+                  startHistory={edit === 'history'}
+                  close={() => setEdit(null)}
+                  saved={() => {
+                    choose('corrected');
+                    setActive(0);
+                    setEdit(null);
+                  }}
+                >
+                  {content.data instanceof Blob ? (
+                    <PageImage blob={content.data} />
+                  ) : content.data ? (
+                    <Canvas pdf={content.data} page={page} zoom={1} rotation={angle} />
+                  ) : null}
+                </TextEditor>
+              )}
             </>
           )}
         </div>
@@ -457,19 +523,122 @@ export default function Viewer({
     </section>
   );
 }
-type Revision={id:number;at:string;origin:string;actor:string;text:string}
-function TextEditor({initial,recordVersion,base,allow,startHistory,close,saved,children}:{initial:Leaf;recordVersion:number;base:string;allow:boolean;startHistory:boolean;close:()=>void;saved:()=>void;children:React.ReactNode}){
- const [snapshot]=useState(()=>({leaf:initial,recordVersion}))
- const {leaf}=snapshot
- const original=leaf.correction??(leaf.machine||leaf.native)
- const [text,update]=useState(original),[history,show]=useState(startHistory)
- const path=base+'/pages/'+leaf.page
- const revisions=useRead<Revision[]>(path+'/history')
- return <Modal wide dirty={text!==original} title={t('Page ','पृष्ठ ')+leaf.page+' · '+t('OCR text','OCR पाठ')} close={close}>
- <div className="tabs">{allow&&<button className={!history?'active':''} onClick={()=>show(false)}>{t('Edit OCR text','OCR सुधारें')}</button>}<button className={history?'active':''} onClick={()=>show(true)}>{t('Text history','पाठ इतिहास')}</button></div>
- {history?<Load query={revisions}>{items=><div className="stack">{items.length===0&&<p>{t('No text changes yet.','अब तक बदलाव नहीं।')}</p>}{items.map(x=><article key={x.id} className="card stack"><div className="spread"><strong>{x.origin} · {x.actor}</strong><small>{fmt(x.at)}</small></div><p className="revision-text">{x.text}</p>{allow&&<Button variant="outline" disabled={text===x.text} onClick={()=>{update(x.text);show(false)}}>{t('Use this text in editor','संपादक में यह पाठ लें')}</Button>}</article>)}</div>}</Load>:
- <Form action={t('Save correction','सुधार सहेजें')} disabled={!allow||text===original||!text.trim()} submit={async()=>{await save(path,{version:leaf.version,recordVersion:snapshot.recordVersion,text},'PUT');saved()}}>
- <p>{t('Compare the scan with the text. Saving updates search and keeps the original file and earlier text.','पाठ को स्कैन से मिलाएँ। पुरानी फ़ाइल व पाठ सुरक्षित रहेंगे।')}</p>
- <div className="grid2"><div className="proof">{children}</div><textarea autoFocus required maxLength={200000} rows={17} aria-label={t('Corrected OCR text','सुधारा हुआ पाठ')} value={text} onChange={e=>update(e.target.value)}/></div>
- <div className="spread"><small>{text.length.toLocaleString()} {t('characters','अक्षर')}</small><Button variant="ghost" onClick={()=>update(original)}>{t('Undo edits','बदलाव पूर्ववत')}</Button></div></Form>}</Modal>
+type Revision = { id: number; at: string; origin: string; actor: string; text: string };
+function TextEditor({
+  initial,
+  recordVersion,
+  base,
+  allow,
+  startHistory,
+  close,
+  saved,
+  children,
+}: {
+  initial: Leaf;
+  recordVersion: number;
+  base: string;
+  allow: boolean;
+  startHistory: boolean;
+  close: () => void;
+  saved: () => void;
+  children: React.ReactNode;
+}) {
+  const [snapshot] = useState(() => ({ leaf: initial, recordVersion }));
+  const { leaf } = snapshot;
+  const original = leaf.correction ?? (leaf.machine || leaf.native);
+  const [text, update] = useState(original),
+    [history, show] = useState(startHistory);
+  const path = base + '/pages/' + leaf.page;
+  const revisions = useRead<Revision[]>(path + '/history');
+  return (
+    <Modal
+      wide
+      dirty={text !== original}
+      title={t('Page ', 'पृष्ठ ') + leaf.page + ' · ' + t('OCR text', 'OCR पाठ')}
+      close={close}
+    >
+      <div className="tabs">
+        {allow && (
+          <button className={!history ? 'active' : ''} onClick={() => show(false)}>
+            {t('Edit OCR text', 'OCR सुधारें')}
+          </button>
+        )}
+        <button className={history ? 'active' : ''} onClick={() => show(true)}>
+          {t('Text history', 'पाठ इतिहास')}
+        </button>
+      </div>
+      {history ? (
+        <Load query={revisions}>
+          {(items) => (
+            <div className="stack">
+              {items.length === 0 && <p>{t('No text changes yet.', 'अब तक बदलाव नहीं।')}</p>}
+              {items.map((x) => (
+                <article key={x.id} className="card stack">
+                  <div className="spread">
+                    <strong>
+                      {x.origin} · {x.actor}
+                    </strong>
+                    <small>{fmt(x.at)}</small>
+                  </div>
+                  <p className="revision-text">{x.text}</p>
+                  {allow && (
+                    <Button
+                      variant="outline"
+                      disabled={text === x.text}
+                      onClick={() => {
+                        update(x.text);
+                        show(false);
+                      }}
+                    >
+                      {t('Use this text in editor', 'संपादक में यह पाठ लें')}
+                    </Button>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </Load>
+      ) : (
+        <Form
+          action={t('Save correction', 'सुधार सहेजें')}
+          disabled={!allow || text === original || !text.trim()}
+          submit={async () => {
+            await save(
+              path,
+              { version: leaf.version, recordVersion: snapshot.recordVersion, text },
+              'PUT',
+            );
+            saved();
+          }}
+        >
+          <p>
+            {t(
+              'Compare the scan with the text. Saving updates search and keeps the original file and earlier text.',
+              'पाठ को स्कैन से मिलाएँ। पुरानी फ़ाइल व पाठ सुरक्षित रहेंगे।',
+            )}
+          </p>
+          <div className="grid2">
+            <div className="proof">{children}</div>
+            <textarea
+              autoFocus
+              required
+              maxLength={200000}
+              rows={17}
+              aria-label={t('Corrected OCR text', 'सुधारा हुआ पाठ')}
+              value={text}
+              onChange={(e) => update(e.target.value)}
+            />
+          </div>
+          <div className="spread">
+            <small>
+              {text.length.toLocaleString()} {t('characters', 'अक्षर')}
+            </small>
+            <Button variant="ghost" onClick={() => update(original)}>
+              {t('Undo edits', 'बदलाव पूर्ववत')}
+            </Button>
+          </div>
+        </Form>
+      )}
+    </Modal>
+  );
 }

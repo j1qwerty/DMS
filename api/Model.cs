@@ -40,7 +40,7 @@ public class Staff : Versioned
     public int? Department { get; set; }
     public bool Active { get; set; } = true;
     public bool Locked { get; set; }
-    public int Failures { get; set; }
+    [ConcurrencyCheck] public int Failures { get; set; }
     public DateTimeOffset? Until { get; set; }
     public string Hash { get; set; } = "";
     public List<string> History { get; set; } = [];
@@ -66,14 +66,14 @@ public class Rotation
 [Index(nameof(At)), Index(nameof(Department), nameof(At))]
 public class Audit : Row
 {
-    [MaxLength(32)] public string Category {get;set;}="";
-    [MaxLength(100)] public string? RecordNumber {get;set;}
-    public int? EntryId {get;set;}
-    public int? Edition {get;set;}
-    public int? Revision {get;set;}
-    public string Channel {get;set;}="API";
-    public string Method {get;set;}="";
-    public string? ClientAddress {get;set;}
+    [MaxLength(32)] public string Category { get; set; } = "";
+    [MaxLength(100)] public string? RecordNumber { get; set; }
+    public int? EntryId { get; set; }
+    public int? Edition { get; set; }
+    public int? Revision { get; set; }
+    public string Channel { get; set; } = "API";
+    public string Method { get; set; } = "";
+    public string? ClientAddress { get; set; }
     public int? ActorId { get; set; }
     public string Actor { get; set; } = "";
     public string Role { get; set; } = "";
@@ -230,12 +230,14 @@ public class Leaf : Versioned
     public string Native { get; set; } = "";
     public string Machine { get; set; } = "";
     public string? Correction { get; set; }
+    public string? CorrectionBoxes { get; set; }
+    public bool RecognitionFailed { get; set; }
     public string Boxes { get; set; } = "[]";
     public string NativeBoxes { get; set; } = "[]";
     public string Review { get; set; } = "Pending";
     public double Confidence { get; set; }
 }
-[Index(nameof(AssetId),nameof(Page),nameof(Id))]
+[Index(nameof(AssetId), nameof(Page), nameof(Id))]
 public class TextRevision : Row
 {
     public int AssetId { get; set; }
@@ -246,14 +248,14 @@ public class TextRevision : Row
     public string Text { get; set; } = "";
     public string Boxes { get; set; } = "[]";
 }
-[Index(nameof(AssetId),IsUnique=true)]
+[Index(nameof(AssetId), IsUnique = true)]
 public class LayoutDraft : Versioned
 {
-    public int AssetId {get;set;}
-    public string Layout {get;set;}="[]";
-    public string Undo {get;set;}="";
-    public string Redo {get;set;}="";
-    public int Editor {get;set;}
+    public int AssetId { get; set; }
+    public string Layout { get; set; } = "[]";
+    public string Undo { get; set; } = "";
+    public string Redo { get; set; } = "";
+    public int Editor { get; set; }
 }
 public class Batch : Versioned
 {
@@ -357,12 +359,12 @@ public class Db(DbContextOptions<Db> options) : DbContext(options)
         Link<Entry, Batch>("BatchId"); Link<Entry, Place>("Shelf"); Link<Entry, Staff>("Maker");
         Link<Batch, Staff>("Operator"); Link<Batch, Master>("Institution"); Link<Notice, Staff>("StaffId");
         Link<Place, Place>("Parent"); Link<Receipt, Employee>("EmployeeId"); Link<Line, Entry>("EntryId"); Link<Delivery, Entry>("EntryId");
-        Link<TextRevision,Asset>("AssetId"); Link<Asset,Asset>("ParentId");
-        Link<LayoutDraft,Asset>("AssetId");
+        Link<TextRevision, Asset>("AssetId"); Link<Asset, Asset>("ParentId");
+        Link<LayoutDraft, Asset>("AssetId");
         foreach (var e in b.Model.GetEntityTypes()) foreach (var fk in e.GetForeignKeys()) fk.DeleteBehavior = DeleteBehavior.NoAction;
-        b.Entity<Audit>().HasIndex(x=>new{x.Category,x.Id});b.Entity<Audit>().HasIndex(x=>new{x.EntryId,x.Id});
+        b.Entity<Audit>().HasIndex(x => new { x.Category, x.Id }); b.Entity<Audit>().HasIndex(x => new { x.EntryId, x.Id });
         b.Entity<Audit>().ToTable("Audit", x => x.UseSqlOutputClause(false));
-        b.Entity<TextRevision>().ToTable("TextRevisions", x=>x.UseSqlOutputClause(false));
+        b.Entity<TextRevision>().ToTable("TextRevisions", x => x.UseSqlOutputClause(false));
         b.Entity<Change>().ToTable("Changes", x => x.UseSqlOutputClause(false));
         b.Entity<Operation>().ToTable("Operations", x => x.UseSqlOutputClause(false));
         b.Entity<Entry>().ToTable("Records", x => x.UseSqlOutputClause(false));

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import {captureEvent} from './captureEvents'
-import PageStrip,{reordered} from './PageStrip'
+import { persist, restore } from './drafts';
+import { captureEvent } from './captureEvents';
+import PageStrip, { reordered } from './PageStrip';
 import { Link } from 'react-router-dom';
 import { Camera, RotateCw, ArrowUp, ArrowDown, Copy, Trash2, Undo } from 'lucide-react';
 import {
@@ -93,7 +94,15 @@ function CameraInput({ add }: { add: (files: Blob[]) => Promise<void> }) {
     </div>
   );
 }
-function Outline({ points, change, commit }: { points: Quad; change?: (p: Quad) => void; commit?:()=>void }) {
+function Outline({
+  points,
+  change,
+  commit,
+}: {
+  points: Quad;
+  change?: (p: Quad) => void;
+  commit?: () => void;
+}) {
   const drag = useRef(-1);
   return (
     <svg
@@ -111,7 +120,10 @@ function Outline({ points, change, commit }: { points: Quad; change?: (p: Quad) 
         ];
         change(next);
       }}
-      onPointerUp={() => {if(drag.current>=0)commit?.();drag.current=-1}}
+      onPointerUp={() => {
+        if (drag.current >= 0) commit?.();
+        drag.current = -1;
+      }}
       onPointerCancel={() => (drag.current = -1)}
     >
       <polygon points={points.map((p) => p.map((n) => n * 100).join(',')).join(' ')} />
@@ -159,8 +171,50 @@ function Studio({ r }: { r: Detail }) {
     [show, camera] = useState(false);
   const [preview, render] = useState(''),
     [error, fail] = useState(''),
-    [retake, replace] = useState(false),[insert,inserting]=useState(false);
-  const log=(action:string,pos=index+1,destination?:number,count=pages.length)=>captureEvent(user.id,r.id,action,pos,count,destination)
+    [retake, replace] = useState(false),
+    [insert, inserting] = useState(false);
+  const [ready, loaded] = useState(false),
+    [stored, acknowledge] = useState(false);
+  const [snapshot, remember] = useState({ version: r.version, batchId: r.batchId });
+  const conflict =
+    pages.length > 0 && (snapshot.version !== r.version || snapshot.batchId !== r.batchId);
+  useEffect(() => {
+    let active = true;
+    void restore(user.id, r.id)
+      .then((draft) => {
+        if (!active) {
+          draft?.pages.forEach((p) => URL.revokeObjectURL(p.view));
+          return;
+        }
+        if (draft) {
+          urls.current.push(...draft.pages.map((p) => p.view));
+          set(draft.pages);
+          remember({ version: draft.version, batchId: draft.batchId });
+        }
+        loaded(true);
+      })
+      .catch((e) => fail(message(e)));
+    return () => {
+      active = false;
+    };
+  }, [user.id, r.id]);
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    acknowledge(false);
+    void persist(user.id, r.id, snapshot.version, snapshot.batchId, pages)
+      .then(() => {
+        if (active) acknowledge(true);
+      })
+      .catch((e) => {
+        if (active) fail(message(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [pages, ready, snapshot, r.id, user.id]);
+  const log = (action: string, pos = index + 1, destination?: number, count = pages.length) =>
+    captureEvent(user.id, r.id, action, pos, count, destination);
   const current = pages[index],
     urls = useRef<string[]>([]);
   const map = catalog.masters.some((m) => m.id === r.size && m.code === 'A0');
@@ -183,14 +237,14 @@ function Studio({ r }: { r: Detail }) {
     };
   }, [current]);
   useEffect(() => {
-    if (!pages.length) return;
+    if (!pages.length || stored) return;
     const prevent = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = true;
     };
     window.addEventListener('beforeunload', prevent);
     return () => window.removeEventListener('beforeunload', prevent);
-  }, [pages.length]);
+  }, [pages.length, stored]);
   async function add(files: Blob[]) {
     fail('');
     try {
@@ -205,7 +259,10 @@ function Studio({ r }: { r: Detail }) {
           try {
             for (let p = 1; p <= pdf.numPages; p++) {
               const page = await pdf.getPage(p);
-              const viewport = page.getViewport({ scale: 2 }),
+              const base = page.getViewport({ scale: 1 });
+              const viewport = page.getViewport({
+                  scale: Math.min(2, 2600 / Math.max(base.width, base.height)),
+                }),
                 ctx = surface(viewport.width, viewport.height);
               await page.render({ canvas: ctx.canvas, viewport }).promise;
               scans.push({
@@ -224,12 +281,21 @@ function Studio({ r }: { r: Detail }) {
       if (retake && current) {
         list.splice(index, 1, ...scans);
         replace(false);
-      } else if(insert&&current){list.splice(index,0,...scans);inserting(false);
+      } else if (insert && current) {
+        list.splice(index, 0, ...scans);
+        inserting(false);
       } else {
         select(list.length);
         list.push(...scans);
       }
-      log(retake?'replace':insert?'insert':'import',retake||insert?index+1:pages.length+1,undefined,scans.length)
+      if (!pages.length) remember({ version: r.version, batchId: r.batchId });
+      acknowledge(false);
+      log(
+        retake ? 'replace' : insert ? 'insert' : 'import',
+        retake || insert ? index + 1 : pages.length + 1,
+        undefined,
+        scans.length,
+      );
       set(list);
       camera(false);
     } catch (e) {
@@ -237,17 +303,24 @@ function Studio({ r }: { r: Detail }) {
     }
   }
   function update(changes: Partial<Scan>) {
-    if(changes.mode||changes.turns!=null)log(changes.corners?'reset':changes.mode?'enhance':'rotate');
+    if (changes.mode || changes.turns != null)
+      log(changes.corners ? 'reset' : changes.mode ? 'enhance' : 'rotate');
     set(pages.map((p, i) => (i === index ? { ...p, ...changes } : p)));
   }
   function move(delta: number) {
     const list = [...pages];
     list.splice(index, 1);
     list.splice(index + delta, 0, current);
-    log('move',index+1,index+delta+1);
+    log('move', index + 1, index + delta + 1);
     set(list);
     select(index + delta);
   }
+  if (!ready)
+    return error ? (
+      <ErrorBox error={error} />
+    ) : (
+      <div className="skeleton">{t('Opening encrypted draft…', 'सुरक्षित प्रारूप खुल रहा है…')}</div>
+    );
   if (map)
     return (
       <Link to={'/maps/' + r.id}>
@@ -266,6 +339,13 @@ function Studio({ r }: { r: Detail }) {
           </b>
         </div>
         <div className="row">
+          {pages.length > 0 && (
+            <small>
+              {stored
+                ? t('Draft stored on this device', 'प्रारूप इस डिवाइस पर सहेजा गया')
+                : t('Saving draft…', 'सहेजा जा रहा है…')}
+            </small>
+          )}
           <Button onClick={() => camera(!show)}>
             <Camera />
             {t('Camera', 'कैमरा')}
@@ -287,15 +367,100 @@ function Studio({ r }: { r: Detail }) {
             )}
           </Tip>
         </div>
-        {current&&<div className="row"><Button variant={insert?'soft':'outline'} onClick={()=>{inserting(!insert);replace(false)}}>{t('Insert before','पहले जोड़ें')}</Button><Button variant={retake?'soft':'outline'} onClick={()=>{replace(!retake);inserting(false)}}>{t('Replace from file','फ़ाइल से बदलें')}</Button>{insert&&<small>{t('Next import goes before this page.','अगला आयात इस पृष्ठ से पहले होगा।')}</small>}</div>}
+        {current && (
+          <div className="row">
+            <Button
+              variant={insert ? 'soft' : 'outline'}
+              onClick={() => {
+                inserting(!insert);
+                replace(false);
+              }}
+            >
+              {t('Insert before', 'पहले जोड़ें')}
+            </Button>
+            <Button
+              variant={retake ? 'soft' : 'outline'}
+              onClick={() => {
+                replace(!retake);
+                inserting(false);
+              }}
+            >
+              {t('Replace from file', 'फ़ाइल से बदलें')}
+            </Button>
+            {insert && (
+              <small>
+                {t('Next import goes before this page.', 'अगला आयात इस पृष्ठ से पहले होगा।')}
+              </small>
+            )}
+          </div>
+        )}
         {retake && (
           <p>{t('Next capture replaces the selected page.', 'अगली फ़ोटो चुना गया पृष्ठ बदलेगी।')}</p>
+        )}
+        {conflict && (
+          <div className="warningbar stack">
+            <p>
+              {t(
+                'The assignment or record changed. Review it before using this draft.',
+                'कार्य या अभिलेख बदल गया है। इस प्रारूप का उपयोग करने से पहले जाँचें।',
+              )}
+            </p>
+            <div className="row">
+              {r.batchId === snapshot.batchId && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        t(
+                          'Use these pages with the latest record revision?',
+                          'इन पृष्ठों को नवीनतम संस्करण में उपयोग करें?',
+                        ),
+                      )
+                    )
+                      remember({ version: r.version, batchId: r.batchId });
+                  }}
+                >
+                  {t('Use latest revision', 'नवीनतम संस्करण')}
+                </Button>
+              )}
+              <Button
+                variant="danger"
+                onClick={() => {
+                  if (confirm(t('Discard the saved pages?', 'सहेजे गए पृष्ठ हटाएँ?'))) {
+                    set([]);
+                    select(0);
+                  }
+                }}
+              >
+                {t('Discard draft', 'प्रारूप हटाएँ')}
+              </Button>
+            </div>
+          </div>
         )}
         {show && <CameraInput add={add} />}
         {error && <ErrorBox error={error} />}
         {current && (
           <>
-            <PageStrip pages={pages} index={index} select={select} id={p=>p.id} move={(from,to)=>{log('move',from+1,to+1);set(reordered(pages,from,to));select(to)}} render={p=><img draggable={false} src={p.view} alt="" style={{transform:'rotate('+(p.turns*90)+'deg)'}}/>}/>
+            <PageStrip
+              pages={pages}
+              index={index}
+              select={select}
+              id={(p) => p.id}
+              move={(from, to) => {
+                log('move', from + 1, to + 1);
+                set(reordered(pages, from, to));
+                select(to);
+              }}
+              render={(p) => (
+                <img
+                  draggable={false}
+                  src={p.view}
+                  alt=""
+                  style={{ transform: 'rotate(' + p.turns * 90 + 'deg)' }}
+                />
+              )}
+            />
             <div className="row">
               <Button
                 variant="outline"
@@ -323,7 +488,8 @@ function Studio({ r }: { r: Detail }) {
                   const list = [...pages];
                   list.splice(index + 1, 0, { ...current, id: crypto.randomUUID() });
                   set(list);
-                  log('duplicate');select(index + 1);
+                  log('duplicate');
+                  select(index + 1);
                 }}
               >
                 <Copy />
@@ -339,7 +505,8 @@ function Studio({ r }: { r: Detail }) {
               <Button
                 variant="outline"
                 onClick={() => {
-                  inserting(false);replace(!retake);
+                  inserting(false);
+                  replace(!retake);
                   camera(!retake);
                 }}
               >
@@ -349,7 +516,8 @@ function Studio({ r }: { r: Detail }) {
                 variant="ghost"
                 onClick={() => {
                   if (confirm(t('Remove this page?', 'पृष्ठ हटाएँ?'))) {
-                    log('remove');set(pages.filter((_, i) => i !== index));
+                    log('remove');
+                    set(pages.filter((_, i) => i !== index));
                     select(Math.max(0, index - 1));
                   }
                 }}
@@ -361,7 +529,11 @@ function Studio({ r }: { r: Detail }) {
             <div className="grid2">
               <div className="camera">
                 <img src={current.view} alt={t('Original', 'मूल')} />
-                <Outline points={current.corners} commit={()=>log('crop')} change={(corners) => update({ corners })} />
+                <Outline
+                  points={current.corners}
+                  commit={() => log('crop')}
+                  change={(corners) => update({ corners })}
+                />
               </div>
               <div className="stack">
                 <Select
@@ -379,6 +551,7 @@ function Studio({ r }: { r: Detail }) {
               </div>
             </div>
             <Form
+              disabled={conflict || !stored}
               action={t('Build PDF and queue upload', 'PDF बनाएँ और अपलोड करें')}
               submit={async (d) => {
                 const { PDFDocument } = await import('pdf-lib'),
@@ -416,7 +589,9 @@ function Studio({ r }: { r: Detail }) {
                     pages.map(({ id, corners, mode, turns }) => ({ id, corners, mode, turns })),
                   ),
                 );
-                log('compose');set([]);
+                log('compose');
+                await persist(user.id, r.id, snapshot.version, snapshot.batchId, []);
+                set([]);
                 select(0);
               }}
             >
