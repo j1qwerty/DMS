@@ -1,6 +1,6 @@
 # Document Management System (DMS) — Software Requirements Specification
 
-Version: 1.0-draft | Review date: 2026-12-14 | Branch: v2c
+Version: 1.0 | Review date: 2026-12-14 | Branch: v2c
 
 Baseline: [3a3f8891d5a77efc487ed1e53b743f0511c16f41](https://github.com/j1qwerty/DMS/commit/3a3f8891d5a77efc487ed1e53b743f0511c16f41), 2026-12-11 14:44 IST, `fix(api): recognize legacy machine OCR on rerun`. This is the newest head among the five branches inspected. This SRS separates existing source behavior from newly requested requirements; it does not certify deployment or test success. Requirements expressed as SHALL are target behavior. Current implementation evidence is indexed separately below and in the companion traceability matrix. The owner's 2026-12-14 requirements override historical plans where they conflict.
 
@@ -205,4 +205,105 @@ Each work item: read baseline + traceability row, implement smallest vertical sl
 
 - Pass 1: branch heads, latest commit diff, repository tree, README, AGENTS, overview, scope, architecture, data model, security, barcode switch and OCR docs inspected; conflicts recorded.
 - Pass 2: domain enums/entities, DbContext, identity/auth/session, permission and feature services, record/operations/document/verification controllers, frontend routes/types/settings, reports and startup configuration inspected; target requirements drafted.
-- Pending: detailed source and document reconciliation, additional status/route evidence and clause-level implementation matrix. No fresh runtime test claim.
+- See §21–22 for the subsequent source and documentation reconciliation. No fresh runtime test claim.
+
+
+## 21. Baseline screen and action inventory (revisit)
+
+This section records existing navigation, not proposed routes. Names/guards are from `record-room-frontend/src/App.tsx`. Main user journeys remain in §6–16. Use the source permission keys until a reviewed migration replaces them.
+
+| Current screen / route | Current read guard / feature | Existing actions and handoff | Target change |
+|---|---|---|---|
+| Login /login | Public | Username/password; demo mobile/recovery paths; store session, resolve protected deep link | First-login password change, refresh, idle, lockout |
+| Documents /files (home) | files.view | Paginated register, filters, view, create if permitted, actions by grant | New record lifecycle, templates, batch and verification status |
+| New /files/new | files.create | Validate input, generate identity, optional attachment/import, optional shelf | Number allocation independent of barcode, master-driven forms, Letter and strict A0 |
+| File details /files/:fileId and /details | files.view | Metadata, physical details/history, e-office reference, tabs | General authorized edit, versioned metadata, record history |
+| Document /preview and /scan | files.view | Attachment/derivative version selection, preview, open/download, page text | Distinct download permission, record verification binding |
+| OCR /ocr | files.view | Attachment or workspace source, read persisted OCR, rerun and correct with upload grant | Retain source identity, no rerun on read, bilingual UI |
+| Studio /studio | files.view + studio.use | PDF import, page manipulation, OCR, enhancement, build and compression | Preserve original and accepted PDF; gate capture/review mutations separately |
+| File Map /map, /maps and /admin/maps | files.view + maps | Versioned map scan/import/preview | A0 strict server and UI validation; ordinary sizes remain documents |
+| Search /search | files.view | Query/filter/page, detail navigation | Institution, affiliation, date/user/template field filters |
+| Overview /overview | Route commented out | Dashboard component and API exist | Restore accessible route and scoped lifecycle cards |
+| Digitization /digitization | digitization.view | Worklist, batches-like views and custody tab; jump to record/Studio/review | Actual durable batch assignment; new record states |
+| Review /review and /review/:fileId | digitization.view (decisions separately guarded) | Group by record, inspect page/derivative, approve/reject | Record-level maker-checker, mandatory rework reason, no self-approval |
+| /custody | redirects to digitization?tab=custody | Intake, reconciliation, partial return and sign-off | Preserve independent custody history |
+| Rooms /rooms, /rooms/:roomId | locations.view + recordRoom | Browse hierarchy and shelf occupancy, manage if permitted | No dependency for digital creation; preserve physical IDs |
+| Issue /issue | issue.issue OR issue.return | Desk search/scan, borrower/receipt, issue/return | Work without barcode; split read/write grants |
+| Return /return | issue.return | Return selected receipt lines | Support partial returns; protect custody state |
+| Movement /movement | issue.issue OR issue.return | History and filters | Separate read permission/scope |
+| Barcode /barcodes | barcodes.print OR files.view + barcode | Labels and print jobs | Entire capability invisible when off; view/print distinct |
+| Scan /scan | digitization.upload + barcode | Barcode validation/lookup | Not mobile document capture; disable only barcode scanner |
+| Reports /reports | reports.view | Definitions, results, CSV export (reports.export) | XLSX/PDF, operational filters and job status |
+| Settings /settings | authenticated; controls restricted | Interface, feature visibility, OCR engine, deployment card | Super Admin controls, typed DB settings and policy |
+| Support /support | support | Support/inquiries | Keep optional; distinct scope/actions |
+| Admin Users /admin/users | users.view | User create/edit/delete, editable existing matrix | Dynamic roles, lock/unlock/reset, protected admins |
+| Admin Employees /admin/employees | employees.view | Directory CRUD | Preserve employee/user separation, scope and PII |
+| Admin Departments /admin/departments | employees.view | Department CRUD | Master references, bilingual labels and safe deactivation |
+| Admin Locations /admin/locations | locations.view + recordRoom | Location configuration | Optional physical module |
+| Admin Bulk Import /admin/bulk-import | files.bulkImport | Validate/commit, row errors and history | Map/record/template/master validation, idempotency |
+| Admin Audit /admin/audit | audit.view | Audit, file views, login history, filters | Append-only mandatory audit, paginated full scope, export |
+| Proposed new routes | not current | Roles/Master/Batch/Mobile capture/Verification/e-Office settings & queue | Add only when required grants and APIs exist; integrate current screens to avoid duplicates |
+
+### 21.1 Current data and asynchronous states
+
+| Dimension | Current source state | Trigger / notes |
+|---|---|---|
+| Physical record | Available, Issued, UnderDigitization, Missing, Archived | Separate from new FR-05 status; new migration must not reinterpret these as digitization progress |
+| Issue receipt | Issued, Returned, Overdue, PartiallyReturned | Overdue sweep updates eligible receipts; file lines independently returned |
+| Scan page | PendingReview, Approved, Rejected, Duplicate, Active, Processing | New logical page pending; versioned duplicate possible; upload marks Processing; worker resolves; review uses expected workspace revision; approval/rejection distinct from PDF review |
+| Approved scan | Approved / Active | OCR text and image edits blocked; approved removal currently Admin only; target tighter protected permissions and preservation |
+| Map page | PendingReview, Approved, Duplicate etc. (PageStatus) | Add/replace version, approved prior rows marked Duplicate by existing service; current AddMapAsync does not verify A0 category |
+| Derivative | Pending approval plus approved/rejected outcome | Build/Compress creates separate deliverable, preflight exact source, reviewer approves/rejects; no record-level Verified implication |
+| Attachment OCR | Queued, Running, Completed, Failed | DocumentOcrJob tracks page counts/outcomes, attempts, heartbeat, selected engine/language/model, revision |
+| Scan OCR | Queued, Running, Completed, Failed | Selected original/processed source revision; correction conflict protection |
+| Studio PDF import | Requested, Queued, Running, Completed, Failed | Append or Replace, durable raster checkpoints; replace staged until safe publication; heartbeat/failure cleanup |
+| Barcode jobs | Queued, Printed, Cancelled | Printed cannot cancel; gated by barcode |
+| Login | Success, Failed, SignedOut | Existing LoginHistory row stores session attribution/logout, distinct from immutable audit |
+| Room/storage/employee | See §16 | Active ancestor checks; inactive locations cannot accept files |
+
+### 21.2 Current service workflows (revisit code)
+
+1. Register: `FilesService.ValidateCreateAsync` checks required barcode when enabled, RF grammar/duplicate, e-Office reference length and active location ancestors. `CreateAsync` allocates a legacy barcode if absent, writes FileNumber = barcode and defaults A0 to Map unless explicit kind supplied. DB unique Barcode protects identity; FileNumber not unique by schema. Keep validation and persistence transactional; add independent record number and master-driven edit (FE-32/BE-10B).
+2. Attachment: `RecordFileDocumentsController` POST validates upload; original stored private with generated key/checksum/version, optional Studio import and background OCR. GET lists/version content and OCR snapshot; PUT page correction and POST jobs are separate from reader. On failure keep previous accepted bytes/text. Jobs must be scoped to exact record/document/version.
+3. Scan: `FileScansService.AddAsync/AddDocumentAsync` validates page >=1 and allowed size, persists a new version or fills empty row, marks Processing when bytes saved, records idempotency receipt. `SaveOcrTextAsync` denies edits to Approved/Active; `ReviewAsync` requires workspace revision and rejection note. `ScanStudioService` validates complete order membership, source/workspace revisions and lock before reorder/replace/reset/enhance. Build creates derivative with immutable lineage. Do not bypass approval by editing or deleting source.
+4. Physical: `IssuesService`, `CustodyService`, `LocationsService` and `FileRefs` retain exact lookup and atomic operations. `RecordRoomJobs.MarkOverdueReceiptsAsync` updates receipt state. Rework and delivery must not automatically change issue or custody state.
+5. Search: `FilesService.ListAsync` filters/paginates on SQL; prefix identifier match ranked first; OCR source and latest-version rules require regression against gap BE-06. No configurable indexed metadata table yet.
+6. Audit: **Confirmed blocker** `Infrastructure/Jobs/RecordRoomJobs.cs::PruneOldAuditAsync` explicitly selects old Audit rows and calls `db.Audit.RemoveRange(audit)`; Program.cs schedules audit retention. `DocumentAccessAudit.RecordAsync` checks recent rows and treats audit errors as nonfatal. This conflicts with per-action immutable audit. Keep current deployment data, replace prune with approved non-destructive retention, and define fail-closed or durable audit-outbox policy for protected actions.
+7. Dashboard: `ReadService.DashboardStatsAsync` caches 30s; counts issued/overdue/borrowers, scan PendingReview/Approved, total and mapped records. Activity is cached movement events (20s), not all actions. Real-time invalidation exists; new lifecycle/batch counts require new data and permission-filtered queries.
+8. Map: `UploadsService.AddMapAsync` resolves file reference, validates page/name/size, versions rows and marks older approved duplicates; upload fills scan-less row or creates new version; delete removes row and audits. No explicit A0 check observed in this method. `PrivateDocumentStore` currently allows PDF/JPEG/PNG/GIF, signature checks, 48 MiB hard clamp; TIFF not accepted. Add allowlist + TIFF processing and verify native preview conversion.
+9. Current bulk import and barcode services are separate from target capture batch and delivery queue; reuse idempotency and validation patterns, not status/model semantics.
+
+### 21.3 Existing API groups and explicit current limitations
+
+Prefixes below are actual controller routes; consult Swagger and controller source for complete parameters. Proposed operations in §3–15 are not existing endpoints.
+
+| Prefix | Observed operations / policy |
+|---|---|
+| /api/auth | POST login, otp/request, otp/verify, pin, recovery/request, recovery/complete, logout; GET me; no refresh or change-password route in AuthController |
+| /api/config | GET safe config; GET/PUT features (users.view/edit), PUT ocr-engine (fixed Admin) |
+| /api/permissions | GET matrix (users.view), PUT {role}/{permission} (users.edit); no role CRUD |
+| /api/files | GET list/departments/count/by-shelf summary/{id}/by-barcode; POST validate/create/relocate; PUT e-office-reference; DELETE {id}; general metadata update not present |
+| /api/files/{fileId}/documents | GET list/content/ocr/ocr snapshot, import/OCR jobs by latest/id and failed import list; POST upload/import jobs/ocr/jobs; PUT ocr/{pageNo}; DELETE document; view/upload/edit policies |
+| /api/files/{fileId}/pdf | GET list, preflight, content; POST build and derivative review; DELETE derivative; alias /api/derivatives/{id}/review/content |
+| /api/digitization | GET worklist/review-queue with digitization.view |
+| /api/issues | GET list/borrowers/overdue/next-receipt-number/detail; POST issue/return with action policies; several reads authenticated-only in controller |
+| /api/movements | GET list/page/file history; individual policies need review |
+| /api/dashboard | GET stats/activity; existing authenticated reads |
+| /api/custody | GET list/returns; POST intake/reconcile/sign-off/return with review policy |
+| /api/audit | GET logs/file-views/login-history/actors; audit.view plus file-view policy |
+| /api/users, /api/employees | GET list, POST create, PUT update, DELETE; employee GET detail/departments; roles still enum |
+| /api/admin/maintenance | POST attachment-ocr-sidecars/backfill (fixed Admin) |
+
+Other existing controller groups for locations, content/maps/barcodes/reports, compression and departments must be kept in Swagger inventory. Do not infer coverage from route names. Future contract needs record lifecycle, role CRUD, session refresh/password policy, status/master/template CRUD, batch assignments, resumable upload protocol, record verification and e-office delivery endpoints.
+
+## 22. Reconciliation of prior documentation and acceptance
+
+The historical PRD contains earlier target entities, more extensive physical hierarchy, AI search and design options. It remains source context, not evidence of implemented features. Historical plans have conflicting claims (frontend-only, fixed RF number, barcode default on, outdated role and status definitions). This SRS supersedes these for the new target. The 2026-12-10 GAP-IMPLEMENTATION-STATUS and MANUAL-TEST-PLAN report API 267 pass/2 skip, SQL smoke 362/362, live API contracts 24/24, frontend 258 pass/30 skip and both builds passing for core code at `025f914`; this is prior recorded evidence, not a fresh run or certification of the later OCR fix. No browser acceptance was reported. Full 53-task tracker still has 3 done, 5 build-pass, 45 partial; preserve those independent IDs and status. User's new requirements explicitly reopen bilingual UI (N9/FE-26) and audited metadata edits (N11/FE-32/BE-10B) for requirements planning; unrelated N1–N11 proposals remain deferred, not blanket approved.
+
+See [SRS traceability matrix](SRS-TRACEABILITY.md) for item-by-item status, exact code paths, priority, dependencies and acceptance checks. See [documentation index](README.md) for active and historical documentation. The source tree for docs/docs-og is protected and was not modified. Its binary originals were inventoried but not content-extracted; original proposal wording beyond the owner-provided clauses is not independently certified here.
+
+### 22.1 Review log, continuation
+
+- Pass 3: revisited gap reports, checkpoint status, manual plan, historical PRD/roadmap, deployment and backup documents, legacy ignore docs and design skills. Verified documented test limits and deferred feature boundaries.
+- Pass 4: revisited source for audit pruning, document-access deduplication, storage formats/limits, map validation, dashboard counters, scan review, Studio mutation guards and queue states. Added concrete blockers and current screen/API inventory.
+- Static review limitations: repository file tree enumerated and targeted source/document passages inspected, not a full line-by-line review of every large file, test or binary. No local clone/build available in this session. Unknowns explicitly marked in traceability; finish runtime acceptance and full source review before release.
