@@ -19,7 +19,9 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
 });
 var secret = builder.Configuration["SigningKey"] ?? "";
-if (secret.Length < 40) throw new InvalidOperationException("Provision a random SigningKey of at least 40 characters.");
+if (secret.Length < 40 && builder.Environment.IsDevelopment())
+    secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+if (secret.Length < 40) throw new InvalidOperationException("Provision a random SigningKey of at least 40 characters outside Development.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.MapInboundClaims = false;

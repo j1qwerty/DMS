@@ -12,11 +12,6 @@ dotnet restore --locked-mode
 $env:ASPNETCORE_ENVIRONMENT='Development'
 $env:ConnectionStrings__Dms='Server=localhost;Database=FreshDms;Integrated Security=true;TrustServerCertificate=true'
 $env:Vault=Join-Path $env:LOCALAPPDATA FreshDms
-$keyBytes=New-Object byte[] 48
-$rng=[Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($keyBytes)
-$rng.Dispose()
-$env:SigningKey=[Convert]::ToBase64String($keyBytes)
 $env:EnableDemoAccounts='true'
 $env:BootstrapLogin='superadmin'
 $env:BootstrapPassword='Bootstrap@123'
@@ -25,7 +20,7 @@ Remove-Item Env:BootstrapPassword
 dotnet run --no-launch-profile --urls http://127.0.0.1:5299
 ```
 
-For an already installed local catalog, do not run `--init` again. Reuse the same signing key, enable the demo-account setting, and start the API normally. The instance-based random generator above works on PowerShell/.NET versions that do not provide the newer static `GetBytes` or `Fill` methods. Enter PowerShell commands one line at a time without a trailing backslash.
+For an already installed local catalog, do not run `--init` again. Set `ASPNETCORE_ENVIRONMENT` to `Development`, enable demo accounts if wanted, and start the API normally. In Development the API creates a random signing key automatically; sessions are invalidated when the API restarts. Other environments require a persistent `SigningKey` of at least 40 characters. Enter PowerShell commands one line at a time without a trailing backslash.
 
 Run the installer once on an empty database. It creates the base schema and a separate bootstrap Super Admin who changes their password at first sign-in. Then leave the API running and start Vite from `web/` with `pnpm dev`. Open [the sign-in screen](http://localhost:5173/). If Vite shows `ECONNREFUSED` for `/api/demo-accounts`, wait for the API to report that it is listening on port 5299 and click **Retry** on the login page.
 
