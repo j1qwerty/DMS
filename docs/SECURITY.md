@@ -1,5 +1,0 @@
-# Security — current baseline and target
-
-Authoritative requirements: [SRS §§3–4, 14, 17–18](SRS.md), [traceability](SRS-TRACEABILITY.md). Original notes (including rate limiter configuration) remain [stale/SECURITY.md](stale/SECURITY.md).
-
-Current source has salted password hashing, JWT, active/open session validation, permission policies and grant revision, private file storage and signature/checksum validation, rate limiting, demo-auth isolation and audit writer. These are not certification of production configuration. The audit pruning job deletes old rows; current document audit deduplication/nonfatal writes conflict with every-action immutable logging. Mandatory P0 changes: append-only protected audit, dynamic roles/action/scope, password policy/first login/lockout/refresh/idle, HTTPS-only production, safe secret management, negative API/realtime tests, upload validation and OWASP Top 10 review. Never put production secrets in docs or client. Use [production checklist](../dotnet-api/PRODUCTION-DEPENDENCY-CHECKLIST.md) and [restore runbook](PRODUCTION-BACKUP-RESTORE-RUNBOOK.md); verify target Windows deployment separately.
