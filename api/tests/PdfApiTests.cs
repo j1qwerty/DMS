@@ -20,7 +20,7 @@ public sealed class PdfApiTests
     }
 
     static object FinishBody(JsonElement record, Guid key, byte[] bytes, string name = "upload.pdf",
-        string mime = "application/pdf") => new
+        string mime = "application/pdf", int? replaces = null) => new
     {
         name,
         mime,
@@ -29,7 +29,8 @@ public sealed class PdfApiTests
         version = ApiTestHost.Int(record, "version"),
         batchId = record.GetProperty("batchId").ValueKind == JsonValueKind.Null
             ? (int?)null : ApiTestHost.Int(record, "batchId"),
-        request = key
+        request = key,
+        replaces
     };
 
     [Fact]
@@ -87,13 +88,19 @@ public sealed class PdfApiTests
     {
         using var client = ApiTestHost.NewClient();
         await ApiTestHost.SignIn(client, "maker", "Maker@123");
+        using var downloader = ApiTestHost.NewClient();
+        await ApiTestHost.SignIn(downloader, "demo-admin", "Admin@123");
         var record = await ApiTestHost.Sample(client, RecordNumber);
         var recordId = ApiTestHost.Int(record);
-        var bytes = await client.GetByteArrayAsync($"/api/files/{ApiTestHost.Int(record, "first")}/preview");
+        var bytes = await downloader.GetByteArrayAsync(
+            $"/api/files/{ApiTestHost.Int(record, "first")}/download");
         var firstKey = Guid.NewGuid();
         var secondKey = Guid.NewGuid();
+        var replacementKey = Guid.NewGuid();
         var firstPath = UploadPath(recordId, firstKey);
         var secondPath = UploadPath(recordId, secondKey);
+        var replacementPath = UploadPath(recordId, replacementKey);
+        var originalId = ApiTestHost.Int(record, "first");
         try
         {
             await PutChunk(client, firstPath, 0, bytes);
@@ -109,11 +116,25 @@ public sealed class PdfApiTests
             Assert.NotEqual(ApiTestHost.Int(first), ApiTestHost.Int(second));
             Assert.Equal(1, first.GetProperty("count").GetInt32());
             Assert.Equal(1, second.GetProperty("count").GetInt32());
+
+            await PutChunk(client, replacementPath, 0, bytes);
+            var beforeRejectedReplacement = await ApiTestHost.Read(
+                await client.GetAsync($"/api/records/{recordId}"));
+            await ApiTestHost.Read(await client.PostAsJsonAsync(replacementPath + "/finish",
+                FinishBody(beforeRejectedReplacement, replacementKey, bytes, "replacement.pdf",
+                    replaces: originalId)), HttpStatusCode.Conflict);
+            var afterRejectedReplacement = await ApiTestHost.Read(
+                await client.GetAsync($"/api/records/{recordId}"));
+            Assert.Equal(beforeRejectedReplacement.GetProperty("files").GetArrayLength(),
+                afterRejectedReplacement.GetProperty("files").GetArrayLength());
+            Assert.Equal(beforeRejectedReplacement.GetProperty("version").GetInt32(),
+                afterRejectedReplacement.GetProperty("version").GetInt32());
         }
         finally
         {
             await ApiTestHost.Read(await client.DeleteAsync(firstPath), HttpStatusCode.NoContent);
             await ApiTestHost.Read(await client.DeleteAsync(secondPath), HttpStatusCode.NoContent);
+            await ApiTestHost.Read(await client.DeleteAsync(replacementPath), HttpStatusCode.NoContent);
         }
     }
 
