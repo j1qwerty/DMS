@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Building2,
+  CheckCheck,
   ChevronRight,
   ExternalLink,
+  FileSearch,
   FolderOpen,
   Grid2x2,
   Layers,
@@ -13,9 +15,11 @@ import {
   Pencil,
   Plus,
   Search,
-  SlidersHorizontal,
+  SquarePen,
   Trash2,
+  UserRound,
   Warehouse,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -23,17 +27,20 @@ import {
   Badge,
   Button,
   DataTable,
+  ErrorBox,
   Field,
   Form,
   Header,
   History,
   Load,
+  MetricCard,
   Modal,
   Select,
   Timeline,
   fmt,
   message,
   number,
+  request,
   save,
   statusTone,
   t,
@@ -65,7 +72,8 @@ type PlaceDraft = Partial<Place> & {
 };
 type Receipt = {
   id: number;
-  employeeId: number;
+  employeeId: number | null;
+  borrower?: string;
   purpose: string;
   version: number;
   state: string;
@@ -82,7 +90,363 @@ type Lot = {
   actual: number | null;
   returned: number;
   signed: boolean;
+  employeeId?: number | null;
+  holder?: string;
 };
+type EmployeeRow = { id: number; name: string; department: number; state: string; version: number };
+export type PickedPerson =
+  | { mode: 'member'; id: number; name: string; department: number }
+  | { mode: 'custom'; name: string; department: number | '' };
+
+const personName = (p: PickedPerson | null) => (p ? p.name : '');
+
+function PersonPicker({
+  employees,
+  value,
+  onChange,
+  pickLabel = t('Borrower', 'प्राप्तकर्ता'),
+}: {
+  employees: EmployeeRow[] | undefined;
+  value: PickedPerson | null;
+  onChange: (v: PickedPerson | null) => void;
+  pickLabel?: string;
+}) {
+  const { choices, label } = useApp();
+  const [tab, setTab] = useState<'member' | 'custom'>(value?.mode ?? 'member');
+  const [query, setQuery] = useState('');
+  const [dept, setDept] = useState('');
+  const [state, setState] = useState('Active');
+  const [sort, setSort] = useState<'name-asc' | 'name-desc' | 'dept'>('name-asc');
+  const rows = (employees ?? [])
+    .filter((e) => (!dept || String(e.department) === dept) && (!state || e.state === state))
+    .filter((e) => {
+      const needle = query.trim().toLowerCase();
+      return !needle || e.name.toLowerCase().includes(needle);
+    })
+    .sort((a, b) =>
+      sort === 'name-asc'
+        ? a.name.localeCompare(b.name)
+        : sort === 'name-desc'
+          ? b.name.localeCompare(a.name)
+          : label(a.department).localeCompare(label(b.department)) || a.name.localeCompare(b.name),
+    );
+  const firstDept = Number(choices('Department')[0]?.[0]) || '';
+  return (
+    <div className="stack rr-picker">
+      {value && (
+        <div className="rr-picker-selected">
+          <span className="spread">
+            <span>
+              <b>{personName(value)}</b>
+              <small>
+                {value.department ? label(value.department) : t('No department', 'कोई विभाग नहीं')}
+                {value.mode === 'member'
+                  ? ' · ' + t('registered member', 'पंजीकृत सदस्य')
+                  : ' · ' + t('custom', 'अन्य')}
+              </small>
+            </span>
+            <Button
+              variant="ghost"
+              className="icon"
+              aria-label={t('Clear selection', 'चयन हटाएँ')}
+              onClick={() => onChange(null)}
+            >
+              <X size={14} />
+            </Button>
+          </span>
+        </div>
+      )}
+      <div className="tabs tabs-compact" role="tablist" aria-label={pickLabel}>
+        <button
+          role="tab"
+          aria-selected={tab === 'member'}
+          className={tab === 'member' ? 'active' : ''}
+          onClick={() => setTab('member')}
+        >
+          <UserRound size={15} />
+          {t('Registered member', 'पंजीकृत सदस्य')}
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === 'custom'}
+          className={tab === 'custom' ? 'active' : ''}
+          onClick={() => setTab('custom')}
+        >
+          <SquarePen size={15} />
+          {t('Custom name', 'अन्य नाम')}
+        </button>
+      </div>
+      {tab === 'member' ? (
+        <div className="stack rr-picker-list-wrap">
+          <div className="filters">
+            <div className="rr-search-box">
+              <Search size={15} />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('Search members…', 'सदस्य खोजें…')}
+                aria-label={t('Search members', 'सदस्य खोजें')}
+              />
+            </div>
+            <Select
+              aria-label={t('Department', 'विभाग')}
+              items={choices('Department')}
+              placeholder={t('All departments', 'सभी विभाग')}
+              value={dept}
+              onChange={(e) => setDept(e.target.value)}
+            />
+            <Select
+              aria-label={t('Member status', 'सदस्य स्थिति')}
+              items={[
+                ['Active', t('Active', 'सक्रिय')],
+                ['Inactive', t('Inactive', 'निष्क्रिय')],
+                ['Retired', t('Retired', 'सेवानिवृत्त')],
+                ['', t('Any status', 'कोई भी')],
+              ]}
+              value={state}
+              onChange={(e) => setState(e.target.value)}
+            />
+            <Select
+              aria-label={t('Sort', 'क्रम')}
+              items={[
+                ['name-asc', t('Name A→Z', 'नाम A→Z')],
+                ['name-desc', t('Name Z→A', 'नाम Z→A')],
+                ['dept', t('Department', 'विभाग')],
+              ]}
+              value={sort}
+              onChange={(e) => setSort(e.target.value as typeof sort)}
+            />
+          </div>
+          {employees === undefined ? (
+            <div className="skeleton" role="status">
+              {t('Loading members…', 'सदस्य लोड हो रहे हैं…')}
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="empty">
+              <UserRound />
+              {t('No members match. Use Custom name instead.', 'कोई सदस्य नहीं। अन्य नाम चुनें।')}
+            </div>
+          ) : (
+            <div className="rr-picker-list" role="listbox" aria-label={pickLabel}>
+              {rows.map((e) => (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={value?.mode === 'member' && value.id === e.id}
+                  key={e.id}
+                  className={
+                    'rr-picker-row' +
+                    (value?.mode === 'member' && value.id === e.id ? ' picked' : '')
+                  }
+                  onClick={() =>
+                    onChange({ mode: 'member', id: e.id, name: e.name, department: e.department })
+                  }
+                >
+                  <span>
+                    <b>{e.name}</b>
+                    <small>{label(e.department)}</small>
+                  </span>
+                  <Badge value={e.state} />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="stack">
+          <Field label={t('Name', 'नाम')}>
+            <input
+              value={value?.mode === 'custom' ? value.name : ''}
+              onChange={(e) =>
+                onChange({
+                  mode: 'custom',
+                  name: e.target.value,
+                  department: value?.mode === 'custom' ? value.department : firstDept,
+                })
+              }
+              placeholder={t('Name and department', 'नाम और विभाग')}
+            />
+          </Field>
+          <Field label={t('Department', 'विभाग')}>
+            <Select
+              items={choices('Department')}
+              placeholder={t('Select department', 'विभाग चुनें')}
+              value={value?.mode === 'custom' ? String(value.department ?? '') : ''}
+              onChange={(e) =>
+                onChange({
+                  mode: 'custom',
+                  name: value?.mode === 'custom' ? value.name : '',
+                  department: e.target.value ? Number(e.target.value) : '',
+                })
+              }
+            />
+          </Field>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type PickedRecord = {
+  id: number;
+  number: string;
+  title: string;
+  status: string;
+  physical: string | null;
+};
+
+function RecordSelect({
+  selected,
+  onAdd,
+  onClose,
+}: {
+  selected: PickedRecord[];
+  onAdd: (rows: PickedRecord[]) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [dept, setDept] = useState('');
+  const [availableOnly, setAvailableOnly] = useState(true);
+  const { choices } = useApp();
+  const search = new URLSearchParams({ take: '20', page: String(page) });
+  if (query.trim()) search.set('q', query.trim());
+  if (dept) search.set('department', dept);
+  const q = useRead<Page<PickedRecord>>('/records?' + search.toString());
+  const [picked, setPicked] = useState<number[]>(selected.map((r) => r.id));
+  const catalog = new Map(selected.map((r) => [r.id, r]));
+  for (const r of q.data?.items ?? []) catalog.set(r.id, r);
+  const rows = (q.data?.items ?? []).filter(
+    (r) => !availableOnly || r.physical == null || r.physical === 'Available',
+  );
+  const toggle = (id: number, on: boolean) =>
+    setPicked((prev) => (on ? [...new Set([...prev, id])] : prev.filter((v) => v !== id)));
+  const chosen = picked.map((id) => catalog.get(id)).filter((r): r is PickedRecord => !!r);
+  return (
+    <Modal title={t('Select files from the register', 'रजिस्टर से फ़ाइलें चुनें')} close={onClose} wide>
+      <div className="stack">
+        <div className="filters">
+          <div className="rr-search-box">
+            <Search size={15} />
+            <input
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(1);
+              }}
+              placeholder={t('Record number, title or file name…', 'अभिलेख संख्या, शीर्षक या फ़ाइल…')}
+              aria-label={t('Search records', 'अभिलेख खोजें')}
+            />
+          </div>
+          <Select
+            aria-label={t('Department', 'विभाग')}
+            items={choices('Department')}
+            placeholder={t('All departments', 'सभी विभाग')}
+            value={dept}
+            onChange={(e) => {
+              setDept(e.target.value);
+              setPage(1);
+            }}
+          />
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={availableOnly}
+              onChange={(e) => setAvailableOnly(e.target.checked)}
+            />
+            {t('Available to issue only', 'केवल जारी करने योग्य')}
+          </label>
+        </div>
+        <div className="rr-picker-list rr-register-list">
+          {q.isError ? (
+            <div className="empty">
+              <FileSearch />
+              {message(q.error)}
+            </div>
+          ) : q.data === undefined ? (
+            <div className="skeleton" role="status">
+              {t('Loading records…', 'अभिलेख लोड हो रहे हैं…')}
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="empty">
+              <FileSearch />
+              {t('No matching records.', 'कोई अभिलेख नहीं मिला।')}
+            </div>
+          ) : (
+            rows.map((r) => {
+              const on = picked.includes(r.id);
+              const unavailable = r.physical != null && r.physical !== 'Available';
+              return (
+                <label key={r.id} className={'rr-picker-row' + (on ? ' picked' : '')}>
+                  <span className="row">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={(e) => toggle(r.id, e.target.checked)}
+                    />
+                    <span>
+                      <b>{r.number}</b>
+                      <small>{r.title}</small>
+                      <small>
+                        {r.status} · {t('ID', 'आईडी')} {r.id}
+                        {unavailable ? ' · ' + r.physical : ''}
+                      </small>
+                    </span>
+                  </span>
+                  <Badge value={unavailable ? (r.physical ?? r.status) : r.status} />
+                </label>
+              );
+            })
+          )}
+        </div>
+        {q.data && (
+          <div className="spread">
+            <small>
+              {number((q.data.page - 1) * q.data.take + 1)}–
+              {number(Math.min(q.data.page * q.data.take, q.data.total))} / {number(q.data.total)}
+            </small>
+            <div className="row">
+              <Button
+                variant="outline"
+                disabled={q.data.page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                {t('Previous', 'पिछला')}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={q.data.page * q.data.take >= q.data.total}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                {t('Next', 'अगला')}
+              </Button>
+            </div>
+          </div>
+        )}
+        <div className="spread">
+          <small>
+            {chosen.length} {t('selected', 'चयनित')}
+          </small>
+          <div className="row">
+            <Button variant="outline" onClick={onClose}>
+              {t('Cancel', 'रद्द करें')}
+            </Button>
+            <Button
+              disabled={chosen.length === 0}
+              onClick={() => {
+                onAdd(chosen);
+                onClose();
+              }}
+            >
+              <CheckCheck size={15} />
+              {t('Add selected files', 'चयनित फ़ाइलें जोड़ें')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 function OccupancyBar({
   occupied,
@@ -110,7 +474,7 @@ function OccupancyBar({
             <small>{t('files · capacity unset', 'फ़ाइलें · क्षमता सेट नहीं')}</small>
           )}
         </span>
-        {capacity > 0 && <strong className={'occ-pct ' + tier}>{pct}%</strong>}
+        {capacity > 0 && <strong className={'occ-pct tier-' + tier}>{pct}%</strong>}
       </div>
       <div
         className="occ-track"
@@ -120,7 +484,7 @@ function OccupancyBar({
         aria-valuemax={100}
       >
         <div
-          className={'occ-fill ' + tier}
+          className={'occ-fill tier-' + tier}
           style={{ width: `${capacity > 0 ? Math.max(pct, occupied > 0 ? 4 : 0) : 0}%` }}
         />
       </div>
@@ -132,19 +496,19 @@ function SpinePreview({ node }: { node: RoomNode }) {
   const almirahs = node.children.flatMap((sec) => sec.children);
   if (!almirahs.length) {
     return (
-      <div className="room-spines empty-spines">
+      <div className="rr-spines empty-spines">
         <small>{t('No almirahs added yet', 'अभी कोई अलमारी नहीं जोड़ी गई')}</small>
       </div>
     );
   }
   return (
-    <div className="room-spines" aria-hidden="true">
+    <div className="rr-spines" aria-hidden="true">
       {almirahs.slice(0, 12).map((alm) => {
         const tier = occupancyTier(alm.pct, alm.capacity);
         const h = alm.capacity > 0 ? Math.max(22, alm.pct) : alm.occupied > 0 ? 35 : 16;
         return (
-          <div key={alm.place.id} className="room-spine-col" title={alm.place.name}>
-            <div className={'room-spine-bar ' + tier} style={{ height: `${h}%` }} />
+          <div key={alm.place.id} className="rr-spine-col" title={alm.place.name}>
+            <div className={'rr-spine-bar tier-' + tier} style={{ height: `${h}%` }} />
           </div>
         );
       })}
@@ -160,7 +524,6 @@ function LocationsPage() {
   const [item, setItem] = useState<PlaceDraft>();
   const [removing, setRemoving] = useState<RoomNode>();
   const [view, setView] = useState<'visual' | 'table'>('visual');
-  const [showFilters, setShowFilters] = useState(true);
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
@@ -229,42 +592,30 @@ function LocationsPage() {
           return (
             <>
               <div className="card rr-toolbar">
-                {showFilters ? (
-                  <div className="row grow">
-                    <div className="rr-search-box">
-                      <Search size={16} />
-                      <input
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder={t('Filter rooms, codes, shelves…', 'कक्ष, कोड, शेल्फ खोजें…')}
-                        aria-label={t('Filter locations', 'स्थान खोजें')}
-                      />
-                    </div>
-                    <Select
-                      aria-label={t('Department', 'विभाग')}
-                      items={choices('Department')}
-                      placeholder={t('All departments', 'सभी विभाग')}
-                      value={deptFilter}
-                      onChange={(e) => setDeptFilter(e.target.value)}
+                <div className="row grow">
+                  <div className="rr-search-box">
+                    <Search size={16} />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder={t('Filter rooms, codes, shelves…', 'कक्ष, कोड, शेल्फ खोजें…')}
+                      aria-label={t('Filter locations', 'स्थान खोजें')}
                     />
                   </div>
-                ) : (
-                  <small>
-                    {search || deptFilter
-                      ? t('Filters active', 'फ़िल्टर सक्रिय')
-                      : t('Filters hidden', 'फ़िल्टर छुपे')}
-                  </small>
-                )}
+                  <Select
+                    aria-label={t('Department', 'विभाग')}
+                    items={choices('Department')}
+                    placeholder={t('All departments', 'सभी विभाग')}
+                    value={deptFilter}
+                    onChange={(e) => setDeptFilter(e.target.value)}
+                  />
+                </div>
                 <div className="row">
-                  <Button
-                    variant={showFilters ? 'soft' : 'outline'}
-                    aria-expanded={showFilters}
-                    onClick={() => setShowFilters((v) => !v)}
+                  <div
+                    className="tabs tabs-compact"
+                    role="tablist"
+                    aria-label={t('View mode', 'दृश्य')}
                   >
-                    <SlidersHorizontal size={15} />
-                    {showFilters ? t('Hide filters', 'फ़िल्टर छुपाएँ') : t('Show filters', 'फ़िल्टर दिखाएँ')}
-                  </Button>
-                  <div className="tabs tabs-compact" role="tablist" aria-label={t('View mode', 'दृश्य')}>
                     <button
                       role="tab"
                       aria-selected={view === 'visual'}
@@ -295,46 +646,63 @@ function LocationsPage() {
 
               {!openRoom && (
                 <div className="metrics">
-                  <div className="card metric pastel pastel-teal">
-                    <span className="spread">
-                      <span className="metric-label">{t('Record rooms', 'अभिलेख कक्ष')}</span>
-                      <Warehouse size={17} />
-                    </span>
-                    <strong>{number(tree.totals.rooms)}</strong>
-                  </div>
-                  <div className="card metric pastel pastel-blue">
-                    <span className="spread">
-                      <span className="metric-label">{t('Sections · Almirahs', 'अनुभाग · अलमारियाँ')}</span>
-                      <Layers size={17} />
-                    </span>
-                    <strong>
-                      {number(tree.totals.sections)} · {number(tree.totals.almirahs)}
-                    </strong>
-                  </div>
-                  <div className="card metric pastel pastel-indigo">
-                    <span className="spread">
-                      <span className="metric-label">{t('Shelves / Racks', 'शेल्फ / रैक')}</span>
-                      <MapPin size={17} />
-                    </span>
-                    <strong>{number(tree.totals.shelves)}</strong>
-                  </div>
-                  <div className="card metric pastel pastel-emerald">
-                    <span className="spread">
-                      <span className="metric-label">
-                        {tree.totals.capacity > 0
-                          ? t('Stored / approx. capacity', 'संग्रहीत / अनुमानित क्षमता')
-                          : t('Stored files', 'संग्रहीत फ़ाइलें')}
-                      </span>
-                      <FolderOpen size={17} />
-                    </span>
-                    <div className="spread">
-                      <strong>
-                        {number(tree.totals.occupied)}
-                        {tree.totals.capacity > 0 ? ` / ${number(tree.totals.capacity)}` : ''}
-                      </strong>
-                      {tree.totals.capacity > 0 && <span className="badge success">{tree.totals.pct}%</span>}
-                    </div>
-                  </div>
+                  <MetricCard
+                    label={t('Record rooms', 'अभिलेख कक्ष')}
+                    value={number(tree.totals.rooms)}
+                    tone="teal"
+                    icon={<Warehouse size={17} />}
+                    onClick={() => {
+                      setView('visual');
+                      change({ room: '' }, false);
+                    }}
+                    hoverStats={[
+                      [t('Sections', 'अनुभाग'), number(tree.totals.sections)],
+                      [t('Almirahs', 'अलमारियाँ'), number(tree.totals.almirahs)],
+                      [t('Shelves', 'शेल्फ'), number(tree.totals.shelves)],
+                    ]}
+                  />
+                  <MetricCard
+                    label={t('Sections · Almirahs', 'अनुभाग · अलमारियाँ')}
+                    value={number(tree.totals.sections) + ' · ' + number(tree.totals.almirahs)}
+                    tone="blue"
+                    icon={<Layers size={17} />}
+                    onClick={() => setView('table')}
+                    hoverStats={[
+                      [t('Shelves', 'शेल्फ'), number(tree.totals.shelves)],
+                      [t('Rooms', 'कक्ष'), number(tree.totals.rooms)],
+                    ]}
+                  />
+                  <MetricCard
+                    label={t('Shelves / Racks', 'शेल्फ / रैक')}
+                    value={number(tree.totals.shelves)}
+                    tone="indigo"
+                    icon={<MapPin size={17} />}
+                    onClick={() => setView('table')}
+                    hoverStats={[
+                      [t('Almirahs', 'अलमारियाँ'), number(tree.totals.almirahs)],
+                      [t('Stored files', 'संग्रहीत फ़ाइलें'), number(tree.totals.occupied)],
+                    ]}
+                  />
+                  <MetricCard
+                    label={
+                      tree.totals.capacity > 0
+                        ? t('Stored / approx. capacity', 'संग्रहीत / अनुमानित क्षमता')
+                        : t('Stored files', 'संग्रहीत फ़ाइलें')
+                    }
+                    value={
+                      number(tree.totals.occupied) +
+                      (tree.totals.capacity > 0 ? ' / ' + number(tree.totals.capacity) : '')
+                    }
+                    tone="emerald"
+                    icon={<FolderOpen size={17} />}
+                    to="/search"
+                    sub={tree.totals.capacity > 0 ? tree.totals.pct + '%' : undefined}
+                    hoverStats={[
+                      [t('Rooms', 'कक्ष'), number(tree.totals.rooms)],
+                      [t('Shelves', 'शेल्फ'), number(tree.totals.shelves)],
+                      [t('Capacity used', 'क्षमता प्रयुक्त'), (tree.totals.pct || 0) + '%'],
+                    ]}
+                  />
                 </div>
               )}
 
@@ -352,7 +720,10 @@ function LocationsPage() {
                       (r) => {
                         const meta = parsePlaceMeta(r.place);
                         return (
-                          <div className="rr-table-loc" style={{ paddingLeft: `${r.place.level * 14}px` }}>
+                          <div
+                            className="rr-table-loc"
+                            style={{ paddingLeft: `${r.place.level * 14}px` }}
+                          >
                             <div className="row">
                               {meta.code && <code className="rr-code">{meta.code}</code>}
                               <b>{path(rows, r.place)}</b>
@@ -456,7 +827,9 @@ function LocationsPage() {
                           <span>{t('Record rooms', 'अभिलेख कक्ष')}</span>
                           <ChevronRight size={14} />
                           <strong>{openRoom.place.name}</strong>
-                          {openRoom.meta.code && <code className="rr-code">{openRoom.meta.code}</code>}
+                          {openRoom.meta.code && (
+                            <code className="rr-code">{openRoom.meta.code}</code>
+                          )}
                           <Badge value={openRoom.place.state} />
                         </div>
                       </div>
@@ -564,7 +937,9 @@ function LocationsPage() {
                               >
                                 <div className="spread">
                                   <span className="row">
-                                    {sec.meta.code && <code className="rr-code">{sec.meta.code}</code>}
+                                    {sec.meta.code && (
+                                      <code className="rr-code">{sec.meta.code}</code>
+                                    )}
                                     <strong>{sec.place.name}</strong>
                                   </span>
                                   <Badge value={sec.place.state} />
@@ -583,15 +958,29 @@ function LocationsPage() {
                               {canManage && (
                                 <div className="row rr-card-actions">
                                   {sec.place.state === 'Active' && (
-                                    <Button variant="soft" onClick={() => openNewChild(sec.place)}>
+                                    <Button
+                                      variant="soft"
+                                      className="icon"
+                                      aria-label={t('Add almirah', 'अलमारी जोड़ें')}
+                                      onClick={() => openNewChild(sec.place)}
+                                    >
                                       <Plus size={14} />
-                                      {t('Almirah', 'अलमारी')}
                                     </Button>
                                   )}
-                                  <Button variant="outline" onClick={() => setItem(sec.place)}>
+                                  <Button
+                                    variant="outline"
+                                    className="icon"
+                                    aria-label={t('Edit section', 'अनुभाग संपादित')}
+                                    onClick={() => setItem(sec.place)}
+                                  >
                                     <Pencil size={14} />
                                   </Button>
-                                  <Button variant="ghost" onClick={() => startDelete(sec)}>
+                                  <Button
+                                    variant="ghost"
+                                    className="icon"
+                                    aria-label={t('Delete section', 'अनुभाग हटाएँ')}
+                                    onClick={() => startDelete(sec)}
+                                  >
                                     <Trash2 size={14} />
                                   </Button>
                                 </div>
@@ -627,8 +1016,14 @@ function LocationsPage() {
                         <div className="empty">
                           <Warehouse />
                           {openRoom.children.length === 0
-                            ? t('Add a section first, then place almirahs here.', 'पहले अनुभाग जोड़ें, फिर अलमारियाँ रखें।')
-                            : t('No almirahs in this section yet.', 'इस अनुभाग में अभी कोई अलमारी नहीं है।')}
+                            ? t(
+                                'Add a section first, then place almirahs here.',
+                                'पहले अनुभाग जोड़ें, फिर अलमारियाँ रखें।',
+                              )
+                            : t(
+                                'No almirahs in this section yet.',
+                                'इस अनुभाग में अभी कोई अलमारी नहीं है।',
+                              )}
                         </div>
                       ) : (
                         <>
@@ -638,7 +1033,10 @@ function LocationsPage() {
                               const tier = occupancyTier(alm.pct, alm.capacity);
                               const gridStyle: React.CSSProperties = {};
                               if (alm.meta.x != null)
-                                gridStyle.gridColumnStart = Math.max(1, Math.min(6, alm.meta.x + 1));
+                                gridStyle.gridColumnStart = Math.max(
+                                  1,
+                                  Math.min(6, alm.meta.x + 1),
+                                );
                               if (alm.meta.y != null)
                                 gridStyle.gridRowStart = Math.max(1, Math.min(12, alm.meta.y + 1));
                               if (alm.meta.w && alm.meta.w > 1)
@@ -648,7 +1046,7 @@ function LocationsPage() {
                                   key={alm.place.id}
                                   style={gridStyle}
                                   className={
-                                    'rr-almirah-tile ' +
+                                    'rr-almirah-tile tier-' +
                                     tier +
                                     (isSelected ? ' selected' : '') +
                                     (alm.place.state !== 'Active' ? ' inactive' : '')
@@ -664,7 +1062,7 @@ function LocationsPage() {
                                         {alm.meta.code || `#${alm.place.id}`}
                                       </code>
                                       {alm.capacity > 0 && (
-                                        <span className={'occ-pct ' + tier}>{alm.pct}%</span>
+                                        <span className={'occ-pct tier-' + tier}>{alm.pct}%</span>
                                       )}
                                     </div>
                                     <strong>{alm.place.name}</strong>
@@ -684,7 +1082,7 @@ function LocationsPage() {
                                         return (
                                           <div className="rr-mini-shelf-bar" key={sh.place.id}>
                                             <span
-                                              className={shTier}
+                                              className={'tier-' + shTier}
                                               style={{ width: `${w}%` }}
                                             />
                                           </div>
@@ -724,13 +1122,13 @@ function LocationsPage() {
                           </div>
                           <div className="row rr-legend">
                             <span>
-                              <i className="good" /> &lt;70% {t('Available', 'उपलब्ध')}
+                              <i className="tier-good" /> &lt;70% {t('Available', 'उपलब्ध')}
                             </span>
                             <span>
-                              <i className="warn" /> 70–89% {t('Filling', 'भर रहा')}
+                              <i className="tier-warn" /> 70–89% {t('Filling', 'भर रहा')}
                             </span>
                             <span>
-                              <i className="full" /> 90%+ {t('Near capacity', 'पूर्ण प्राय')}
+                              <i className="tier-full" /> 90%+ {t('Near capacity', 'पूर्ण प्राय')}
                             </span>
                           </div>
                         </>
@@ -845,7 +1243,7 @@ function LocationsPage() {
                                     </div>
                                     <div className="rr-shelf-spines" aria-hidden="true">
                                       {Array.from({ length: tickCount }, (_, idx) => (
-                                        <i key={idx} className={tier} />
+                                        <i key={idx} className={'tier-' + tier} />
                                       ))}
                                       {tickCount === 0 && (
                                         <small>{t('Empty rack', 'खाली शेल्फ')}</small>
@@ -946,18 +1344,19 @@ function LocationsPage() {
                           <div className="row">
                             <Button
                               variant="outline"
+                              className="icon"
                               aria-label={t('Edit room', 'कक्ष संपादित')}
                               onClick={() => setItem(room.place)}
                             >
                               <Pencil size={14} />
-                              {t('Edit', 'संपादित')}
                             </Button>
                             <Button
                               variant="ghost"
+                              className="icon"
                               aria-label={t('Delete room', 'कक्ष हटाएँ')}
                               onClick={() => startDelete(room)}
                             >
-                              <Trash2 size={15} />
+                              <Trash2 size={14} />
                             </Button>
                           </div>
                         )}
@@ -974,8 +1373,7 @@ function LocationsPage() {
       {item && (
         <Modal
           title={
-            (item.id ? t('Edit ', 'संपादित करें · ') : t('Add ', 'जोड़ें · ')) +
-            levelNames[item.level]
+            (item.id ? t('Edit ', 'संपादित करें · ') : t('Add ', 'जोड़ें · ')) + levelNames[item.level]
           }
           close={() => setItem(undefined)}
         >
@@ -1061,31 +1459,13 @@ function LocationsPage() {
                 {item.level === 2 && (
                   <div className="filters">
                     <Field label={t('Map column (0–5)', 'मैप कॉलम (0–5)')}>
-                      <input
-                        name="x"
-                        type="number"
-                        min={0}
-                        max={5}
-                        defaultValue={meta.x ?? ''}
-                      />
+                      <input name="x" type="number" min={0} max={5} defaultValue={meta.x ?? ''} />
                     </Field>
                     <Field label={t('Map row (0–11)', 'मैप पंक्ति (0–11)')}>
-                      <input
-                        name="y"
-                        type="number"
-                        min={0}
-                        max={11}
-                        defaultValue={meta.y ?? ''}
-                      />
+                      <input name="y" type="number" min={0} max={11} defaultValue={meta.y ?? ''} />
                     </Field>
                     <Field label={t('Column span (1–3)', 'चौड़ाई (1–3)')}>
-                      <input
-                        name="w"
-                        type="number"
-                        min={1}
-                        max={3}
-                        defaultValue={meta.w ?? ''}
-                      />
+                      <input name="w" type="number" min={1} max={3} defaultValue={meta.w ?? ''} />
                     </Field>
                   </div>
                 )}
@@ -1102,9 +1482,13 @@ function LocationsPage() {
                   <Field label={t('Status', 'स्थिति')}>
                     <Select
                       name="state"
-                      items={['Active', 'Restricted', 'Maintenance', 'Inactive', 'Decommissioned'].map(
-                        (x) => [x, x],
-                      )}
+                      items={[
+                        'Active',
+                        'Restricted',
+                        'Maintenance',
+                        'Inactive',
+                        'Decommissioned',
+                      ].map((x) => [x, x])}
                       defaultValue={item.state ?? 'Active'}
                     />
                   </Field>
@@ -1183,7 +1567,9 @@ function LocationsPage() {
                             ...removing.place,
                             state: 'Decommissioned',
                           });
-                          toast.success(t('Location marked Decommissioned', 'स्थान निष्क्रिय किया गया'));
+                          toast.success(
+                            t('Location marked Decommissioned', 'स्थान निष्क्रिय किया गया'),
+                          );
                           setRemoving(undefined);
                         }
                         return;
@@ -1204,38 +1590,421 @@ function LocationsPage() {
   );
 }
 
+type ReceiptSummary = {
+  issued: number;
+  partial: number;
+  overdue: number;
+  returned: number;
+  open: number;
+};
+
+function ReceiptStateCard({
+  state,
+  label,
+  tone,
+  summary,
+  onClick,
+  selected = false,
+}: {
+  state: keyof ReceiptSummary | 'open';
+  label: string;
+  tone: string;
+  summary: ReceiptSummary | undefined;
+  onClick: () => void;
+  selected?: boolean;
+}) {
+  if (!summary) return null;
+  return (
+    <MetricCard
+      label={label}
+      value={number(summary[state])}
+      tone={tone}
+      onClick={onClick}
+      className={selected ? 'metric-selected' : ''}
+      sub={state === 'open' ? t('not fully returned', 'पूर्ण वापसी बाकी') : undefined}
+    />
+  );
+}
+
+function IssueForm({ close, initialIds }: { close: () => void; initialIds: number[] }) {
+  const employees = useRead<EmployeeRow[]>('/employees');
+  const [records, setRecords] = useState<PickedRecord[]>(
+    initialIds.map((id) => ({ id, number: '#' + id, title: '', status: '', physical: null })),
+  );
+  const [manualIds, setManualIds] = useState('');
+  const [borrower, setBorrower] = useState<PickedPerson | null>(null);
+  const [due, setDue] = useState('');
+  const [purpose, setPurpose] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState('');
+  // Resolve raw record IDs (from the register selection link) into numbers and titles.
+  useEffect(() => {
+    const missing = records.filter((r) => !r.number || r.number === '#' + r.id);
+    if (!missing.length) return;
+    let alive = true;
+    void Promise.all(
+      missing.map((m) =>
+        request<PickedRecord>('/records/' + m.id)
+          .then((r) => ({ ...r, physical: (r as { physical?: string | null }).physical ?? null }))
+          .catch(() => null),
+      ),
+    ).then((found) => {
+      if (!alive) return;
+      setRecords((prev) =>
+        prev.map((r) => {
+          const hit = found.find((f) => f && f.id === r.id);
+          return hit ? { ...r, number: hit.number, title: hit.title, status: hit.status } : r;
+        }),
+      );
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const extraIds = manualIds
+    .split(/[\s,]+/)
+    .map((x) => Number(x))
+    .filter((x) => Number.isInteger(x) && x > 0 && !records.some((r) => r.id === x));
+  const today = new Date().toISOString().slice(0, 10);
+  const submit = async () => {
+    const ids = [...records.map((r) => r.id), ...extraIds];
+    if (ids.length === 0) {
+      fail(t('Select at least one file to issue.', 'कम से कम एक फ़ाइल चुनें।'));
+      return;
+    }
+    if (!borrower || !personName(borrower).trim()) {
+      fail(t('Choose a borrower.', 'प्राप्तकर्ता चुनें।'));
+      return;
+    }
+    if (borrower.mode === 'custom' && !borrower.department) {
+      fail(t('Choose the department for a custom borrower.', 'अन्य प्राप्तकर्ता का विभाग चुनें।'));
+      return;
+    }
+    if (!due || !purpose.trim()) {
+      fail(t('Due date and purpose are required.', 'नियत तिथि और उद्देश्य आवश्यक हैं।'));
+      return;
+    }
+    setBusy(true);
+    fail('');
+    try {
+      await save('/receipts', {
+        employeeId: borrower.mode === 'member' ? borrower.id : null,
+        borrower: borrower.mode === 'custom' ? personName(borrower).trim() : null,
+        department: borrower.mode === 'custom' ? borrower.department : undefined,
+        records: ids,
+        due,
+        purpose: purpose.trim(),
+      });
+      toast.success(t('Files issued', 'फ़ाइलें जारी कर दी गईं'));
+      close();
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Modal title={t('Issue files', 'फ़ाइल जारी करें')} close={close} wide>
+        <div className="stack">
+          <div className="stack">
+            <div className="spread">
+              <strong>
+                {t('Files', 'फ़ाइलें')} ({records.length + extraIds.length})
+              </strong>
+              <Button variant="soft" onClick={() => setPickerOpen(true)}>
+                <FileSearch size={15} />
+                {t('Select from register', 'रजिस्टर से चुनें')}
+              </Button>
+            </div>
+            {records.length === 0 && extraIds.length === 0 ? (
+              <div className="empty">
+                <FileSearch />
+                {t(
+                  'Pick files from the register, or type record IDs below. Register numbers and IDs are recorded on the receipt.',
+                  'रजिस्टर से फ़ाइल चुनें या नीचे आईडी लिखें। रसीद पर क्रमांक व आईडी दर्ज होंगे।',
+                )}
+              </div>
+            ) : (
+              <div className="rr-chips">
+                {records.map((r) => (
+                  <span className="rr-chip" key={r.id}>
+                    <b>{r.number}</b>
+                    <small>
+                      {t('ID', 'आईडी')} {r.id}
+                      {r.title ? ' · ' + r.title : ''}
+                    </small>
+                    <button
+                      type="button"
+                      aria-label={t('Remove', 'हटाएँ') + ' ' + r.number}
+                      onClick={() => setRecords((prev) => prev.filter((x) => x.id !== r.id))}
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+                {extraIds.map((id) => (
+                  <span className="rr-chip muted" key={'x' + id}>
+                    <b>#{id}</b>
+                    <small>{t('typed ID', 'लिखी गई आईडी')}</small>
+                  </span>
+                ))}
+              </div>
+            )}
+            <Field
+              label={t('Additional record IDs (comma separated)', 'अतिरिक्त अभिलेख आईडी (कॉमा से)')}
+            >
+              <input
+                value={manualIds}
+                onChange={(e) => setManualIds(e.target.value)}
+                placeholder="10, 11, 42"
+                inputMode="numeric"
+              />
+            </Field>
+          </div>
+          <div className="stack">
+            <strong>{t('Borrower', 'प्राप्तकर्ता')}</strong>
+            <PersonPicker employees={employees.data} value={borrower} onChange={setBorrower} />
+          </div>
+          <div className="grid2">
+            <Field label={t('Due date', 'नियत तिथि')}>
+              <input
+                type="date"
+                value={due}
+                min={today}
+                required
+                onChange={(e) => setDue(e.target.value)}
+              />
+            </Field>
+            <Field label={t('Purpose', 'उद्देश्य')}>
+              <input value={purpose} required onChange={(e) => setPurpose(e.target.value)} />
+            </Field>
+          </div>
+          {error && <ErrorBox error={error} />}
+          <div className="row end">
+            <Button variant="outline" onClick={close}>
+              {t('Cancel', 'रद्द करें')}
+            </Button>
+            <Button disabled={busy} onClick={() => void submit()}>
+              {t('Issue these files', 'फ़ाइलें जारी करें')}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+      {pickerOpen && (
+        <RecordSelect
+          selected={records}
+          onAdd={(rows) =>
+            setRecords((prev) => [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))])
+          }
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+function ReturnForm({ item, close }: { item: Receipt; close: () => void }) {
+  const outstanding = item.lines.filter((l) => !l.returned);
+  const returned = item.lines.filter((l) => l.returned);
+  const [picked, setPicked] = useState<number[]>(outstanding.map((l) => l.entryId));
+  const [condition, setCondition] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState('');
+  const submit = async () => {
+    if (picked.length === 0) {
+      fail(t('Select at least one file to return.', 'वापसी हेतु कम से कम एक फ़ाइल चुनें।'));
+      return;
+    }
+    if (!condition.trim()) {
+      fail(t('Describe the condition of the returned files.', 'वापसी फ़ाइलों की दशा लिखें।'));
+      return;
+    }
+    setBusy(true);
+    fail('');
+    try {
+      await save('/receipts/' + item.id + '/return', {
+        version: item.version,
+        records: picked,
+        condition: condition.trim(),
+      });
+      toast.success(
+        picked.length === outstanding.length
+          ? t('All files returned', 'सभी फ़ाइलें वापस ली गईं')
+          : t('Selected files returned', 'चयनित फ़ाइलें वापस ली गईं'),
+      );
+      close();
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={'#' + item.id + ' · ' + t('Register return', 'वापसी दर्ज करें')} close={close}>
+      <div className="stack">
+        <p>
+          {item.purpose} · {t('due', 'नियत')} {item.due}
+        </p>
+        <div className="spread">
+          <strong>
+            {t('Outstanding files', 'बकाया फ़ाइलें')} ({outstanding.length})
+          </strong>
+          <div className="row">
+            <Button
+              variant="outline"
+              onClick={() => setPicked(outstanding.map((l) => l.entryId))}
+              disabled={picked.length === outstanding.length}
+            >
+              <CheckCheck size={14} />
+              {t('Select all', 'सभी चुनें')}
+            </Button>
+            <Button variant="ghost" onClick={() => setPicked([])} disabled={picked.length === 0}>
+              {t('Clear', 'साफ')}
+            </Button>
+          </div>
+        </div>
+        <div className="rr-return-list">
+          {outstanding.map((l) => {
+            const on = picked.includes(l.entryId);
+            return (
+              <label key={l.entryId} className={'rr-picker-row' + (on ? ' picked' : '')}>
+                <span className="row">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={(e) =>
+                      setPicked((prev) =>
+                        e.target.checked
+                          ? [...new Set([...prev, l.entryId])]
+                          : prev.filter((v) => v !== l.entryId),
+                      )
+                    }
+                  />
+                  <span>
+                    <b>{l.number}</b>
+                    <small>
+                      {t('ID', 'आईडी')} {l.entryId}
+                    </small>
+                  </span>
+                </span>
+                <Badge value="Issued" />
+              </label>
+            );
+          })}
+        </div>
+        {returned.length > 0 && (
+          <div className="stack">
+            <strong>
+              {t('Already returned', 'पहले वापस')} ({returned.length})
+            </strong>
+            <div className="rr-return-done">
+              {returned.map((l) => (
+                <span key={l.entryId} className="rr-chip muted">
+                  <b>{l.number}</b>
+                  <small>
+                    {l.condition} · {fmt(l.returned!)}
+                  </small>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        <Field label={t('Condition and notes', 'दशा और टिप्पणी')}>
+          <input value={condition} required onChange={(e) => setCondition(e.target.value)} />
+        </Field>
+        {error && <ErrorBox error={error} />}
+        <div className="row end">
+          <Button variant="outline" onClick={close}>
+            {t('Cancel', 'रद्द करें')}
+          </Button>
+          <Button disabled={busy} onClick={() => void submit()}>
+            {picked.length === outstanding.length && outstanding.length > 1
+              ? t('Return all files', 'सभी फ़ाइलें वापस लें')
+              : t('Return selected', 'चयनित वापस लें')}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function Receipts() {
   const { params, change, url } = useParamsState(),
     { can } = useApp();
   const q = useRead<Page<Receipt>>('/receipts' + url),
-    employees = useRead<{ id: number; name: string; state: string }[]>('/employees');
+    employees = useRead<EmployeeRow[]>('/employees'),
+    summary = useRead<ReceiptSummary>('/receipts/summary');
   const [item, set] = useState<Receipt | null | undefined>(params.has('issue') ? null : undefined);
-  const [showFilters, setShowFilters] = useState(true);
   const close = () => {
     set(undefined);
     change({ issue: '' });
   };
+  const borrowerOf = (x: Receipt) =>
+    x.borrower || employees.data?.find((e) => e.id === x.employeeId)?.name || '—';
+  const stateFilter = params.get('state') ?? '';
+  const applyState = (value: string) =>
+    change({ state: stateFilter === value ? '' : value, open: '' });
   return (
     <div className="stack">
+      {summary.data && (
+        <div className="metrics">
+          <ReceiptStateCard
+            state="open"
+            label={t('Open issues', 'जारी रसीदें')}
+            tone="blue"
+            summary={summary.data}
+            selected={params.has('open')}
+            onClick={() => change({ open: params.has('open') ? '' : 'true', state: '' })}
+          />
+          <ReceiptStateCard
+            state="overdue"
+            label={t('Overdue', 'अतिदेय')}
+            tone="rose"
+            summary={summary.data}
+            selected={stateFilter === 'Overdue'}
+            onClick={() => applyState('Overdue')}
+          />
+          <ReceiptStateCard
+            state="partial"
+            label={t('Partially returned', 'आंशिक वापसी')}
+            tone="amber"
+            summary={summary.data}
+            selected={stateFilter === 'Partially returned'}
+            onClick={() => applyState('Partially returned')}
+          />
+          <ReceiptStateCard
+            state="returned"
+            label={t('Returned', 'वापस')}
+            tone="teal"
+            summary={summary.data}
+            selected={stateFilter === 'Returned'}
+            onClick={() => applyState('Returned')}
+          />
+        </div>
+      )}
       <div className="spread">
         <div className="row">
-          <Button
-            variant={showFilters ? 'soft' : 'outline'}
-            aria-expanded={showFilters}
-            onClick={() => setShowFilters((v) => !v)}
-          >
-            <SlidersHorizontal size={15} />
-            {showFilters ? t('Hide filters', 'फ़िल्टर छुपाएँ') : t('Show filters', 'फ़िल्टर दिखाएँ')}
-          </Button>
-          {showFilters && (
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={params.has('open')}
-                onChange={(e) => change({ open: e.target.checked ? 'true' : '' })}
-              />
-              {t('Outstanding only', 'केवल लंबित')}
-            </label>
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={params.has('open')}
+              onChange={(e) => change({ open: e.target.checked ? 'true' : '', state: '' })}
+            />
+            {t('Outstanding only', 'केवल लंबित')}
+          </label>
+          {stateFilter && (
+            <span className="badge warning table-filter-chip">
+              {stateFilter}
+              <button
+                type="button"
+                aria-label={t('Clear', 'साफ')}
+                onClick={() => change({ state: '' })}
+              >
+                <X size={12} />
+              </button>
+            </span>
           )}
         </div>
         {can('issue.issue') && (
@@ -1263,19 +2032,33 @@ function Receipts() {
               ],
               [
                 t('Borrower', 'प्राप्तकर्ता'),
-                (x) => employees.data?.find((e) => e.id === x.employeeId)?.name,
+                (x) => <b>{borrowerOf(x)}</b>,
+                { sortValue: (x) => borrowerOf(x) },
               ],
               [t('Purpose', 'उद्देश्य'), (x) => x.purpose],
-              [t('Due', 'नियत तिथि'), (x) => x.due, { sortValue: (x) => Date.parse(x.due) || 0 }],
-              [t('Status', 'स्थिति'), (x) => <Badge value={x.state} />],
+              [
+                t('Due', 'नियत तिथि'),
+                (x) => <span className={x.state === 'Overdue' ? 'rr-overdue' : ''}>{x.due}</span>,
+                { sortValue: (x) => Date.parse(x.due) || 0 },
+              ],
+              [
+                t('Status', 'स्थिति'),
+                (x) => <Badge value={x.state} />,
+                { sortValue: (x) => x.state },
+              ],
               [
                 t('Files', 'फ़ाइलें'),
-                (x) =>
-                  x.lines.map((l) => (
-                    <small key={l.entryId}>
-                      {l.number} {l.returned ? '✓ ' + l.condition : ''}
-                    </small>
-                  )),
+                (x) => (
+                  <div className="rr-files-cell">
+                    {x.lines.map((l) => (
+                      <small key={l.entryId} className={l.returned ? 'returned' : 'outstanding'}>
+                        {l.number}
+                        {l.returned ? ' ✓' : ''}
+                      </small>
+                    ))}
+                  </div>
+                ),
+                { sortValue: (x) => x.lines.filter((l) => !l.returned).length },
               ],
               [
                 '',
@@ -1283,6 +2066,7 @@ function Receipts() {
                   can('issue.return') &&
                   x.state !== 'Returned' && (
                     <Button variant="outline" onClick={() => set(x)}>
+                      <CheckCheck size={14} />
                       {t('Return', 'वापसी')}
                     </Button>
                   ),
@@ -1292,77 +2076,27 @@ function Receipts() {
         )}
       </Load>
       {item === null && (
-        <Modal title={t('Issue files', 'फ़ाइल जारी करें')} close={close}>
-          <Form
-            confirmText={t('Issue these files?', 'फ़ाइल जारी करें?')}
-            submit={async (d) => {
-              await save('/receipts', {
-                ...Object.fromEntries(d),
-                employeeId: Number(d.get('employeeId')),
-                records: String(d.get('records')).split(',').map(Number),
-              });
-              close();
-            }}
-          >
-            <Link to="/search">{t('Select files in the register', 'रजिस्टर से फ़ाइल चुनें')}</Link>
-            <Field label={t('Record IDs', 'अभिलेख आईडी')}>
-              <input required name="records" defaultValue={params.get('issue') ?? ''} />
-            </Field>
-            <Field label={t('Borrower', 'प्राप्तकर्ता')}>
-              <Select
-                name="employeeId"
-                required
-                items={
-                  employees.data?.filter((e) => e.state === 'Active').map((e) => [e.id, e.name]) ??
-                  []
-                }
-              />
-            </Field>
-            <Field label={t('Due date', 'नियत तिथि')}>
-              <input type="date" name="due" required />
-            </Field>
-            <Field label={t('Purpose', 'उद्देश्य')}>
-              <input required name="purpose" />
-            </Field>
-          </Form>
-        </Modal>
+        <IssueForm
+          close={close}
+          initialIds={(params.get('issue') ?? '').split(',').map(Number).filter(Boolean)}
+        />
       )}
-      {item && (
-        <Modal title={'#' + item.id} close={close}>
-          <Form
-            action={t('Return selected', 'चयनित वापस लें')}
-            submit={async (d) => {
-              await save('/receipts/' + item.id + '/return', {
-                version: item.version,
-                records: d.getAll('records').map(Number),
-                condition: d.get('condition'),
-              });
-              close();
-            }}
-          >
-            {item.lines
-              .filter((l) => !l.returned)
-              .map((l) => (
-                <label className="row" key={l.entryId}>
-                  <input name="records" type="checkbox" value={l.entryId} />
-                  {l.number}
-                </label>
-              ))}
-            <Field label={t('Condition and notes', 'दशा और टिप्पणी')}>
-              <input required name="condition" />
-            </Field>
-          </Form>
-        </Modal>
-      )}
+      {item && <ReturnForm item={item} close={close} />}
     </div>
   );
 }
 
 function Custody() {
   const { url } = useParamsState(),
-    { choices, label } = useApp(),
+    { label } = useApp(),
     q = useRead<Page<Lot>>('/custody' + url),
-    [item, set] = useState<Lot | null | undefined>();
+    employees = useRead<EmployeeRow[]>('/employees');
+  const [item, set] = useState<Lot | null | undefined>();
+  const [holder, setHolder] = useState<PickedPerson | null>(null);
+  const [reference, setReference] = useState('');
+  const [expected, setExpected] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState('');
   const action = !item
     ? 'Intake'
     : item.actual == null
@@ -1370,6 +2104,50 @@ function Custody() {
       : item.returned < item.actual
         ? 'Return'
         : 'Sign';
+  const holderOf = (l: Lot) =>
+    l.holder || employees.data?.find((e) => e.id === l.employeeId)?.name || '—';
+  const lotState = (l: Lot) =>
+    l.signed
+      ? t('Signed', 'हस्ताक्षरित')
+      : l.actual == null
+        ? t('Awaiting reconcile', 'मिलान लंबित')
+        : l.returned >= l.actual
+          ? t('All returned', 'पूर्ण वापसी')
+          : t('In custody', 'अभिरक्षा में');
+  const submitIntake = async () => {
+    if (!reference.trim() || !expected || Number(expected) <= 0) {
+      fail(t('Reference and a positive count are required.', 'संदर्भ और धनात्मक संख्या आवश्यक है।'));
+      return;
+    }
+    if (!holder || !personName(holder).trim()) {
+      fail(t('Choose the holder.', 'अभिरक्षक चुनें।'));
+      return;
+    }
+    if (holder.mode === 'custom' && !holder.department) {
+      fail(t('Choose the department for a custom holder.', 'अन्य अभिरक्षक का विभाग चुनें।'));
+      return;
+    }
+    setBusy(true);
+    fail('');
+    try {
+      await save('/custody', {
+        reference: reference.trim(),
+        expected: Number(expected),
+        department: holder.mode === 'member' ? holder.department : (holder.department as number),
+        employeeId: holder.mode === 'member' ? holder.id : null,
+        holder: holder.mode === 'custom' ? personName(holder).trim() : null,
+      });
+      toast.success(t('Custody intake recorded', 'अभिरक्षा प्रविष्टि दर्ज हुई'));
+      setHolder(null);
+      setReference('');
+      setExpected('');
+      set(undefined);
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="stack">
       <div className="row end">
@@ -1384,15 +2162,48 @@ function Custody() {
             rows={p.items}
             page={p}
             columns={[
-              [t('Reference', 'संदर्भ'), (l) => l.reference],
+              [
+                t('Reference', 'संदर्भ'),
+                (l) => (
+                  <>
+                    <b>{l.reference}</b>
+                    <small>#{l.id}</small>
+                  </>
+                ),
+              ],
+              [
+                t('Holder', 'अभिरक्षक'),
+                (l) => <b>{holderOf(l)}</b>,
+                { sortValue: (l) => holderOf(l) },
+              ],
               [t('Department', 'विभाग'), (l) => label(l.department)],
               [t('Expected', 'अपेक्षित'), (l) => l.expected, { sortValue: (l) => l.expected }],
-              [t('Actual', 'वास्तविक'), (l) => l.actual ?? '—', { sortValue: (l) => l.actual ?? -1 }],
-              [t('Returned', 'वापसी'), (l) => l.returned, { sortValue: (l) => l.returned }],
+              [
+                t('Actual', 'वास्तविक'),
+                (l) => l.actual ?? '—',
+                { sortValue: (l) => l.actual ?? -1 },
+              ],
+              [
+                t('Returned', 'वापसी'),
+                (l) =>
+                  l.actual != null ? (
+                    <>
+                      <progress max={l.actual} value={l.returned} />
+                      <small>
+                        {l.returned} / {l.actual}
+                      </small>
+                    </>
+                  ) : (
+                    '—'
+                  ),
+                { sortValue: (l) => l.returned },
+              ],
+              [t('State', 'स्थिति'), (l) => <Badge value={lotState(l)} />],
               [
                 '',
                 (l) => (
                   <Button variant="outline" onClick={() => set(l)}>
+                    {l.signed ? <CheckCheck size={14} /> : <Pencil size={14} />}
                     {l.signed ? t('Signed', 'हस्ताक्षरित') : t('Manage', 'प्रबंधन')}
                   </Button>
                 ),
@@ -1401,44 +2212,93 @@ function Custody() {
           />
         )}
       </Load>
-      {item !== undefined && (
-        <Modal title={item?.reference ?? action} close={() => set(undefined)}>
+      {item === null && (
+        <Modal title={t('Custody intake', 'अभिरक्षा प्रविष्टि')} close={() => set(undefined)}>
           <div className="stack">
-            {!item?.signed && (
+            <div className="grid2">
+              <Field label={t('Reference', 'संदर्भ')}>
+                <input value={reference} required onChange={(e) => setReference(e.target.value)} />
+              </Field>
+              <Field label={t('Expected count', 'अपेक्षित संख्या')}>
+                <input
+                  type="number"
+                  min={1}
+                  value={expected}
+                  required
+                  onChange={(e) => setExpected(e.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="stack">
+              <strong>{t('Holder', 'अभिरक्षक')}</strong>
+              <PersonPicker
+                employees={employees.data}
+                value={holder}
+                onChange={setHolder}
+                pickLabel={t('Holder', 'अभिरक्षक')}
+              />
+            </div>
+            {holder?.mode === 'custom' && (
+              <small>
+                {t(
+                  'The department is taken from the selected member automatically; for custom holders pick it above.',
+                  'सदस्य चुनने पर विभाग स्वतः आता है; अन्य नाम के लिए ऊपर विभाग चुनें।',
+                )}
+              </small>
+            )}
+            {error && <ErrorBox error={error} />}
+            <div className="row end">
+              <Button variant="outline" onClick={() => set(undefined)}>
+                {t('Cancel', 'रद्द करें')}
+              </Button>
+              <Button disabled={busy} onClick={() => void submitIntake()}>
+                {t('Record intake', 'प्रविष्टि दर्ज करें')}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {item && (
+        <Modal title={item.reference} close={() => set(undefined)}>
+          <div className="stack">
+            <div className="filters">
+              <div className="admin-preview-field">
+                <small>{t('Holder', 'अभिरक्षक')}</small>
+                <b>{holderOf(item)}</b>
+              </div>
+              <div className="admin-preview-field">
+                <small>{t('Department', 'विभाग')}</small>
+                <b>{label(item.department)}</b>
+              </div>
+              <div className="admin-preview-field">
+                <small>{t('Expected / Actual / Returned', 'अपेक्षित / वास्तविक / वापस')}</small>
+                <b>
+                  {item.expected} / {item.actual ?? '—'} / {item.returned}
+                </b>
+              </div>
+              <div className="admin-preview-field">
+                <small>{t('State', 'स्थिति')}</small>
+                <b>{lotState(item)}</b>
+              </div>
+            </div>
+            {!item.signed && (
               <Form
                 action={action}
                 confirmText={t('Confirm this custody entry?', 'अभिरक्षा प्रविष्टि की पुष्टि करें?')}
                 submit={async (d) => {
-                  if (!item)
-                    await save('/custody', {
-                      reference: d.get('reference'),
-                      expected: Number(d.get('count')),
-                      department: Number(d.get('department')),
-                    });
-                  else
-                    await save(
-                      '/custody/' + item.id,
-                      {
-                        version: item.version,
-                        action,
-                        count: Number(d.get('count')),
-                        note: d.get('note'),
-                      },
-                      'PUT',
-                    );
+                  await save(
+                    '/custody/' + item.id,
+                    {
+                      version: item.version,
+                      action,
+                      count: Number(d.get('count')),
+                      note: d.get('note'),
+                    },
+                    'PUT',
+                  );
                   set(undefined);
                 }}
               >
-                {!item && (
-                  <>
-                    <Field label={t('Reference', 'संदर्भ')}>
-                      <input required name="reference" />
-                    </Field>
-                    <Field label={t('Department', 'विभाग')}>
-                      <Select items={choices('Department')} name="department" />
-                    </Field>
-                  </>
-                )}
                 {action !== 'Sign' && (
                   <Field label={t('Count', 'संख्या')}>
                     <input
@@ -1449,11 +2309,9 @@ function Custody() {
                     />
                   </Field>
                 )}
-                {item && (
-                  <Field label={t('Reason / sign-off', 'कारण / हस्ताक्षर')}>
-                    <input name="note" required={action === 'Sign'} />
-                  </Field>
-                )}
+                <Field label={t('Reason / sign-off', 'कारण / हस्ताक्षर')}>
+                  <input name="note" required={action === 'Sign'} />
+                </Field>
               </Form>
             )}
             {item && <History area="Custody" id={item.id} />}

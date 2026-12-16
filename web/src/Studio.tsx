@@ -12,6 +12,9 @@ import {
   Redo2,
   FileUp,
   RefreshCw,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -67,12 +70,16 @@ function Image({
   original = false,
   paperCode,
   compare = false,
+  zoom = 1,
+  fitWidth = false,
 }: {
   sheet: Sheet;
   large?: boolean;
   original?: boolean;
   paperCode?: string;
   compare?: boolean;
+  zoom?: number;
+  fitWidth?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null),
     [visible, set] = useState(large);
@@ -120,13 +127,21 @@ function Image({
         : naturalRatio
       : paperRatio(paperCode, turns);
   const stageClass = large
-    ? 'stage-image' + (effectiveRatio < 1 ? ' portrait' : ' landscape') + (compare ? ' comparing' : '')
+    ? 'stage-image' +
+      (effectiveRatio < 1 ? ' portrait' : ' landscape') +
+      (compare ? ' comparing' : '') +
+      (fitWidth ? ' fit-width' : zoom > 1 ? ' zoomed' : '')
     : 'thumbnail';
   const box = (
     <span
       ref={ref}
       className={stageClass}
-      style={{ '--page-ratio': String(effectiveRatio) } as React.CSSProperties}
+      style={
+        {
+          '--page-ratio': String(effectiveRatio),
+          '--stage-zoom': String(zoom),
+        } as React.CSSProperties
+      }
     >
       {query.isError ? (
         <ErrorBox error={query.error} retry={() => void query.refetch()} />
@@ -149,7 +164,17 @@ function Image({
     </span>
   );
   if (!large) return box;
-  return <div className={'stage-well' + (compare ? ' comparing' : '')}>{box}</div>;
+  return (
+    <div
+      className={
+        'stage-well' +
+        (compare ? ' comparing' : '') +
+        (fitWidth ? ' fit-width' : zoom > 1 ? ' zoomed' : '')
+      }
+    >
+      {box}
+    </div>
+  );
 }
 async function source(record: Detail, file: File, studioFile: number, edit: Operation) {
   const raw = await file.arrayBuffer();
@@ -226,7 +251,9 @@ function Layout({
   const [dialog, set] = useState(''),
     [busy, wait] = useState(false),
     [error, fail] = useState(''),
-    [compare, toggle] = useState(false);
+    [compare, toggle] = useState(false),
+    [zoom, setZoom] = useState(1),
+    [fitWidth, setFitWidth] = useState(false);
   const [src, choose] = useState(''),
     [upload, pick] = useState<File>(),
     [requestId, reset] = useState(() => crypto.randomUUID());
@@ -448,6 +475,49 @@ function Layout({
             {t('Source page ', 'मूल पृष्ठ ') + page.page}
           </b>
           <div className="row">
+            <div className="row studio-zoom">
+              <Button
+                variant="outline"
+                className="icon"
+                disabled={!fitWidth && zoom <= 0.5}
+                aria-label={t('Zoom out', 'छोटा करें')}
+                title={t('Zoom out', 'छोटा करें')}
+                onClick={() => {
+                  setFitWidth(false);
+                  setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))));
+                }}
+              >
+                <ZoomOut size={15} />
+              </Button>
+              <span className="studio-zoom-label">
+                {fitWidth ? t('Fit', 'फ़िट') : `${Math.round(zoom * 100)}%`}
+              </span>
+              <Button
+                variant="outline"
+                className="icon"
+                disabled={!fitWidth && zoom >= 3}
+                aria-label={t('Zoom in', 'बड़ा करें')}
+                title={t('Zoom in', 'बड़ा करें')}
+                onClick={() => {
+                  setFitWidth(false);
+                  setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))));
+                }}
+              >
+                <ZoomIn size={15} />
+              </Button>
+              <Button
+                variant={fitWidth ? 'primary' : 'outline'}
+                aria-pressed={fitWidth}
+                title={t('Fit full width of preview box', 'पूरी चौड़ाई फ़िट करें')}
+                onClick={() => {
+                  setFitWidth((f) => !f);
+                  setZoom(1);
+                }}
+              >
+                <Maximize2 size={14} />
+                {t('Fit', 'फ़िट')}
+              </Button>
+            </div>
             <label className="row">
               <input type="checkbox" checked={compare} onChange={(e) => toggle(e.target.checked)} />
               {t('Compare original', 'मूल से तुलना')}
@@ -474,6 +544,8 @@ function Layout({
               large
               original
               compare
+              zoom={zoom}
+              fitWidth={fitWidth}
               paperCode={activePaperCode}
             />
           )}
@@ -482,6 +554,8 @@ function Layout({
             sheet={page}
             large
             compare={compare}
+            zoom={zoom}
+            fitWidth={fitWidth}
             paperCode={activePaperCode}
           />
         </div>

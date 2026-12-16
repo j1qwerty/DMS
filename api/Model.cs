@@ -322,7 +322,8 @@ public class Employee : Versioned
 public class Receipt : Versioned
 {
     public int Department { get; set; }
-    public int EmployeeId { get; set; }
+    public int? EmployeeId { get; set; }
+    [MaxLength(160)] public string Borrower { get; set; } = "";
     public DateOnly Due { get; set; }
     public string Purpose { get; set; } = "";
     public List<Line> Lines { get; set; } = [];
@@ -339,6 +340,8 @@ public class Lot : Versioned
 {
     public int Department { get; set; }
     public string Reference { get; set; } = "";
+    public int? EmployeeId { get; set; }
+    [MaxLength(160)] public string Holder { get; set; } = "";
     public int Expected { get; set; }
     public int? Actual { get; set; }
     public int Returned { get; set; }

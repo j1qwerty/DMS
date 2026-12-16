@@ -11,6 +11,7 @@ import {
   Header,
   History,
   Load,
+  MetricCard,
   Modal,
   Select,
   Tip,
@@ -80,42 +81,9 @@ const list = (s: string) =>
     .split(',')
     .map((v) => +v.trim())
     .filter((v) => v > 0);
-function Filter({
-  values,
-  open,
-  onToggle,
-}: {
-  values: string[];
-  open?: boolean;
-  onToggle?: () => void;
-}) {
+function Filter({ values }: { values: string[] }) {
   const { params, change } = useParamsState();
-  const [internalOpen, setInternalOpen] = useState(true);
-  const shown = open ?? internalOpen;
-  const toggle = onToggle ?? (() => setInternalOpen((v) => !v));
   const hasFilter = Boolean(params.get('q') || params.get('status'));
-  if (!shown) {
-    return (
-      <div className="spread filter-collapsed">
-        <div className="row">
-          <Button variant="outline" onClick={toggle}>
-            <SlidersHorizontal size={15} />
-            {t('Show filters & search', 'फ़िल्टर व खोज दिखाएँ')}
-          </Button>
-          {hasFilter && (
-            <span className="badge primary">
-              {[params.get('q'), params.get('status')].filter(Boolean).join(' · ')}
-            </span>
-          )}
-        </div>
-        {hasFilter && (
-          <Button variant="ghost" onClick={() => change({ q: '', status: '' })}>
-            {t('Clear', 'साफ करें')}
-          </Button>
-        )}
-      </div>
-    );
-  }
   return (
     <form
       className="card row"
@@ -147,10 +115,6 @@ function Filter({
           {t('Clear', 'साफ करें')}
         </Button>
       )}
-      <Button variant="ghost" onClick={toggle}>
-        <SlidersHorizontal size={15} />
-        {t('Hide', 'छुपाएँ')}
-      </Button>
     </form>
   );
 }
@@ -391,17 +355,14 @@ function Delivery() {
           <>
             <div className="metrics">
               {states.map((s) => (
-                <Link
+                <MetricCard
                   key={s}
+                  label={s}
+                  value={number(data.counts.find((x) => x.status === s)?.count ?? 0)}
+                  tone={statusTone(s)}
                   to={'/delivery?status=' + encodeURIComponent(s)}
-                  className={`card metric pastel pastel-${statusTone(s)}`}
-                >
-                  <span className="spread">
-                    <Badge value={s === 'Pending' ? 'Upload Pending' : s} />
-                  </span>
-                  <strong>{number(data.counts.find((x) => x.status === s)?.count ?? 0)}</strong>
-                  <small>{s}</small>
-                </Link>
+                  sub={s === 'Pending' ? t('Waiting to start', 'प्रारंभ लंबित') : undefined}
+                />
               ))}
             </div>
             <DataTable
@@ -426,7 +387,11 @@ function Delivery() {
                     </>
                   ),
                 ],
-                [t('Attempts', 'प्रयास'), (x) => x.job.attempts, { sortValue: (x) => x.job.attempts }],
+                [
+                  t('Attempts', 'प्रयास'),
+                  (x) => x.job.attempts,
+                  { sortValue: (x) => x.job.attempts },
+                ],
                 [
                   t('Updated', 'परिवर्तन'),
                   (x) => fmt(x.job.updated),
@@ -520,7 +485,7 @@ function Delivery() {
 }
 function Reports() {
   const { can, choices, person, label, catalog, flags } = useApp(),
-    { params, set } = useParamsState();
+    { params, set, change } = useParamsState();
   const [showFilters, setShowFilters] = useState(true);
   const types: Choice[] = [
     ['registry', t('Registry', 'रजिस्टर')],
@@ -644,21 +609,21 @@ function Reports() {
             {data.summary.length > 0 && (
               <div className="report-summary" aria-label={t('Report summary', 'रिपोर्ट सारांश')}>
                 {data.summary.map((s) => (
-                  <article
-                    className={`card report-stat pastel pastel-${statusTone(s.status)}`}
+                  <MetricCard
                     key={s.status}
-                  >
-                    <div className="spread">
-                      <Badge value={s.status} />
-                      <small>
-                        {number(s.pages)} {t('pages', 'पृष्ठ')}
-                      </small>
-                    </div>
-                    <strong>
-                      {number(s.count)} / {number(s.distinct)}{' '}
-                      <small>{t('unique', 'अद्वितीय')}</small>
-                    </strong>
-                  </article>
+                    className={
+                      'report-stat' + (params.get('status') === s.status ? ' selected' : '')
+                    }
+                    label={s.status}
+                    value={
+                      <>
+                        {number(s.count)} / {number(s.distinct)}
+                      </>
+                    }
+                    sub={number(s.pages) + ' ' + t('pages', 'पृष्ठ') + ' · ' + t('unique', 'अद्वितीय')}
+                    tone={statusTone(s.status)}
+                    onClick={() => change({ status: s.status })}
+                  />
                 ))}
               </div>
             )}

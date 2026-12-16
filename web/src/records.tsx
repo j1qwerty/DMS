@@ -135,10 +135,18 @@ export default function Records({ area = 'records' }: { area?: Area }) {
   return (
     <>
       <div className="tabs" role="tablist" aria-label={t('Documents view', 'दस्तावेज़ दृश्य')}>
-        <Link className={!deleted ? 'active' : ''} aria-current={!deleted ? 'page' : undefined} to="/records">
+        <Link
+          className={!deleted ? 'active' : ''}
+          aria-current={!deleted ? 'page' : undefined}
+          to="/records"
+        >
           {t('All documents', 'सभी दस्तावेज़')}
         </Link>
-        <Link className={deleted ? 'active' : ''} aria-current={deleted ? 'page' : undefined} to="/records?tab=deleted">
+        <Link
+          className={deleted ? 'active' : ''}
+          aria-current={deleted ? 'page' : undefined}
+          to="/records?tab=deleted"
+        >
           {t('Deleted', 'हटाए गए')}
         </Link>
       </div>
@@ -222,7 +230,6 @@ function Deleted() {
     { can } = useApp();
   const query = useRead<Page<DeletedRow>>('/records/deleted' + url);
   const [row, select] = useState<DeletedRow>();
-  const [showFilters, setShowFilters] = useState(true);
   return (
     <div className="stack">
       <Header
@@ -231,43 +238,32 @@ function Deleted() {
           'Restore a document before its deadline to recover all its versions.',
           'सभी संस्करण बहाल करने के लिए अंतिम तारीख से पहले दस्तावेज़ बहाल करें।',
         )}
+      />
+      <form
+        className="card row compact-card"
+        key={url}
+        onSubmit={(e) => {
+          e.preventDefault();
+          change({ q: String(new FormData(e.currentTarget).get('q') ?? '') });
+        }}
       >
-        <Button
-          variant={showFilters ? 'soft' : 'outline'}
-          aria-expanded={showFilters}
-          onClick={() => setShowFilters((v) => !v)}
-        >
-          <SlidersHorizontal size={15} />
-          {showFilters ? t('Hide filters', 'फ़िल्टर छुपाएँ') : t('Show filters', 'फ़िल्टर दिखाएँ')}
+        <input
+          className="grow"
+          name="q"
+          aria-label={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
+          defaultValue={params.get('q') ?? ''}
+          placeholder={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
+        />
+        <Button type="submit">
+          <Search />
+          {t('Search', 'खोजें')}
         </Button>
-      </Header>
-      {showFilters && (
-        <form
-          className="card row compact-card"
-          key={url}
-          onSubmit={(e) => {
-            e.preventDefault();
-            change({ q: String(new FormData(e.currentTarget).get('q') ?? '') });
-          }}
-        >
-          <input
-            className="grow"
-            name="q"
-            aria-label={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
-            defaultValue={params.get('q') ?? ''}
-            placeholder={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
-          />
-          <Button type="submit">
-            <Search />
-            {t('Search', 'खोजें')}
+        {params.get('q') && (
+          <Button variant="ghost" onClick={() => change({ q: '' })}>
+            {t('Clear', 'साफ करें')}
           </Button>
-          {params.get('q') && (
-            <Button variant="ghost" onClick={() => change({ q: '' })}>
-              {t('Clear', 'साफ करें')}
-            </Button>
-          )}
-        </form>
-      )}
+        )}
+      </form>
       <Load query={query}>
         {(p) => (
           <DataTable
@@ -603,7 +599,11 @@ function Register({ area }: { area: Area }) {
                   </>
                 ),
               ],
-              [t('Documents', 'दस्तावेज़'), (r) => attachments(r, false), { sortValue: (r) => r.documents ?? 0 }],
+              [
+                t('Documents', 'दस्तावेज़'),
+                (r) => attachments(r, false),
+                { sortValue: (r) => r.documents ?? 0 },
+              ],
               [
                 t('Status', 'स्थिति'),
                 (r) => (

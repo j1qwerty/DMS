@@ -158,10 +158,12 @@ export function buildRoomTree(rows: Locations): {
   const roll = (node: RoomNode): void => {
     if (node.children.length === 0) {
       const direct = node.row.directCount ?? node.row.occupied ?? node.row.count ?? 0;
-      const ownCap = node.row.capacity && node.row.capacity > 0 ? node.row.capacity : node.meta.capacity;
+      const ownCap =
+        node.row.capacity && node.row.capacity > 0 ? node.row.capacity : node.meta.capacity;
       node.occupied = direct;
       node.capacity = Math.max(0, ownCap);
-      node.pct = node.capacity > 0 ? Math.min(100, Math.round((node.occupied / node.capacity) * 100)) : 0;
+      node.pct =
+        node.capacity > 0 ? Math.min(100, Math.round((node.occupied / node.capacity) * 100)) : 0;
       return;
     }
     for (const child of node.children) roll(child);
@@ -173,16 +175,14 @@ export function buildRoomTree(rows: Locations): {
     const explicitCap =
       node.row.capacity && node.row.capacity > 0 ? node.row.capacity : node.meta.capacity;
     node.capacity = childCapacity > 0 ? childCapacity : Math.max(0, explicitCap);
-    node.pct = node.capacity > 0 ? Math.min(100, Math.round((node.occupied / node.capacity) * 100)) : 0;
+    node.pct =
+      node.capacity > 0 ? Math.min(100, Math.round((node.occupied / node.capacity) * 100)) : 0;
     node.sectionsCount =
-      (node.place.level === 1 ? 1 : 0) +
-      node.children.reduce((sum, c) => sum + c.sectionsCount, 0);
+      (node.place.level === 1 ? 1 : 0) + node.children.reduce((sum, c) => sum + c.sectionsCount, 0);
     node.almirahsCount =
-      (node.place.level === 2 ? 1 : 0) +
-      node.children.reduce((sum, c) => sum + c.almirahsCount, 0);
+      (node.place.level === 2 ? 1 : 0) + node.children.reduce((sum, c) => sum + c.almirahsCount, 0);
     node.shelvesCount =
-      (node.place.level === 3 ? 1 : 0) +
-      node.children.reduce((sum, c) => sum + c.shelvesCount, 0);
+      (node.place.level === 3 ? 1 : 0) + node.children.reduce((sum, c) => sum + c.shelvesCount, 0);
   };
   for (const r of roots) roll(r);
 

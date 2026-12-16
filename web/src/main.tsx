@@ -34,7 +34,6 @@ import {
   Bell,
   CircleHelp,
   KeyRound,
-  ArrowUpRight,
   Plus,
   Languages,
   LockKeyhole,
@@ -56,6 +55,7 @@ import {
   Modal,
   Load,
   Badge,
+  MetricCard,
   Pop,
   cache,
   fmt,
@@ -653,7 +653,11 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
           <ChevronDown size={15} className={sideAccount ? 'rot180' : undefined} />
         </Button>
         {sideAccount && (
-          <div className="sidebar-submenu" role="menu" aria-label={t('Account actions', 'खाता कार्य')}>
+          <div
+            className="sidebar-submenu"
+            role="menu"
+            aria-label={t('Account actions', 'खाता कार्य')}
+          >
             <Button
               variant="ghost"
               onClick={() => {
@@ -989,6 +993,7 @@ function Overview() {
             url: string;
             Icon: typeof Files;
             tone: string;
+            hoverStats?: [string, React.ReactNode][];
           }[] = [
             {
               label: t('Total records', 'कुल अभिलेख'),
@@ -997,6 +1002,11 @@ function Overview() {
               url: '/search',
               Icon: Files,
               tone: 'slate',
+              hoverStats: [
+                [t('Verified', 'सत्यापित'), number(verifiedTotal)],
+                [t('Pending verification', 'सत्यापन लंबित'), number(count('Pending Verification'))],
+                [t('In progress', 'प्रगति में'), number(count('In Progress'))],
+              ],
             },
             {
               label: t('In progress & captured', 'प्रगति पर / स्कैन'),
@@ -1005,6 +1015,11 @@ function Overview() {
               url: '/search?status=In+Progress',
               Icon: ScanLine,
               tone: 'blue',
+              hoverStats: [
+                [t('In progress', 'प्रगति में'), number(count('In Progress'))],
+                [t('Captured', 'स्कैन'), number(count('Captured'))],
+                [t('Indexed', 'अनुक्रमित'), number(count('Indexed'))],
+              ],
             },
             {
               label: t('Pending verification', 'सत्यापन लंबित'),
@@ -1016,6 +1031,10 @@ function Overview() {
               url: '/review',
               Icon: ClipboardCheck,
               tone: 'amber',
+              hoverStats: [
+                [t('Rework', 'सुधार'), number(count('Rework'))],
+                [t('Rejected', 'अस्वीकृत'), number(count('Rejected'))],
+              ],
             },
             {
               label: t('Active batches', 'सक्रिय बैच'),
@@ -1035,6 +1054,10 @@ function Overview() {
               url: can('delivery.view') ? '/delivery' : '/search?status=Upload+Pending',
               Icon: Send,
               tone: 'indigo',
+              hoverStats: [
+                [t('Uploaded', 'अपलोड पूर्ण'), number(count('Uploaded'))],
+                [t('Upload pending', 'अपलोड लंबित'), number(count('Upload Pending'))],
+              ],
             });
           }
 
@@ -1052,6 +1075,17 @@ function Overview() {
               url: '/physical',
               Icon: Warehouse,
               tone: 'emerald',
+              hoverStats: [
+                [t('Rooms', 'कक्ष'), number(roomTree.totals.rooms)],
+                [t('Almirahs', 'अलमारियाँ'), number(roomTree.totals.almirahs)],
+                [t('Shelves', 'शेल्फ'), number(roomTree.totals.shelves)],
+                ...(roomTree.totals.capacity > 0
+                  ? ([[t('Capacity used', 'क्षमता प्रयुक्त'), roomTree.totals.pct + '%']] as [
+                      string,
+                      React.ReactNode,
+                    ][])
+                  : []),
+              ],
             });
           }
 
@@ -1074,18 +1108,17 @@ function Overview() {
           return (
             <div className="stack">
               <div className="metrics">
-                {cards.map(({ label, value, sub, url, Icon, tone }) => (
-                  <Link key={label} className={`card metric pastel pastel-${tone}`} to={url}>
-                    <span className="spread">
-                      <span className="metric-label">{label}</span>
-                      <Icon size={17} />
-                    </span>
-                    <div className="spread">
-                      <strong>{value}</strong>
-                      <ArrowUpRight size={15} />
-                    </div>
-                    {sub && <small>{sub}</small>}
-                  </Link>
+                {cards.map(({ label, value, sub, url, Icon, tone, hoverStats }) => (
+                  <MetricCard
+                    key={label}
+                    label={label}
+                    value={value}
+                    sub={sub}
+                    tone={tone}
+                    icon={<Icon size={17} />}
+                    to={url}
+                    hoverStats={hoverStats}
+                  />
                 ))}
               </div>
 
@@ -1184,7 +1217,8 @@ function Overview() {
                                   <b>#{b.batch.id}</b> · {b.batch.name}
                                 </span>
                                 <small>
-                                  {number(b.verified)}/{number(b.records)} {t('verified', 'सत्यापित')}
+                                  {number(b.verified)}/{number(b.records)}{' '}
+                                  {t('verified', 'सत्यापित')}
                                 </small>
                               </div>
                               <progress value={b.verified} max={b.records || 1} />

@@ -5,6 +5,7 @@ public static class Admin
     public record Security(int Version, string Reason, string? Password);
     public record Matrix(int Id, int Version, string Name, bool Active, string[] Grants);
     public record Definition(int Kind, int? Affiliation, Field[] Fields, int? Previous);
+    public record TemplateState(int Version, bool Active);
     public static void Map(RouteGroupBuilder api)
     {
         api.MapGet("/catalog", async (Work w) => new
@@ -43,7 +44,10 @@ public static class Admin
         api.MapGet("/settings", (Work w) => { w.Need(w.Root); return w.C; }).Gate("settings.manage");
         api.MapPut("/settings", Settings).Gate("settings.manage");
         api.MapPost("/masters", SaveMaster).Gate("masters.manage");
+        api.MapDelete("/masters/{id:int}", DeleteMaster).Gate("masters.manage");
         api.MapPost("/templates", SaveTemplate).Gate("templates.manage");
+        api.MapPut("/templates/{id:int}", SetTemplateState).Gate("templates.manage");
+        api.MapDelete("/templates/{id:int}", DeleteTemplate).Gate("templates.manage");
 
     }
     public static async Task<Master> Ref(Work w, string group, int id)
@@ -120,6 +124,49 @@ public static class Admin
         var m = Found(await w.Db.Masters.FindAsync(b.Id)); Match(m, b.Version);
         Check(m.Group == b.Group && m.Code == b.Code && (b.Active || b.Group is not ("Status" or "Size")));
         w.Detail = Pack(new { before = m, after = b }); b.At = m.At; b.Version++; w.Db.Entry(m).CurrentValues.SetValues(b);
+    }
+    static async Task DeleteMaster(Work w, int id)
+    {
+        w.Need(w.Dept == null);
+        var m = Found(await w.Db.Masters.FindAsync(id));
+        Check(m.Group is not ("Status" or "Size"), "Fixed catalog entries cannot be deleted");
+        var used = await w.Db.Records.AnyAsync(r => r.Department == id || r.Institution == id || r.Kind == id || r.Affiliation == id || r.Size == id)
+            || await w.Db.Set<Place>().AnyAsync(p => p.Department == id)
+            || await w.Db.Set<Employee>().AnyAsync(e => e.Department == id)
+            || await w.Db.Set<Batch>().AnyAsync(b => b.Department == id || b.Institution == id)
+            || await w.Db.Set<Template>().AnyAsync(t => t.Kind == id || t.Affiliation == id)
+            || await w.Db.Users.AnyAsync(u => u.Department == id)
+            || await w.Db.Set<Lot>().AnyAsync(l => l.Department == id)
+            || await w.Db.Set<Receipt>().AnyAsync(r => r.Department == id)
+            || await w.Db.Assets.AnyAsync(a => a.Size == id);
+        Check(!used, "Master entry is in use by records or configuration", 409);
+        w.Db.Remove(m);
+        await w.Db.SaveChangesAsync();
+        w.Detail = Pack(m);
+    }
+    static async Task SetTemplateState(Work w, int id, TemplateState b)
+    {
+        w.Need(w.Dept == null);
+        var t = Found(await w.Db.Set<Template>().FindAsync(id));
+        Check(t.Revision == b.Version, "Changed by another user. Reload.", 409);
+        if (b.Active && !t.Active)
+        {
+            // Only one template can be active per kind and affiliation.
+            var current = await w.Db.Set<Template>().Where(x => x.Active && x.Kind == t.Kind && x.Affiliation == t.Affiliation && x.Id != t.Id).ToListAsync();
+            foreach (var c in current) c.Active = false;
+        }
+        t.Active = b.Active;
+        await w.Db.SaveChangesAsync();
+        w.Detail = Pack(new { t.Id, t.Kind, t.Affiliation, t.Revision, b.Active });
+    }
+    static async Task DeleteTemplate(Work w, int id)
+    {
+        w.Need(w.Dept == null);
+        var t = Found(await w.Db.Set<Template>().FindAsync(id));
+        Check(!await w.Db.Records.AnyAsync(r => r.TemplateId == id), "Template is referenced by records; retire it instead", 409);
+        w.Db.Remove(t);
+        await w.Db.SaveChangesAsync();
+        w.Detail = Pack(t);
     }
     static async Task SaveTemplate(Work w, Definition b)
     {

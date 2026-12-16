@@ -202,7 +202,12 @@ export default function Activities({ embedded = false }: { embedded?: boolean })
               />
             </Field>
             <Field label={t('Record ID', 'अभिलेख आईडी')}>
-              <input name="record" type="number" min="1" defaultValue={params.get('record') ?? ''} />
+              <input
+                name="record"
+                type="number"
+                min="1"
+                defaultValue={params.get('record') ?? ''}
+              />
             </Field>
             <Field label={t('Outcome', 'परिणाम')}>
               <Select

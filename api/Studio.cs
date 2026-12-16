@@ -231,7 +231,7 @@ public static class Studio
         {
             using Stream src = preview == null ? File.OpenRead(path) : new MemoryStream(preview, false);
             using var output = new MemoryStream();
-            Conversion.SavePng(output, src, page: page - 1, options: new RenderOptions(Width: width));
+            Conversion.SavePng(output, src, page: page - 1, options: new RenderOptions(Width: width, WithAspectRatio: true));
             frames.Read(output.ToArray());
         }
         else frames.Read(path);

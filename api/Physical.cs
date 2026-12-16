@@ -1,9 +1,9 @@
 public static class Physical
 {
     public record Placement(int Version, int Shelf, string Position);
-    public record Issue(int EmployeeId, int[] Records, DateOnly Due, string Purpose);
+    public record Issue(int? EmployeeId, int[] Records, DateOnly Due, string Purpose, string? Borrower, int? Department);
     public record Return(int Version, int[] Records, string Condition);
-    public record Intake(int Department, string Reference, int Expected);
+    public record Intake(int Department, string Reference, int Expected, int? EmployeeId, string? Holder);
     public record Reconcile(int Version, string Action, int Count, string Note);
     public record Import(Registry.Draft[] Rows, string? Digest);
     public static void Map(RouteGroupBuilder api)
@@ -74,10 +74,11 @@ public static class Physical
             var r = await w.Record(id); Match(r, b.Version); Check(r.Physical == "Available"); await Path(w, b.Shelf, r.Department, 3);
             r.Shelf = b.Shelf; r.Position = b.Position; r.Version++; Operations.Event(w, "Record", id, r.Department, "Relocation", Pack(b));
         }).Gate("locations.manage", "physical");
-        api.MapGet("/employees", async (Work w) =>
+        api.MapGet("/employees", async (Work w, string? q) =>
         {
             w.Need(w.Can("employees.manage") || w.Can("issue.issue") || w.Can("issue.view"));
-            return await w.Db.Set<Employee>().Where(e => w.Dept == null || e.Department == w.Dept).OrderBy(e => e.Name).ToListAsync();
+            return await w.Db.Set<Employee>().Where(e => w.Dept == null || e.Department == w.Dept)
+                .Where(e => q == null || e.Name.Contains(q)).OrderBy(e => e.Name).ToListAsync();
         }).Gate("signed", "physical");
         api.MapPost("/employees", async (Work w, Employee b) =>
         {
@@ -85,33 +86,66 @@ public static class Physical
             if (b.Id == 0) { b.Version = 1; b.At = Now; w.Db.Add(b); }
             else { var e = Found(await w.Db.Set<Employee>().FindAsync(b.Id)); Match(e, b.Version); Check(e.Department == b.Department); e.Name = b.Name; e.State = b.State; e.Version++; }
         }).Gate("employees.manage", "physical");
-        api.MapGet("/receipts", async (Work w, int? page, int? take, bool? open) =>
+        api.MapDelete("/employees/{id:int}", async (Work w, int id) =>
+        {
+            var e = Found(await w.Db.Set<Employee>().FindAsync(id)); w.Scope(e.Department);
+            Check(!await w.Db.Set<Receipt>().AnyAsync(r => r.EmployeeId == id), "Borrower has issue receipts and cannot be deleted", 409);
+            w.Db.Remove(e);
+            await w.Db.SaveChangesAsync();
+            Operations.Event(w, "Employee", id, e.Department, "Deleted", Pack(e));
+        }).Gate("employees.manage", "physical");
+        api.MapGet("/receipts", async (Work w, int? page, int? take, bool? open, string? state) =>
         {
             var today = DateOnly.FromDateTime(Now.UtcDateTime);
-            return await Paged(w.Db.Set<Receipt>().Where(x => (w.Dept == null || x.Department == w.Dept) && (open != true || x.Lines.Any(l => l.Returned == null)))
-                .OrderByDescending(x => x.Id).Select(x => new
-                {
-                    x.Id,
-                    x.Version,
-                    x.Due,
-                    x.Purpose,
-                    x.At,
-                    x.EmployeeId,
-                    state = x.Lines.All(l => l.Returned != null) ? "Returned" : x.Due < today ? "Overdue" : x.Lines.Any(l => l.Returned != null) ? "Partially returned" : "Issued",
-                    lines = x.Lines.Select(l => new { l.EntryId, l.Condition, l.Returned, number = w.Db.Records.Where(r => r.Id == l.EntryId).Select(r => r.Number).First() })
-                }), page, take);
+            var query = w.Db.Set<Receipt>()
+                .Where(x => w.Dept == null || x.Department == w.Dept)
+                .Where(x => open != true || x.Lines.Any(l => l.Returned == null));
+            if (state != null)
+                query = query.Where(x => state == (x.Lines.All(l => l.Returned != null) ? "Returned" : x.Due < today ? "Overdue" : x.Lines.Any(l => l.Returned != null) ? "Partially returned" : "Issued"));
+            return await Paged(query.OrderByDescending(x => x.Id).Select(x => new
+            {
+                x.Id,
+                x.Version,
+                x.Due,
+                x.Purpose,
+                x.At,
+                x.EmployeeId,
+                borrower = x.Borrower != "" ? x.Borrower : w.Db.Set<Employee>().Where(e => e.Id == x.EmployeeId).Select(e => e.Name).FirstOrDefault(),
+                state = x.Lines.All(l => l.Returned != null) ? "Returned" : x.Due < today ? "Overdue" : x.Lines.Any(l => l.Returned != null) ? "Partially returned" : "Issued",
+                lines = x.Lines.Select(l => new { l.EntryId, l.Condition, l.Returned, number = w.Db.Records.Where(r => r.Id == l.EntryId).Select(r => r.Number).First() })
+            }), page, take);
+        }).Gate("issue.view", "physical");
+        api.MapGet("/receipts/summary", async (Work w) =>
+        {
+            var today = DateOnly.FromDateTime(Now.UtcDateTime);
+            var all = w.Db.Set<Receipt>().Where(x => w.Dept == null || x.Department == w.Dept);
+            var open = all.Where(x => x.Lines.Any(l => l.Returned == null));
+            return new
+            {
+                open = await open.CountAsync(),
+                issued = await open.Where(x => x.Due >= today).CountAsync(),
+                overdue = await open.Where(x => x.Due < today).CountAsync(),
+                partial = await all.Where(x => x.Lines.Any(l => l.Returned != null) && x.Lines.Any(l => l.Returned == null)).CountAsync(),
+                returned = await all.Where(x => x.Lines.Any() && x.Lines.All(l => l.Returned != null)).CountAsync()
+            };
         }).Gate("issue.view", "physical");
         api.MapPost("/receipts", async (Work w, Issue b) =>
         {
-            var e = Found(await w.Db.Set<Employee>().FindAsync(b.EmployeeId)); w.Scope(e.Department);
-            Check(e.State == "Active" && b.Records.Length > 0 && b.Due >= DateOnly.FromDateTime(Now.UtcDateTime) && !string.IsNullOrWhiteSpace(b.Purpose));
-            var receipt = new Receipt { Department = e.Department, EmployeeId = e.Id, Due = b.Due, Purpose = b.Purpose };
+            Employee? e = b.EmployeeId is int employeeId ? Found(await w.Db.Set<Employee>().FindAsync(employeeId)) : null;
+            var custom = b.Borrower?.Trim();
+            Check(e != null || (!string.IsNullOrEmpty(custom) && custom.Length <= 160 && b.Department is int), "Choose a registered borrower or provide a name and department");
+            var department = e?.Department ?? b.Department!.Value;
+            await Admin.Ref(w, "Department", department); w.Scope(department);
+            Check((e == null || e.State == "Active") && b.Records.Length > 0 && b.Due >= DateOnly.FromDateTime(Now.UtcDateTime) && !string.IsNullOrWhiteSpace(b.Purpose));
+            var who = e?.Name ?? custom!;
+            var receipt = new Receipt { Department = department, EmployeeId = e?.Id, Borrower = e != null ? "" : who, Due = b.Due, Purpose = b.Purpose };
             w.Db.Add(receipt); await w.Db.SaveChangesAsync();
             foreach (var id in b.Records.Distinct())
             {
-                var r = await w.Record(id); Check(r.Department == e.Department && r.Physical == "Available" && r.Shelf != null, "File unavailable");
-                await Path(w, r.Shelf!.Value, r.Department, 3); r.Physical = "Issued"; r.Version++; receipt.Lines.Add(new Line { EntryId = id });
-                Operations.Event(w, "Record", id, r.Department, "Issue", "#" + receipt.Id + " " + r.Number + " · " + e.Name);
+                var r = await w.Record(id);
+                Check(r.Physical == "Available", $"File {r.Number} is currently {r.Physical} and cannot be issued");
+                if (r.Shelf != null) await Path(w, r.Shelf!.Value, r.Department, 3); r.Physical = "Issued"; r.Version++; receipt.Lines.Add(new Line { EntryId = id });
+                Operations.Event(w, "Record", id, r.Department, "Issue", "#" + receipt.Id + " " + r.Number + " · " + who);
             }
             return new { receipt.Id };
         }).Gate("issue.issue", "physical");
@@ -128,12 +162,32 @@ public static class Physical
             receipt.Version++;
         }).Gate("issue.return", "physical");
         api.MapGet("/movements", async (Work w, int? page, int? take) => await Paged(w.Db.Set<Operation>().Where(o => (w.Dept == null || w.Dept == o.Department) && o.Area == "Record").OrderByDescending(x => x.Id), page, take)).Gate("issue.view", "physical");
-        api.MapGet("/custody", async (Work w, int? page, int? take) => await Paged(w.Db.Set<Lot>().Where(l => w.Dept == null || w.Dept == l.Department).OrderByDescending(x => x.Id), page, take)).Gate("custody.manage", "physical");
+        api.MapGet("/custody", async (Work w, int? page, int? take) => await Paged(w.Db.Set<Lot>().Where(l => w.Dept == null || w.Dept == l.Department).OrderByDescending(x => x.Id)
+            .Select(l => new
+            {
+                l.Id,
+                l.Version,
+                l.Department,
+                l.Reference,
+                l.Expected,
+                l.Actual,
+                l.Returned,
+                l.Signed,
+                l.EmployeeId,
+                holder = l.Holder != "" ? l.Holder : w.Db.Set<Employee>().Where(e => e.Id == l.EmployeeId).Select(e => e.Name).FirstOrDefault()
+            }), page, take)).Gate("custody.manage", "physical");
         api.MapPost("/custody", async (Work w, Intake b) =>
         {
-            await Admin.Ref(w, "Department", b.Department); Check(b.Expected > 0 && !string.IsNullOrWhiteSpace(b.Reference));
-            var lot = new Lot { Department = b.Department, Expected = b.Expected, Reference = b.Reference }; w.Db.Add(lot); await w.Db.SaveChangesAsync();
-            Operations.Event(w, "Custody", lot.Id, b.Department, "Intake", Pack(b));
+            Employee? e = b.EmployeeId is int employeeId ? Found(await w.Db.Set<Employee>().FindAsync(employeeId)) : null;
+            var custom = b.Holder?.Trim();
+            var department = e?.Department ?? b.Department;
+            await Admin.Ref(w, "Department", department); w.Scope(department);
+            Check(b.Expected > 0 && !string.IsNullOrWhiteSpace(b.Reference) && b.Reference.Length <= 160);
+            var holder = e?.Name ?? custom;
+            Check(!string.IsNullOrEmpty(holder) && holder.Length <= 160, "Choose a registered holder or provide a name");
+            var lot = new Lot { Department = department, Expected = b.Expected, Reference = b.Reference, EmployeeId = e?.Id, Holder = e != null ? "" : holder };
+            w.Db.Add(lot); await w.Db.SaveChangesAsync();
+            Operations.Event(w, "Custody", lot.Id, department, "Intake", Pack(new { b.Reference, holder, b.Expected }));
         }).Gate("custody.manage", "physical");
         api.MapPut("/custody/{id:int}", async (Work w, int id, Reconcile b) =>
         {

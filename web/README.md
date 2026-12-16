@@ -10,6 +10,22 @@ Camera and Web Crypto need HTTPS or localhost. Queued bytes and upload metadata 
 
 Quality commands from web are pnpm format:check, pnpm lint, pnpm typecheck, pnpm test and pnpm build. See the [acceptance ledger](../docs/FRESH-IMPLEMENTATION.md).
 
+## Web UI tests
+
+The Vitest suite runs in a happy-dom environment (configured in `vitest.config.ts`) and needs no API server or database — it tests the pure logic behind the screens. From `web/` run:
+
+```powershell
+pnpm test          # or: npm test / npx vitest run
+npx vitest run tests/recordRoom.test.ts   # one file
+npx vitest run -t 'occupancy'             # tests matching a name pattern
+```
+
+Install dependencies first with `pnpm install --frozen-lockfile` (or `npm install`). Current coverage:
+
+- `tests/recordRoom.test.ts`: edit-pages reordering bounds, pastel status tones for record-room states (Issued, Partially returned, Overdue, Returned, Available), English/Hindi language switching, API error message surfacing, location tree roll-ups (rooms/sections/almirahs/shelves, occupied and capacity totals, empty rooms), almirah occupancy tier thresholds, and place-metadata packing round-trips.
+- `tests/matches.test.ts`: literal phrase search geometry and OCR word highlighting.
+- `tests/roomLayout.test.ts`: location layout parsing helpers.
+
 ## Navigation, recovery and settings
 
 - Use the top **Back** button to retrace searches, tabs, file versions, viewer pages, text sources and selected studio pages. **Back to record** closes the entire page editor.

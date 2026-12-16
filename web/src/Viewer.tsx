@@ -406,7 +406,11 @@ export default function Viewer({
             <p>{t('Recognition pending', 'पाठ पहचान लंबित')}</p>
           ) : (
             <>
-              <div className="tabs tabs-compact" role="tablist" aria-label={t('Text source', 'पाठ स्रोत')}>
+              <div
+                className="tabs tabs-compact"
+                role="tablist"
+                aria-label={t('Text source', 'पाठ स्रोत')}
+              >
                 {sources.map((s) => (
                   <button
                     type="button"
@@ -419,8 +423,7 @@ export default function Viewer({
                       setActive(0);
                     }}
                   >
-                    {s.label}{' '}
-                    {phrase ? `(${matches(s.text, phrase).length})` : ''}
+                    {s.label} {phrase ? `(${matches(s.text, phrase).length})` : ''}
                   </button>
                 ))}
               </div>
@@ -562,10 +565,7 @@ function TextEditor({
   const savedOriginal = leaf.correction ?? (leaf.machine || leaf.native);
   const formattedInitial =
     leaf.correction ??
-    formatOcrLines(
-      leaf.machine || leaf.native,
-      leaf.machine ? leaf.boxes : leaf.nativeBoxes,
-    );
+    formatOcrLines(leaf.machine || leaf.native, leaf.machine ? leaf.boxes : leaf.nativeBoxes);
   const [text, update] = useState(formattedInitial);
   const path = base + '/pages/' + leaf.page;
   const revisions = useRead<Revision[]>(path + '/history');

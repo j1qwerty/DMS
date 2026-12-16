@@ -42,8 +42,23 @@ public static class Setup
             END
             IF COL_LENGTH('dbo.Place','Capacity') IS NULL
                 ALTER TABLE dbo.Place ADD Capacity int NOT NULL DEFAULT 0;
+            IF EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA='dbo' AND TABLE_NAME='Place' AND COLUMN_NAME='Capacity' AND IS_NULLABLE='YES')
+            BEGIN
+                UPDATE dbo.Place SET Capacity = 0 WHERE Capacity IS NULL;
+                ALTER TABLE dbo.Place ALTER COLUMN Capacity int NOT NULL;
+            END
             IF COL_LENGTH('dbo.Place','Code') IS NULL
                 ALTER TABLE dbo.Place ADD Code nvarchar(40) NOT NULL DEFAULT '';
+            IF COL_LENGTH('dbo.Receipt','Borrower') IS NULL
+            BEGIN
+                ALTER TABLE dbo.Receipt ALTER COLUMN EmployeeId int NULL;
+                ALTER TABLE dbo.Receipt ADD Borrower nvarchar(160) NOT NULL DEFAULT N'';
+            END
+            IF COL_LENGTH('dbo.Lot','Holder') IS NULL
+            BEGIN
+                ALTER TABLE dbo.Lot ADD EmployeeId int NULL, Holder nvarchar(160) NOT NULL DEFAULT N'';
+                ALTER TABLE dbo.Lot ADD CONSTRAINT FK_Lot_Employee_EmployeeId FOREIGN KEY (EmployeeId) REFERENCES dbo.Employee(Id);
+            END
             UPDATE dbo.Masters SET En = 'e-Office upload pending', Hi = N'ई-ऑफिस अपलोड लंबित', Version = Version + 1
                 WHERE [Group] = 'Status' AND Code = 'Upload Pending' AND En = 'Upload Pending' AND Hi = N'अपलोड लंबित';
             """);

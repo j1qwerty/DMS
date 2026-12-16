@@ -3,6 +3,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
+  CircleCheck,
+  CircleOff,
   Copy,
   Database,
   FileCode2,
@@ -19,7 +23,7 @@ import {
   Shield,
   ShieldCheck,
   Sliders,
-  SlidersHorizontal,
+  Trash2,
   Unlock,
   UserCheck,
   Users as UsersIcon,
@@ -27,6 +31,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  Action,
   Badge,
   Button,
   DataTable,
@@ -193,7 +198,7 @@ function Users() {
   const [edit, set] = useState<Account | null | undefined>(),
     [op, action] = useState(''),
     [role, select] = useState(0),
-    [showFilters, setShowFilters] = useState(true);
+    [view, setView] = useState<'all' | 'active' | 'locked'>('all');
   const open = (u: Account | null, key = '') => {
     set(u);
     action(key);
@@ -204,49 +209,37 @@ function Users() {
     <div className="stack">
       <div className="card spread compact-card">
         <div className="row grow">
-          {showFilters ? (
-            <Search />
-          ) : (
-            <small>{t('Search bar hidden', 'खोज पट्टी छुपी हुई है')}</small>
-          )}
+          <Search />
         </div>
         <div className="row">
-          <Button
-            variant={showFilters ? 'soft' : 'outline'}
-            aria-expanded={showFilters}
-            onClick={() => setShowFilters((v) => !v)}
-          >
-            <SlidersHorizontal size={15} />
-            {showFilters ? t('Hide filters', 'फ़िल्टर छुपाएँ') : t('Show filters', 'फ़िल्टर दिखाएँ')}
-          </Button>
           {can('users.manage') && add(() => open(null), t('New user', 'नया उपयोगकर्ता'))}
         </div>
       </div>
       <Load query={q}>
         {(p) => {
-          const lockedCount = p.items.filter(
-            (x) => x.locked || (x.until && Date.parse(x.until) > Date.now()),
-          ).length;
-          const activeCount = p.items.filter((x) => x.active && !x.locked).length;
+          const filtered = p.items.filter((x) => {
+            const isLocked = x.locked || (x.until && Date.parse(x.until) > Date.now());
+            if (view === 'active') return x.active && !isLocked;
+            if (view === 'locked') return Boolean(isLocked);
+            return true;
+          });
           return (
             <div className="stack">
-              <div className="admin-mini-stats">
-                <div className="card admin-mini-card pastel pastel-blue">
-                  <small>{t('Total accounts', 'कुल खाते')}</small>
-                  <strong>{number(p.total)}</strong>
+              {view !== 'all' && (
+                <div className="spread">
+                  <span className="badge primary">
+                    {view === 'active'
+                      ? t('Active accounts', 'सक्रिय खाते')
+                      : t('Locked accounts', 'लॉक खाते')}
+                  </span>
+                  <Button variant="ghost" onClick={() => setView('all')}>
+                    {t('Show all', 'सभी दिखाएँ')}
+                  </Button>
                 </div>
-                <div className="card admin-mini-card pastel pastel-emerald">
-                  <small>{t('Active on page', 'सक्रिय (इस पृष्ठ पर)')}</small>
-                  <strong>{number(activeCount)}</strong>
-                </div>
-                <div className="card admin-mini-card pastel pastel-rose">
-                  <small>{t('Locked on page', 'लॉक (इस पृष्ठ पर)')}</small>
-                  <strong>{number(lockedCount)}</strong>
-                </div>
-              </div>
+              )}
               <DataTable
-                rows={p.items}
-                page={p}
+                rows={filtered}
+                page={view === 'all' ? p : undefined}
                 columns={[
                   [
                     t('Name', 'नाम'),
@@ -436,7 +429,9 @@ function Roles() {
                   (r) => (
                     <div className="row">
                       <b>{r.name}</b>
-                      {r.builtIn && <span className="badge neutral">{t('Built-in', 'अंतर्निहित')}</span>}
+                      {r.builtIn && (
+                        <span className="badge neutral">{t('Built-in', 'अंतर्निहित')}</span>
+                      )}
                     </div>
                   ),
                 ],
@@ -526,7 +521,12 @@ function Roles() {
                 >
                   <div className="grid2">
                     <Field label={t('Role name', 'भूमिका नाम')}>
-                      <input name="name" required readOnly={!!role.builtIn} defaultValue={role.name} />
+                      <input
+                        name="name"
+                        required
+                        readOnly={!!role.builtIn}
+                        defaultValue={role.name}
+                      />
                     </Field>
                     <div className="row" style={{ alignSelf: 'end', paddingBottom: 6 }}>
                       {!role.builtIn && active(role.active)}
@@ -570,8 +570,11 @@ function Roles() {
                   </div>
                   <div className="grid2">
                     {grouped.map(([group, permissions = []]) => {
-                      const grantedInGroup = permissions.filter((p) => role.grants.includes(p)).length;
-                      const allInGroup = grantedInGroup === permissions.length && permissions.length > 0;
+                      const grantedInGroup = permissions.filter((p) =>
+                        role.grants.includes(p),
+                      ).length;
+                      const allInGroup =
+                        grantedInGroup === permissions.length && permissions.length > 0;
                       return (
                         <fieldset key={group} className="admin-perm-group">
                           <div className="spread admin-perm-head">
@@ -629,7 +632,8 @@ function Roles() {
 function Masters() {
   const { catalog } = useApp(),
     [group, select] = useState('Department'),
-    [edit, set] = useState<Master | null | undefined>();
+    [edit, set] = useState<Master | null | undefined>(),
+    [removing, remove] = useState<Master>();
   const groups: [string, string][] = [
     ['Department', t('Department', 'विभाग')],
     ['Institution', t('Institution', 'संस्था')],
@@ -642,7 +646,11 @@ function Masters() {
   return (
     <div className="stack">
       <div className="card spread">
-        <div className="tabs tabs-compact" role="tablist" aria-label={t('Master groups', 'मास्टर समूह')}>
+        <div
+          className="tabs tabs-compact"
+          role="tablist"
+          aria-label={t('Master groups', 'मास्टर समूह')}
+        >
           {groups.map(([k, lbl]) => {
             const count = catalog.masters.filter((m) => m.group === k).length;
             return (
@@ -669,9 +677,7 @@ function Masters() {
           [
             t('Badge style', 'बैज शैली'),
             (r) => (
-              <span className={'badge ' + (r.color || 'neutral')}>
-                {r.color || 'neutral'}
-              </span>
+              <span className={'badge ' + (r.color || 'neutral')}>{r.color || 'neutral'}</span>
             ),
           ],
           [t('Order', 'क्रम'), (r) => number(r.sort), { sortValue: (r) => r.sort }],
@@ -684,16 +690,72 @@ function Masters() {
             ),
           ],
           [
-            '',
+            t('Actions', 'कार्य'),
             (r) => (
-              <Button variant="outline" onClick={() => set(r)}>
-                <Pencil size={14} />
-                {t('Edit', 'संपादित करें')}
-              </Button>
+              <div className="row">
+                <Button
+                  variant="outline"
+                  className="icon"
+                  aria-label={t('Edit', 'संपादित करें') + ' ' + r.en}
+                  title={t('Edit', 'संपादित करें')}
+                  onClick={() => set(r)}
+                >
+                  <Pencil size={14} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="icon"
+                  aria-label={t('Delete', 'हटाएँ') + ' ' + r.en}
+                  title={t('Delete', 'हटाएँ')}
+                  onClick={() => remove(r)}
+                >
+                  <Trash2 size={14} />
+                </Button>
+              </div>
             ),
           ],
         ]}
       />
+      {removing && (
+        <Modal title={t('Delete · ', 'हटाएँ · ') + removing.en} close={() => remove(undefined)}>
+          <div className="stack">
+            <p>
+              {t(
+                'Permanently remove this entry from the master list? Records already using it are not affected, but it cannot be selected for new ones.',
+                'इस प्रविष्टि को मास्टर सूची से स्थायी रूप से हटाएँ? पहले से उपयोग करते अभिलेख अप्रभावित रहेंगे, पर नए में चयन नहीं होगा।',
+              )}
+            </p>
+            {removing.active && (
+              <div className="error" role="alert">
+                {t(
+                  'This entry is active. Deactivate it in edit if you only want to stop new use.',
+                  'यह प्रविष्टि सक्रिय है। केवल नया उपयोग रोकने के लिए संपादित कर निष्क्रिय करें।',
+                )}
+              </div>
+            )}
+            <div className="row end">
+              <Button variant="outline" onClick={() => remove(undefined)}>
+                {t('Cancel', 'रद्द करें')}
+              </Button>
+              <Action
+                variant="danger"
+                run={async () => {
+                  try {
+                    await save('/masters/' + removing.id, undefined, 'DELETE');
+                    toast.success(t('Master deleted', 'मास्टर हटाया गया'));
+                    remove(undefined);
+                  } catch (e) {
+                    toast.error(message(e));
+                  }
+                }}
+              >
+                <Trash2 size={15} />
+                {t('Delete', 'हटाएँ')}
+              </Action>
+            </div>
+          </div>
+        </Modal>
+      )}
       {edit !== undefined && (
         <Modal
           title={(edit ? t('Edit ', 'संपादित · ') : t('Add ', 'जोड़ें · ')) + group}
@@ -714,12 +776,7 @@ function Masters() {
           >
             <div className="grid2">
               <Field label={t('Code', 'कोड')}>
-                <input
-                  required
-                  name="code"
-                  readOnly={!!edit}
-                  defaultValue={edit?.code ?? ''}
-                />
+                <input required name="code" readOnly={!!edit} defaultValue={edit?.code ?? ''} />
               </Field>
               <Field label={t('Sort order', 'क्रम')}>
                 <input
@@ -764,7 +821,9 @@ type TemplateFieldPreview = {
 function Templates() {
   const { catalog, label, choices } = useApp(),
     [key, set] = useState<number>(),
-    [schemaText, setSchemaText] = useState('');
+    [schemaText, setSchemaText] = useState(''),
+    [removing, remove] = useState<(typeof catalog.templates)[number]>(),
+    [inserting, setInserting] = useState(false);
   const item = catalog.templates.find((x) => x.id === key);
   const sample = [
     { key: 'subject', en: 'Subject', hi: 'विषय', type: 'text', required: true, max: 300 },
@@ -780,13 +839,23 @@ function Templates() {
     try {
       const parsed = JSON.parse(schemaText);
       if (!Array.isArray(parsed))
-        return { fields: [], error: t('Schema must be a JSON array', 'स्कीमा JSON सरणी होनी चाहिए') };
+        return {
+          fields: [],
+          error: t('Schema must be a JSON array', 'स्कीमा JSON सरणी होनी चाहिए'),
+        };
       return { fields: parsed as TemplateFieldPreview[], error: '' };
     } catch (e) {
       return { fields: [], error: message(e) };
     }
   }, [schemaText]);
-
+  const editSchema = (mutate: (fields: TemplateFieldPreview[]) => TemplateFieldPreview[]) => {
+    try {
+      const parsed = JSON.parse(schemaText);
+      if (Array.isArray(parsed)) setSchemaText(JSON.stringify(mutate(parsed), null, 2));
+    } catch {
+      /* ignore when invalid JSON */
+    }
+  };
   return (
     <div className="stack">
       <div className="card spread">
@@ -809,7 +878,11 @@ function Templates() {
             t('Affiliation', 'संबद्धता'),
             (x) => (x.affiliation ? label(x.affiliation) : t('Any', 'सभी')),
           ],
-          [t('Revision', 'संस्करण'), (x) => <code className="rr-code">v{x.revision}</code>, { sortValue: (x) => x.revision }],
+          [
+            t('Revision', 'संस्करण'),
+            (x) => <code className="rr-code">v{x.revision}</code>,
+            { sortValue: (x) => x.revision },
+          ],
           [
             t('Fields', 'फ़ील्ड'),
             (x) => {
@@ -838,22 +911,112 @@ function Templates() {
             ),
           ],
           [
-            '',
-            (x) =>
-              x.active ? (
-                <Button variant="outline" onClick={() => openModal(x.id)}>
-                  <Plus size={14} />
-                  {t('New version', 'नया संस्करण')}
+            t('Actions', 'कार्य'),
+            (x) => (
+              <div className="row">
+                <Button
+                  variant="outline"
+                  className="icon"
+                  aria-label={t('Edit / new version', 'संपादित / नया संस्करण')}
+                  title={t('Edit · publishes a new version', 'संपादित · नया संस्करण प्रकाशित होगा')}
+                  onClick={() => openModal(x.id)}
+                >
+                  <Pencil size={14} />
                 </Button>
-              ) : (
-                <small>{t('Historical', 'पुराना')}</small>
-              ),
+                <Button
+                  variant="ghost"
+                  className="icon"
+                  aria-label={
+                    x.active
+                      ? t('Retire template', 'टेम्पलेट बंद करें')
+                      : t('Activate template', 'टेम्पलेट चालू करें')
+                  }
+                  title={
+                    x.active
+                      ? t('Retire without a new version', 'बिना नए संस्करण के बंद करें')
+                      : t('Make this the active version', 'इसे सक्रिय संस्करण बनाएँ')
+                  }
+                  onClick={() =>
+                    save('/templates/' + x.id, { version: x.revision, active: !x.active }, 'PUT')
+                      .then(() =>
+                        toast.success(
+                          x.active
+                            ? t('Template retired', 'टेम्पलेट बंद किया गया')
+                            : t('Template activated', 'टेम्पलेट चालू किया गया'),
+                        ),
+                      )
+                      .catch((e) => toast.error(message(e)))
+                  }
+                >
+                  {x.active ? <CircleOff size={14} /> : <CircleCheck size={14} />}
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="icon"
+                  aria-label={t('Delete template', 'टेम्पलेट हटाएँ')}
+                  title={t('Delete permanently', 'स्थायी रूप से हटाएँ')}
+                  onClick={() => remove(x)}
+                >
+                  <Trash2 size={14} />
+                </Button>
+              </div>
+            ),
           ],
         ]}
       />
+      {removing && (
+        <Modal title={t('Delete template', 'टेम्पलेट हटाएँ')} close={() => remove(undefined)}>
+          <div className="stack">
+            <p>
+              <b>{label(removing.kind)}</b>
+              {removing.affiliation ? ' · ' + label(removing.affiliation) : ''} · v
+              {removing.revision}
+            </p>
+            <p>
+              {t(
+                'Permanently delete this template version? Templates already referenced by records are protected.',
+                'यह टेम्पलेट संस्करण स्थायी रूप से हटाएँ? अभिलेखों द्वारा उपयोग किए टेम्पलेट सुरक्षित हैं।',
+              )}
+            </p>
+            <div className="row end">
+              <Button variant="outline" onClick={() => remove(undefined)}>
+                {t('Cancel', 'रद्द करें')}
+              </Button>
+              <Action
+                variant="danger"
+                run={async () => {
+                  try {
+                    await save('/templates/' + removing.id, undefined, 'DELETE');
+                    toast.success(t('Template deleted', 'टेम्पलेट हटाया गया'));
+                    remove(undefined);
+                  } catch (e) {
+                    toast.error(message(e));
+                  }
+                }}
+              >
+                <Trash2 size={15} />
+                {t('Delete', 'हटाएँ')}
+              </Action>
+            </div>
+          </div>
+        </Modal>
+      )}
       {key !== undefined && (
-        <Modal wide title={t('Metadata template', 'मेटाडेटा टेम्पलेट')} close={() => set(undefined)}>
+        <Modal
+          wide
+          title={
+            item
+              ? t('Edit template · ', 'टेम्पलेट संपादित · ') + label(item.kind) + ' v' + item.revision
+              : t('Metadata template', 'मेटाडेटा टेम्पलेट')
+          }
+          close={() => set(undefined)}
+        >
           <Form
+            action={
+              item
+                ? t('Publish new version', 'नया संस्करण प्रकाशित करें')
+                : t('Publish template', 'टेम्पलेट प्रकाशित करें')
+            }
             submit={async (d) => {
               if (parsedPreview.error) throw Error(parsedPreview.error);
               await save('/templates', {
@@ -890,30 +1053,67 @@ function Templates() {
                       pattern, help, helpHi, error, errorHi.
                     </Tip>
                   </div>
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      try {
-                        const list = JSON.parse(schemaText);
-                        if (Array.isArray(list)) {
-                          list.push({
-                            key: 'field_' + (list.length + 1),
-                            en: 'New field',
-                            hi: 'नया फ़ील्ड',
-                            type: 'text',
-                            required: false,
-                          });
-                          setSchemaText(JSON.stringify(list, null, 2));
-                        }
-                      } catch {
-                        /* ignore when invalid JSON */
-                      }
-                    }}
-                  >
+                  <Button variant="ghost" onClick={() => setInserting((v) => !v)}>
                     <Plus size={14} />
-                    {t('Insert field', 'फ़ील्ड जोड़ें')}
+                    {inserting
+                      ? t('Close field form', 'फ़ील्ड फ़ॉर्म बंद करें')
+                      : t('Add field', 'फ़ील्ड जोड़ें')}
                   </Button>
                 </div>
+                {inserting && (
+                  <Form
+                    action={t('Append field', 'फ़ील्ड जोड़ें')}
+                    submit={async (d) => {
+                      const row = {
+                        key: String(d.get('fkey') ?? '').trim(),
+                        en: String(d.get('fen') ?? '').trim(),
+                        hi: String(d.get('fhi') ?? '').trim(),
+                        type: String(d.get('ftype') ?? 'text'),
+                        required: d.has('frequired'),
+                      };
+                      if (!row.key || !row.en || !row.hi)
+                        throw Error(
+                          t('Key and both labels are required.', 'कुंजी और दोनों नाम आवश्यक हैं।'),
+                        );
+                      editSchema((list) => [...list, row]);
+                      setInserting(false);
+                    }}
+                  >
+                    <div className="filters">
+                      <Field label={t('Key', 'कुंजी')}>
+                        <input
+                          name="fkey"
+                          placeholder="subject"
+                          pattern="[A-Za-z][A-Za-z0-9_]{0,60}"
+                          required
+                        />
+                      </Field>
+                      <Field label={t('English label', 'अंग्रेज़ी नाम')}>
+                        <input name="fen" required />
+                      </Field>
+                      <Field label={t('Hindi label', 'हिन्दी नाम')}>
+                        <input name="fhi" required />
+                      </Field>
+                      <Field label={t('Type', 'प्रकार')}>
+                        <Select
+                          name="ftype"
+                          items={[
+                            'text',
+                            'number',
+                            'date',
+                            'boolean',
+                            'dropdown',
+                            'multiselect',
+                          ].map((x) => [x, x])}
+                        />
+                      </Field>
+                      <label className="row">
+                        <input type="checkbox" name="frequired" />
+                        {t('Required', 'अनिवार्य')}
+                      </label>
+                    </div>
+                  </Form>
+                )}
                 <textarea
                   aria-label="JSON"
                   rows={16}
@@ -941,6 +1141,44 @@ function Templates() {
                             {f.required && (
                               <span className="badge warning">{t('Required', 'अनिवार्य')}</span>
                             )}
+                            <Button
+                              variant="ghost"
+                              className="icon"
+                              aria-label={t('Move up', 'ऊपर ले जाएँ')}
+                              disabled={idx === 0}
+                              onClick={() =>
+                                editSchema((list) => {
+                                  const next = [...list];
+                                  [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                  return next;
+                                })
+                              }
+                            >
+                              <ChevronUp size={13} />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              className="icon"
+                              aria-label={t('Move down', 'नीचे ले जाएँ')}
+                              disabled={idx === parsedPreview.fields.length - 1}
+                              onClick={() =>
+                                editSchema((list) => {
+                                  const next = [...list];
+                                  [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                                  return next;
+                                })
+                              }
+                            >
+                              <ChevronDown size={13} />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              className="icon"
+                              aria-label={t('Remove field', 'फ़ील्ड हटाएँ')}
+                              onClick={() => editSchema((list) => list.filter((_, i) => i !== idx))}
+                            >
+                              <Trash2 size={13} />
+                            </Button>
                           </div>
                         </div>
                         <small>key: {f.key || '—'}</small>
@@ -1111,8 +1349,14 @@ function Settings() {
     physical: t('Shows Record room navigation and shelf tracking.', 'अभिलेख कक्ष व शेल्फ ट्रैकिंग दिखाएँ।'),
     barcode: t('Enables barcode label fields and printing.', 'बारकोड लेबल और प्रिंटिंग सक्षम करें।'),
     delivery: t('Enables e-Office export & dispatch queues.', 'ई-ऑफिस अपलोड और वितरण कतार दिखाएँ।'),
-    reopen: t('Allows authorized roles to reopen verified records.', 'समीक्षित अभिलेख पुनः खोलने की अनुमति।'),
-    complex: t('Requires upper, lower, digit, and symbol characters.', 'बड़े, छोटे अक्षर, अंक व चिह्न अनिवार्य।'),
+    reopen: t(
+      'Allows authorized roles to reopen verified records.',
+      'समीक्षित अभिलेख पुनः खोलने की अनुमति।',
+    ),
+    complex: t(
+      'Requires upper, lower, digit, and symbol characters.',
+      'बड़े, छोटे अक्षर, अंक व चिह्न अनिवार्य।',
+    ),
   };
 
   return (
@@ -1180,7 +1424,10 @@ function Settings() {
                   <RotateCcw size={15} />
                   {t('Reset', 'रीसेट')}
                 </Button>
-                <Button disabled={!changedKeys.length || saving} onClick={() => void applyChanges()}>
+                <Button
+                  disabled={!changedKeys.length || saving}
+                  onClick={() => void applyChanges()}
+                >
                   <Save size={15} />
                   {saving ? t('Saving…', 'सहेज रहे हैं…') : t('Save settings', 'सेटिंग सहेजें')}
                 </Button>
@@ -1244,7 +1491,11 @@ function Settings() {
                               label={
                                 <span className="row">
                                   {labels[k]}
-                                  {isDirty && <span className="badge warning">{t('Modified', 'बदला गया')}</span>}
+                                  {isDirty && (
+                                    <span className="badge warning">
+                                      {t('Modified', 'बदला गया')}
+                                    </span>
+                                  )}
                                 </span>
                               }
                             >
@@ -1405,9 +1656,7 @@ function Import() {
             }>('/import', { rows: JSON.parse(text), digest: commit ? check.digest : null });
             result(data);
             if (commit)
-              toast.success(
-                String(data.result.length) + t(' records imported', ' अभिलेख आयात हुए'),
-              );
+              toast.success(String(data.result.length) + t(' records imported', ' अभिलेख आयात हुए'));
           }}
         >
           <textarea
@@ -1437,7 +1686,10 @@ function Import() {
             rows={check.errors}
             columns={[
               [t('Row #', 'पंक्ति'), (e) => <code className="rr-code">#{e.row}</code>],
-              [t('Validation error', 'त्रुटि'), (e) => <span className="badge danger">{e.error}</span>],
+              [
+                t('Validation error', 'त्रुटि'),
+                (e) => <span className="badge danger">{e.error}</span>,
+              ],
             ]}
           />
         )}
@@ -1448,11 +1700,17 @@ function Import() {
 
 function Employees() {
   const { choices, label } = useApp(),
-    q = useRead<{ id: number; version: number; name: string; department: number; state: string }[]>(
-      '/employees',
-    ),
-    [id, set] = useState<number>();
+    q =
+      useRead<{ id: number; version: number; name: string; department: number; state: string }[]>(
+        '/employees',
+      ),
+    [id, set] = useState<number>(),
+    [search, setSearch] = useState(''),
+    [removing, remove] = useState<{ id: number; name: string }>();
   const entry = q.data?.find((e) => e.id === id);
+  const rows = (q.data ?? []).filter((e) =>
+    !search.trim() ? true : e.name.toLowerCase().includes(search.trim().toLowerCase()),
+  );
   return (
     <div className="stack">
       <div className="card spread">
@@ -1467,8 +1725,22 @@ function Employees() {
         </div>
         {add(() => set(0), t('Add employee', 'कर्मचारी जोड़ें'))}
       </div>
+      <div className="card row compact-card">
+        <div className="rr-search-box grow">
+          <SearchIcon size={15} />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t('Search borrowers…', 'प्राप्तकर्ता खोजें…')}
+            aria-label={t('Search borrowers', 'प्राप्तकर्ता खोजें')}
+          />
+        </div>
+        <small>
+          {number(rows.length)} / {number(q.data?.length ?? 0)}
+        </small>
+      </div>
       <Load query={q}>
-        {(rows) => (
+        {() => (
           <DataTable
             rows={rows}
             columns={[
@@ -1476,18 +1748,66 @@ function Employees() {
               [t('Department', 'विभाग'), (e) => label(e.department)],
               [t('Status', 'स्थिति'), (e) => <Badge value={e.state} />],
               [
-                '',
+                t('Actions', 'कार्य'),
                 (e) => (
-                  <Button variant="outline" onClick={() => set(e.id)}>
-                    <Pencil size={14} />
-                    {t('Edit', 'संपादित करें')}
-                  </Button>
+                  <div className="row">
+                    <Button
+                      variant="outline"
+                      className="icon"
+                      aria-label={t('Edit', 'संपादित करें') + ' ' + e.name}
+                      title={t('Edit', 'संपादित करें')}
+                      onClick={() => set(e.id)}
+                    >
+                      <Pencil size={14} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="icon"
+                      aria-label={t('Delete', 'हटाएँ') + ' ' + e.name}
+                      title={t('Delete', 'हटाएँ')}
+                      onClick={() => remove(e)}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </div>
                 ),
               ],
             ]}
           />
         )}
       </Load>
+      {removing && (
+        <Modal title={t('Delete borrower', 'प्राप्तकर्ता हटाएँ')} close={() => remove(undefined)}>
+          <div className="stack">
+            <p>
+              {t(
+                'Remove this borrower? Employees with issue receipts cannot be deleted.',
+                'यह प्राप्तकर्ता हटाएँ? जारी रसीदों वाले कर्मचारी हटाए नहीं जा सकते।',
+              )}
+            </p>
+            <div className="row end">
+              <Button variant="outline" onClick={() => remove(undefined)}>
+                {t('Cancel', 'रद्द करें')}
+              </Button>
+              <Action
+                variant="danger"
+                run={async () => {
+                  try {
+                    await save('/employees/' + removing.id, undefined, 'DELETE');
+                    toast.success(t('Borrower deleted', 'प्राप्तकर्ता हटाया गया'));
+                    remove(undefined);
+                  } catch (e) {
+                    toast.error(message(e));
+                  }
+                }}
+              >
+                <Trash2 size={15} />
+                {t('Delete', 'हटाएँ')}
+              </Action>
+            </div>
+          </div>
+        </Modal>
+      )}
       {id !== undefined && (
         <Modal
           title={entry ? entry.name : t('New employee', 'नया कर्मचारी')}
