@@ -1,6 +1,6 @@
 # PDF upload integration tests
 
-`PdfApiTests.cs` exercises the upload HTTP endpoints against a running Development API and a disposable SQL catalog. Follow the setup and prerequisites in the [API README](../README.md), then run the test project as described there. The tests use the seeded `DEMO-RR-001` record; use an isolated catalog and vault because successful uploads update that fixture.
+`PdfApiTests.cs` exercises the upload HTTP endpoints against a running Development API and a disposable SQL catalog. Follow the setup and prerequisites in the [API README](../README.md), then run the test project as described there. Uploads use `DEMO-RR-002` so they leave the Studio fixture on `DEMO-RR-001` alone. The replacement case uses the original two-page `DEMO-RR-002-notes.pdf` because a newly uploaded copy may still be processing. After each test, xUnit removes staged chunks through the API and checks for HTTP 200. Completed attachments remain in the test catalog.
 
 The tests cover chunk upload and exact-offset resume, acceptance at the 2 MiB chunk limit and rejection above it, and capture permission checks. An incomplete finish is rejected without creating an asset; the staged bytes remain resumable. A truncated PDF and unsupported filename extension are rejected, and the tests assert that these failures leave the record's asset count and version unchanged. Empty chunks and wrong chunk content types are also rejected.
 

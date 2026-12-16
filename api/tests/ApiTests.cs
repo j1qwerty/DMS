@@ -169,8 +169,22 @@ public sealed class ApiTests
         var byMap = await Read(await client.GetAsync("/api/records?category=maps&number=DEMO-RR-009"));
         Assert.Equal(1, Int(byMap, "total"));
         var job = await Sample(client, "DEMO-RR-006");
-        Assert.Equal("Upload Pending", job.GetProperty("status").GetString());
-        Assert.Equal("Pending", job.GetProperty("office").GetProperty("status").GetString());
+        var detail = await Read(await client.GetAsync($"/api/records/{Int(job)}"));
+        Assert.Contains(detail.GetProperty("events").EnumerateArray(), e =>
+            e.GetProperty("action").GetString() == "enqueue" &&
+            e.GetProperty("after").GetString() == "Upload Pending");
+        var office = job.GetProperty("office");
+        // A developer may already have confirmed this seeded delivery.
+        if (office.GetProperty("status").GetString() == "Succeeded")
+        {
+            Assert.Equal("Uploaded", job.GetProperty("status").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(office.GetProperty("receipt").GetString()));
+        }
+        else
+        {
+            Assert.Equal("Pending", office.GetProperty("status").GetString());
+            Assert.Equal("Upload Pending", job.GetProperty("status").GetString());
+        }
     }
 
     [Fact]
@@ -269,8 +283,17 @@ public sealed class ApiTests
             compress = false, reason = "Add final inspection sheet"
         }));
         var final = await Read(await client.GetAsync(record));
-        var current = Assert.Single(final.GetProperty("files").EnumerateArray(), f => f.GetProperty("current").GetBoolean());
-        Assert.Equal(Int(result), Int(current));
+        var files = final.GetProperty("files").EnumerateArray().ToArray();
+        var current = Assert.Single(files, f => Int(f) == Int(result));
+        Assert.True(current.GetProperty("current").GetBoolean());
+        Assert.Equal(original, Int(current, "parentId"));
+        var previous = Assert.Single(files, f => Int(f) == original);
+        Assert.False(previous.GetProperty("current").GetBoolean());
+        var expectedCurrent = before.GetProperty("files").EnumerateArray()
+            .Where(f => f.GetProperty("current").GetBoolean() && Int(f) != original)
+            .Select(f => Int(f)).Append(Int(result)).Order().ToArray();
+        Assert.Equal(expectedCurrent, files.Where(f => f.GetProperty("current").GetBoolean())
+            .Select(f => Int(f)).Order().ToArray());
         Assert.Equal(count + 1, Int(current, "count"));
         Assert.Equal(pdf, await client.GetByteArrayAsync($"/api/files/{original}/preview"));
         var merged = await client.GetByteArrayAsync($"/api/files/{Int(result)}/preview");
