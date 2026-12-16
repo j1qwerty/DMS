@@ -1,5 +1,47 @@
 # Document Management System (with an additional Record Room section)
 
+## Live versions and production setup
+
+| Version | Web | API | Server layout |
+|---|---|---|---|
+| v1 previous app | http://147.93.155.185:8083/ | Same origin /api; private API port 5006 | deploy-recordroom.ps1; /var/www/recordroom/{html,app}; recordroom-api; database RecordRoom |
+| v2 Fresh DMS | https://147.93.155.185:8443/ | Same origin /api; health /health; private API port 5299 | deploy-v2.ps1; /var/www/recordroom-v2/{html,app}; recordroom-v2-api; database FreshDmsV2 |
+
+V2's production endpoint is HTTPS on port 8443. A trusted short-lived Let's
+Encrypt IP certificate is issued through HTTP-01 on port 80 and checked for
+renewal daily by recordroom-v2-cert-renew.timer. Keep inbound 80/tcp available
+for certificate renewal and allow 8443/tcp in both UFW and the Contabo firewall.
+The API binds only to 127.0.0.1:5299; nginx terminates TLS and proxies /api,
+/pulse, and /health. The existing v1 service, database, nginx port 8083, and
+paths remain separate.
+
+Production database settings are provisioned in
+/etc/recordroom-v2/recordroom.env: ASPNETCORE_ENVIRONMENT=Production,
+ASPNETCORE_URLS=http://127.0.0.1:5299, ConnectionStrings__Dms for the dedicated
+FreshDmsV2 database, a persistent random SigningKey, Vault at
+/var/lib/recordroom-v2/vault, and EnableDemoAccounts=false. The generated
+superadmin first-login password is stored root-only at
+/root/recordroom-v2-first-login.txt; change it at first sign-in. Never copy
+secrets from that server env file into the repository.
+
+Browser login traffic uses TLS. API sessions use signed JWT bearer tokens and
+a Secure, HttpOnly, SameSite=None refresh cookie. Writes also carry X-Dms: 1;
+that header is an application marker, not a credential. CORS allows the two
+local Vite origins and the deployed v2 origin. When adding a trusted web app,
+add its exact scheme, hostname and port as another Cors__AllowedOrigins__N
+entry in the server env and restart recordroom-v2-api. Do not use a wildcard
+origin with credentialed refresh cookies. Public API routes require normal
+user authentication/authorization; /health is intentionally public.
+
+On the v2 login screen, choose Local (http://localhost:5299), VPS
+(https://147.93.155.185:8443), or enter a custom API endpoint. In default mode,
+the app probes local health through the Vite proxy for up to five seconds,
+then selects VPS. Copy web/.env.example to web/.env.local; set
+VITE_API_MODE=local, vps, or default and set VITE_LOCAL_API_URL and
+VITE_VPS_API_URL there. deploy-v2.ps1 builds its hosted web app in vps mode.
+Local requests use Vite's same-origin proxies for /api, /pulse, and /health,
+so local development does not require cross-origin CORS.
+
 ## Start the app
 
 With the .NET 10 SDK and SQL Server running, start the API from the repository root.
