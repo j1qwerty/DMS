@@ -25,9 +25,12 @@ builder.Services.AddScoped<Work>();
 builder.Services.AddSingleton<DemoAccess>();
 builder.Services.AddSignalR();
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+var allowAnyOrigin = builder.Configuration.GetValue<bool>("Cors:AllowAnyOrigin");
 builder.Services.AddCors(options => options.AddPolicy("web", policy =>
 {
-    if (allowedOrigins.Length > 0)
+    if (allowAnyOrigin)
+        policy.SetIsOriginAllowed(_ => true).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+    else if (allowedOrigins.Length > 0)
         policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
 }));
 builder.Services.AddRateLimiter(o =>
@@ -130,7 +133,7 @@ app.MapOpenApi();
 app.MapScalarApiReference();
 app.MapGet("/health", async (Db db) => await db.Database.CanConnectAsync() ? Results.Ok() : Results.StatusCode(503));
 app.MapGet("/api/demo-accounts", async (DemoAccess access, Db db, HttpContext context) =>
-    access.Enabled && DemoAccess.Local(context)
+    access.Enabled && access.AllowsFrom(context)
         ? Results.Ok(await access.Accounts(db))
         : Results.NotFound()).AllowAnonymous();
 app.MapHub<Pulse>("/pulse").RequireAuthorization();
@@ -272,7 +275,7 @@ public class Work(Db db, IConfiguration env, IHubContext<Pulse> pulse, DemoAcces
             if (gate.Key != "public")
             {
                 await w.Connect(ctx.User, gate.Key == "session");
-                if (DemoAccess.IsDemo(w.User)) w.Need(DemoAccess.Local(ctx));
+                if (DemoAccess.IsDemo(w.User)) w.Need(w.Demo.AllowsFrom(ctx));
                 Check(gate.Flag switch { "maps" => w.C.Maps, "physical" => w.C.Physical, "barcode" => w.C.Barcode, "delivery" => w.C.Delivery, _ => true }, "Unavailable", 404);
                 w.Need(gate.Key is "session" or "signed" || w.Can(gate.Key));
             }
