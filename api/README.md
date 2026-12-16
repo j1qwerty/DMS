@@ -66,24 +66,29 @@ Back up SQL and the matching vault first. Start the API from the same directory 
 
 ## API integration tests
 
-The xUnit tests use a running Development API and SQL Server. Use a separate catalog and vault so seed-dependent cases are repeatable and your regular dev app can stay on port 5299. Run the following from `api/` to create the catalog and start the test API:
+The xUnit project targets .NET 10 and references the API project. Its source files stay under `api/tests`; `Dms.csproj` excludes them from the application build. The HTTP tests use a running Development API with SQL Server and seeded demo accounts. Use a fresh, dedicated database and private vault for each full run: upload, settings, delete/recover, and studio cases change seeded data. Do not point this setup at a shared or production catalog.
+
+The test API's Windows account needs SQL permission to create the empty catalog and the normal application permissions after initialization. Run these commands from `api/` in PowerShell. Use a SQL Server you control and adjust the server/authentication in the connection string as needed:
 
 ```powershell
+Set-Location D:\code\recordroom\api
 $env:ASPNETCORE_ENVIRONMENT='Development'
 $env:EnableDemoAccounts='true'
 $suffix=[Guid]::NewGuid().ToString('N').Substring(0,12)
-$env:ConnectionStrings__Dms="Server=localhost;Database=FreshDms_Test_$suffix;Integrated Security=true;TrustServerCertificate=true"
-$env:Vault=Join-Path ([IO.Path]::GetTempPath()) "FreshDms_Test_$suffix"
-$artifacts=Join-Path ([IO.Path]::GetTempPath()) "FreshDms_Test_Build_$suffix"
+$dbName="FreshDms_Test_$suffix"
+$vaultPath=Join-Path ([IO.Path]::GetTempPath()) $dbName
+$artifactsPath=Join-Path ([IO.Path]::GetTempPath()) "FreshDms_Test_Build_$suffix"
+$env:ConnectionStrings__Dms="Server=localhost;Database=$dbName;Integrated Security=true;TrustServerCertificate=true"
+$env:Vault=$vaultPath
 $env:SigningKey=[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
 $env:BootstrapLogin='test-bootstrap'
 $env:BootstrapPassword=Read-Host 'Temporary bootstrap password (12+ characters)' -MaskInput
-dotnet run --artifacts-path $artifacts --no-launch-profile -- --init
+dotnet run --artifacts-path $artifactsPath --no-launch-profile -- --init
 Remove-Item Env:BootstrapPassword
-dotnet run --artifacts-path $artifacts --no-launch-profile --urls http://127.0.0.1:5399
+dotnet run --artifacts-path $artifactsPath --no-launch-profile --urls http://127.0.0.1:5399
 ```
 
-Keep the test API running. In another PowerShell window, run:
+Keep that server running. In another PowerShell window, run the full suite:
 
 ```powershell
 Set-Location D:\code\recordroom\api
@@ -91,7 +96,9 @@ $env:DMS_TEST_URL='http://127.0.0.1:5399'
 dotnet test tests/Dms.Api.Tests.csproj
 ```
 
-The suite covers sign-in, session refresh and logout, role permissions, review and activity data, PDF text lookup and preview, separate maps, e-Office state, deletion and recovery, settings, image append and publication, and Scalar/OpenAPI. It changes test records and settings. Use a new isolated catalog for each full run. Stop the test API when finished.
+`DMS_TEST_URL` must be an absolute loopback URL. The test client disables redirects and sends `X-Dms: 1` on writes. The seeded HTTP suite covers identity and roles, record concurrency, PDF search/preview/download, upload staging and validation, deletion/recovery, settings, map/document separation, and studio publication. Uploads and other record changes remain in the test database; chunk staging is removed by the upload cases. The HTTP fixture does not drop its database or vault automatically. After the run, stop the API and remove only the isolated test database and the exact `$vaultPath` created above. Check the variable values and confirm the API is stopped before cleanup. Keep the database name prefix `FreshDms_Test_` so it is easy to distinguish from working catalogs.
+
+Worker tests use separate generated SQL databases and temporary vaults; they do not use `DMS_TEST_URL`. See [the test guide](tests/README.md) for worker opt-in setup, selective runs, skip behavior, and coverage links.
 
 ## Optional workflow smoke test
 
