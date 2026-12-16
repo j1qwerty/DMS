@@ -21,7 +21,7 @@ public sealed class BackgroundJobApiTests
             var target = await db.Records.Include(r => r.Files).OrderBy(r => r.Id).FirstAsync();
             var unrelated = await db.Records.OrderBy(r => r.Id).Skip(1).FirstAsync();
             target.Deleted = true;
-            target.DeletedAt = Now.AddDays(-60);
+            target.DeletedAt = DateTimeOffset.UtcNow.AddDays(-60);
             target.Files.First().Path = Path.Combine(Path.GetTempPath(), "outside-vault.pdf");
             await db.SaveChangesAsync();
             targetId = target.Id;

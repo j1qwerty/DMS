@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Xunit;
 
 /// <summary>HTTP helpers for integration tests against a disposable loopback API.</summary>
 public static class ApiTestHost
