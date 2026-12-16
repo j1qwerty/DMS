@@ -66,7 +66,7 @@ Back up SQL and the matching vault first. Start the API from the same directory 
 
 ## API integration tests
 
-The xUnit project targets .NET 10 and references the API project. Its source files stay under `api/tests`; `Dms.csproj` excludes them from the application build. The HTTP tests use a running Development API with SQL Server and seeded demo accounts. Use a fresh, dedicated database and private vault for each full run: upload, settings, delete/recover, and studio cases change seeded data. Do not point this setup at a shared or production catalog.
+The xUnit project targets .NET 10 and references the API project. Its source files stay under `api/tests`, which `Dms.csproj` excludes from the application build. The HTTP tests use a running Development API with SQL Server and seeded demo accounts. Use a dedicated database and private vault because settings and delete/recover tests change demo data. PDF and Studio tests create temporary records and move them to the recycle bin after use. Allow a minute between full runs for the authentication rate limit to reset. Keep this setup separate from shared and production catalogs.
 
 The test API's Windows account needs SQL permission to create the empty catalog and the normal application permissions after initialization. Run these commands from `api/` in PowerShell. Use a SQL Server you control and adjust the server/authentication in the connection string as needed:
 

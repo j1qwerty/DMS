@@ -36,4 +36,6 @@ With no `DMS_JOB_TEST_SQL_CONNECTION`, the three worker cases are reported as sk
 - `IdentityApiTests`: unknown and incorrect credentials return the same public failure.
 - `RecordConcurrencyApiTests`: stale edits return conflict without changing the record.
 
-The HTTP suite mutates the disposable API catalog, including successful uploads, settings, and record workflows. Staged upload fragments are cleaned by each upload case. The API host does not remove its database or vault; stop it and remove only the isolated resources created for that run. Worker-created databases and vaults are removed by their fixture after each case.
+The HTTP suite changes settings and record workflows in the disposable API catalog. PDF uploads and Studio publication use separate temporary records and move them to the recycle bin during cleanup. Their files remain subject to normal retention. The host leaves the database and vault in place. Stop it before removing the isolated resources created for that run. Worker fixtures remove their own databases and vaults after each case.
+
+The API limits login and refresh requests to 30 per minute per IP address. Allow a minute between full runs against the same server to avoid HTTP 429 responses.

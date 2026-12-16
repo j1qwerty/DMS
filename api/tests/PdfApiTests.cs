@@ -1,17 +1,23 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Security.Cryptography;
+using static TestRecord;
 using System.Text.Json;
 using Xunit;
 
-public sealed class PdfApiTests : IAsyncLifetime
+[Collection("Document workflows")]
+public sealed class PdfApiTests(TestRecordAdmin admin) : IAsyncLifetime
 {
-    const string RecordNumber = "DEMO-RR-002";
+    TestRecord? draft;
+    TestRecord Draft => draft ?? throw new InvalidOperationException("Test record was not created.");
     readonly HttpClient client = ApiTestHost.NewClient();
     readonly List<string> uploads = [];
 
-    public async Task InitializeAsync() => await ApiTestHost.SignIn(client, "maker", "Maker@123");
+    public async Task InitializeAsync()
+    {
+        await ApiTestHost.SignIn(client, "maker", "Maker@123");
+        draft = await admin.CreateAsync(client);
+    }
 
     string UploadPath(int recordId, Guid key)
     {
@@ -24,6 +30,7 @@ public sealed class PdfApiTests : IAsyncLifetime
     public async Task DisposeAsync()
     {
         using (client)
+        await using (draft)
         {
             await Task.WhenAll(uploads.Select(async path =>
             {
@@ -33,35 +40,11 @@ public sealed class PdfApiTests : IAsyncLifetime
         }
     }
 
-    static async Task PutChunk(HttpClient client, string path, long offset, byte[] bytes,
-        string contentType = "application/octet-stream")
-    {
-        using var content = new ByteArrayContent(bytes);
-        content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
-        await ApiTestHost.Read(await client.PutAsync(path + "?offset=" + offset, content));
-    }
-
-    static object FinishBody(JsonElement record, Guid key, byte[] bytes, string name = "upload.pdf",
-        string mime = "application/pdf", int? replaces = null) => new
-    {
-        name,
-        mime,
-        bytes = bytes.Length,
-        sha = Convert.ToHexString(SHA256.HashData(bytes)),
-        version = ApiTestHost.Int(record, "version"),
-        batchId = record.GetProperty("batchId").ValueKind == JsonValueKind.Null
-            ? (int?)null : ApiTestHost.Int(record, "batchId"),
-        request = key,
-        replaces
-    };
-
     [Fact]
     public async Task PdfUploadResumesByExactOffsetAndRetriesAreIdempotent()
     {
-        var record = await ApiTestHost.Sample(client, RecordNumber);
-        var recordId = ApiTestHost.Int(record);
-        var sourceId = ApiTestHost.Int(record, "first");
-        var bytes = await client.GetByteArrayAsync($"/api/files/{sourceId}/preview");
+        var recordId = Draft.Id;
+        var bytes = await Draft.SamplePdfAsync();
         Assert.True(bytes.AsSpan().StartsWith("%PDF-"u8));
 
         var key = Guid.NewGuid();
@@ -99,17 +82,8 @@ public sealed class PdfApiTests : IAsyncLifetime
     [Fact]
     public async Task SameFilenameAndBytesCanBeUploadedAsSeparateRequests()
     {
-        using var downloader = ApiTestHost.NewClient();
-        await ApiTestHost.SignIn(downloader, "demo-admin", "Admin@123");
-        var record = await ApiTestHost.Sample(client, RecordNumber);
-        var recordId = ApiTestHost.Int(record);
-        // "first" can be a newly queued upload, which is locked for replacement.
-        var initial = await ApiTestHost.Read(await client.GetAsync($"/api/records/{recordId}"));
-        var original = Assert.Single(initial.GetProperty("files").EnumerateArray(), f =>
-            f.GetProperty("current").GetBoolean() &&
-            f.GetProperty("name").GetString() == RecordNumber + "-notes.pdf");
-        var originalId = ApiTestHost.Int(original);
-        var bytes = await downloader.GetByteArrayAsync($"/api/files/{originalId}/download");
+        var recordId = Draft.Id;
+        var bytes = await Draft.SamplePdfAsync();
         var firstKey = Guid.NewGuid();
         var secondKey = Guid.NewGuid();
         var replacementKey = Guid.NewGuid();
@@ -127,8 +101,10 @@ public sealed class PdfApiTests : IAsyncLifetime
             FinishBody(detail, secondKey, bytes, "same-name.pdf")));
 
         Assert.NotEqual(ApiTestHost.Int(first), ApiTestHost.Int(second));
-        Assert.Equal(ApiTestHost.Int(original, "count"), ApiTestHost.Int(first, "count"));
-        Assert.Equal(ApiTestHost.Int(original, "count"), ApiTestHost.Int(second, "count"));
+        Assert.Equal(2, ApiTestHost.Int(first, "count"));
+        Assert.Equal(2, ApiTestHost.Int(second, "count"));
+        var originalId = ApiTestHost.Int(first);
+        await Draft.WaitForProcessingAsync(originalId);
 
         await PutChunk(client, replacementPath, 0, bytes);
         var beforeRejectedReplacement = await ApiTestHost.Read(
@@ -147,8 +123,7 @@ public sealed class PdfApiTests : IAsyncLifetime
     [Fact]
     public async Task InvalidPdfAndMismatchedMetadataDoNotCreateAnAsset()
     {
-        var record = await ApiTestHost.Sample(client, RecordNumber);
-        var recordId = ApiTestHost.Int(record);
+        var recordId = Draft.Id;
         var before = await ApiTestHost.Read(await client.GetAsync($"/api/records/{recordId}"));
         var filesBefore = before.GetProperty("files").GetArrayLength();
 
@@ -162,7 +137,7 @@ public sealed class PdfApiTests : IAsyncLifetime
         await ApiTestHost.Read(await client.PostAsJsonAsync(invalidPath + "/finish", body),
             HttpStatusCode.BadRequest);
 
-        var valid = await client.GetByteArrayAsync($"/api/files/{ApiTestHost.Int(record, "first")}/preview");
+        var valid = await Draft.SamplePdfAsync();
         await PutChunk(client, mismatchPath, 0, valid);
         var latest = await ApiTestHost.Read(await client.GetAsync($"/api/records/{recordId}"));
         await ApiTestHost.Read(await client.PostAsJsonAsync(mismatchPath + "/finish",
@@ -176,8 +151,7 @@ public sealed class PdfApiTests : IAsyncLifetime
     [Fact]
     public async Task UploadRejectsEmptyWrongTypeAndOversizedChunksAndEnforcesCaptureAccess()
     {
-        var record = await ApiTestHost.Sample(client, RecordNumber);
-        var path = UploadPath(ApiTestHost.Int(record), Guid.NewGuid());
+        var path = UploadPath(Draft.Id, Guid.NewGuid());
         using (var empty = new ByteArrayContent([]))
         {
             empty.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");

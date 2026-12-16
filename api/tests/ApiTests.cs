@@ -7,7 +7,8 @@ using Xunit;
 
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 
-public sealed class ApiTests
+[Collection("Document workflows")]
+public sealed class ApiTests(TestRecordAdmin admin)
 {
     static HttpClient NewClient()
     {
@@ -240,10 +241,17 @@ public sealed class ApiTests
     {
         using var client = NewClient();
         await SignIn(client, "maker", "Maker@123");
-        var row = await Sample(client, "DEMO-RR-001");
-        var id = Int(row);
-        var original = Int(row, "first");
-        var record = $"/api/records/{id}";
+        await using var draft = await admin.CreateAsync(client);
+        var record = $"/api/records/{draft.Id}";
+        var seed = await draft.SamplePdfAsync();
+        var key = Guid.NewGuid();
+        var upload = record + "/uploads/" + key;
+        var empty = await Read(await client.GetAsync(record));
+        await TestRecord.PutChunk(client, upload, 0, seed);
+        var uploaded = await Read(await client.PostAsJsonAsync(upload + "/finish",
+            TestRecord.FinishBody(empty, key, seed)));
+        var original = Int(uploaded);
+        var row = await draft.WaitForProcessingAsync(original);
         var studio = $"/api/files/{original}/studio";
         var pdf = await client.GetByteArrayAsync($"/api/files/{original}/preview");
         var image = await client.GetByteArrayAsync($"/api/files/{original}/render/1?width=700");
