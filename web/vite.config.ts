@@ -5,7 +5,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   const localApi = env.VITE_LOCAL_API_URL || 'http://127.0.0.1:5299';
   const vpsApi = env.VITE_VPS_API_URL || 'https://147.93.155.185:8443';
-  const target = env.VITE_PROXY_TARGET || (env.VITE_API_MODE === 'local' ? localApi : vpsApi);
+  const target = env.VITE_PROXY_TARGET || (env.VITE_API_MODE === 'vps' ? vpsApi : localApi);
   return {
     plugins: [react(), tailwindcss()],
     server: {

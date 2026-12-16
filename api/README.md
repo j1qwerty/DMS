@@ -11,8 +11,12 @@ unit is recordroom-v2-api.
 
 The server uses the isolated FreshDmsV2 catalog and freshdms_v2_app SQL login.
 Production configuration is in /etc/recordroom-v2/recordroom.env. It has
-Production environment, a persistent SigningKey, EnableDemoAccounts=false,
-the private Vault path and Cors__AllowedOrigins__N allowlist entries. The
+Production environment, a persistent SigningKey and private Vault path. The
+current v2 server has Cors__AllowAnyOrigin=true, EnableDemoAccounts=true and
+EnableRemoteDemoAccounts=true at the user's request. This exposes default
+demo logins including Super Admin and Administrator to anyone who can reach
+the API. Never put real data in this instance or reuse the demo passwords.
+Set both demo flags false and restart the service to disable them. The
 first generated superadmin password is stored in the root-only file
 /root/recordroom-v2-first-login.txt. Change it after the first sign-in.
 
@@ -21,8 +25,11 @@ Let's Encrypt HTTP-01 renewal; recordroom-v2-cert-renew.timer checks daily.
 Permit public HTTPS port 8443 in UFW and the Contabo firewall. The API port
 5299 must remain loopback-only. Login and refresh traffic require HTTPS;
 access tokens are signed JWTs, and the refresh cookie is Secure and HttpOnly.
-X-Dms: 1 is a required write marker, not an API secret. Configure exact CORS
-origins in the server env when another web origin needs browser access.
+X-Dms: 1 is a required write marker, not an API secret. The deployed server
+sets Cors__AllowAnyOrigin=true, so credentialed browser requests are allowed
+from any origin. Any site open in a signed-in browser can make requests with
+that user's session; set this flag to false and configure exact
+Cors__AllowedOrigins__N entries to restrict origins, then restart the service.
 Public health is unauthenticated; application data routes use normal API
 authorization.
 
@@ -50,7 +57,7 @@ dotnet run --no-launch-profile --urls http://127.0.0.1:5299
 
 For an already installed local catalog, do not run `--init` again. Set `ASPNETCORE_ENVIRONMENT` to `Development`, enable demo accounts if wanted, and start the API normally. In Development the API creates a random signing key automatically; sessions are invalidated when the API restarts. Other environments require a persistent `SigningKey` of at least 40 characters. Enter PowerShell commands one line at a time without a trailing backslash.
 
-Run the installer once on an empty database. It creates the base schema and a separate bootstrap Super Admin who changes their password at first sign-in. Then leave the API running and start Vite from `web/` with `pnpm dev`. Open [the sign-in screen](http://localhost:5173/). If Vite shows `ECONNREFUSED` for `/api/demo-accounts`, wait for the API to report that it is listening on port 5299 and click **Retry** on the login page.
+Run the installer once on an empty database. It creates the base schema and a separate bootstrap Super Admin who changes their password at first sign-in. Then leave the API running and start Vite from `web/` with `pnpm dev`. Open [the sign-in screen](http://localhost:3000/). If Vite shows `ECONNREFUSED` for `/api/demo-accounts`, wait for the API to report that it is listening on port 5299 and click **Retry** on the login page.
 
 When `--init` runs in Development without `BootstrapPassword`, it uses the local-only default `Bootstrap@123`. The bootstrap login is `BootstrapLogin` or `admin` when unset. Change this password at first sign-in; set a private `BootstrapPassword` in `.env` to use a different initial password. This fallback is disabled outside Development.
 
