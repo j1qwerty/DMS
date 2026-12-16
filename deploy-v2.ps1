@@ -146,12 +146,12 @@ if [ ! -f "$V2ENV" ]; then
  echo "ASPNETCORE_URLS=http://127.0.0.1:$APIPORT";echo "DB_PASSWORD=$DB_PW"
  echo "ConnectionStrings__Dms=Server=127.0.0.1,1433;Database=$DB;User Id=$DBLOGIN;Password=$DB_PW;TrustServerCertificate=True;Encrypt=False"
  echo "SigningKey=$(openssl rand -hex 48)";echo "Vault=$DOCROOT";echo 'EnableDemoAccounts=true';echo 'EnableRemoteDemoAccounts=true';echo 'BootstrapLogin=superadmin'
- echo 'Cors__AllowAnyOrigin=true';echo 'Cors__AllowedOrigins__0=http://localhost:3000';echo 'Cors__AllowedOrigins__1=http://127.0.0.1:3000'
+ echo 'Cors__AllowAnyOrigin=true';echo 'Cors__AllowedOrigins__0=http://localhost:5173';echo 'Cors__AllowedOrigins__1=http://127.0.0.1:5173'
  echo "Cors__AllowedOrigins__2=https://$SERVER_IP:$WEBPORT";echo 'Tesseract=tesseract';echo 'Tessdata=tessdata';
  } > "$V2ENV";chmod 600 "$V2ENV"
 else
  sed -i "s|^ASPNETCORE_URLS=.*|ASPNETCORE_URLS=http://127.0.0.1:$APIPORT|" "$V2ENV"
- upsert_env Cors__AllowAnyOrigin true;upsert_env Cors__AllowedOrigins__0 'http://localhost:3000';upsert_env Cors__AllowedOrigins__1 'http://127.0.0.1:3000';upsert_env Cors__AllowedOrigins__2 "https://$SERVER_IP:$WEBPORT";upsert_env Vault "$DOCROOT";upsert_env EnableDemoAccounts true;upsert_env EnableRemoteDemoAccounts true
+ upsert_env Cors__AllowAnyOrigin true;upsert_env Cors__AllowedOrigins__0 'http://localhost:5173';upsert_env Cors__AllowedOrigins__1 'http://127.0.0.1:5173';upsert_env Cors__AllowedOrigins__2 "https://$SERVER_IP:$WEBPORT";upsert_env Vault "$DOCROOT";upsert_env EnableDemoAccounts true;upsert_env EnableRemoteDemoAccounts true
 fi
 DB_PW=$(sed -n 's/^DB_PASSWORD=//p' "$V2ENV"|head -n 1);[ -n "$DB_PW" ]||{ echo 'DB_PASSWORD missing';exit 1; }
 SQLCMD=/opt/mssql-tools18/bin/sqlcmd;[ -x "$SQLCMD" ]||SQLCMD=/opt/mssql-tools/bin/sqlcmd
@@ -174,6 +174,7 @@ if [ "$MODE" = api ] || [ "$MODE" = both ]; then
  test -f /tmp/recordroom-v2-api.tar.gz;rm -rf "${APPROOT:?}/";mkdir -p "$APPROOT"
  tar -xzf /tmp/recordroom-v2-api.tar.gz -C "$APPROOT";rm -f /tmp/recordroom-v2-api.tar.gz;test -f "$APPROOT/Dms.dll"
  chown -R www-data:www-data "$APPROOT" "$DOCROOT";chmod 750 "$DOCROOT"
+ systemctl stop recordroom-v2-api >/dev/null 2>&1 || true
  if ! "$SQLCMD" -S localhost -U "$DBLOGIN" -P "$DB_PW" -C -d "$DB" -Q "SELECT name FROM sys.tables WHERE name='Records'" | grep -q Records; then
   BOOTSTRAP_PW="$(openssl rand -hex 20)Aa9!";upsert_env BootstrapPassword "$BOOTSTRAP_PW"
   systemd-run --wait --pipe --unit=recordroom-v2-init --property="EnvironmentFile=$V2ENV" --working-directory="$APPROOT" /usr/bin/dotnet "$APPROOT/Dms.dll" --init
@@ -181,6 +182,8 @@ if [ "$MODE" = api ] || [ "$MODE" = both ]; then
   umask 077;{ echo 'Login: superadmin';echo "Initial password: $BOOTSTRAP_PW";echo 'Change it immediately.';}>/root/recordroom-v2-first-login.txt
   unset BootstrapPassword;echo 'Initial credentials saved in root-only /root/recordroom-v2-first-login.txt.'
  fi
+ UPGRADE_UNIT="recordroom-v2-upgrade-$(date +%s)"
+ systemd-run --wait --pipe --unit="$UPGRADE_UNIT" --property="EnvironmentFile=$V2ENV" --working-directory="$APPROOT" /usr/bin/dotnet "$APPROOT/Dms.dll" --upgrade
  cat > /etc/systemd/system/recordroom-v2-api.service <<RRV2SERVICE
 [Unit]
 Description=Record Room v2 API

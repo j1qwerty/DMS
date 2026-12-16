@@ -1,6 +1,6 @@
 # Record Room web
 
-Use Node 22.12+ and pnpm 10.15.0. Start the [new API](../api/README.md) first. From web run pnpm install --frozen-lockfile and pnpm dev. Open http://localhost:3000. Vite proxies /api, /pulse and /health to localhost:5299 in local and default modes. The host listens on all interfaces for LAN testing.
+Use Node 22.12+ and pnpm 10.15.0. Start the [new API](../api/README.md) first. From web run pnpm install --frozen-lockfile and pnpm dev. Open http://localhost:5173. Vite proxies /api, /pulse and /health to localhost:5299 in local and default modes. The host listens on all interfaces for LAN testing.
 
 The login screen supports Local, VPS and a manually entered API endpoint. With VITE_API_MODE=default, it checks the local API for up to five seconds and then selects the VPS endpoint. Copy .env.example to .env.local and set VITE_API_MODE to local, vps or default. Configure VITE_LOCAL_API_URL and VITE_VPS_API_URL as needed. VITE_PROXY_TARGET optionally overrides the Vite proxy target; by default it follows local/default versus vps mode. Production uses the secure v2 endpoint https://147.93.155.185:8443; see the root README and API deployment notes for TLS renewal, CORS and server environment details.
 

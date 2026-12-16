@@ -42,11 +42,11 @@ public; application data routes require normal user authentication/authorization
 
 On the v2 login screen, choose Local (http://localhost:5299), VPS
 (https://147.93.155.185:8443), or enter a custom API endpoint. In default mode,
-the app probes local health through the Vite proxy on port 3000 for up to five seconds,
+the app probes local health through the Vite proxy on port 5173 for up to five seconds,
 then selects VPS. Copy web/.env.example to web/.env.local; set
 VITE_API_MODE=local, vps, or default and set VITE_LOCAL_API_URL and
 VITE_VPS_API_URL there. deploy-v2.ps1 builds its hosted web app in vps mode.
-Vite listens on port 3000. Local and default modes proxy to localhost:5299;
+Vite listens on port 5173. Local and default modes proxy to localhost:5299;
 default mode switches to the public VPS endpoint after five seconds if local
 health fails. Set VITE_PROXY_TARGET only to override that proxy destination.
 VPS and custom API calls use HTTPS where available.
@@ -61,7 +61,7 @@ $env:App__DemoMode = 'true'
 dotnet run --project dotnet-api/src/RecordRoom.Api --urls http://localhost:5199
 ```
 
-In a second terminal with Node.js 22+, start the frontend at [localhost:3000](http://localhost:3000).
+In a second terminal with Node.js 22+, start the frontend at [localhost:5173](http://localhost:5173).
 
 ```powershell
 cd record-room-frontend
