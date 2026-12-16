@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, Plus } from 'lucide-react';
+import { Download, Plus, SlidersHorizontal } from 'lucide-react';
 import {
   Action,
   Badge,
@@ -16,7 +16,9 @@ import {
   Tip,
   download,
   fmt,
+  number,
   save,
+  statusTone,
   t,
   useApp,
   useParamsState,
@@ -78,11 +80,45 @@ const list = (s: string) =>
     .split(',')
     .map((v) => +v.trim())
     .filter((v) => v > 0);
-function Filter({ values }: { values: string[] }) {
+function Filter({
+  values,
+  open,
+  onToggle,
+}: {
+  values: string[];
+  open?: boolean;
+  onToggle?: () => void;
+}) {
   const { params, change } = useParamsState();
+  const [internalOpen, setInternalOpen] = useState(true);
+  const shown = open ?? internalOpen;
+  const toggle = onToggle ?? (() => setInternalOpen((v) => !v));
+  const hasFilter = Boolean(params.get('q') || params.get('status'));
+  if (!shown) {
+    return (
+      <div className="spread filter-collapsed">
+        <div className="row">
+          <Button variant="outline" onClick={toggle}>
+            <SlidersHorizontal size={15} />
+            {t('Show filters & search', 'फ़िल्टर व खोज दिखाएँ')}
+          </Button>
+          {hasFilter && (
+            <span className="badge primary">
+              {[params.get('q'), params.get('status')].filter(Boolean).join(' · ')}
+            </span>
+          )}
+        </div>
+        {hasFilter && (
+          <Button variant="ghost" onClick={() => change({ q: '', status: '' })}>
+            {t('Clear', 'साफ करें')}
+          </Button>
+        )}
+      </div>
+    );
+  }
   return (
     <form
-      className="row"
+      className="card row"
       onSubmit={(e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
@@ -90,6 +126,7 @@ function Filter({ values }: { values: string[] }) {
       }}
     >
       <input
+        className="grow"
         aria-label={t('Search', 'खोजें')}
         name="q"
         defaultValue={params.get('q') ?? ''}
@@ -104,6 +141,15 @@ function Filter({ values }: { values: string[] }) {
       />
       <Button type="submit" variant="outline">
         {t('Filter', 'फ़िल्टर')}
+      </Button>
+      {hasFilter && (
+        <Button variant="ghost" onClick={() => change({ q: '', status: '' })}>
+          {t('Clear', 'साफ करें')}
+        </Button>
+      )}
+      <Button variant="ghost" onClick={toggle}>
+        <SlidersHorizontal size={15} />
+        {t('Hide', 'छुपाएँ')}
       </Button>
     </form>
   );
@@ -161,12 +207,14 @@ function Batches() {
                     </small>
                   </>
                 ),
+                { sortValue: (x) => x.batch.id },
               ],
               [t('Operator', 'ऑपरेटर'), (x) => person(x.batch.operator)],
               [t('Status', 'स्थिति'), (x) => <Badge value={x.batch.status} />],
               [
                 t('Records / files / pages', 'अभिलेख / फ़ाइल / पृष्ठ'),
                 (x) => [x.records, x.files, x.pages].join(' / '),
+                { sortValue: (x) => x.records },
               ],
               [
                 t('Progress', 'प्रगति'),
@@ -183,6 +231,7 @@ function Batches() {
                     </small>
                   </>
                 ),
+                { sortValue: (x) => (x.records ? x.verified / x.records : 0) },
               ],
               [
                 '',
@@ -342,10 +391,17 @@ function Delivery() {
           <>
             <div className="metrics">
               {states.map((s) => (
-                <div key={s} className="card metric">
-                  <strong>{data.counts.find((x) => x.status === s)?.count ?? 0}</strong>
-                  {s}
-                </div>
+                <Link
+                  key={s}
+                  to={'/delivery?status=' + encodeURIComponent(s)}
+                  className={`card metric pastel pastel-${statusTone(s)}`}
+                >
+                  <span className="spread">
+                    <Badge value={s === 'Pending' ? 'Upload Pending' : s} />
+                  </span>
+                  <strong>{number(data.counts.find((x) => x.status === s)?.count ?? 0)}</strong>
+                  <small>{s}</small>
+                </Link>
               ))}
             </div>
             <DataTable
@@ -370,8 +426,12 @@ function Delivery() {
                     </>
                   ),
                 ],
-                [t('Attempts', 'प्रयास'), (x) => x.job.attempts],
-                [t('Updated', 'परिवर्तन'), (x) => fmt(x.job.updated)],
+                [t('Attempts', 'प्रयास'), (x) => x.job.attempts, { sortValue: (x) => x.job.attempts }],
+                [
+                  t('Updated', 'परिवर्तन'),
+                  (x) => fmt(x.job.updated),
+                  { sortValue: (x) => Date.parse(x.job.updated) || 0 },
+                ],
                 [
                   t('Actions', 'कार्य'),
                   ({ job: j }) => (
@@ -461,6 +521,7 @@ function Delivery() {
 function Reports() {
   const { can, choices, person, label, catalog, flags } = useApp(),
     { params, set } = useParamsState();
+  const [showFilters, setShowFilters] = useState(true);
   const types: Choice[] = [
     ['registry', t('Registry', 'रजिस्टर')],
     ['productivity', t('Productivity', 'उत्पादकता')],
@@ -476,7 +537,11 @@ function Reports() {
     );
   if (can('issue.view') && flags.physical)
     types.push(
-      ...['movements', 'issues', 'returns', 'overdue', 'occupancy'].map((x) => [x, x] as Choice),
+      ['movements', t('Movements', 'आवागमन')],
+      ['issues', t('Issues', 'निर्गम')],
+      ['returns', t('Returns', 'वापसी')],
+      ['overdue', t('Overdue files', 'अतिदेय फ़ाइलें')],
+      ['occupancy', t('Room occupancy', 'कक्ष भराव')],
     );
   const name = params.get('name') ?? 'registry',
     filters = new URLSearchParams(params);
@@ -496,6 +561,14 @@ function Reports() {
   return (
     <div className="stack">
       <Header title={t('Reports', 'रिपोर्ट')}>
+        <Button
+          variant={showFilters ? 'soft' : 'outline'}
+          aria-expanded={showFilters}
+          onClick={() => setShowFilters((v) => !v)}
+        >
+          <SlidersHorizontal size={15} />
+          {showFilters ? t('Hide filters', 'फ़िल्टर छुपाएँ') : t('Show filters', 'फ़िल्टर दिखाएँ')}
+        </Button>
         {can('reports.export') &&
           ['xlsx', 'pdf'].map((ext) => (
             <Action
@@ -508,84 +581,103 @@ function Reports() {
             </Action>
           ))}
       </Header>
-      <form
-        className="card stack"
-        key={params.toString()}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const p = new URLSearchParams();
-          new FormData(e.currentTarget).forEach((v, k) => {
-            if (v) p.set(k, String(v));
-          });
-          set(p);
-        }}
-      >
-        <div className="filters">
-          <Field label={t('Report', 'रिपोर्ट')}>
-            <Select
-              items={types}
-              value={name}
-              onChange={(e) => set({ name: e.target.value })}
-              name="name"
-            />
-          </Field>
-          <Field label={t('Department', 'विभाग')}>
-            <Select
-              items={choices('Department')}
-              name="department"
-              placeholder="—"
-              defaultValue={params.get('department') ?? ''}
-            />
-          </Field>
-          {!['overdue', 'occupancy'].includes(name) && (
-            <Field label={t('User', 'उपयोगकर्ता')}>
+      {showFilters && (
+        <form
+          className="card stack compact-card"
+          key={params.toString()}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const p = new URLSearchParams();
+            new FormData(e.currentTarget).forEach((v, k) => {
+              if (v) p.set(k, String(v));
+            });
+            set(p);
+          }}
+        >
+          <div className="filters">
+            <Field label={t('Report', 'रिपोर्ट')}>
               <Select
-                name="user"
-                items={catalog.people.map((p) => [p.id, p.name])}
-                placeholder="—"
-                defaultValue={params.get('user') ?? ''}
+                items={types}
+                value={name}
+                onChange={(e) => set({ name: e.target.value })}
+                name="name"
               />
             </Field>
-          )}
-          <Field label={t('Status', 'स्थिति')}>
-            <input name="status" defaultValue={params.get('status') ?? ''} />
-          </Field>
-          {['from', 'to'].map((k, i) => (
-            <Field key={k} label={i ? t('Through', 'तक') : t('From', 'से')}>
-              <input name={k} type="date" defaultValue={params.get(k) ?? ''} />
+            <Field label={t('Department', 'विभाग')}>
+              <Select
+                items={choices('Department')}
+                name="department"
+                placeholder="—"
+                defaultValue={params.get('department') ?? ''}
+              />
             </Field>
-          ))}
-        </div>
-        <div className="row end">
-          <Button variant="ghost" onClick={() => set({ name })}>
-            {t('Clear', 'साफ करें')}
-          </Button>
-          <Button type="submit">{t('Apply', 'लागू करें')}</Button>
-        </div>
-      </form>
+            {!['overdue', 'occupancy'].includes(name) && (
+              <Field label={t('User', 'उपयोगकर्ता')}>
+                <Select
+                  name="user"
+                  items={catalog.people.map((p) => [p.id, p.name])}
+                  placeholder="—"
+                  defaultValue={params.get('user') ?? ''}
+                />
+              </Field>
+            )}
+            <Field label={t('Status', 'स्थिति')}>
+              <input name="status" defaultValue={params.get('status') ?? ''} />
+            </Field>
+            {['from', 'to'].map((k, i) => (
+              <Field key={k} label={i ? t('Through', 'तक') : t('From', 'से')}>
+                <input name={k} type="date" defaultValue={params.get(k) ?? ''} />
+              </Field>
+            ))}
+          </div>
+          <div className="row end">
+            <Button variant="ghost" onClick={() => set({ name })}>
+              {t('Clear', 'साफ करें')}
+            </Button>
+            <Button type="submit">{t('Apply', 'लागू करें')}</Button>
+          </div>
+        </form>
+      )}
       <Load query={q}>
         {(data) => (
           <>
-            <div className="row">
-              {data.summary.map((s) => (
-                <span className="badge" key={s.status}>
-                  {s.status} · {s.count} / {s.distinct} {t('unique', 'अद्वितीय')} · {s.pages}{' '}
-                  {t('pages', 'पृष्ठ')}
-                </span>
-              ))}
-            </div>
+            {data.summary.length > 0 && (
+              <div className="report-summary" aria-label={t('Report summary', 'रिपोर्ट सारांश')}>
+                {data.summary.map((s) => (
+                  <article
+                    className={`card report-stat pastel pastel-${statusTone(s.status)}`}
+                    key={s.status}
+                  >
+                    <div className="spread">
+                      <Badge value={s.status} />
+                      <small>
+                        {number(s.pages)} {t('pages', 'पृष्ठ')}
+                      </small>
+                    </div>
+                    <strong>
+                      {number(s.count)} / {number(s.distinct)}{' '}
+                      <small>{t('unique', 'अद्वितीय')}</small>
+                    </strong>
+                  </article>
+                ))}
+              </div>
+            )}
             <DataTable
               rows={data.results.items}
               page={data.results}
               columns={[
-                [t('Date', 'तिथि'), (x) => fmt(x.at)],
+                [t('Date', 'तिथि'), (x) => fmt(x.at), { sortValue: (x) => Date.parse(x.at) || 0 }],
                 [t('Reference', 'संदर्भ'), (x) => x.reference],
                 [t('Department', 'विभाग'), (x) => label(x.dept)],
                 [t('User', 'उपयोगकर्ता'), (x) => person(x.actor)],
                 [t('Status', 'स्थिति'), (x) => <Badge value={x.status} />],
                 [t('Details', 'विवरण'), (x) => x.detail],
-                [name === 'uploads' ? t('Attempts', 'प्रयास') : t('Count', 'संख्या'), (x) => x.count],
-                [t('Pages', 'पृष्ठ'), (x) => x.pages],
+                [
+                  name === 'uploads' ? t('Attempts', 'प्रयास') : t('Count', 'संख्या'),
+                  (x) => x.count,
+                  { sortValue: (x) => x.count },
+                ],
+                [t('Pages', 'पृष्ठ'), (x) => x.pages, { sortValue: (x) => x.pages }],
               ]}
             />
           </>

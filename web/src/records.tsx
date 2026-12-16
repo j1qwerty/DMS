@@ -11,6 +11,7 @@ import {
   Pencil,
   ScanLine,
   FileText,
+  MessageSquareText,
 } from 'lucide-react';
 import {
   Action,
@@ -133,11 +134,11 @@ export default function Records({ area = 'records' }: { area?: Area }) {
   const deleted = params.get('tab') === 'deleted';
   return (
     <>
-      <div className="tabs">
-        <Link className={!deleted ? 'active' : ''} to="/records">
+      <div className="tabs" role="tablist" aria-label={t('Documents view', 'दस्तावेज़ दृश्य')}>
+        <Link className={!deleted ? 'active' : ''} aria-current={!deleted ? 'page' : undefined} to="/records">
           {t('All documents', 'सभी दस्तावेज़')}
         </Link>
-        <Link className={deleted ? 'active' : ''} to="/records?tab=deleted">
+        <Link className={deleted ? 'active' : ''} aria-current={deleted ? 'page' : undefined} to="/records?tab=deleted">
           {t('Deleted', 'हटाए गए')}
         </Link>
       </div>
@@ -221,6 +222,7 @@ function Deleted() {
     { can } = useApp();
   const query = useRead<Page<DeletedRow>>('/records/deleted' + url);
   const [row, select] = useState<DeletedRow>();
+  const [showFilters, setShowFilters] = useState(true);
   return (
     <div className="stack">
       <Header
@@ -229,27 +231,43 @@ function Deleted() {
           'Restore a document before its deadline to recover all its versions.',
           'सभी संस्करण बहाल करने के लिए अंतिम तारीख से पहले दस्तावेज़ बहाल करें।',
         )}
-      />
-      <form
-        className="row"
-        key={url}
-        onSubmit={(e) => {
-          e.preventDefault();
-          change({ q: String(new FormData(e.currentTarget).get('q') ?? '') });
-        }}
       >
-        <input
-          className="grow"
-          name="q"
-          aria-label={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
-          defaultValue={params.get('q') ?? ''}
-          placeholder={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
-        />
-        <Button type="submit">
-          <Search />
-          {t('Search', 'खोजें')}
+        <Button
+          variant={showFilters ? 'soft' : 'outline'}
+          aria-expanded={showFilters}
+          onClick={() => setShowFilters((v) => !v)}
+        >
+          <SlidersHorizontal size={15} />
+          {showFilters ? t('Hide filters', 'फ़िल्टर छुपाएँ') : t('Show filters', 'फ़िल्टर दिखाएँ')}
         </Button>
-      </form>
+      </Header>
+      {showFilters && (
+        <form
+          className="card row compact-card"
+          key={url}
+          onSubmit={(e) => {
+            e.preventDefault();
+            change({ q: String(new FormData(e.currentTarget).get('q') ?? '') });
+          }}
+        >
+          <input
+            className="grow"
+            name="q"
+            aria-label={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
+            defaultValue={params.get('q') ?? ''}
+            placeholder={t('File name or record number', 'फ़ाइल का नाम या अभिलेख संख्या')}
+          />
+          <Button type="submit">
+            <Search />
+            {t('Search', 'खोजें')}
+          </Button>
+          {params.get('q') && (
+            <Button variant="ghost" onClick={() => change({ q: '' })}>
+              {t('Clear', 'साफ करें')}
+            </Button>
+          )}
+        </form>
+      )}
       <Load query={query}>
         {(p) => (
           <DataTable
@@ -275,9 +293,14 @@ function Deleted() {
                     <small>{fmt(r.deletedAt)}</small>
                   </>
                 ),
+                { sortValue: (r) => Date.parse(r.deletedAt) || 0 },
               ],
               [t('Reason', 'कारण'), (r) => r.deletion?.reason],
-              [t('Restore before', 'बहाली की समय सीमा'), (r) => fmt(r.expires)],
+              [
+                t('Restore before', 'बहाली की समय सीमा'),
+                (r) => fmt(r.expires),
+                { sortValue: (r) => Date.parse(r.expires) || 0 },
+              ],
               [
                 t('Actions', 'कार्य'),
                 (r) =>
@@ -438,6 +461,7 @@ function Register({ area }: { area: Area }) {
     { params, change, dismiss } = useParamsState(),
     nav = useNavigate();
   const [removing, remove] = useState<RecordRow>();
+  const [showFilters, setShowFilters] = useState(true);
   const q = useRead<Page<RecordRow> & { hits: Hit[] }>(recordQuery(params, area)),
     [selected, select] = useState<number[]>([]);
   const title = {
@@ -459,6 +483,16 @@ function Register({ area }: { area: Area }) {
             : undefined
         }
       >
+        <Button
+          variant={showFilters ? 'soft' : 'outline'}
+          aria-expanded={showFilters}
+          onClick={() => setShowFilters((v) => !v)}
+        >
+          <SlidersHorizontal size={15} />
+          {showFilters
+            ? t('Hide filters & sorts', 'फ़िल्टर व क्रम छुपाएँ')
+            : t('Show filters & sorts', 'फ़िल्टर व क्रम दिखाएँ')}
+        </Button>
         {can('records.create') && area !== 'review' && (
           <Button onClick={() => change({ new: 1 })}>
             <Plus />
@@ -467,7 +501,7 @@ function Register({ area }: { area: Area }) {
         )}
       </Header>
       <div className="stack">
-        <Filters area={area} />
+        {showFilters && <Filters area={area} />}
         {selected.length > 0 && (
           <div className="spread card">
             <b>
@@ -569,7 +603,7 @@ function Register({ area }: { area: Area }) {
                   </>
                 ),
               ],
-              [t('Documents', 'दस्तावेज़'), (r) => attachments(r, false)],
+              [t('Documents', 'दस्तावेज़'), (r) => attachments(r, false), { sortValue: (r) => r.documents ?? 0 }],
               [
                 t('Status', 'स्थिति'),
                 (r) => (
@@ -578,6 +612,7 @@ function Register({ area }: { area: Area }) {
                     {r.reason && r.reason !== r.office?.receipt && <small>{r.reason}</small>}
                   </>
                 ),
+                { sortValue: (r) => r.status },
               ],
               [
                 t('Maker', 'निर्माता'),
@@ -588,10 +623,15 @@ function Register({ area }: { area: Area }) {
                     {r.batchId && <small>#{r.batchId}</small>}
                   </>
                 ),
+                { sortValue: (r) => person(r.maker) },
               ],
             ];
             if (flags.maps)
-              columns.splice(3, 0, [t('Maps', 'मानचित्र'), (r) => attachments(r, true)]);
+              columns.splice(3, 0, [
+                t('Maps', 'मानचित्र'),
+                (r) => attachments(r, true),
+                { sortValue: (r) => r.maps ?? 0 },
+              ]);
             if (flags.delivery)
               columns.splice(flags.maps ? 5 : 4, 0, [
                 'e-Office',
@@ -916,6 +956,12 @@ function RecordBody({ r }: { r: Detail }) {
       </Suspense>
     );
   const command = commands.find((c) => c[0] === dialog);
+  const latestRemarkEvent = r.events.find((e) => e.reason && e.reason.trim().length > 0);
+  const lastRemark = r.reason?.trim() || latestRemarkEvent?.reason?.trim() || '';
+  const lastRemarkBy = r.reason?.trim()
+    ? (r.events.find((e) => e.reason?.trim() === r.reason.trim()) ?? latestRemarkEvent)
+    : latestRemarkEvent;
+  const remarkCount = r.events.filter((e) => e.reason && e.reason.trim().length > 0).length;
   return (
     <div className="stack">
       <Header
@@ -930,6 +976,20 @@ function RecordBody({ r }: { r: Detail }) {
           person(r.maker) +
           ' · ' +
           fmt(r.at)
+        }
+        belowActions={
+          lastRemark ? (
+            <div className="header-remark" role="note" aria-label={t('Last remark', 'अंतिम टिप्पणी')}>
+              <MessageSquareText />
+              <div>
+                <small>
+                  {t('Last remark', 'अंतिम टिप्पणी')}
+                  {lastRemarkBy ? ` · ${lastRemarkBy.actor} (${lastRemarkBy.action})` : ''}
+                </small>
+                <span>{lastRemark}</span>
+              </div>
+            </div>
+          ) : null
         }
       >
         <Badge value={r.status} />
@@ -976,7 +1036,6 @@ function RecordBody({ r }: { r: Detail }) {
             </Button>
           ))}
       </Header>
-      {r.reason && <div className="warningbar">{r.reason}</div>}
       {selected && can('documents.preview') && (
         <Suspense fallback={<div className="skeleton" />}>
           <Viewer
@@ -1172,7 +1231,12 @@ function RecordBody({ r }: { r: Detail }) {
             </div>
           </section>
           <section className="card stack">
-            <h2>{t('Verification & history', 'सत्यापन और इतिहास')}</h2>
+            <div className="spread">
+              <h2>{t('Verification & history', 'सत्यापन और इतिहास')}</h2>
+              <small>
+                {r.events.length} {t('steps', 'चरण')} · {remarkCount} {t('remarks', 'टिप्पणियाँ')}
+              </small>
+            </div>
             <Timeline events={r.events} />
           </section>
         </div>

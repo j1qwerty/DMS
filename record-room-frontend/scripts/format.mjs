@@ -22,4 +22,7 @@ if (explicit.length && targets.length !== explicit.length) {
   process.exit(1);
 }
 
-execFileSync('pnpm', ['exec', ...cli], { stdio: 'inherit', shell: process.platform === 'win32' });
+execFileSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', cli, {
+  stdio: 'inherit',
+  shell: process.platform === 'win32',
+});

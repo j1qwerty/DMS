@@ -8,12 +8,44 @@ public static class Physical
     public record Import(Registry.Draft[] Rows, string? Digest);
     public static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/locations", async (Work w) => await w.Db.Set<Place>().Where(p => w.Dept == null || p.Department == w.Dept).OrderBy(p => p.Level)
-            .Select(p => new { place = p, count = w.Db.Records.Count(r => r.Shelf == p.Id && !r.Deleted) }).ToListAsync()).Gate("locations.view", "physical");
-        api.MapPost("/locations", async (Work w, Place b) =>
+        api.MapGet("/locations", async (Work w) =>
+        {
+            var places = await w.Db.Set<Place>()
+                .Where(p => w.Dept == null || p.Department == w.Dept)
+                .OrderBy(p => p.Level).ThenBy(p => p.Name)
+                .ToListAsync();
+            var shelfCounts = await w.Db.Records
+                .Where(r => !r.Deleted && r.Shelf != null && (w.Dept == null || r.Department == w.Dept))
+                .GroupBy(r => r.Shelf!.Value)
+                .Select(g => new { id = g.Key, count = g.Count() })
+                .ToDictionaryAsync(x => x.id, x => x.count);
+            var occupiedMap = new Dictionary<int, int>();
+            var capacityMap = new Dictionary<int, int>();
+            foreach (var p in places.OrderByDescending(p => p.Level))
+            {
+                var direct = shelfCounts.GetValueOrDefault(p.Id, 0);
+                var children = places.Where(c => c.Parent == p.Id).ToList();
+                var childOccupied = children.Sum(c => occupiedMap.GetValueOrDefault(c.Id, 0));
+                var childCapacity = children.Sum(c => capacityMap.GetValueOrDefault(c.Id, 0));
+                occupiedMap[p.Id] = direct + childOccupied;
+                capacityMap[p.Id] = childCapacity > 0 ? childCapacity : Math.Max(p.Capacity, 0);
+            }
+            return places.Select(p =>
+            {
+                var direct = shelfCounts.GetValueOrDefault(p.Id, 0);
+                var occupied = occupiedMap.GetValueOrDefault(p.Id, direct);
+                var capacity = capacityMap.GetValueOrDefault(p.Id, Math.Max(p.Capacity, 0));
+                return new { place = p, count = occupied, directCount = direct, occupied, capacity };
+            });
+        }).Gate("locations.view", "physical");
+        static async Task SaveLocation(Work w, Place b)
         {
             await Admin.Ref(w, "Department", b.Department);
-            Check(!string.IsNullOrWhiteSpace(b.Name) && b.Level is >= 0 and <= 3 && b.State is "Active" or "Restricted" or "Maintenance" or "Inactive" or "Decommissioned");
+            b.Name = (b.Name ?? "").Trim();
+            b.Code = (b.Code ?? "").Trim();
+            b.Layout = (b.Layout ?? "").Trim();
+            Check(!string.IsNullOrWhiteSpace(b.Name) && b.Level is >= 0 and <= 3 && b.Capacity >= 0
+                && b.State is "Active" or "Restricted" or "Maintenance" or "Inactive" or "Decommissioned");
             if (b.Parent != null) await Path(w, b.Parent.Value, b.Department, b.Level - 1); else Check(b.Level == 0);
             Check(!await w.Db.Set<Place>().AnyAsync(p => p.Id != b.Id && p.Parent == b.Parent && p.Department == b.Department && p.Name == b.Name), "Duplicate location");
             if (b.Id == 0) { b.Version = 1; b.At = Now; w.Db.Add(b); }
@@ -25,6 +57,17 @@ public static class Physical
                 b.At = p.At; b.Version++; w.Db.Entry(p).CurrentValues.SetValues(b);
             }
             await w.Db.SaveChangesAsync(); Operations.Event(w, "Location", b.Id, b.Department, b.State, Pack(b));
+        }
+        api.MapPost("/locations", (Work w, Place b) => SaveLocation(w, b)).Gate("locations.manage", "physical");
+        api.MapPut("/locations/{id:int}", (Work w, int id, Place b) => { b.Id = id; return SaveLocation(w, b); }).Gate("locations.manage", "physical");
+        api.MapDelete("/locations/{id:int}", async (Work w, int id) =>
+        {
+            var p = Found(await w.Db.Set<Place>().FindAsync(id)); w.Scope(p.Department);
+            if (await w.Db.Set<Place>().AnyAsync(x => x.Parent == id)) throw new Problem("Remove child locations before deleting", 409);
+            if (await w.Db.Records.AnyAsync(r => r.Shelf == id)) throw new Problem("Location has assigned records", 409);
+            w.Db.Remove(p);
+            await w.Db.SaveChangesAsync();
+            Operations.Event(w, "Location", id, p.Department, "Deleted", Pack(p));
         }).Gate("locations.manage", "physical");
         api.MapPost("/records/{id:int}/place", async (Work w, int id, Placement b) =>
         {

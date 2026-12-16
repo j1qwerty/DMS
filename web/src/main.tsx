@@ -42,6 +42,9 @@ import {
   ArrowRight,
   ArrowLeft,
   CheckCheck,
+  ChevronDown,
+  Droplets,
+  Map as MapIcon,
 } from 'lucide-react';
 import {
   AppContext,
@@ -53,6 +56,7 @@ import {
   Modal,
   Load,
   Badge,
+  Pop,
   cache,
   fmt,
   invalidate,
@@ -61,6 +65,7 @@ import {
   request,
   save,
   setToken,
+  statusTone,
   apiBase,
   apiRequestBase,
   localApi,
@@ -78,11 +83,13 @@ import {
   type Session,
   type Flags,
   type DemoAccount,
+  type Page,
 } from './core';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/noto-sans-devanagari';
 import './styles.css';
 import { QueueAgent } from './upload';
+import { buildRoomTree, type Locations } from './roomLayout';
 import type { Catalog } from './core';
 
 const Records = lazy(() => import('./records')),
@@ -93,8 +100,9 @@ const Records = lazy(() => import('./records')),
   Physical = lazy(() => import('./Physical'));
 const root = document.documentElement;
 root.lang = localStorage.lang || 'en';
+const savedTheme = localStorage.theme;
 root.dataset.theme =
-  localStorage.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  savedTheme === 'light' || savedTheme === 'blue' || savedTheme === 'dark' ? savedTheme : 'light';
 function Brand() {
   return (
     <div className="brand">
@@ -108,6 +116,11 @@ function Brand() {
   );
 }
 function Preferences({ update }: { update: () => void }) {
+  const theme = root.dataset.theme || 'light';
+  const chooseTheme = (next: 'light' | 'blue' | 'dark') => {
+    root.dataset.theme = localStorage.theme = next;
+    update();
+  };
   return (
     <>
       <Button
@@ -121,18 +134,38 @@ function Preferences({ update }: { update: () => void }) {
         <Languages />
         {t('हिन्दी', 'EN')}
       </Button>
-      <Button
-        className="icon"
-        variant="ghost"
-        aria-label={t('Theme', 'थीम')}
-        onClick={() => {
-          root.dataset.theme = localStorage.theme =
-            root.dataset.theme === 'dark' ? 'light' : 'dark';
-          update();
-        }}
-      >
-        {root.dataset.theme === 'dark' ? <Sun /> : <Moon />}
-      </Button>
+      <div className="theme-switcher" role="group" aria-label={t('Theme', 'थीम')}>
+        <button
+          type="button"
+          className={theme === 'light' ? 'active' : ''}
+          aria-pressed={theme === 'light'}
+          title={t('Light theme', 'लाइट थीम')}
+          aria-label={t('Light theme', 'लाइट थीम')}
+          onClick={() => chooseTheme('light')}
+        >
+          <Sun size={15} />
+        </button>
+        <button
+          type="button"
+          className={theme === 'blue' ? 'active' : ''}
+          aria-pressed={theme === 'blue'}
+          title={t('Light blue theme', 'हल्का नीला थीम')}
+          aria-label={t('Light blue theme', 'हल्का नीला थीम')}
+          onClick={() => chooseTheme('blue')}
+        >
+          <Droplets size={15} />
+        </button>
+        <button
+          type="button"
+          className={theme === 'dark' ? 'active' : ''}
+          aria-pressed={theme === 'dark'}
+          title={t('Dark theme', 'डार्क थीम')}
+          aria-label={t('Dark theme', 'डार्क थीम')}
+          onClick={() => chooseTheme('dark')}
+        >
+          <Moon size={15} />
+        </button>
+      </div>
     </>
   );
 }
@@ -254,7 +287,8 @@ function App() {
   const [user, setUser] = useState<Profile | null | undefined>(() =>
       localStorage.getItem(sessionHint) ? undefined : null,
     ),
-    [, render] = useState(0);
+    [, render] = useState(0),
+    [apiModal, setApiModal] = useState(false);
   const update = () => render((n) => n + 1);
   function signed(s: Session) {
     localStorage.setItem(sessionHint, '1');
@@ -269,6 +303,7 @@ function App() {
     setUser(null);
   }
   useEffect(() => {
+    if (!localStorage.getItem('fresh-api-endpoint')) void selectDefaultApi();
     if (localStorage.getItem(sessionHint)) void refresh().then(signed).catch(logout);
     window.addEventListener('signedout', logout);
     return () => window.removeEventListener('signedout', logout);
@@ -293,6 +328,15 @@ function App() {
         <main>
           <div className="row end">
             <Preferences update={update} />
+            <Button
+              className="icon"
+              variant="ghost"
+              aria-label={t('API connection settings', 'API कनेक्शन सेटिंग')}
+              title={t('API connection settings', 'API कनेक्शन सेटिंग')}
+              onClick={() => setApiModal(true)}
+            >
+              <Settings />
+            </Button>
           </div>
           <article className="stack">
             <div className="mobile">
@@ -317,7 +361,6 @@ function App() {
               </>
             ) : (
               <>
-                <ApiEndpointPicker />
                 <p>
                   {t(
                     'Use your staff account to open the register.',
@@ -347,6 +390,11 @@ function App() {
             )}
           </article>
         </main>
+        {apiModal && (
+          <Modal title={t('API connection', 'API कनेक्शन')} close={() => setApiModal(false)}>
+            <ApiEndpointPicker />
+          </Modal>
+        )}
       </div>
     );
   return <Workspace initial={user} update={update} logout={logout} />;
@@ -518,7 +566,9 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
     loc = useLocation();
   const key = 'welcome-' + user.id;
   const [dialog, show] = useState(!localStorage[key] ? 'tour' : ''),
-    [step, setStep] = useState(0);
+    [step, setStep] = useState(0),
+    [accountPop, setAccountPop] = useState(false),
+    [sideAccount, toggleSideAccount] = useState(false);
   const routes: [string, string, typeof Files, string, React.ReactNode, (keyof Flags)?][] = [
     ['overview', t('Overview', 'अवलोकन'), LayoutDashboard, 'dashboard.view', <Overview />],
     ['records', t('Documents', 'दस्तावेज़'), Files, 'records.view', <Records />],
@@ -565,6 +615,11 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
     if (dialog === 'tour') localStorage[key] = '1';
     show('');
   };
+  const signOutNow = async () => {
+    setAccountPop(false);
+    await request('/logout', 'POST');
+    logout();
+  };
   const menu = (
     <>
       <Brand />
@@ -587,10 +642,34 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
           <CircleHelp />
           {t('Workspace tour', 'परिचय')}
         </Button>
-        <Button variant="ghost" onClick={() => show('account')}>
+        <Button
+          variant="ghost"
+          className="sidebar-account-btn"
+          aria-expanded={sideAccount}
+          onClick={() => toggleSideAccount((v) => !v)}
+        >
           <Settings />
-          {t('My account', 'मेरा खाता')}
+          <span className="grow">{t('My account', 'मेरा खाता')}</span>
+          <ChevronDown size={15} className={sideAccount ? 'rot180' : undefined} />
         </Button>
+        {sideAccount && (
+          <div className="sidebar-submenu" role="menu" aria-label={t('Account actions', 'खाता कार्य')}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                show('account');
+                toggleSideAccount(false);
+              }}
+            >
+              <KeyRound size={15} />
+              {t('Change password', 'पासवर्ड बदलें')}
+            </Button>
+            <Action variant="ghost" run={signOutNow}>
+              <LogOut size={15} />
+              {t('Sign out', 'लॉग आउट')}
+            </Action>
+          </div>
+        )}
       </footer>
     </>
   );
@@ -674,13 +753,42 @@ function Shell({ update, logout }: { update: () => void; logout: () => void }) {
               <Bell />
               {catalog.notices.length > 0 && <i className="dot" />}
             </Button>
-            <Button variant="ghost" className="account" onClick={() => show('account')}>
-              <span className="avatar">{user.name.slice(0, 2).toUpperCase()}</span>
-              <span>
-                {user.name}
-                <small>{user.role}</small>
-              </span>
-            </Button>
+            <Pop.Root open={accountPop} onOpenChange={setAccountPop}>
+              <Pop.Trigger asChild>
+                <Button variant="ghost" className="account" aria-expanded={accountPop}>
+                  <span className="avatar">{user.name.slice(0, 2).toUpperCase()}</span>
+                  <span>
+                    {user.name}
+                    <small>{user.role}</small>
+                  </span>
+                  <ChevronDown size={14} className="account-caret" />
+                </Button>
+              </Pop.Trigger>
+              <Pop.Portal>
+                <Pop.Content align="end" sideOffset={8} className="popover account-pop stack">
+                  <div className="account-pop-head">
+                    <b>{user.name}</b>
+                    <small>{user.role}</small>
+                  </div>
+                  <div className="account-pop-items">
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setAccountPop(false);
+                        show('account');
+                      }}
+                    >
+                      <KeyRound size={15} />
+                      {t('Change password', 'पासवर्ड बदलें')}
+                    </Button>
+                    <Action variant="ghost" run={signOutNow}>
+                      <LogOut size={15} />
+                      {t('Sign out', 'लॉग आउट')}
+                    </Action>
+                  </div>
+                </Pop.Content>
+              </Pop.Portal>
+            </Pop.Root>
           </div>
         </div>
         <main key={loc.pathname}>
@@ -810,14 +918,58 @@ type Dashboard = {
   }[];
 };
 function Overview() {
-  const { can, choices, flags } = useApp(),
-    q = useRead<Dashboard>('/dashboard', 30000);
+  const { can, choices, flags, user } = useApp(),
+    q = useRead<Dashboard>('/dashboard', 30000),
+    locs = useRead<Locations>('/locations', 60000, flags.physical && can('locations.view')),
+    openReceipts = useRead<Page<unknown>>(
+      '/receipts?open=true&take=1',
+      45000,
+      flags.physical && can('issue.view'),
+    ),
+    deliveries = useRead<{ counts: { status: string; count: number }[] }>(
+      '/deliveries?take=1',
+      30000,
+      flags.delivery && can('delivery.view'),
+    ),
+    batchList = useRead<
+      Page<{
+        batch: { id: number; name: string; status: string; priority: string };
+        records: number;
+        captured: number;
+        verified: number;
+        pages: number;
+      }>
+    >('/batches?take=4', 30000, can('batches.view')),
+    mapRecords = useRead<Page<unknown>>(
+      '/records?category=maps&take=1',
+      60000,
+      flags.maps && can('records.view'),
+    );
+
+  const enabledFeatures = [
+    flags.maps && t('A0 Maps', 'A0 मानचित्र'),
+    flags.physical && t('Record room', 'अभिलेख कक्ष'),
+    flags.barcode && t('Barcodes', 'बारकोड'),
+    flags.delivery && 'e-Office',
+  ].filter(Boolean) as string[];
+
   return (
     <>
       <Header
         title={t('Overview', 'अवलोकन')}
-        sub={new Date().toLocaleDateString(t('en-IN', 'hi-IN'), { dateStyle: 'full' })}
+        sub={
+          <>
+            {new Date().toLocaleDateString(t('en-IN', 'hi-IN'), { dateStyle: 'full' })}
+            {user.department != null ? '' : ' · ' + t('All departments', 'सभी विभाग')}
+          </>
+        }
       >
+        {can('documents.capture') && (
+          <Link className="btn outline" to="/capture">
+            <ScanLine />
+            {t('Capture studio', 'स्कैन स्टूडियो')}
+          </Link>
+        )}
         {can('records.create') && (
           <Link className="btn primary" to="/records?new=1">
             <Plus />
@@ -828,42 +980,225 @@ function Overview() {
       <Load query={q}>
         {(d) => {
           const count = (k: string) => d.counts.find((c) => c.status === k)?.count ?? 0;
-          const cards: [string, number, string, typeof Files][] = [
-            [t('Total records', 'कुल अभिलेख'), d.total, '/search', Files],
-            [t('Active batches', 'सक्रिय बैच'), d.batches, '/batches', Layers],
-            [
-              t('Pending verification', 'सत्यापन लंबित'),
-              count('Pending Verification'),
-              '/search?status=Pending+Verification',
-              ClipboardCheck,
-            ],
-            [
-              t('e-Office upload pending', 'ई-ऑफिस अपलोड लंबित'),
-              count('Upload Pending'),
-              '/search?status=Upload+Pending',
-              Send,
-            ],
+          const roomTree = locs.data ? buildRoomTree(locs.data) : null;
+          const verifiedTotal = count('Verified') + count('Uploaded') + count('Archived');
+          const cards: {
+            label: string;
+            value: string;
+            sub?: string;
+            url: string;
+            Icon: typeof Files;
+            tone: string;
+          }[] = [
+            {
+              label: t('Total records', 'कुल अभिलेख'),
+              value: number(d.total),
+              sub: `${number(verifiedTotal)} ${t('verified+', 'सत्यापित+')}`,
+              url: '/search',
+              Icon: Files,
+              tone: 'slate',
+            },
+            {
+              label: t('In progress & captured', 'प्रगति पर / स्कैन'),
+              value: number(count('In Progress') + count('Captured') + count('Indexed')),
+              sub: `${number(count('Indexed'))} ${t('indexed', 'अनुक्रमित')}`,
+              url: '/search?status=In+Progress',
+              Icon: ScanLine,
+              tone: 'blue',
+            },
+            {
+              label: t('Pending verification', 'सत्यापन लंबित'),
+              value: number(count('Pending Verification')),
+              sub:
+                count('Rework') + count('Rejected') > 0
+                  ? `${number(count('Rework'))} ${t('rework', 'सुधार')}`
+                  : t('Ready for review', 'समीक्षा हेतु'),
+              url: '/review',
+              Icon: ClipboardCheck,
+              tone: 'amber',
+            },
+            {
+              label: t('Active batches', 'सक्रिय बैच'),
+              value: number(d.batches),
+              sub: t('Scanning queues', 'स्कैन कतार'),
+              url: can('batches.view') ? '/batches' : '/search',
+              Icon: Layers,
+              tone: 'teal',
+            },
           ];
+
+          if (flags.delivery) {
+            cards.push({
+              label: t('e-Office upload pending', 'ई-ऑफिस अपलोड लंबित'),
+              value: number(count('Upload Pending')),
+              sub: `${number(count('Uploaded'))} ${t('uploaded', 'अपलोड पूर्ण')}`,
+              url: can('delivery.view') ? '/delivery' : '/search?status=Upload+Pending',
+              Icon: Send,
+              tone: 'indigo',
+            });
+          }
+
+          if (flags.physical && roomTree) {
+            cards.push({
+              label: t('Physical shelves', 'भौतिक शेल्फ'),
+              value:
+                roomTree.totals.capacity > 0
+                  ? `${roomTree.totals.pct}%`
+                  : number(roomTree.totals.occupied),
+              sub:
+                roomTree.totals.capacity > 0
+                  ? `${number(roomTree.totals.occupied)} / ${number(roomTree.totals.capacity)} ${t('files', 'फ़ाइलें')}`
+                  : `${number(roomTree.totals.rooms)} ${t('rooms', 'कक्ष')}`,
+              url: '/physical',
+              Icon: Warehouse,
+              tone: 'emerald',
+            });
+          }
+
+          if (flags.maps && mapRecords.data) {
+            cards.push({
+              label: t('A0 map records', 'A0 मानचित्र अभिलेख'),
+              value: number(mapRecords.data.total),
+              sub: t('Oversized sheets', 'बड़े मानचित्र'),
+              url: '/search?category=maps',
+              Icon: MapIcon,
+              tone: 'blue',
+            });
+          }
+
+          const hasModuleInsights =
+            (flags.physical && (roomTree || openReceipts.data)) ||
+            (flags.delivery && deliveries.data) ||
+            (can('batches.view') && batchList.data);
+
           return (
             <div className="stack">
               <div className="metrics">
-                {cards
-                  .filter((_, i) => i !== 3 || flags.delivery)
-                  .map(([label, value, url, Icon], i) => (
-                    <Link
-                      key={url}
-                      className="card metric"
-                      to={i === 1 && !can('batches.view') ? '/search' : url}
-                    >
-                      <span className="spread">
-                        <Icon />
-                        <ArrowUpRight />
-                      </span>
-                      <strong>{number(value)}</strong>
-                      {label}
-                    </Link>
-                  ))}
+                {cards.map(({ label, value, sub, url, Icon, tone }) => (
+                  <Link key={label} className={`card metric pastel pastel-${tone}`} to={url}>
+                    <span className="spread">
+                      <span className="metric-label">{label}</span>
+                      <Icon size={17} />
+                    </span>
+                    <div className="spread">
+                      <strong>{value}</strong>
+                      <ArrowUpRight size={15} />
+                    </div>
+                    {sub && <small>{sub}</small>}
+                  </Link>
+                ))}
               </div>
+
+              {hasModuleInsights && (
+                <div className="overview-modules">
+                  {flags.physical && roomTree && (
+                    <section className="card stack compact-card">
+                      <div className="spread">
+                        <h3>
+                          <Warehouse size={16} />
+                          {t('Record room storage', 'अभिलेख कक्ष भंडारण')}
+                        </h3>
+                        <Link to="/physical">{t('Open map', 'मानचित्र')}</Link>
+                      </div>
+                      <div className="overview-kv-row">
+                        <span>
+                          <b>{number(roomTree.totals.rooms)}</b> {t('rooms', 'कक्ष')}
+                        </span>
+                        <span>
+                          <b>{number(roomTree.totals.almirahs)}</b> {t('almirahs', 'अलमारियाँ')}
+                        </span>
+                        <span>
+                          <b>{number(roomTree.totals.shelves)}</b> {t('shelves', 'शेल्फ')}
+                        </span>
+                        {openReceipts.data && (
+                          <span>
+                            <b>{number(openReceipts.data.total)}</b> {t('open issues', 'जारी रसीदें')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="stack" style={{ gap: 5 }}>
+                        <div className="spread">
+                          <small>
+                            {number(roomTree.totals.occupied)}
+                            {roomTree.totals.capacity > 0
+                              ? ` / ${number(roomTree.totals.capacity)} ${t('approx. capacity', 'अनुमानित क्षमता')}`
+                              : ` ${t('files shelved', 'फ़ाइलें रखी')}`}
+                          </small>
+                          {roomTree.totals.capacity > 0 && <b>{roomTree.totals.pct}%</b>}
+                        </div>
+                        <progress
+                          value={roomTree.totals.capacity > 0 ? roomTree.totals.pct : 0}
+                          max={100}
+                        />
+                      </div>
+                    </section>
+                  )}
+
+                  {flags.delivery && deliveries.data && (
+                    <section className="card stack compact-card">
+                      <div className="spread">
+                        <h3>
+                          <Send size={16} />
+                          {t('e-Office dispatch queue', 'ई-ऑफिस वितरण कतार')}
+                        </h3>
+                        <Link to="/delivery">{t('Manage', 'प्रबंधन')}</Link>
+                      </div>
+                      <div className="overview-mini-grid">
+                        {(['Pending', 'In Progress', 'Succeeded', 'Failed'] as const).map((st) => {
+                          const cnt =
+                            deliveries.data.counts.find((x) => x.status === st)?.count ?? 0;
+                          return (
+                            <Link
+                              key={st}
+                              to={'/delivery?status=' + encodeURIComponent(st)}
+                              className={`overview-mini-tile pastel pastel-${statusTone(st)}`}
+                            >
+                              <small>{st}</small>
+                              <strong>{number(cnt)}</strong>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {can('batches.view') && batchList.data && (
+                    <section className="card stack compact-card">
+                      <div className="spread">
+                        <h3>
+                          <Layers size={16} />
+                          {t('Recent batches', 'हाल के बैच')}
+                        </h3>
+                        <Link to="/batches">{t('All batches', 'सभी बैच')}</Link>
+                      </div>
+                      {batchList.data.items.length ? (
+                        <div className="stack" style={{ gap: 8 }}>
+                          {batchList.data.items.slice(0, 3).map((b) => (
+                            <Link
+                              key={b.batch.id}
+                              to={'/search?batch=' + b.batch.id}
+                              className="overview-batch-line"
+                            >
+                              <div className="spread">
+                                <span>
+                                  <b>#{b.batch.id}</b> · {b.batch.name}
+                                </span>
+                                <small>
+                                  {number(b.verified)}/{number(b.records)} {t('verified', 'सत्यापित')}
+                                </small>
+                              </div>
+                              <progress value={b.verified} max={b.records || 1} />
+                            </Link>
+                          ))}
+                        </div>
+                      ) : (
+                        <small>{t('No active batches yet.', 'अभी कोई बैच नहीं है।')}</small>
+                      )}
+                    </section>
+                  )}
+                </div>
+              )}
+
               <div className="split">
                 <section className="card">
                   <h2>{t('Record lifecycle', 'अभिलेख स्थिति')}</h2>
@@ -878,7 +1213,10 @@ function Overview() {
                   </div>
                 </section>
                 <section className="card">
-                  <h2>{t('Recent activity', 'हाल की गतिविधि')}</h2>
+                  <div className="spread">
+                    <h2>{t('Recent activity', 'हाल की गतिविधि')}</h2>
+                    {can('audit.view') && <Link to="/activities">{t('Audit log', 'सभी देखें')}</Link>}
+                  </div>
                   {d.activity.length ? (
                     d.activity.slice(0, 6).map((e, i) => (
                       <Link key={i} to={'/records/' + e.entryId} className="spread activity">
@@ -902,14 +1240,26 @@ function Overview() {
                   )}
                 </section>
               </div>
-              <div className="card spread">
-                <h3>
-                  <ScanLine />
-                  {t('Text recognition', 'पाठ पहचान')}
-                </h3>
-                <span>
-                  {d.queued} {t('processing', 'प्रक्रिया में')} · {d.failed} {t('failed', 'विफल')}
-                </span>
+              <div className="card spread compact-card">
+                <div className="row">
+                  <h3>
+                    <ScanLine />
+                    {t('Text recognition', 'पाठ पहचान')}
+                  </h3>
+                  {enabledFeatures.length > 0 && (
+                    <small>
+                      {t('Enabled:', 'सक्रिय:')} {enabledFeatures.join(' · ')}
+                    </small>
+                  )}
+                </div>
+                <div className="row">
+                  <span className="badge neutral">
+                    {number(d.queued)} {t('processing', 'प्रक्रिया में')}
+                  </span>
+                  <span className={'badge ' + (d.failed > 0 ? 'danger' : 'success')}>
+                    {number(d.failed)} {t('failed', 'विफल')}
+                  </span>
+                </div>
               </div>
             </div>
           );

@@ -27,8 +27,10 @@ export default defineConfig({
     }),
   ],
   server: {
-    port: 5173,
+    host: '0.0.0.0',
+    port: 3000,
     strictPort: true,
+    allowedHosts: true,
     // Dev-only convenience: proxying /api and /hubs to the deployed API keeps the
     // browser on one origin, so a developer does not need the API to list
     // http://localhost:5173 in its CORS allowlist. Build output is unaffected.

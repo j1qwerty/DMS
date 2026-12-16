@@ -1,27 +1,36 @@
 import {
-  createContext,
   useContext,
-  useState,
   useEffect,
-  type ReactNode,
+  useMemo,
+  useState,
+  createContext,
+  isValidElement,
   type ButtonHTMLAttributes,
   type FormEvent,
+  type ReactNode,
 } from 'react';
 import { QueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Pop from '@radix-ui/react-popover';
 import {
-  X,
-  CircleHelp,
+  ArrowDown,
+  ArrowUp,
+  ChevronsUpDown,
   ChevronLeft,
   ChevronRight,
+  CircleHelp,
+  Columns3,
+  Filter,
   FolderOpen,
   LoaderCircle,
+  RotateCcw,
   TriangleAlert,
-  Columns3,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+
+export { Pop };
 
 export type Flags = { maps: boolean; barcode: boolean; physical: boolean; delivery: boolean };
 export type Profile = {
@@ -82,7 +91,10 @@ export const localApi = import.meta.env.VITE_LOCAL_API_URL || 'http://localhost:
 export const vpsApi = import.meta.env.VITE_VPS_API_URL || 'https://147.93.155.185:8443';
 export let apiBase = localStorage.getItem(endpointKey) || (apiMode === 'vps' ? vpsApi : localApi);
 export function apiRequestBase() {
-  return import.meta.env.DEV && apiBase === localApi ? '' : apiBase;
+  if (!import.meta.env.DEV) return apiBase;
+  if (apiMode === 'vps' && apiBase === vpsApi) return '';
+  if (apiMode !== 'vps' && apiBase === localApi) return '';
+  return apiBase;
 }
 export function setApiBase(value: string) {
   apiBase = value.replace(/\/+$/, '');
@@ -273,10 +285,12 @@ export function Tip({ children }: { children: ReactNode }) {
 export function Header({
   title,
   sub,
+  belowActions,
   children,
 }: {
   title: ReactNode;
   sub?: ReactNode;
+  belowActions?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -285,10 +299,43 @@ export function Header({
         <h1>{title}</h1>
         {sub && <p>{sub}</p>}
       </div>
-      <div className="row">{children}</div>
+      <div className="header-actions-col">
+        <div className="row">{children}</div>
+        {belowActions}
+      </div>
     </header>
   );
 }
+export type PastelTone = 'teal' | 'blue' | 'amber' | 'rose' | 'emerald' | 'indigo' | 'slate';
+
+export function statusTone(value: string): PastelTone {
+  const v = value.trim().toLowerCase();
+  if (['verified', 'uploaded', 'succeeded', 'approved', 'active', 'signed'].includes(v))
+    return 'emerald';
+  if (
+    ['rejected', 'rework', 'failed', 'overdue', 'locked', 'cancelled', 'decommissioned'].includes(v)
+  )
+    return 'rose';
+  if (
+    [
+      'pending verification',
+      'upload pending',
+      'pending',
+      'ready for review',
+      'issued',
+      'on hold',
+      'restricted',
+      'partially returned',
+    ].includes(v)
+  )
+    return 'amber';
+  if (['in progress', 'assigned', 'running', 'queued', 'first login', 'maintenance'].includes(v))
+    return 'blue';
+  if (['captured', 'indexed', 'completed', 'returned', 'available'].includes(v)) return 'teal';
+  if (['archived'].includes(v)) return 'indigo';
+  return 'slate';
+}
+
 export function Badge({ value }: { value: string }) {
   const { catalog } = useApp();
   const def = catalog.masters.find((m) => m.group === 'Status' && m.code === value);
@@ -542,7 +589,26 @@ export function useParamsState() {
   }
   return { params, change, set, dismiss, url: '?' + params.toString() };
 }
-export type Column<T> = [string, (item: T) => ReactNode];
+export type ColumnOpts<T> = {
+  sortValue?: (item: T) => string | number;
+  filterValue?: (item: T) => string;
+  sortable?: boolean;
+  filterable?: boolean;
+};
+
+export type Column<T> = [string, (item: T) => ReactNode, ColumnOpts<T>?];
+
+function extractNodeText(node: ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractNodeText).filter(Boolean).join(' ');
+  if (isValidElement(node)) {
+    const props = node.props as { children?: ReactNode };
+    return extractNodeText(props.children);
+  }
+  return '';
+}
+
 export function DataTable<T>({
   columns,
   rows,
@@ -565,17 +631,116 @@ export function DataTable<T>({
   identify?: (r: T) => number;
 }) {
   const [hidden, hide] = useState<string[]>(initiallyHidden);
+  const [sort, setSort] = useState<{ col: string; dir: 'asc' | 'desc' } | null>(null);
+  const [colFilters, setColFilters] = useState<Record<string, { value: string; exact?: boolean }>>(
+    {},
+  );
   const { change } = useParamsState();
   const shown = columns.filter(([label]) => !hidden.includes(label));
+
+  const cellTextMap = useMemo(() => {
+    const map = new Map<T, Record<string, string>>();
+    for (const r of rows) {
+      const entry: Record<string, string> = {};
+      for (const [label, render, opts] of columns) {
+        if (!label) continue;
+        entry[label] = (
+          opts?.filterValue ? opts.filterValue(r) : extractNodeText(render(r))
+        )
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+      map.set(r, entry);
+    }
+    return map;
+  }, [rows, columns]);
+
+  const activeFilterEntries = Object.entries(colFilters).filter(([, f]) => f.value.trim() !== '');
+
+  const processedRows = useMemo(() => {
+    let list = rows;
+    if (activeFilterEntries.length > 0) {
+      list = list.filter((r) => {
+        const entry = cellTextMap.get(r);
+        return activeFilterEntries.every(([col, f]) => {
+          const text = (entry?.[col] ?? '').toLowerCase();
+          const needle = f.value.trim().toLowerCase();
+          return f.exact ? text === needle : text.includes(needle);
+        });
+      });
+    }
+    if (sort) {
+      const colDef = columns.find(([l]) => l === sort.col);
+      if (colDef) {
+        const [colLabel, , opts] = colDef;
+        const factor = sort.dir === 'asc' ? 1 : -1;
+        list = [...list].sort((a, b) => {
+          const av = opts?.sortValue ? opts.sortValue(a) : (cellTextMap.get(a)?.[colLabel] ?? '');
+          const bv = opts?.sortValue ? opts.sortValue(b) : (cellTextMap.get(b)?.[colLabel] ?? '');
+          if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * factor;
+          return (
+            String(av).localeCompare(String(bv), undefined, {
+              numeric: true,
+              sensitivity: 'base',
+            }) * factor
+          );
+        });
+      }
+    }
+    return list;
+  }, [rows, activeFilterEntries, sort, columns, cellTextMap]);
+
   const toggle = (values: number[], on: boolean) =>
     select?.(
       on
         ? [...new Set([...(selected ?? []), ...values])]
         : (selected ?? []).filter((v) => !values.includes(v)),
     );
-  const ids = rows.map((r, i) => identify?.(r) ?? i);
+  const ids = processedRows.map((r, i) => identify?.(r) ?? i);
+  const hasTableControls = sort !== null || activeFilterEntries.length > 0;
+
   return (
     <div className={'tablewrap ' + className}>
+      {hasTableControls && (
+        <div className="spread table-active-bar">
+          <div className="row">
+            {sort && (
+              <span className="badge primary">
+                {sort.col} · {sort.dir === 'asc' ? 'A→Z' : 'Z→A'}
+              </span>
+            )}
+            {activeFilterEntries.map(([col, f]) => (
+              <button
+                type="button"
+                key={col}
+                className="badge warning table-filter-chip"
+                onClick={() =>
+                  setColFilters((prev) => {
+                    const next = { ...prev };
+                    delete next[col];
+                    return next;
+                  })
+                }
+              >
+                {col}: {f.value} <X size={12} />
+              </button>
+            ))}
+            <small>
+              {number(processedRows.length)} / {number(rows.length)} {t('shown', 'दिख रहे हैं')}
+            </small>
+          </div>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setSort(null);
+              setColFilters({});
+            }}
+          >
+            <RotateCcw size={13} />
+            {t('Reset table', 'रीसेट')}
+          </Button>
+        </div>
+      )}
       {rows.length ? (
         <div className="scroll">
           <table>
@@ -586,14 +751,161 @@ export function DataTable<T>({
                     <input
                       type="checkbox"
                       aria-label={t('Select page', 'पृष्ठ चुनें')}
-                      checked={ids.every((id) => selected?.includes(id))}
+                      checked={ids.length > 0 && ids.every((id) => selected?.includes(id))}
                       onChange={(e) => toggle(ids, e.target.checked)}
                     />
                   </th>
                 )}
-                {shown.map(([label]) => (
-                  <th key={label}>{label}</th>
-                ))}
+                {shown.map(([label, , opts]) => {
+                  if (!label) return <th key={label} />;
+                  const canSort = opts?.sortable !== false;
+                  const canFilter = opts?.filterable !== false;
+                  const isSorted = sort?.col === label;
+                  const filterState = colFilters[label];
+                  const isFiltered = Boolean(filterState?.value.trim());
+                  const distinctValues = canFilter
+                    ? Array.from(
+                        new Set(
+                          rows
+                            .map((r) => cellTextMap.get(r)?.[label] ?? '')
+                            .filter((v) => v && v !== '—' && v.length <= 42),
+                        ),
+                      ).slice(0, 12)
+                    : [];
+                  return (
+                    <th key={label}>
+                      {canSort || canFilter ? (
+                        <Pop.Root>
+                          <Pop.Trigger asChild>
+                            <button
+                              type="button"
+                              className={
+                                'th-btn' + (isSorted || isFiltered ? ' active' : '')
+                              }
+                            >
+                              <span>{label}</span>
+                              {isFiltered && <Filter size={12} />}
+                              {isSorted ? (
+                                sort.dir === 'asc' ? (
+                                  <ArrowUp size={13} />
+                                ) : (
+                                  <ArrowDown size={13} />
+                                )
+                              ) : (
+                                canSort && <ChevronsUpDown size={12} className="th-muted-icon" />
+                              )}
+                            </button>
+                          </Pop.Trigger>
+                          <Pop.Portal>
+                            <Pop.Content
+                              align="start"
+                              sideOffset={6}
+                              className="popover th-menu stack"
+                              collisionPadding={12}
+                            >
+                              <div className="spread">
+                                <strong>{label}</strong>
+                                {(isSorted || isFiltered) && (
+                                  <Button
+                                    variant="ghost"
+                                    onClick={() => {
+                                      if (isSorted) setSort(null);
+                                      if (isFiltered)
+                                        setColFilters((prev) => {
+                                          const next = { ...prev };
+                                          delete next[label];
+                                          return next;
+                                        });
+                                    }}
+                                  >
+                                    {t('Clear', 'साफ')}
+                                  </Button>
+                                )}
+                              </div>
+                              {canSort && (
+                                <div className="row">
+                                  <Button
+                                    variant={
+                                      isSorted && sort.dir === 'asc' ? 'soft' : 'outline'
+                                    }
+                                    className="grow"
+                                    onClick={() => setSort({ col: label, dir: 'asc' })}
+                                  >
+                                    <ArrowUp size={13} />
+                                    {t('Sort A–Z', 'बढ़ते क्रम')}
+                                  </Button>
+                                  <Button
+                                    variant={
+                                      isSorted && sort.dir === 'desc' ? 'soft' : 'outline'
+                                    }
+                                    className="grow"
+                                    onClick={() => setSort({ col: label, dir: 'desc' })}
+                                  >
+                                    <ArrowDown size={13} />
+                                    {t('Sort Z–A', 'घटते क्रम')}
+                                  </Button>
+                                </div>
+                              )}
+                              {canFilter && (
+                                <div className="stack" style={{ gap: 8 }}>
+                                  <input
+                                    aria-label={t('Filter ', 'फ़िल्टर ') + label}
+                                    placeholder={t('Filter values…', 'मान खोजें…')}
+                                    value={filterState?.value ?? ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setColFilters((prev) => {
+                                        if (!val) {
+                                          const next = { ...prev };
+                                          delete next[label];
+                                          return next;
+                                        }
+                                        return { ...prev, [label]: { value: val, exact: false } };
+                                      });
+                                    }}
+                                  />
+                                  {distinctValues.length > 1 && (
+                                    <div className="th-values">
+                                      {distinctValues.map((val) => {
+                                        const picked =
+                                          filterState?.exact &&
+                                          filterState.value.toLowerCase() === val.toLowerCase();
+                                        return (
+                                          <button
+                                            type="button"
+                                            key={val}
+                                            className={'th-val-chip' + (picked ? ' active' : '')}
+                                            onClick={() =>
+                                              setColFilters((prev) => {
+                                                if (picked) {
+                                                  const next = { ...prev };
+                                                  delete next[label];
+                                                  return next;
+                                                }
+                                                return {
+                                                  ...prev,
+                                                  [label]: { value: val, exact: true },
+                                                };
+                                              })
+                                            }
+                                          >
+                                            {val}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </Pop.Content>
+                          </Pop.Portal>
+                        </Pop.Root>
+                      ) : (
+                        label
+                      )}
+                    </th>
+                  );
+                })}
                 <th>
                   <Pop.Root>
                     <Pop.Trigger asChild>
@@ -603,20 +915,24 @@ export function DataTable<T>({
                     </Pop.Trigger>
                     <Pop.Portal>
                       <Pop.Content className="popover stack" collisionPadding={10}>
-                        {columns.map(([c]) => (
-                          <label className="row" key={c}>
-                            <input
-                              type="checkbox"
-                              checked={!hidden.includes(c)}
-                              onChange={(e) =>
-                                hide(
-                                  e.target.checked ? hidden.filter((v) => v !== c) : [...hidden, c],
-                                )
-                              }
-                            />
-                            {c}
-                          </label>
-                        ))}
+                        {columns
+                          .filter(([c]) => c)
+                          .map(([c]) => (
+                            <label className="row" key={c}>
+                              <input
+                                type="checkbox"
+                                checked={!hidden.includes(c)}
+                                onChange={(e) =>
+                                  hide(
+                                    e.target.checked
+                                      ? hidden.filter((v) => v !== c)
+                                      : [...hidden, c],
+                                  )
+                                }
+                              />
+                              {c}
+                            </label>
+                          ))}
                       </Pop.Content>
                     </Pop.Portal>
                   </Pop.Root>
@@ -624,24 +940,35 @@ export function DataTable<T>({
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) => (
-                <tr key={ids[i]}>
-                  {select && (
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={selected?.includes(ids[i]) ?? false}
-                        aria-label={String(ids[i])}
-                        onChange={(e) => toggle([ids[i]], e.target.checked)}
-                      />
-                    </td>
-                  )}
-                  {shown.map(([c, render]) => (
-                    <td key={c}>{render(r)}</td>
-                  ))}
-                  <td />
+              {processedRows.length ? (
+                processedRows.map((r, i) => (
+                  <tr key={ids[i]}>
+                    {select && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selected?.includes(ids[i]) ?? false}
+                          aria-label={String(ids[i])}
+                          onChange={(e) => toggle([ids[i]], e.target.checked)}
+                        />
+                      </td>
+                    )}
+                    {shown.map(([c, render]) => (
+                      <td key={c}>{render(r)}</td>
+                    ))}
+                    <td />
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={shown.length + (select ? 2 : 1)}>
+                    <div className="empty">
+                      <Filter />
+                      {t('No rows match the column filters.', 'कॉलम फ़िल्टर से कोई पंक्ति मेल नहीं खाई।')}
+                    </div>
+                  </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
@@ -717,20 +1044,46 @@ export function Timeline({
     at: string;
     note?: string;
     reason?: string;
+    before?: string;
     after?: string;
     revision?: number;
   }[];
 }) {
   return (
     <ol className="timeline">
-      {events.map((e, i) => (
-        <li key={i}>
-          <strong>{e.actor}</strong> · {e.action} {e.revision && <small>v{e.revision}</small>}{' '}
-          {e.after && <Badge value={e.after} />}
-          <p>{e.note || e.reason}</p>
-          <small>{fmt(e.at)}</small>
-        </li>
-      ))}
+      {events.map((e, i) => {
+        const remark = (e.note || e.reason || '').trim();
+        return (
+          <li key={i}>
+            <div className="timeline-head">
+              <div>
+                <strong>{e.actor}</strong> · <span className="timeline-action">{e.action}</span>{' '}
+                {e.revision ? <small className="timeline-rev">v{e.revision}</small> : null}
+              </div>
+              <div className="row timeline-badges">
+                {e.before && e.after && e.before !== e.after ? (
+                  <>
+                    <Badge value={e.before} />
+                    <span className="timeline-arrow" aria-hidden="true">
+                      →
+                    </span>
+                    <Badge value={e.after} />
+                  </>
+                ) : (
+                  e.after && <Badge value={e.after} />
+                )}
+              </div>
+            </div>
+            {remark ? (
+              <p className="timeline-remark">
+                <small>{t('Remark', 'टिप्पणी')}</small>
+                {remark}
+              </p>
+            ) : null}
+            <small>{fmt(e.at)}</small>
+          </li>
+        );
+      })}
     </ol>
   );
 }

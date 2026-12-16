@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 
 const isWindows = process.platform === 'win32';
 const result = spawnSync(
-  isWindows ? 'pnpm.cmd' : 'pnpm',
-  ['exec', 'vitest', 'run', 'tests/api-contract.test.ts'],
+  isWindows ? 'npx.cmd' : 'npx',
+  ['vitest', 'run', 'tests/api-contract.test.ts'],
   {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
     env: { ...process.env, VITE_REQUIRE_LIVE_API: 'true' },

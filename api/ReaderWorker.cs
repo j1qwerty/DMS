@@ -61,7 +61,7 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                                 .Select(x => new Word(x.Text, x.BoundingBox.Left / page.Width, 1 - x.BoundingBox.Top / page.Height, x.BoundingBox.Width / page.Width, x.BoundingBox.Height / page.Height)).ToArray();
                             if (words.Length != 0 && leaf.Native.Length == 0)
                             {
-                                leaf.Native = string.Join(" ", words.Select(v => v.Text)); leaf.NativeBoxes = Pack(words);
+                                leaf.Native = FormatLines(words); leaf.NativeBoxes = Pack(words);
                                 Documents.Remember(w, a, leaf, "PDF", leaf.Native, leaf.NativeBoxes); changed = true;
                             }
                             using Stream src = preview == null ? File.OpenRead(path) : new MemoryStream(preview, false);
@@ -74,7 +74,7 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                         }
                         var (boxes, confidence, warn) = await Recognize(w, tmp, stop);
                         leaf.RecognitionFailed = false;
-                        var candidate = string.Join(" ", boxes.Select(v => v.Text));
+                        var candidate = FormatLines(boxes);
                         if (candidate.Length > 0 && !string.Equals(candidate, leaf.Machine, StringComparison.Ordinal))
                         {
                             leaf.Machine = candidate; leaf.Boxes = Pack(boxes); leaf.Confidence = confidence;
@@ -153,5 +153,46 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
             words.Add(new Word(v[11].Trim(), Num(6) / info.Width, Num(7) / info.Height, Num(8) / info.Width, Num(9) / info.Height)); confidence += Num(10);
         }
         return (words.ToArray(), confidence / Math.Max(1, words.Count), warning);
+    }
+    static string FormatLines(Word[] words)
+    {
+        if (words.Length == 0) return "";
+        var heights = words.Where(w => w.H > 0).Select(w => w.H).OrderBy(h => h).ToArray();
+        var medianH = heights.Length > 0 ? heights[heights.Length / 2] : 0.016;
+        var lineTol = Math.Max(0.006, medianH * 0.6);
+        var lines = new List<string>();
+        var current = new List<string> { words[0].Text.Trim() };
+        double anchorCy = words[0].Y + words[0].H / 2.0, avgH = Math.Max(words[0].H, 0.004), lineBottom = words[0].Y + words[0].H, prevLeft = words[0].X;
+        for (int i = 1; i < words.Length; i++)
+        {
+            var w = words[i];
+            var cy = w.Y + w.H / 2.0;
+            var h = Math.Max(w.H, 0.004);
+            var tol = Math.Max(lineTol, Math.Max(avgH * 0.58, h * 0.58));
+            bool sameRow = Math.Abs(cy - anchorCy) <= tol;
+            bool wrappedLeft = w.X + 0.01 < prevLeft && Math.Abs(cy - anchorCy) > tol * 0.45;
+            bool colJump = cy < anchorCy - tol * 1.8;
+            if (sameRow && !wrappedLeft && !colJump)
+            {
+                current.Add(w.Text.Trim());
+                int n = current.Count;
+                anchorCy = (anchorCy * (n - 1) + cy) / n;
+                avgH = (avgH * (n - 1) + h) / n;
+                lineBottom = Math.Max(lineBottom, w.Y + h);
+                prevLeft = w.X;
+            }
+            else
+            {
+                lines.Add(string.Join(" ", current));
+                var gap = w.Y - lineBottom;
+                var stepH = Math.Max(medianH, Math.Max(avgH, h));
+                if (!colJump && gap > stepH * 1.35) lines.Add("");
+                current.Clear();
+                current.Add(w.Text.Trim());
+                anchorCy = cy; avgH = h; lineBottom = w.Y + h; prevLeft = w.X;
+            }
+        }
+        if (current.Count > 0) lines.Add(string.Join(" ", current));
+        return string.Join("\n", lines);
     }
 }
