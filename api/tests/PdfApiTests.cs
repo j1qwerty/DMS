@@ -53,6 +53,14 @@ public sealed class PdfApiTests
             Assert.Equal(split, resume.GetProperty("offset").GetInt64());
             Assert.False(resume.GetProperty("complete").GetBoolean());
 
+            var partialState = await ApiTestHost.Read(await client.GetAsync($"/api/records/{recordId}"));
+            var incomplete = FinishBody(partialState, key, bytes);
+            await ApiTestHost.Read(await client.PostAsJsonAsync(path + "/finish", incomplete),
+                HttpStatusCode.BadRequest);
+            var unchanged = await ApiTestHost.Read(await client.GetAsync($"/api/records/{recordId}"));
+            Assert.Equal(partialState.GetProperty("files").GetArrayLength(),
+                unchanged.GetProperty("files").GetArrayLength());
+
             await ApiTestHost.Read(await client.PutAsync(path + "?offset=0",
                 new ByteArrayContent(bytes[split..]) { Headers = { ContentType = new("application/octet-stream") } }),
                 HttpStatusCode.Conflict);
@@ -171,6 +179,12 @@ public sealed class PdfApiTests
             {
                 tooLarge.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
                 await ApiTestHost.Read(await client.PutAsync(path + "?offset=0", tooLarge), HttpStatusCode.BadRequest);
+            }
+            using (var atLimit = new ByteArrayContent(new byte[2 * 1024 * 1024]))
+            {
+                atLimit.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                var accepted = await ApiTestHost.Read(await client.PutAsync(path + "?offset=0", atLimit));
+                Assert.Equal(2 * 1024 * 1024, accepted.GetProperty("offset").GetInt64());
             }
         }
         finally
