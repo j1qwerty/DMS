@@ -9,7 +9,7 @@ using Xunit;
 
 public sealed class BackgroundJobApiTests
 {
-    [Fact]
+    [RequiresJobSqlFact]
     public async Task RetentionFailureKeepsClaimedRecordAndDoesNotTouchEligibleOrUnrelatedData()
     {
         await using var fixture = await WorkerFixture.CreateAsync();
@@ -42,7 +42,7 @@ public sealed class BackgroundJobApiTests
         }
     }
 
-    [Fact]
+    [RequiresJobSqlFact]
     public async Task ReaderWorkerPersistsChecksumFailureBeforeProgressAndIgnoresCompletedJobOnNextPass()
     {
         await using var fixture = await WorkerFixture.CreateAsync();
@@ -72,6 +72,15 @@ public sealed class BackgroundJobApiTests
     }
 }
 
+public sealed class RequiresJobSqlFactAttribute : FactAttribute
+{
+    public RequiresJobSqlFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DMS_JOB_TEST_SQL_CONNECTION")))
+            Skip = "Set DMS_JOB_TEST_SQL_CONNECTION to a SQL Server connection for disposable job-test databases.";
+    }
+}
+
 internal sealed class WorkerFixture : IAsyncDisposable
 {
     private readonly string databaseName;
@@ -96,8 +105,7 @@ internal sealed class WorkerFixture : IAsyncDisposable
     public static async Task<WorkerFixture> CreateAsync()
     {
         var source = Environment.GetEnvironmentVariable("DMS_JOB_TEST_SQL_CONNECTION");
-        if (string.IsNullOrWhiteSpace(source))
-            throw new Xunit.Sdk.SkipException("Skipped: set DMS_JOB_TEST_SQL_CONNECTION to a SQL Server connection for disposable job-test databases.");
+        if (string.IsNullOrWhiteSpace(source)) throw new InvalidOperationException("Job SQL connection is required.");
         var builder = new SqlConnectionStringBuilder(source);
         var admin = builder.ConnectionString;
         var name = "DmsJobTests_" + Guid.NewGuid().ToString("N");
