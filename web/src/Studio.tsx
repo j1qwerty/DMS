@@ -86,6 +86,9 @@ function Image({
     gcTime: 60000,
   });
   const [url, show] = useState('');
+  const [ratio, setRatio] = useState(1 / Math.sqrt(2));
+  const rotation = original ? 0 : ((sheet.turn % 360) + 360) % 360;
+  const sideways = rotation === 90 || rotation === 270;
   useEffect(() => {
     if (!query.data) return;
     const u = URL.createObjectURL(query.data);
@@ -93,7 +96,11 @@ function Image({
     return () => URL.revokeObjectURL(u);
   }, [query.data]);
   return (
-    <span ref={ref} className={large ? 'stage-image' : 'thumbnail'}>
+    <span
+      ref={ref}
+      className={large ? 'stage-image' : 'thumbnail'}
+      style={large ? { aspectRatio: sideways ? 1 / ratio : ratio } : undefined}
+    >
       {query.isError ? (
         <ErrorBox error={query.error} retry={() => void query.refetch()} />
       ) : url ? (
@@ -101,7 +108,13 @@ function Image({
           draggable={false}
           src={url}
           alt={t('Page ', 'पृष्ठ ') + sheet.page}
-          style={{ transform: 'rotate(' + (original ? 0 : sheet.turn) + 'deg)' }}
+          onLoad={(e) => {
+            const image = e.currentTarget;
+            if (image.naturalWidth && image.naturalHeight)
+              setRatio(image.naturalWidth / image.naturalHeight);
+          }}
+          className={sideways ? 'sideways-sheet' : ''}
+          style={{ transform: 'rotate(' + rotation + 'deg)' }}
         />
       ) : (
         <small>…</small>
@@ -420,7 +433,7 @@ function Layout({
             />
           </div>
         </div>
-        <div className={compare ? 'grid2' : ''}>
+        <div className={compare ? 'grid2 studio-compare' : 'studio-preview'}>
           {compare && <Image key={'original' + page.key} sheet={page} large original />}
           <Image key={page.key + page.mode} sheet={page} large />
         </div>

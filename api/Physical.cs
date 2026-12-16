@@ -6,25 +6,66 @@ public static class Physical
     public record Intake(int Department, string Reference, int Expected);
     public record Reconcile(int Version, string Action, int Count, string Note);
     public record Import(Registry.Draft[] Rows, string? Digest);
+    public record LocationTotals(int Count, int Occupied, long? Capacity, int Racks, int ConfiguredRacks);
     public static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/locations", async (Work w) => await w.Db.Set<Place>().Where(p => w.Dept == null || p.Department == w.Dept).OrderBy(p => p.Level)
-            .Select(p => new { place = p, count = w.Db.Records.Count(r => r.Shelf == p.Id && !r.Deleted) }).ToListAsync()).Gate("locations.view", "physical");
+        api.MapGet("/locations", async (Work w) =>
+        {
+            var places = await w.Db.Set<Place>().Where(p => w.Dept == null || p.Department == w.Dept)
+                .OrderBy(p => p.Level).ThenBy(p => p.Name).ToListAsync();
+            var assigned = await w.Visible.Where(r => r.Shelf != null)
+                .GroupBy(r => r.Shelf!.Value)
+                .Select(g => new { Id = g.Key, Count = g.Count(), Occupied = g.Count(r => r.Physical == "Available") })
+                .ToDictionaryAsync(g => g.Id);
+            var children = places.ToLookup(p => p.Parent);
+            var totals = new Dictionary<int, LocationTotals>();
+            foreach (var p in places.OrderByDescending(p => p.Level))
+            {
+                if (p.Level == 3)
+                {
+                    assigned.TryGetValue(p.Id, out var use);
+                    totals[p.Id] = new(use?.Count ?? 0, use?.Occupied ?? 0, p.Capacity, 1, p.Capacity.HasValue ? 1 : 0);
+                }
+                else
+                {
+                    var nested = children[p.Id].Select(c => totals[c.Id]).ToArray();
+                    var racks = nested.Sum(c => c.Racks);
+                    var configured = nested.Sum(c => c.ConfiguredRacks);
+                    totals[p.Id] = new(nested.Sum(c => c.Count), nested.Sum(c => c.Occupied),
+                        racks > 0 && racks == configured ? nested.Sum(c => c.Capacity ?? 0) : null, racks, configured);
+                }
+            }
+            return places.Select(p => new { place = p, count = totals[p.Id].Count, occupied = totals[p.Id].Occupied,
+                capacity = totals[p.Id].Capacity, racks = totals[p.Id].Racks, configuredRacks = totals[p.Id].ConfiguredRacks });
+        }).Gate("locations.view", "physical");
         api.MapPost("/locations", async (Work w, Place b) =>
         {
             await Admin.Ref(w, "Department", b.Department);
+            Check(!string.IsNullOrWhiteSpace(b.Name));
+            b.Name = b.Name.Trim();
+            Check(b.Capacity == null || (b.Level == 3 && b.Capacity is > 0 and <= 1000000), "Capacity must be a positive rack estimate");
             Check(!string.IsNullOrWhiteSpace(b.Name) && b.Level is >= 0 and <= 3 && b.State is "Active" or "Restricted" or "Maintenance" or "Inactive" or "Decommissioned");
-            if (b.Parent != null) await Path(w, b.Parent.Value, b.Department, b.Level - 1); else Check(b.Level == 0);
+            if (b.Id == 0) { if (b.Parent != null) await Path(w, b.Parent.Value, b.Department, b.Level - 1); else Check(b.Level == 0); }
             Check(!await w.Db.Set<Place>().AnyAsync(p => p.Id != b.Id && p.Parent == b.Parent && p.Department == b.Department && p.Name == b.Name), "Duplicate location");
             if (b.Id == 0) { b.Version = 1; b.At = Now; w.Db.Add(b); }
             else
             {
-                var p = Found(await w.Db.Set<Place>().FindAsync(b.Id)); Match(p, b.Version);
+                var p = Found(await w.Db.Set<Place>().FindAsync(b.Id)); w.Scope(p.Department); Match(p, b.Version);
                 Check(b.Department == p.Department && b.Parent == p.Parent && b.Level == p.Level);
-                if (b.State != "Active") Check(!await w.Db.Records.AnyAsync(x => x.Shelf == b.Id) && !await w.Db.Set<Place>().AnyAsync(x => x.Parent == b.Id && x.State == "Active"), "Location in use");
+                if (b.State == "Active" && b.Parent != null) await Path(w, b.Parent.Value, b.Department, b.Level - 1);
+                if (b.State != "Active" && p.State != b.State) Check(!await w.Db.Records.AnyAsync(x => x.Shelf == b.Id) && !await w.Db.Set<Place>().AnyAsync(x => x.Parent == b.Id && x.State == "Active"), "Location in use");
                 b.At = p.At; b.Version++; w.Db.Entry(p).CurrentValues.SetValues(b);
             }
             await w.Db.SaveChangesAsync(); Operations.Event(w, "Location", b.Id, b.Department, b.State, Pack(b));
+        }).Gate("locations.manage", "physical");
+        api.MapDelete("/locations/{id:int}", async (Work w, int id, int version) =>
+        {
+            var p = Found(await w.Db.Set<Place>().FindAsync(id));
+            w.Scope(p.Department); Match(p, version);
+            Check(!await w.Db.Set<Place>().AnyAsync(x => x.Parent == id), "Remove or relocate child locations first", 409);
+            Check(!await w.Db.Records.AnyAsync(x => x.Shelf == id), "Location is referenced by records (including deleted records)", 409);
+            Operations.Event(w, "Location", p.Id, p.Department, "Delete", Pack(p));
+            w.Db.Remove(p);
         }).Gate("locations.manage", "physical");
         api.MapPost("/records/{id:int}/place", async (Work w, int id, Placement b) =>
         {

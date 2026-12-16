@@ -1,7 +1,27 @@
 import Activities from './Activities';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Plus, ShieldCheck, Copy } from 'lucide-react';
+import {
+  Plus,
+  ShieldCheck,
+  Copy,
+  UsersRound,
+  Database,
+  FileText,
+  Upload,
+  Activity,
+  Settings2,
+  Contact,
+  LockKeyhole,
+  Clock,
+  Hash,
+  ScanLine,
+  Workflow,
+  Plug,
+  Eye,
+  MonitorCog,
+  Pencil,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Button,
@@ -83,20 +103,73 @@ export default function Admin() {
   ];
   if (flags.physical)
     items.push(['employees', t('Employees', 'कर्मचारी'), 'employees.manage', <Employees />]);
+  const icons = {
+    users: UsersRound,
+    roles: ShieldCheck,
+    masters: Database,
+    templates: FileText,
+    import: Upload,
+    audit: Activity,
+    settings: Settings2,
+    employees: Contact,
+  };
+  const descriptions: Record<string, string> = {
+    users: t(
+      'Manage accounts, access, first sign-in and account locks.',
+      'खाते, पहुँच, पहला लॉगिन और लॉक प्रबंधित करें।',
+    ),
+    roles: t('Review, create and configure role permissions.', 'भूमिका अनुमतियाँ देखें और बदलें।'),
+    masters: t('Maintain the lists used to classify records.', 'अभिलेख वर्गीकरण की सूचियाँ प्रबंधित करें।'),
+    templates: t(
+      'Manage versioned metadata fields by record type.',
+      'अभिलेख प्रकार के अनुसार मेटाडेटा फ़ील्ड प्रबंधित करें।',
+    ),
+    import: t('Validate records before committing a bulk import.', 'सामूहिक आयात से पहले अभिलेख जाँचें।'),
+    audit: t('Search and inspect activity and changes.', 'गतिविधियों और बदलावों की जाँच करें।'),
+    settings: t(
+      'System policy, feature visibility and integration.',
+      'सिस्टम नीति, सुविधाएँ और एकीकरण।',
+    ),
+    employees: t(
+      'Manage physical record room borrowers.',
+      'भौतिक अभिलेख कक्ष के प्राप्तकर्ता प्रबंधित करें।',
+    ),
+  };
   const visible = items.filter((x) => can(x[2])),
     path = useLocation().pathname.split('/')[2],
     current = path ? visible.find((i) => i[0] === path) : visible[0];
   return (
     <>
       <Header title={t('Administration', 'प्रशासन')} />
-      <div className="tabs">
-        {visible.map(([k, name]) => (
-          <Link key={k} className={current?.[0] === k ? 'active' : ''} to={'/admin/' + k}>
-            {name}
-          </Link>
-        ))}
+      <div className="admin-workspace">
+        <nav className="tabs admin-tabs" aria-label={t('Administration sections', 'प्रशासन अनुभाग')}>
+          {visible.map(([k, name]) => {
+            const Icon = icons[k as keyof typeof icons];
+            return (
+              <Link
+                key={k}
+                className={current?.[0] === k ? 'active' : ''}
+                aria-current={current?.[0] === k ? 'page' : undefined}
+                to={'/admin/' + k}
+              >
+                <Icon />
+                {name}
+              </Link>
+            );
+          })}
+        </nav>
+        {current ? (
+          <section className="admin-content stack">
+            <div className="admin-section-heading">
+              <h2>{current[1]}</h2>
+              <small>{descriptions[current[0]]}</small>
+            </div>
+            {current[3]}
+          </section>
+        ) : (
+          <p>{t('Permission denied', 'अनुमति नहीं')}</p>
+        )}
       </div>
-      {current?.[3] ?? t('Permission denied', 'अनुमति नहीं')}
     </>
   );
 }
@@ -571,6 +644,34 @@ function Settings() {
     reportRows: 'Report row limit',
     backupHour: 'Backup hour (0–23)',
   };
+  const groupIcons = [LockKeyhole, Clock, Hash, ScanLine, Workflow, Plug, Eye, MonitorCog];
+  const groupLabels = [
+    t('Security', 'सुरक्षा'),
+    t('Session', 'सत्र'),
+    t('Record number', 'अभिलेख संख्या'),
+    t('Capture & storage', 'स्कैन और संग्रहण'),
+    t('Workflow', 'कार्यप्रवाह'),
+    t('Integration', 'एकीकरण'),
+    t('Visibility', 'सुविधाएँ'),
+    t('Interface & operations', 'इंटरफ़ेस और संचालन'),
+  ];
+  const limits: Record<string, [number, number]> = {
+    minLength: [8, 128],
+    expiryDays: [0, 3650],
+    history: [0, 20],
+    failLimit: [2, 50],
+    lockMinutes: [1, 1440],
+    jwtMinutes: [1, 60],
+    idleMinutes: [2, 1440],
+    sessionHours: [1, 720],
+    maxBytes: [1024, 500000000],
+    retentionDays: [1, 3650],
+    timeout: [5, 600],
+    attempts: [1, 20],
+    reportRows: [100, 50000],
+    backupHour: [0, 23],
+  };
+  const [selected, selectGroup] = useState(0);
   const [open, set] = useState<Values>();
   const [pending, busy] = useState(''),
     [error, fail] = useState('');
@@ -596,17 +697,6 @@ function Settings() {
     <Load query={q}>
       {(data) => (
         <div className="stack">
-          <div className="spread">
-            <p>
-              {t(
-                'Switches apply after confirmation. Use Edit settings to change values.',
-                'पुष्टि के बाद स्विच लागू होंगे। अन्य मान बदलने के लिए सेटिंग बदलें।',
-              )}
-            </p>
-            <Button disabled={!!pending} onClick={() => set(data)}>
-              {t('Edit settings', 'सेटिंग बदलें')}
-            </Button>
-          </div>
           {error && (
             <ErrorBox
               error={error}
@@ -616,38 +706,85 @@ function Settings() {
               }}
             />
           )}
-          <div className="grid2">
-            {groups.map(([g, ...keys]) => (
-              <section key={g} className="card stack">
-                <h2>{g}</h2>
-                {keys.map((k) => (
-                  <div className="spread setting-line" key={k}>
-                    <span>{labels[k]}</span>
-                    {typeof data[k] === 'boolean' ? (
-                      <Switch
-                        label={labels[k]}
-                        checked={Boolean(data[k])}
-                        disabled={!!pending}
-                        onChange={(v) => void toggle(data, k, v)}
-                      />
-                    ) : (
-                      <b>{String(data[k]) || '—'}</b>
+          <div className="settings-layout">
+            <nav className="settings-nav" aria-label={t('Settings categories', 'सेटिंग श्रेणियाँ')}>
+              {groupLabels.map((name, i) => {
+                const Icon = groupIcons[i];
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={selected === i}
+                    className={selected === i ? 'active' : ''}
+                    onClick={() => selectGroup(i)}
+                  >
+                    <Icon />
+                    {name}
+                  </button>
+                );
+              })}
+            </nav>
+            <section className="card settings-panel stack">
+              <div className="spread">
+                <div>
+                  <h2>{groupLabels[selected]}</h2>
+                  <small>
+                    {t(
+                      'Switches apply after confirmation. Other values are edited together by category.',
+                      'पुष्टि के बाद स्विच लागू होते हैं। अन्य मान श्रेणी के अनुसार बदलें।',
+                    )}
+                  </small>
+                </div>
+                {groups[selected].slice(1).some((k) => typeof data[k] !== 'boolean') && (
+                  <Button disabled={!!pending} onClick={() => set(data)}>
+                    <Pencil />
+                    {t('Edit settings', 'सेटिंग बदलें')}
+                  </Button>
+                )}
+              </div>
+              {groups[selected].slice(1).map((k) => (
+                <div className="setting-line" key={k}>
+                  <div className="setting-label">
+                    <strong>{labels[k]}</strong>
+                    {k === 'retentionDays' && (
+                      <small>
+                        {t(
+                          'Applies to records already in Deleted. Reducing this may expire existing deletions.',
+                          'पहले से हटाए गए अभिलेखों पर भी लागू। अवधि घटाने से पुराने अभिलेख मिट सकते हैं।',
+                        )}
+                      </small>
+                    )}
+                    {k === 'maxBytes' && (
+                      <small>{t('Maximum per uploaded file', 'प्रति अपलोड फ़ाइल अधिकतम')}</small>
                     )}
                   </div>
-                ))}
-              </section>
-            ))}
+                  {typeof data[k] === 'boolean' ? (
+                    <Switch
+                      label={labels[k]}
+                      checked={Boolean(data[k])}
+                      disabled={!!pending}
+                      onChange={(v) => void toggle(data, k, v)}
+                    />
+                  ) : (
+                    <b>{String(data[k]) || '—'}</b>
+                  )}
+                </div>
+              ))}
+            </section>
           </div>
           {open && (
-            <Modal wide title={t('System settings', 'सिस्टम सेटिंग')} close={() => set(undefined)}>
+            <Modal
+              wide
+              title={t('Edit settings', 'सेटिंग बदलें') + ' · ' + groupLabels[selected]}
+              close={() => set(undefined)}
+            >
               <Form
                 confirmText={t('Apply these settings now?', 'अभी सेटिंग लागू करें?')}
                 submit={async (d) => {
                   const body = { ...open };
-                  for (const [, ...keys] of groups)
-                    for (const k of keys)
-                      if (typeof open[k] !== 'boolean')
-                        body[k] = typeof open[k] === 'number' ? Number(d.get(k)) : String(d.get(k));
+                  for (const k of groups[selected].slice(1))
+                    if (typeof open[k] !== 'boolean')
+                      body[k] = typeof open[k] === 'number' ? Number(d.get(k)) : String(d.get(k));
                   if (
                     Number(body.retentionDays) < Number(open.retentionDays) &&
                     !confirm(
@@ -663,11 +800,11 @@ function Settings() {
                   toast.success(t('Settings saved', 'सेटिंग सहेजी गई'));
                 }}
               >
-                {groups.map(([name, ...keys]) => {
+                {[groups[selected]].map(([name, ...keys]) => {
                   const inputs = keys.filter((k) => typeof open[k] !== 'boolean');
                   return inputs.length ? (
                     <div key={name} className="stack">
-                      <h3>{name}</h3>
+                      <h3>{groupLabels[selected]}</h3>
                       <div className="grid2">
                         {inputs.map((k) => (
                           <Field key={k} label={labels[k]}>
@@ -682,8 +819,8 @@ function Settings() {
                                 type={typeof open[k] === 'number' ? 'number' : 'text'}
                                 name={k}
                                 required={k !== 'destination'}
-                                min={k === 'retentionDays' ? 1 : undefined}
-                                max={k === 'retentionDays' ? 3650 : undefined}
+                                min={limits[k]?.[0]}
+                                max={limits[k]?.[1]}
                                 defaultValue={String(open[k])}
                               />
                             )}

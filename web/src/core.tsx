@@ -274,10 +274,12 @@ export function Header({
   title,
   sub,
   children,
+  actionNote,
 }: {
   title: ReactNode;
   sub?: ReactNode;
   children?: ReactNode;
+  actionNote?: ReactNode;
 }) {
   return (
     <header className="heading">
@@ -285,7 +287,14 @@ export function Header({
         <h1>{title}</h1>
         {sub && <p>{sub}</p>}
       </div>
-      <div className="row">{children}</div>
+      {actionNote ? (
+        <div className="heading-actions">
+          <div className="row">{children}</div>
+          {actionNote}
+        </div>
+      ) : (
+        <div className="row">{children}</div>
+      )}
     </header>
   );
 }
@@ -717,6 +726,7 @@ export function Timeline({
     at: string;
     note?: string;
     reason?: string;
+    before?: string;
     after?: string;
     revision?: number;
   }[];
@@ -726,8 +736,13 @@ export function Timeline({
       {events.map((e, i) => (
         <li key={i}>
           <strong>{e.actor}</strong> · {e.action} {e.revision && <small>v{e.revision}</small>}{' '}
+          {e.before && e.before !== e.after && (
+            <>
+              <Badge value={e.before} /> <span aria-label={t('to', 'से')}>→</span>{' '}
+            </>
+          )}
           {e.after && <Badge value={e.after} />}
-          <p>{e.note || e.reason}</p>
+          {(e.note || e.reason) && <p className="history-remark">{e.note || e.reason}</p>}
           <small>{fmt(e.at)}</small>
         </li>
       ))}

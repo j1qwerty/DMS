@@ -39,6 +39,7 @@ import {
 } from './core';
 import { toast } from 'sonner';
 import { Upload } from './upload';
+import type { Locations } from './Physical';
 const Studio = lazy(() => import('./Studio'));
 const Viewer = lazy(() => import('./Viewer')),
   Placement = lazy(() => import('./Placement'));
@@ -134,10 +135,18 @@ export default function Records({ area = 'records' }: { area?: Area }) {
   return (
     <>
       <div className="tabs">
-        <Link className={!deleted ? 'active' : ''} to="/records">
+        <Link
+          className={!deleted ? 'active' : ''}
+          aria-current={!deleted ? 'page' : undefined}
+          to="/records"
+        >
           {t('All documents', 'सभी दस्तावेज़')}
         </Link>
-        <Link className={deleted ? 'active' : ''} to="/records?tab=deleted">
+        <Link
+          className={deleted ? 'active' : ''}
+          aria-current={deleted ? 'page' : undefined}
+          to="/records?tab=deleted"
+        >
           {t('Deleted', 'हटाए गए')}
         </Link>
       </div>
@@ -302,8 +311,33 @@ function Deleted() {
 }
 export function Filters({ area }: { area: Area }) {
   const { params, set } = useParamsState(),
-    { choices, catalog, flags } = useApp();
-  const [expanded, show] = useState(area === 'search' || params.has('department'));
+    { choices, catalog, flags, can } = useApp();
+  const [expanded, show] = useState(
+    area === 'search' || params.has('department') || params.has('shelf'),
+  );
+  const locationAccess = flags.physical && can('locations.view');
+  const locations = useRead<Locations>(
+    '/locations',
+    undefined,
+    locationAccess && (expanded || params.has('shelf')),
+  );
+  const byId = new Map(locations.data?.map(({ place }) => [place.id, place]));
+  const rackChoices: Choice[] = [];
+  for (const place of byId.values()) {
+    if (place.level !== 3) continue;
+    const names = [place.name];
+    let parent = place.parent;
+    for (let level = place.level - 1; level >= 0 && parent != null; level--) {
+      const node = byId.get(parent);
+      if (!node || node.level !== level) break;
+      names.unshift(node.name);
+      parent = node.parent;
+    }
+    rackChoices.push([place.id, names.join(' / ')]);
+  }
+  const selectedRack = params.get('shelf');
+  if (selectedRack && !rackChoices.some(([id]) => String(id) === selectedRack))
+    rackChoices.push([selectedRack, t('Rack', 'रैक') + ' #' + selectedRack]);
   const people: Choice[] = catalog.people.map((p) => [p.id, p.name]);
   const field = (key: string, label: string, items?: Choice[], type = 'text') => (
     <Field label={label}>
@@ -379,6 +413,10 @@ export function Filters({ area }: { area: Area }) {
             ['maps', t('Maps', 'मानचित्र')],
             ['documents', t('Documents', 'दस्तावेज़')],
           ])}
+        {locationAccess && field('shelf', t('Rack / shelf', 'रैक / शेल्फ'), rackChoices)}
+        {!locationAccess && selectedRack && (
+          <input type="hidden" name="shelf" value={selectedRack} />
+        )}
         {field('batch', t('Batch ID', 'बैच आईडी'), undefined, 'number')}
         {field('maker', t('Maker', 'निर्माता'), people)}
         {field('capturedBy', t('Captured by', 'स्कैनकर्ता'), people)}
@@ -916,10 +954,29 @@ function RecordBody({ r }: { r: Detail }) {
       </Suspense>
     );
   const command = commands.find((c) => c[0] === dialog);
+  // API events are returned newest first. A subsequent step with no comment must
+  // not hide the last comment that was actually entered.
+  const latestRemark = r.events.find((e) => e.reason?.trim() || e.note?.trim());
+  const remark = latestRemark?.reason?.trim() || latestRemark?.note?.trim() || r.reason?.trim();
   return (
     <div className="stack">
       <Header
         title={r.title}
+        actionNote={
+          remark && (
+            <div className="record-remark">
+              <div className="spread">
+                <strong>{t('Latest remark', 'नवीनतम टिप्पणी')}</strong>
+                {latestRemark && (
+                  <small>
+                    {latestRemark.actor} · {fmt(latestRemark.at)} · {latestRemark.action}
+                  </small>
+                )}
+              </div>
+              <p>{remark}</p>
+            </div>
+          )
+        }
         sub={
           r.number +
           ' · ' +
@@ -976,7 +1033,6 @@ function RecordBody({ r }: { r: Detail }) {
             </Button>
           ))}
       </Header>
-      {r.reason && <div className="warningbar">{r.reason}</div>}
       {selected && can('documents.preview') && (
         <Suspense fallback={<div className="skeleton" />}>
           <Viewer
@@ -1172,7 +1228,10 @@ function RecordBody({ r }: { r: Detail }) {
             </div>
           </section>
           <section className="card stack">
-            <h2>{t('Verification & history', 'सत्यापन और इतिहास')}</h2>
+            <h2>{t('Workflow & remarks history', 'कार्यप्रवाह और टिप्पणी इतिहास')}</h2>
+            {!r.events.length && (
+              <small>{t('No workflow events yet.', 'अभी कोई कार्यप्रवाह घटना नहीं।')}</small>
+            )}
             <Timeline events={r.events} />
           </section>
         </div>

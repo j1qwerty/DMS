@@ -32,6 +32,8 @@ public static class Setup
                 EXEC('ALTER TABLE dbo.Assets ADD CONSTRAINT FK_Assets_Masters_Size FOREIGN KEY (Size) REFERENCES dbo.Masters(Id)');
                 EXEC('CREATE INDEX IX_Assets_Size ON dbo.Assets(Size)');
             END
+            IF COL_LENGTH('dbo.Place','Capacity') IS NULL
+                ALTER TABLE dbo.Place ADD Capacity int NULL;
             IF COL_LENGTH('dbo.Config','RetentionDays') IS NULL
                 ALTER TABLE dbo.Config ADD RetentionDays int NOT NULL DEFAULT 30;
             IF COL_LENGTH('dbo.Records','DeletedAt') IS NULL

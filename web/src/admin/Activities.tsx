@@ -105,7 +105,12 @@ export default function Activities({ embedded = false }: { embedded?: boolean })
       )}
       <div className="tabs">
         {tabs.map(([k, v]) => (
-          <button key={k} className={k === tab ? 'active' : ''} onClick={() => switchTab(k)}>
+          <button
+            key={k}
+            className={k === tab ? 'active' : ''}
+            aria-pressed={k === tab}
+            onClick={() => switchTab(k)}
+          >
             {v}
           </button>
         ))}
