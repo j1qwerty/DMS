@@ -5,7 +5,7 @@ All API requests are intercepted, and no deployment is contacted.
 """
 import os
 import json, io, datetime
-from urllib.parse import urlparse
+from urllib.parse import urlparse,parse_qs
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 now=datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -26,6 +26,7 @@ summary=[dict(status=s,count=1+i,distinct=1+i,pages=i*4) for i,s in enumerate(['
 empty=dict(items=[],total=0,page=1,take=20)
 img=Image.new('RGB',(420,594),'white'); d=ImageDraw.Draw(img); d.text((45,60),'First line',fill='black'); d.text((45,100),'Second line',fill='black'); out=io.BytesIO(); img.save(out,format='JPEG'); jpeg=out.getvalue()
 writes=[]
+record_searches=[]
 def handle(route):
     req=route.request; path=urlparse(req.url).path; method=req.method
     if path=='/api/refresh': val=dict(token='fake-token',profile=profile)
@@ -44,6 +45,8 @@ def handle(route):
     elif path=='/api/roles': val=dict(roles=[],permissions=[])
     elif path=='/api/employees': val=[]
     elif path.startswith('/api/reports/'): val=dict(summary=summary,results=empty)
+    elif path=='/api/records':
+        record_searches.append(parse_qs(urlparse(req.url).query)); val=dict(empty,hits=[])
     elif path=='/api/records/11': val=record
     elif path=='/api/files/19/pages/1': val=leaf
     elif path=='/api/files/19/studio': val=dict(pages=[dict(key='19.1',file=19,page=1,turn=90,mode='original')],version=1,dirty=False,undo=False,redo=False)
@@ -66,6 +69,15 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Edit Rack 1').click();page.get_by_label('Approximate file capacity').fill('60');page.get_by_role('button',name='Save',exact=True).click();page.wait_for_timeout(500);assert writes[-1]['capacity']==60
     page.screenshot(path=f'{os.environ["DMS_SMOKE_SCREENSHOTS"]}/location.png', full_page=True) if os.environ.get('DMS_SMOKE_SCREENSHOTS') else None
     print('PASS physical hierarchy, occupancy, blocked delete, edit payload')
+    page.get_by_role('link',name='View assigned files (3)').click()
+    page.locator('select[name=shelf]').wait_for(timeout=5000)
+    assert page.locator('select[name=shelf]').input_value()=='4'
+    page.get_by_role('textbox',name='Search',exact=True).fill('sample')
+    page.get_by_role('button',name='Search',exact=True).click()
+    page.wait_for_function("new URLSearchParams(location.search).get('q') === 'sample'")
+    page.wait_for_timeout(500)
+    assert record_searches[-1].get('shelf')==['4'] and record_searches[-1].get('q')==['sample'],record_searches
+    print('PASS rack link and subsequent filtered search')
     visit('/admin/settings','.settings-panel');page.get_by_role('button',name='Workflow',exact=True).click();page.get_by_role('button',name='Edit settings').click(); assert page.get_by_label('Keep deleted documents (days)').is_visible();page.get_by_label('Keep deleted documents (days)').fill('45');page.get_by_role('button',name='Save',exact=True).click();page.wait_for_timeout(500);assert writes[-1]['retentionDays']==45 and writes[-1]['engine']=='Tesseract';page.screenshot(path='admin-smoke.tmp.png', full_page=True)
     for route in ['users','roles','masters','templates','import','audit','employees']:
         visit('/admin/'+route,'.admin-content'); assert page.locator('.admin-tabs a.active').count()==1

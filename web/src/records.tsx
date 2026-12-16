@@ -39,6 +39,7 @@ import {
 } from './core';
 import { toast } from 'sonner';
 import { Upload } from './upload';
+import type { Locations } from './Physical';
 const Studio = lazy(() => import('./Studio'));
 const Viewer = lazy(() => import('./Viewer')),
   Placement = lazy(() => import('./Placement'));
@@ -310,8 +311,33 @@ function Deleted() {
 }
 export function Filters({ area }: { area: Area }) {
   const { params, set } = useParamsState(),
-    { choices, catalog, flags } = useApp();
-  const [expanded, show] = useState(area === 'search' || params.has('department'));
+    { choices, catalog, flags, can } = useApp();
+  const [expanded, show] = useState(
+    area === 'search' || params.has('department') || params.has('shelf'),
+  );
+  const locationAccess = flags.physical && can('locations.view');
+  const locations = useRead<Locations>(
+    '/locations',
+    undefined,
+    locationAccess && (expanded || params.has('shelf')),
+  );
+  const byId = new Map(locations.data?.map(({ place }) => [place.id, place]));
+  const rackChoices: Choice[] = [];
+  for (const place of byId.values()) {
+    if (place.level !== 3) continue;
+    const names = [place.name];
+    let parent = place.parent;
+    for (let level = place.level - 1; level >= 0 && parent != null; level--) {
+      const node = byId.get(parent);
+      if (!node || node.level !== level) break;
+      names.unshift(node.name);
+      parent = node.parent;
+    }
+    rackChoices.push([place.id, names.join(' / ')]);
+  }
+  const selectedRack = params.get('shelf');
+  if (selectedRack && !rackChoices.some(([id]) => String(id) === selectedRack))
+    rackChoices.push([selectedRack, t('Rack', 'रैक') + ' #' + selectedRack]);
   const people: Choice[] = catalog.people.map((p) => [p.id, p.name]);
   const field = (key: string, label: string, items?: Choice[], type = 'text') => (
     <Field label={label}>
@@ -387,6 +413,10 @@ export function Filters({ area }: { area: Area }) {
             ['maps', t('Maps', 'मानचित्र')],
             ['documents', t('Documents', 'दस्तावेज़')],
           ])}
+        {locationAccess && field('shelf', t('Rack / shelf', 'रैक / शेल्फ'), rackChoices)}
+        {!locationAccess && selectedRack && (
+          <input type="hidden" name="shelf" value={selectedRack} />
+        )}
         {field('batch', t('Batch ID', 'बैच आईडी'), undefined, 'number')}
         {field('maker', t('Maker', 'निर्माता'), people)}
         {field('capturedBy', t('Captured by', 'स्कैनकर्ता'), people)}
