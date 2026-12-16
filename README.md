@@ -19,19 +19,26 @@ Production database settings are provisioned in
 /etc/recordroom-v2/recordroom.env: ASPNETCORE_ENVIRONMENT=Production,
 ASPNETCORE_URLS=http://127.0.0.1:5299, ConnectionStrings__Dms for the dedicated
 FreshDmsV2 database, a persistent random SigningKey, Vault at
-/var/lib/recordroom-v2/vault, and EnableDemoAccounts=false. The generated
+/var/lib/recordroom-v2/vault, and demo-account settings. The current v2 VPS has
+EnableDemoAccounts=true and EnableRemoteDemoAccounts=true at the user's
+request. This publishes the default demo usernames and passwords, including
+Super Admin and Administrator accounts; never use these on real records or
+reuse their passwords. To disable remote demo access, set both values false
+and restart recordroom-v2-api. The generated
 superadmin first-login password is stored root-only at
 /root/recordroom-v2-first-login.txt; change it at first sign-in. Never copy
 secrets from that server env file into the repository.
 
 Browser login traffic uses TLS. API sessions use signed JWT bearer tokens and
 a Secure, HttpOnly, SameSite=None refresh cookie. Writes also carry X-Dms: 1;
-that header is an application marker, not a credential. CORS allows the two
-local Vite origins and the deployed v2 origin. When adding a trusted web app,
-add its exact scheme, hostname and port as another Cors__AllowedOrigins__N
-entry in the server env and restart recordroom-v2-api. Do not use a wildcard
-origin with credentialed refresh cookies. Public API routes require normal
-user authentication/authorization; /health is intentionally public.
+that header is an application marker, not a credential. The v2 server allows
+browser requests from any origin through Cors__AllowAnyOrigin=true and reflects
+the requesting origin to support credentialed refresh cookies. Any site open
+in a signed-in browser can then make requests using that user's session. Set
+this flag to false and configure exact Cors__AllowedOrigins__N entries to
+restrict browser origins; restart recordroom-v2-api after changes. Keep HTTPS,
+strong passwords, JWT signing keys, and rate limiting enabled. /health remains
+public; application data routes require normal user authentication/authorization.
 
 On the v2 login screen, choose Local (http://localhost:5299), VPS
 (https://147.93.155.185:8443), or enter a custom API endpoint. In default mode,

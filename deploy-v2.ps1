@@ -145,13 +145,13 @@ if [ ! -f "$V2ENV" ]; then
  echo 'ASPNETCORE_ENVIRONMENT=Production';echo 'DOTNET_ENVIRONMENT=Production'
  echo "ASPNETCORE_URLS=http://127.0.0.1:$APIPORT";echo "DB_PASSWORD=$DB_PW"
  echo "ConnectionStrings__Dms=Server=127.0.0.1,1433;Database=$DB;User Id=$DBLOGIN;Password=$DB_PW;TrustServerCertificate=True;Encrypt=False"
- echo "SigningKey=$(openssl rand -hex 48)";echo "Vault=$DOCROOT";echo 'EnableDemoAccounts=false';echo 'BootstrapLogin=superadmin'
- echo 'Cors__AllowedOrigins__0=http://localhost:5173';echo 'Cors__AllowedOrigins__1=http://127.0.0.1:5173'
+ echo "SigningKey=$(openssl rand -hex 48)";echo "Vault=$DOCROOT";echo 'EnableDemoAccounts=true';echo 'EnableRemoteDemoAccounts=true';echo 'BootstrapLogin=superadmin'
+ echo 'Cors__AllowAnyOrigin=true';echo 'Cors__AllowedOrigins__0=http://localhost:5173';echo 'Cors__AllowedOrigins__1=http://127.0.0.1:5173'
  echo "Cors__AllowedOrigins__2=https://$SERVER_IP:$WEBPORT";echo 'Tesseract=tesseract';echo 'Tessdata=tessdata';
  } > "$V2ENV";chmod 600 "$V2ENV"
 else
  sed -i "s|^ASPNETCORE_URLS=.*|ASPNETCORE_URLS=http://127.0.0.1:$APIPORT|" "$V2ENV"
- upsert_env Cors__AllowedOrigins__2 "https://$SERVER_IP:$WEBPORT";upsert_env Vault "$DOCROOT";upsert_env EnableDemoAccounts false
+ upsert_env Cors__AllowAnyOrigin true;upsert_env Cors__AllowedOrigins__2 "https://$SERVER_IP:$WEBPORT";upsert_env Vault "$DOCROOT";upsert_env EnableDemoAccounts true;upsert_env EnableRemoteDemoAccounts true
 fi
 DB_PW=$(sed -n 's/^DB_PASSWORD=//p' "$V2ENV"|head -n 1);[ -n "$DB_PW" ]||{ echo 'DB_PASSWORD missing';exit 1; }
 SQLCMD=/opt/mssql-tools18/bin/sqlcmd;[ -x "$SQLCMD" ]||SQLCMD=/opt/mssql-tools/bin/sqlcmd
@@ -261,8 +261,8 @@ fi
       if($page.StatusCode -ne 200 -or $page.Content -notmatch 'Record Room'){throw 'Public SPA did not render.'}
       Write-Host "OK $PublicUrl serves v2" -ForegroundColor Green
     }elseif($doApi){
-      $remoteHealth=Run ssh @('-o','BatchMode=yes',$Host_,"curl -fsS http://127.0.0.1:$ApiPort/health") 'API health'
-      Ok 'API responds on loopback; deploy web to enable the HTTPS proxy.'
+      $remoteHealth=Run ssh @('-o','BatchMode=yes',$Host_,"curl -fsS -H 'X-Forwarded-Proto: https' http://127.0.0.1:$ApiPort/health") 'API health'
+      Write-Host 'API responds on loopback; HTTPS proxy serves the configured public endpoint.' -ForegroundColor Green
     }
   }
   Write-Host '';Write-Host "V2 deployment succeeded: $PublicUrl" -ForegroundColor Green
