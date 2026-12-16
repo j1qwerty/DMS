@@ -508,6 +508,25 @@ function Reports() {
             </Action>
           ))}
       </Header>
+      {q.data && q.data.summary.length > 0 && (
+        <section className="metrics report-metrics" aria-label={t('Status summary', 'स्थिति सारांश')}>
+          {q.data.summary.map((s) => (
+            <article className="card report-metric" key={s.status}>
+              <Badge value={s.status} />
+              <div className="report-count">
+                <strong>{s.count.toLocaleString()}</strong>
+                <span>
+                  {' '}
+                  / {s.distinct.toLocaleString()} {t('unique', 'अद्वितीय')}
+                </span>
+              </div>
+              <small>
+                {s.pages.toLocaleString()} {t('pages', 'पृष्ठ')}
+              </small>
+            </article>
+          ))}
+        </section>
+      )}
       <form
         className="card stack"
         key={params.toString()}
@@ -566,14 +585,6 @@ function Reports() {
       <Load query={q}>
         {(data) => (
           <>
-            <div className="row">
-              {data.summary.map((s) => (
-                <span className="badge" key={s.status}>
-                  {s.status} · {s.count} / {s.distinct} {t('unique', 'अद्वितीय')} · {s.pages}{' '}
-                  {t('pages', 'पृष्ठ')}
-                </span>
-              ))}
-            </div>
             <DataTable
               rows={data.results.items}
               page={data.results}

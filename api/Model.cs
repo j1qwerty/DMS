@@ -310,6 +310,7 @@ public class Place : Versioned
     public int Level { get; set; }
     public string State { get; set; } = "Active";
     public string Layout { get; set; } = "";
+    public int? Capacity { get; set; }
 }
 public class Employee : Versioned
 {

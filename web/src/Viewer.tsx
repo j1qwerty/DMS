@@ -33,7 +33,7 @@ import {
   useParamsState,
   useRead,
 } from './core';
-import { matches, highlights, type Word } from './matches';
+import { matches, highlights, withPageLines, type Word } from './matches';
 import type { Detail, Asset } from './records';
 GlobalWorkerOptions.workerSrc = worker;
 type Leaf = {
@@ -49,6 +49,21 @@ type Leaf = {
   confidence: number;
   version: number;
 };
+function words(value?: string | null): Word[] {
+  try {
+    const parsed: unknown = JSON.parse(value ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (w): w is Word =>
+        w !== null &&
+        typeof w === 'object' &&
+        typeof w.text === 'string' &&
+        [w.x, w.y, w.w, w.h].every(Number.isFinite),
+    );
+  } catch {
+    return [];
+  }
+}
 function Marked({ text, phrase, current }: { text: string; phrase: string; current: number }) {
   const spans = matches(text, phrase);
   let offset = 0;
@@ -202,11 +217,16 @@ export default function Viewer({
       text: data?.correction ?? '',
       boxes: data?.correctionBoxes ?? (data?.machine ? data.boxes : data?.nativeBoxes),
     },
-    { id: 'ocr', label: 'OCR', text: data?.machine ?? '', boxes: data?.boxes },
+    {
+      id: 'ocr',
+      label: 'OCR',
+      text: withPageLines(data?.machine ?? '', words(data?.boxes)),
+      boxes: data?.boxes,
+    },
     {
       id: 'native',
       label: t('PDF text', 'PDF पाठ'),
-      text: data?.native ?? '',
+      text: withPageLines(data?.native ?? '', words(data?.nativeBoxes)),
       boxes: data?.nativeBoxes,
     },
   ].filter((s) => s.text);
@@ -214,9 +234,7 @@ export default function Viewer({
     sources.find((s) => s.id === source) ??
     sources.find((s) => matches(s.text, phrase).length) ??
     sources[0];
-  const hits = selected
-    ? highlights(selected.text, phrase, JSON.parse(selected.boxes ?? '[]') as Word[])
-    : [];
+  const hits = selected ? highlights(selected.text, phrase, words(selected.boxes)) : [];
   function move(p: number) {
     setActive(0);
     change({ page: p, textSource: '' }, false);
@@ -260,12 +278,18 @@ export default function Viewer({
     return () => observer.disconnect();
   }, [active, phrase, page, selected?.text, zoom, angle, content.data, wide]);
   useEffect(() => {
+    if (!wide) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const esc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') expand(false);
     };
     window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, []);
+    return () => {
+      window.removeEventListener('keydown', esc);
+      document.body.style.overflow = previous;
+    };
+  }, [wide]);
   const icon = (name: string, Icon: typeof Search, fn: () => void, disabled = false) => (
     <Button
       variant="ghost"
@@ -313,7 +337,11 @@ export default function Viewer({
           {Math.round(zoom * 100)}%
           {icon(t('Zoom in', 'बड़ा करें'), ZoomIn, () => magnify(Math.min(5, zoom + 0.25)))}
           {pdf && icon(t('Rotate', 'घुमाएँ'), RotateCw, () => turn((angle + 90) % 360))}
-          {icon(t('Full screen', 'पूर्ण स्क्रीन'), wide ? Minimize : Maximize, () => expand(!wide))}
+          {icon(
+            wide ? t('Exit full screen', 'पूर्ण स्क्रीन बंद करें') : t('Full screen', 'पूर्ण स्क्रीन'),
+            wide ? Minimize : Maximize,
+            () => expand(!wide),
+          )}
         </div>
       </div>
       <div className="reader">
@@ -400,10 +428,12 @@ export default function Viewer({
             <p>{t('Recognition pending', 'पाठ पहचान लंबित')}</p>
           ) : (
             <>
-              <div className="row">
+              <div className="tabs text-source-tabs">
                 {sources.map((s) => (
                   <Button
-                    variant={s.id === selected?.id ? 'soft' : 'ghost'}
+                    variant={s.id === selected?.id ? 'primary' : 'outline'}
+                    className={s.id === selected?.id ? 'active' : ''}
+                    aria-pressed={s.id === selected?.id}
                     key={s.id}
                     onClick={() => {
                       change({ textSource: s.id }, false);
@@ -549,7 +579,11 @@ function TextEditor({
 }) {
   const [snapshot] = useState(() => ({ leaf: initial, recordVersion }));
   const { leaf } = snapshot;
-  const original = leaf.correction ?? (leaf.machine || leaf.native);
+  const original =
+    leaf.correction ??
+    (leaf.machine
+      ? withPageLines(leaf.machine, words(leaf.boxes))
+      : withPageLines(leaf.native, words(leaf.nativeBoxes)));
   const [text, update] = useState(original);
   const path = base + '/pages/' + leaf.page;
   const revisions = useRead<Revision[]>(path + '/history');
@@ -562,11 +596,19 @@ function TextEditor({
     >
       <div className="tabs">
         {allow && (
-          <button className={!history ? 'active' : ''} onClick={() => show(false)}>
+          <button
+            className={!history ? 'active' : ''}
+            aria-pressed={!history}
+            onClick={() => show(false)}
+          >
             {t('Edit OCR text', 'OCR सुधारें')}
           </button>
         )}
-        <button className={history ? 'active' : ''} onClick={() => show(true)}>
+        <button
+          className={history ? 'active' : ''}
+          aria-pressed={history}
+          onClick={() => show(true)}
+        >
           {t('Text history', 'पाठ इतिहास')}
         </button>
       </div>

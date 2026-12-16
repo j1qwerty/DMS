@@ -134,10 +134,18 @@ export default function Records({ area = 'records' }: { area?: Area }) {
   return (
     <>
       <div className="tabs">
-        <Link className={!deleted ? 'active' : ''} to="/records">
+        <Link
+          className={!deleted ? 'active' : ''}
+          aria-current={!deleted ? 'page' : undefined}
+          to="/records"
+        >
           {t('All documents', 'सभी दस्तावेज़')}
         </Link>
-        <Link className={deleted ? 'active' : ''} to="/records?tab=deleted">
+        <Link
+          className={deleted ? 'active' : ''}
+          aria-current={deleted ? 'page' : undefined}
+          to="/records?tab=deleted"
+        >
           {t('Deleted', 'हटाए गए')}
         </Link>
       </div>
@@ -916,10 +924,29 @@ function RecordBody({ r }: { r: Detail }) {
       </Suspense>
     );
   const command = commands.find((c) => c[0] === dialog);
+  // API events are returned newest first. A subsequent step with no comment must
+  // not hide the last comment that was actually entered.
+  const latestRemark = r.events.find((e) => e.reason?.trim() || e.note?.trim());
+  const remark = latestRemark?.reason?.trim() || latestRemark?.note?.trim() || r.reason?.trim();
   return (
     <div className="stack">
       <Header
         title={r.title}
+        actionNote={
+          remark && (
+            <div className="record-remark">
+              <div className="spread">
+                <strong>{t('Latest remark', 'नवीनतम टिप्पणी')}</strong>
+                {latestRemark && (
+                  <small>
+                    {latestRemark.actor} · {fmt(latestRemark.at)} · {latestRemark.action}
+                  </small>
+                )}
+              </div>
+              <p>{remark}</p>
+            </div>
+          )
+        }
         sub={
           r.number +
           ' · ' +
@@ -976,7 +1003,6 @@ function RecordBody({ r }: { r: Detail }) {
             </Button>
           ))}
       </Header>
-      {r.reason && <div className="warningbar">{r.reason}</div>}
       {selected && can('documents.preview') && (
         <Suspense fallback={<div className="skeleton" />}>
           <Viewer
@@ -1172,7 +1198,10 @@ function RecordBody({ r }: { r: Detail }) {
             </div>
           </section>
           <section className="card stack">
-            <h2>{t('Verification & history', 'सत्यापन और इतिहास')}</h2>
+            <h2>{t('Workflow & remarks history', 'कार्यप्रवाह और टिप्पणी इतिहास')}</h2>
+            {!r.events.length && (
+              <small>{t('No workflow events yet.', 'अभी कोई कार्यप्रवाह घटना नहीं।')}</small>
+            )}
             <Timeline events={r.events} />
           </section>
         </div>
