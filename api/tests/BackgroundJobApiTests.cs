@@ -10,6 +10,39 @@ using Xunit;
 public sealed class BackgroundJobApiTests
 {
     [Fact]
+    public async Task RetentionFailureKeepsClaimedRecordAndDoesNotTouchEligibleOrUnrelatedData()
+    {
+        await using var fixture = await WorkerFixture.CreateAsync();
+        int targetId;
+        int unrelatedId;
+        await using (var db = fixture.CreateDb())
+        {
+            var target = await db.Records.Include(r => r.Files).OrderBy(r => r.Id).FirstAsync();
+            var unrelated = await db.Records.OrderBy(r => r.Id).Skip(1).FirstAsync();
+            target.Deleted = true;
+            target.DeletedAt = Now.AddDays(-60);
+            target.Files.First().Path = Path.Combine(Path.GetTempPath(), "outside-vault.pdf");
+            await db.SaveChangesAsync();
+            targetId = target.Id;
+            unrelatedId = unrelated.Id;
+        }
+
+        await Assert.ThrowsAnyAsync<Exception>(() => fixture.PurgeAsync(targetId));
+        await using (var db = fixture.CreateDb())
+        {
+            var target = await db.Records.Include(r => r.Files).SingleAsync(r => r.Id == targetId);
+            var unrelated = await db.Records.SingleAsync(r => r.Id == unrelatedId);
+            Assert.True(target.Deleted);
+            Assert.NotNull(target.PurgeStartedAt);
+            Assert.Null(target.PurgedAt);
+            Assert.Single(target.Files);
+            Assert.False(unrelated.Deleted);
+            Assert.Null(unrelated.PurgeStartedAt);
+            Assert.Null(unrelated.PurgedAt);
+        }
+    }
+
+    [Fact]
     public async Task ReaderWorkerPersistsChecksumFailureBeforeProgressAndIgnoresCompletedJobOnNextPass()
     {
         await using var fixture = await WorkerFixture.CreateAsync();
@@ -63,7 +96,8 @@ internal sealed class WorkerFixture : IAsyncDisposable
     public static async Task<WorkerFixture> CreateAsync()
     {
         var source = Environment.GetEnvironmentVariable("DMS_JOB_TEST_SQL_CONNECTION");
-        Assert.False(string.IsNullOrWhiteSpace(source), "Set DMS_JOB_TEST_SQL_CONNECTION to a SQL Server connection used only for disposable test databases.");
+        if (string.IsNullOrWhiteSpace(source))
+            throw new Xunit.Sdk.SkipException("Skipped: set DMS_JOB_TEST_SQL_CONNECTION to a SQL Server connection for disposable job-test databases.");
         var builder = new SqlConnectionStringBuilder(source);
         var admin = builder.ConnectionString;
         var name = "DmsJobTests_" + Guid.NewGuid().ToString("N");
@@ -78,28 +112,37 @@ internal sealed class WorkerFixture : IAsyncDisposable
         var isolated = builder.ConnectionString;
         var root = Path.Combine(Path.GetTempPath(), "DmsJobTests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        try
         {
-            ["Vault"] = root,
-            ["ASPNETCORE_ENVIRONMENT"] = "Development",
-            ["EnableDemoAccounts"] = "true"
-        }).Build();
-        var host = new TestHostEnvironment();
-        var options = new DbContextOptionsBuilder<Db>().UseSqlServer(isolated).Options;
-        await using (var db = new Db(options))
-        {
-            await Setup.Install(db, config);
-            await new DemoAccess(host, config).Seed(db);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Vault"] = root,
+                ["ASPNETCORE_ENVIRONMENT"] = "Development",
+                ["EnableDemoAccounts"] = "true"
+            }).Build();
+            var host = new TestHostEnvironment();
+            var options = new DbContextOptionsBuilder<Db>().UseSqlServer(isolated).Options;
+            await using (var db = new Db(options))
+            {
+                await Setup.Install(db, config);
+                await new DemoAccess(host, config).Seed(db);
+            }
+            var services = new ServiceCollection();
+            services.AddSingleton<IHostEnvironment>(host);
+            services.AddSingleton<IConfiguration>(config);
+            services.AddSingleton(new DemoAccess(host, config));
+            services.AddSingleton<IHubContext<Pulse>>(_ => null!);
+            services.AddDbContext<Db>(o => o.UseSqlServer(isolated));
+            services.AddScoped<Work>();
+            var provider = services.BuildServiceProvider();
+            return new WorkerFixture(name, admin, isolated, root, config, provider);
         }
-        var services = new ServiceCollection();
-        services.AddSingleton<IHostEnvironment>(host);
-        services.AddSingleton<IConfiguration>(config);
-        services.AddSingleton(new DemoAccess(host, config));
-        services.AddSingleton<IHubContext<Pulse>>(_ => null!);
-        services.AddDbContext<Db>(o => o.UseSqlServer(isolated));
-        services.AddScoped<Work>();
-        var provider = services.BuildServiceProvider();
-        return new WorkerFixture(name, admin, isolated, root, config, provider);
+        catch
+        {
+            await DeleteDatabaseAsync(admin, name);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            throw;
+        }
     }
 
     public async Task<bool> RunOneAsync()
@@ -110,17 +153,27 @@ internal sealed class WorkerFixture : IAsyncDisposable
         return await (Task<bool>)method.Invoke(worker, [scope.ServiceProvider.GetRequiredService<Work>(), CancellationToken.None])!;
     }
 
+    public async Task PurgeAsync(int id)
+    {
+        var worker = new Retention(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<Retention>.Instance);
+        var method = typeof(Retention).GetMethod("Purge", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        await (Task)method.Invoke(worker, [id, CancellationToken.None])!;
+    }
+
     public async ValueTask DisposeAsync()
     {
         await provider.DisposeAsync();
-        await using (var connection = new SqlConnection(adminConnection))
-        {
-            await connection.OpenAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = $"ALTER DATABASE [{databaseName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{databaseName}]";
-            await command.ExecuteNonQueryAsync();
-        }
+        await DeleteDatabaseAsync(adminConnection, databaseName);
         if (Directory.Exists(vault)) Directory.Delete(vault, true);
+    }
+
+    private static async Task DeleteDatabaseAsync(string connectionString, string name)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"IF DB_ID(N'{name}') IS NOT NULL BEGIN ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}]; END";
+        await command.ExecuteNonQueryAsync();
     }
 }
 
