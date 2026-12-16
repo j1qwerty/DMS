@@ -73,7 +73,7 @@ public static class Identity
         if (token == null) return Deny();
         w.Session = await w.Sessions.SingleAsync(x => x.Id == token.SessionId);
         w.User = w.Session.Staff;
-        if (token.Spent || !w.Valid() || (DemoAccess.IsDemo(w.User) && !w.Demo.AllowsFrom(ctx)))
+        if (token.Spent || !w.Valid() || (DemoAccess.IsDemo(w.User) && !DemoAccess.Local(ctx)))
         {
             w.Session.Revoked = true; w.EventName = token.Spent ? "session.replay" : "session.expired"; w.Detail = token.Spent ? "Refresh reuse" : "Expired session"; return Deny();
         }

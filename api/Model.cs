@@ -307,9 +307,11 @@ public class Place : Versioned
     public int Department { get; set; }
     public int? Parent { get; set; }
     public string Name { get; set; } = "";
+    [MaxLength(40)] public string Code { get; set; } = "";
     public int Level { get; set; }
     public string State { get; set; } = "Active";
     public string Layout { get; set; } = "";
+    public int Capacity { get; set; }
 }
 public class Employee : Versioned
 {

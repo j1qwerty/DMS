@@ -34,6 +34,7 @@ import {
   useRead,
 } from './core';
 import { matches, highlights, type Word } from './matches';
+import { formatOcrLines } from './ocrText';
 import type { Detail, Asset } from './records';
 GlobalWorkerOptions.workerSrc = worker;
 type Leaf = {
@@ -202,11 +203,16 @@ export default function Viewer({
       text: data?.correction ?? '',
       boxes: data?.correctionBoxes ?? (data?.machine ? data.boxes : data?.nativeBoxes),
     },
-    { id: 'ocr', label: 'OCR', text: data?.machine ?? '', boxes: data?.boxes },
+    {
+      id: 'ocr',
+      label: 'OCR',
+      text: formatOcrLines(data?.machine ?? '', data?.boxes),
+      boxes: data?.boxes,
+    },
     {
       id: 'native',
       label: t('PDF text', 'PDF पाठ'),
-      text: data?.native ?? '',
+      text: formatOcrLines(data?.native ?? '', data?.nativeBoxes),
       boxes: data?.nativeBoxes,
     },
   ].filter((s) => s.text);
@@ -400,18 +406,22 @@ export default function Viewer({
             <p>{t('Recognition pending', 'पाठ पहचान लंबित')}</p>
           ) : (
             <>
-              <div className="row">
+              <div className="tabs tabs-compact" role="tablist" aria-label={t('Text source', 'पाठ स्रोत')}>
                 {sources.map((s) => (
-                  <Button
-                    variant={s.id === selected?.id ? 'soft' : 'ghost'}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={s.id === selected?.id}
+                    className={s.id === selected?.id ? 'active' : ''}
                     key={s.id}
                     onClick={() => {
                       change({ textSource: s.id }, false);
                       setActive(0);
                     }}
                   >
-                    {s.label} {phrase && matches(s.text, phrase).length}
-                  </Button>
+                    {s.label}{' '}
+                    {phrase ? `(${matches(s.text, phrase).length})` : ''}
+                  </button>
                 ))}
               </div>
               {data.recognitionFailed && (
@@ -549,24 +559,42 @@ function TextEditor({
 }) {
   const [snapshot] = useState(() => ({ leaf: initial, recordVersion }));
   const { leaf } = snapshot;
-  const original = leaf.correction ?? (leaf.machine || leaf.native);
-  const [text, update] = useState(original);
+  const savedOriginal = leaf.correction ?? (leaf.machine || leaf.native);
+  const formattedInitial =
+    leaf.correction ??
+    formatOcrLines(
+      leaf.machine || leaf.native,
+      leaf.machine ? leaf.boxes : leaf.nativeBoxes,
+    );
+  const [text, update] = useState(formattedInitial);
   const path = base + '/pages/' + leaf.page;
   const revisions = useRead<Revision[]>(path + '/history');
   return (
     <Modal
       wide
-      dirty={text !== original}
+      dirty={text !== formattedInitial}
       title={t('Page ', 'पृष्ठ ') + leaf.page + ' · ' + t('OCR text', 'OCR पाठ')}
       close={close}
     >
-      <div className="tabs">
+      <div className="tabs" role="tablist">
         {allow && (
-          <button className={!history ? 'active' : ''} onClick={() => show(false)}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!history}
+            className={!history ? 'active' : ''}
+            onClick={() => show(false)}
+          >
             {t('Edit OCR text', 'OCR सुधारें')}
           </button>
         )}
-        <button className={history ? 'active' : ''} onClick={() => show(true)}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={history}
+          className={history ? 'active' : ''}
+          onClick={() => show(true)}
+        >
           {t('Text history', 'पाठ इतिहास')}
         </button>
       </div>
@@ -604,7 +632,7 @@ function TextEditor({
       ) : (
         <Form
           action={t('Save correction', 'सुधार सहेजें')}
-          disabled={!allow || text === original || !text.trim()}
+          disabled={!allow || text === savedOriginal || !text.trim()}
           submit={async () => {
             await save(
               path,
@@ -636,7 +664,7 @@ function TextEditor({
             <small>
               {text.length.toLocaleString()} {t('characters', 'अक्षर')}
             </small>
-            <Button variant="ghost" onClick={() => update(original)}>
+            <Button variant="ghost" onClick={() => update(formattedInitial)}>
               {t('Undo edits', 'बदलाव पूर्ववत')}
             </Button>
           </div>

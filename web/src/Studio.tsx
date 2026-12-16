@@ -47,17 +47,36 @@ type Operation = {
   first?: number;
   last?: number;
 };
+function paperRatio(code?: string, turns = 0) {
+  const c = (code || '').toUpperCase();
+  const base =
+    c === 'LETTER'
+      ? 8.5 / 11
+      : c === 'LEGAL'
+        ? 8.5 / 14
+        : c === 'A3'
+          ? 297 / 420
+          : c === 'A5'
+            ? 148 / 210
+            : 210 / 297;
+  return turns % 180 !== 0 ? 1 / base : base;
+}
 function Image({
   sheet,
   large = false,
   original = false,
+  paperCode,
+  compare = false,
 }: {
   sheet: Sheet;
   large?: boolean;
   original?: boolean;
+  paperCode?: string;
+  compare?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null),
     [visible, set] = useState(large);
+  const [naturalRatio, setNaturalRatio] = useState<number>();
   useEffect(() => {
     if (visible || !ref.current) return;
     const observer = new IntersectionObserver(
@@ -75,7 +94,7 @@ function Image({
     '/render/' +
     sheet.page +
     '?width=' +
-    (large ? 1250 : 180) +
+    (large ? 1400 : 280) +
     '&mode=' +
     (original ? 'original' : sheet.mode);
   const query = useQuery({
@@ -92,8 +111,23 @@ function Image({
     show(u);
     return () => URL.revokeObjectURL(u);
   }, [query.data]);
-  return (
-    <span ref={ref} className={large ? 'stage-image' : 'thumbnail'}>
+  const turns = original ? 0 : sheet.turn;
+  const sideRotated = turns % 180 !== 0;
+  const effectiveRatio =
+    naturalRatio != null
+      ? sideRotated
+        ? 1 / naturalRatio
+        : naturalRatio
+      : paperRatio(paperCode, turns);
+  const stageClass = large
+    ? 'stage-image' + (effectiveRatio < 1 ? ' portrait' : ' landscape') + (compare ? ' comparing' : '')
+    : 'thumbnail';
+  const box = (
+    <span
+      ref={ref}
+      className={stageClass}
+      style={{ '--page-ratio': String(effectiveRatio) } as React.CSSProperties}
+    >
       {query.isError ? (
         <ErrorBox error={query.error} retry={() => void query.refetch()} />
       ) : url ? (
@@ -101,13 +135,21 @@ function Image({
           draggable={false}
           src={url}
           alt={t('Page ', 'पृष्ठ ') + sheet.page}
-          style={{ transform: 'rotate(' + (original ? 0 : sheet.turn) + 'deg)' }}
+          className={sideRotated ? 'rotated-side' : undefined}
+          style={{ transform: turns ? 'rotate(' + turns + 'deg)' : undefined }}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > 0)
+              setNaturalRatio(img.naturalWidth / img.naturalHeight);
+          }}
         />
       ) : (
         <small>…</small>
       )}
     </span>
   );
+  if (!large) return box;
+  return <div className={'stage-well' + (compare ? ' comparing' : '')}>{box}</div>;
 }
 async function source(record: Detail, file: File, studioFile: number, edit: Operation) {
   const raw = await file.arrayBuffer();
@@ -191,6 +233,9 @@ function Layout({
   const index = Math.min(selected, draft.pages.length - 1),
     page = draft.pages[index];
   const fileFor = (id: number) => record.files.find((f) => f.id === id);
+  const sizeCodeFor = (id: number) =>
+    catalog.masters.find((m) => m.id === (fileFor(id)?.size ?? file.size))?.code;
+  const activePaperCode = sizeCodeFor(page.file);
   const ready = draft.pages.every((s) => {
     const f = fileFor(s.file);
     return (
@@ -336,8 +381,9 @@ function Layout({
           move={move}
           select={select}
           disabled={busy}
+          aspectRatio={paperRatio(activePaperCode, page.turn)}
           id={(s) => s.key}
-          render={(s) => <Image sheet={s} />}
+          render={(s) => <Image sheet={s} paperCode={sizeCodeFor(s.file)} />}
         />
         <div className="row">
           <Button
@@ -420,9 +466,24 @@ function Layout({
             />
           </div>
         </div>
-        <div className={compare ? 'grid2' : ''}>
-          {compare && <Image key={'original' + page.key} sheet={page} large original />}
-          <Image key={page.key + page.mode} sheet={page} large />
+        <div className={compare ? 'grid2 studio-compare' : ''}>
+          {compare && (
+            <Image
+              key={'original' + page.key}
+              sheet={page}
+              large
+              original
+              compare
+              paperCode={activePaperCode}
+            />
+          )}
+          <Image
+            key={page.key + page.mode}
+            sheet={page}
+            large
+            compare={compare}
+            paperCode={activePaperCode}
+          />
         </div>
       </section>
       {dialog === 'publish' ? (

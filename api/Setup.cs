@@ -40,6 +40,10 @@ public static class Setup
                 EXEC('UPDATE dbo.Records SET DeletedAt = SYSDATETIMEOFFSET() WHERE Deleted = 1');
                 EXEC('CREATE INDEX IX_Records_Deleted_PurgedAt_DeletedAt ON dbo.Records(Deleted, PurgedAt, DeletedAt)');
             END
+            IF COL_LENGTH('dbo.Places','Capacity') IS NULL
+                ALTER TABLE dbo.Places ADD Capacity int NOT NULL DEFAULT 0;
+            IF COL_LENGTH('dbo.Places','Code') IS NULL
+                ALTER TABLE dbo.Places ADD Code nvarchar(40) NOT NULL DEFAULT '';
             UPDATE dbo.Masters SET En = 'e-Office upload pending', Hi = N'ई-ऑफिस अपलोड लंबित', Version = Version + 1
                 WHERE [Group] = 'Status' AND Code = 'Upload Pending' AND En = 'Upload Pending' AND Hi = N'अपलोड लंबित';
             """);

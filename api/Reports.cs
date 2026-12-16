@@ -37,7 +37,7 @@ public static class Reports
             "movements" or "issues" or "returns" => movement.Select(o => new Item { At = o.At, Dept = o.Department, Actor = o.ActorId, Reference = o.Actor, Status = o.Action, Detail = o.Note, Count = 1, Pages = 0 }),
             "overdue" => w.Db.Set<Receipt>().Where(x => x.Due < DateOnly.FromDateTime(DateTime.UtcNow) && x.Lines.Any(l => l.Returned == null))
                 .Select(x => new Item { At = x.At, Dept = x.Department, Actor = null, Reference = x.Id.ToString(), Status = "Overdue", Detail = x.Purpose, Count = x.Lines.Count(l => l.Returned == null), Pages = 0 }),
-            "occupancy" => w.Db.Set<Place>().Where(p => p.Level == 3).Select(p => new Item { At = p.At, Dept = p.Department, Actor = null, Reference = p.Name, Status = p.State, Detail = p.Layout, Count = q.Count(r => r.Shelf == p.Id), Pages = 0 }),
+            "occupancy" => w.Db.Set<Place>().Where(p => p.Level == 3).Select(p => new Item { At = p.At, Dept = p.Department, Actor = null, Reference = p.Code != "" ? p.Code + " · " + p.Name : p.Name, Status = p.State, Detail = p.Capacity > 0 ? (p.Layout != "" ? p.Layout + " · Cap " + p.Capacity : "Cap " + p.Capacity) : p.Layout, Count = q.Count(r => r.Shelf == p.Id), Pages = 0 }),
             _ => throw new Problem("Unknown report", 404)
         };
         if (f.User != null) Check(name is not ("occupancy" or "overdue"), "User filter unavailable");

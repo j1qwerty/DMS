@@ -18,19 +18,18 @@ public sealed class DemoAccess(IHostEnvironment host, IConfiguration config)
     const string Marker = "demo:";
     readonly Dictionary<string, string> defaultHashes = new(StringComparer.OrdinalIgnoreCase);
 
-    public bool Enabled => config.GetValue("EnableDemoAccounts", host.IsDevelopment());
+    public bool Enabled => host.IsDevelopment() && config.GetValue("EnableDemoAccounts", true);
     public static bool IsDemo(Staff user) => user.Hash.StartsWith(Marker, StringComparison.Ordinal);
     public static string Mark(string hash) => Marker + hash;
     public static string Unmark(string hash) => hash.StartsWith(Marker, StringComparison.Ordinal) ? hash[Marker.Length..] : hash;
     public static bool Local(HttpContext context) =>
         context.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip)
         && (context.Request.Host.Host == "localhost" || IPAddress.TryParse(context.Request.Host.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address));
-    public bool AllowsFrom(HttpContext context) => Local(context) || config.GetValue<bool>("EnableRemoteDemoAccounts");
 
     public bool Allows(Staff user, string password, HttpContext context)
     {
         var demoLogin = Defaults.Any(a => string.Equals(a.Login, user.Login, StringComparison.OrdinalIgnoreCase) && a.Password == password);
-        return !(IsDemo(user) || demoLogin) || (Enabled && AllowsFrom(context));
+        return !(IsDemo(user) || demoLogin) || (Enabled && Local(context));
     }
 
     public async Task<Shortcut[]> Accounts(Db db)

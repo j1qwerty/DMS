@@ -17,6 +17,7 @@ export default function PageStrip<T>({
   id,
   render,
   disabled = false,
+  aspectRatio,
 }: {
   pages: T[];
   index: number;
@@ -25,6 +26,7 @@ export default function PageStrip<T>({
   id: (p: T) => string;
   render: (p: T) => ReactNode;
   disabled?: boolean;
+  aspectRatio?: number;
 }) {
   const [hover, set] = useState(-1),
     from = useRef(-1),
@@ -54,7 +56,16 @@ export default function PageStrip<T>({
           'पृष्ठ खींचकर क्रम बदलें। कीबोर्ड पर Alt + ← या → दबाएँ।',
         )}
       </small>
-      <div className="strip" ref={strip} aria-label={t('Page order', 'पृष्ठ क्रम')}>
+      <div
+        className="strip"
+        ref={strip}
+        aria-label={t('Page order', 'पृष्ठ क्रम')}
+        style={
+          aspectRatio
+            ? ({ '--strip-aspect': String(aspectRatio) } as React.CSSProperties)
+            : undefined
+        }
+      >
         {pages.map((p, i) => (
           <button
             type="button"
