@@ -38,6 +38,7 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
         try
         {
             Check(await Documents.Hash(path) == a.Sha, "Checksum mismatch");
+            var preview = await PdfOcr.Preview(w, a);
             using var pdf = a.Mime == "application/pdf" ? PdfDocument.Open(path) : null;
             using var frames = pdf == null ? new MagickImageCollection(path) : null;
             for (int i = a.RetryPage ?? (a.Progress + 1); i <= (a.RetryPage ?? a.Count); i++)
@@ -63,7 +64,7 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                                 leaf.Native = string.Join(" ", words.Select(v => v.Text)); leaf.NativeBoxes = Pack(words);
                                 Documents.Remember(w, a, leaf, "PDF", leaf.Native, leaf.NativeBoxes); changed = true;
                             }
-                            using var src = File.OpenRead(path);
+                            using Stream src = preview == null ? File.OpenRead(path) : new MemoryStream(preview, false);
                             var dpi = Math.Clamp((int)(3000 * 72 / Math.Max(1, Math.Max(page.Width, page.Height))), 10, 220);
                             Conversion.SavePng(tmp, src, page: i - 1, options: new RenderOptions(Dpi: dpi));
                         }

@@ -21,7 +21,8 @@ public static class Studio
         {
             var a = Found(await w.Db.Assets.FindAsync(id)); await w.Record(a.EntryId);
             Check(page >= 1 && page <= a.Count);
-            var bytes = Raster(w, a, page, Math.Clamp(width ?? 300, 100, 2200), mode ?? "original", 84);
+            var bytes = Raster(w, a, page, Math.Clamp(width ?? 300, 100, 2200), mode ?? "original", 84,
+                await PdfOcr.Preview(w, a));
             return Results.File(bytes, "image/jpeg");
         }).Gate("documents.preview").Produces(200, typeof(Stream), "image/jpeg");
     }
@@ -145,24 +146,29 @@ public static class Studio
             Mime = "application/pdf",
             Count = pages.Count,
             Path = Path.Combine(w.C.Folder, Guid.NewGuid().ToString("N") + ".pdf"),
-            Provenance = Pack(new { parent = id, layout = b.Version, b.Compress, pages })
+            Provenance = Pack(new { parent = id, layout = b.Version, b.Compress, invisibleOcr = true, pages })
         };
         var path = Documents.PathOf(w.Env, file);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         w.AfterRollback = () => File.Delete(path);
         var imports = new Dictionary<int, PdfDocument>();
+        var previews = new Dictionary<int, byte[]?>();
         try
         {
             using var output = new PdfDocument();
             foreach (var sheet in pages)
             {
                 var src = sources[sheet.File]; var leaf = leaves[(sheet.File, sheet.Page)];
+                if (!previews.TryGetValue(src.Id, out var preview))
+                    previews[src.Id] = preview = await PdfOcr.Preview(w, src);
                 PdfPage page;
                 if (src.Mime == "application/pdf" && sheet.Mode == "original" && !b.Compress)
                 {
                     if (!imports.TryGetValue(src.Id, out var doc))
                     {
-                        doc = PdfReader.Open(Documents.PathOf(w.Env, src), PdfDocumentOpenMode.Import);
+                        doc = preview == null
+                            ? PdfReader.Open(Documents.PathOf(w.Env, src), PdfDocumentOpenMode.Import)
+                            : PdfReader.Open(new MemoryStream(preview, false), PdfDocumentOpenMode.Import);
                         imports.Add(src.Id, doc);
                     }
                     page = output.AddPage(doc.Pages[sheet.Page - 1]);
@@ -170,7 +176,7 @@ public static class Studio
                 }
                 else
                 {
-                    var bytes = Raster(w, src, sheet.Page, b.Compress ? 1500 : 2600, sheet.Mode, b.Compress ? 65u : 93u);
+                    var bytes = Raster(w, src, sheet.Page, b.Compress ? 1500 : 2600, sheet.Mode, b.Compress ? 65u : 93u, preview);
                     using var stream = new MemoryStream(bytes, 0, bytes.Length, false, true); using var image = XImage.FromStream(stream);
                     page = output.AddPage();
                     page.Width = XUnit.FromPoint(image.PixelWidth * .4); page.Height = XUnit.FromPoint(image.PixelHeight * .4);
@@ -204,21 +210,27 @@ public static class Studio
         if (!OperatingSystem.IsWindows()) return;
         var words = JsonSerializer.Deserialize<ReaderWorker.Word[]>(leaf.Machine.Length > 0 ? leaf.Boxes : leaf.NativeBoxes, Json) ?? [];
         if (words.Length == 0) return;
-        using var graphics = XGraphics.FromPdfPage(page, XGraphicsPdfPageOptions.Append);
-        var ink = new XSolidBrush(XColor.FromArgb(0, 0, 0, 0));
-        foreach (var word in words)
+        var previous = page.Contents.Elements.Count;
+        using (var graphics = XGraphics.FromPdfPage(page, XGraphicsPdfPageOptions.Append))
         {
-            var font = new XFont("Arial", Math.Max(1, word.H * page.Height.Point), XFontStyleEx.Regular, XPdfFontOptions.UnicodeDefault);
-            graphics.DrawString(word.Text, font, ink, word.X * page.Width.Point, (word.Y + word.H) * page.Height.Point);
+            foreach (var word in words)
+            {
+                var font = new XFont("Arial", Math.Max(1, word.H * page.Height.Point), XFontStyleEx.Regular, XPdfFontOptions.UnicodeDefault);
+                graphics.DrawString(word.Text, font, XBrushes.Black, word.X * page.Width.Point, (word.Y + word.H) * page.Height.Point);
+            }
         }
+        var streams = page.Contents.Elements;
+        Check(streams.Count > previous, "Missing OCR layer");
+        PdfOcr.MakeInvisible(Found(streams.GetDictionary(streams.Count - 1)));
     }
-    static byte[] Raster(Work w, Asset a, int page, int width, string mode, uint quality)
+    static byte[] Raster(Work w, Asset a, int page, int width, string mode, uint quality, byte[]? preview)
     {
         var path = Documents.PathOf(w.Env, a);
         using var frames = new MagickImageCollection();
         if (a.Mime == "application/pdf")
         {
-            using var src = File.OpenRead(path); using var output = new MemoryStream();
+            using Stream src = preview == null ? File.OpenRead(path) : new MemoryStream(preview, false);
+            using var output = new MemoryStream();
             Conversion.SavePng(output, src, page: page - 1, options: new RenderOptions(Width: width));
             frames.Read(output.ToArray());
         }

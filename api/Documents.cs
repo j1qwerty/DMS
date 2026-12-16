@@ -122,6 +122,8 @@ public static class Documents
     {
         var (a, r) = await Get(w, id);
         w.Detail = Pack(new { r.Number, a.Edition, a.Sha });
+        if (!download && (await PdfOcr.Preview(w, a)) is byte[] preview)
+            return Results.File(preview, a.Mime, enableRangeProcessing: true);
         return Results.File(PathOf(w.Env, a), a.Mime, download ? a.Name : null, enableRangeProcessing: true);
     }
     static async Task<object> Chunk(Work w, int id, Guid key, long offset, HttpRequest request)
