@@ -1,6 +1,7 @@
 import { X } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
 
 const widths = { md: 'sm:max-w-xl', lg: 'sm:max-w-3xl', xl: 'sm:max-w-5xl' };
@@ -8,11 +9,22 @@ const widths = { md: 'sm:max-w-xl', lg: 'sm:max-w-3xl', xl: 'sm:max-w-5xl' };
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+type ModalFocusFrame = { dialog: HTMLDivElement; previouslyFocused: HTMLElement | null };
+const modalStack: ModalFocusFrame[] = [];
+let bodyOverflowBeforeModals = '';
+
 /**
  * Dialog on desktop, bottom sheet on phones.
  *
  * The body scrolls on its own so a long form or a PDF preview never pushes the
  * title bar or the footer off screen, and the page behind is locked while open.
+ *
+ * Rendered through a portal on `document.body`: `position: fixed` resolves
+ * against the nearest ancestor that has a transform, filter or `backdrop-filter`,
+ * and the command palette is mounted inside the Topbar, whose `backdrop-blur-xl`
+ * turned that 64px header into the containing block — the panel was centred on
+ * the header and its top half sat above the viewport. A portal puts every dialog
+ * on the root, so `inset-0` means the viewport again.
  *
  * Keyboard/SR behaviour (work plan §2.3 E2): focus is trapped inside the
  * dialog while it is open — Tab wraps at the edges instead of escaping into
@@ -37,20 +49,48 @@ export function Modal({
 }) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  // Keep the ref current without touching it during render.
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    dialog?.focus();
+    if (dialog) {
+      if (modalStack.length === 0) {
+        bodyOverflowBeforeModals = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+      }
+      modalStack.push({ dialog, previouslyFocused });
+    }
+
+    // Focus dialog only if focus is not already inside it (e.g. an autoFocus input)
+    const timer = setTimeout(() => {
+      if (
+        dialog &&
+        modalStack[modalStack.length - 1]?.dialog === dialog &&
+        !dialog.contains(document.activeElement)
+      ) {
+        dialog.focus();
+      }
+    }, 0);
 
     const onKey = (event: KeyboardEvent) => {
+      if (!dialog || modalStack[modalStack.length - 1]?.dialog !== dialog) return;
       if (event.key === 'Escape') {
-        onClose();
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
         return;
       }
-      if (event.key !== 'Tab' || !dialog) return;
-      const focusable = dialog.querySelectorAll<HTMLElement>(FOCUSABLE);
+      if (event.key !== 'Tab') return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (element) => element.getClientRects().length > 0,
+      );
       if (focusable.length === 0) {
         event.preventDefault();
         return;
@@ -70,18 +110,34 @@ export function Modal({
       }
     };
     window.addEventListener('keydown', onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
+      clearTimeout(timer);
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = previous;
-      // Give the opener (a row button, a menu item) its focus back.
-      previouslyFocused?.focus();
+      const frameIndex = modalStack.findIndex((frame) => frame.dialog === dialog);
+      const wasTop = frameIndex === modalStack.length - 1;
+      if (frameIndex >= 0) modalStack.splice(frameIndex, 1);
+      const topDialog = modalStack[modalStack.length - 1]?.dialog;
+      if (modalStack.length === 0) document.body.style.overflow = bodyOverflowBeforeModals;
+      if (!wasTop) return;
+      // A nested dialog can outlive its parent. Keep focus inside the surviving top dialog.
+      if (topDialog) {
+        if (previouslyFocused?.isConnected && topDialog.contains(previouslyFocused)) {
+          previouslyFocused.focus();
+        } else {
+          topDialog.focus();
+        }
+      } else if (
+        previouslyFocused?.isConnected &&
+        previouslyFocused !== document.body &&
+        previouslyFocused !== document.documentElement
+      ) {
+        previouslyFocused.focus();
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
-  return (
+  return createPortal(
     <div
       className="animate-fade fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
       role="dialog"
@@ -120,6 +176,7 @@ export function Modal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -15,8 +15,10 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Field, FormGrid, SelectInput, TextInput } from '../components/ui/Field';
+import { EmployeeCombobox } from '../components/EmployeeCombobox';
 import { Flash } from '../components/ui/Flash';
 import { EmptyState } from '../components/ui/EmptyState';
+import { Pagination } from '../components/ui/Pagination';
 import { useQuery, useService, useSession } from '../hooks/useService';
 import { useScanAutoSubmit } from '../hooks/useScanAutoSubmit';
 import type { Employee, RecordFile } from '../types';
@@ -24,6 +26,7 @@ import type { BorrowerRow, Page } from '../services/contracts';
 
 const EMPTY_EMPLOYEES: Page<Employee> = { items: [], total: 0, page: 1, pageSize: 100 };
 const EMPTY_FILES: Page<RecordFile> = { items: [], total: 0, page: 1, pageSize: 8 };
+const EMPTY_BORROWERS: Page<BorrowerRow> = { items: [], total: 0, page: 1, pageSize: 25 };
 
 /**
  * Scanner-first multi-file issue desk.
@@ -42,7 +45,9 @@ export function IssuePage() {
 
   const [scan, setScan] = useState('');
   const [fileSearch, setFileSearch] = useState('');
-  const [employeeSearch, setEmployeeSearch] = useState('');
+  // The borrower field: the typed query plus the pick made from it. A query
+  // that matches nobody is kept — the issue records the name as typed.
+  const [employeeQuery, setEmployeeQuery] = useState('');
   const [cart, setCart] = useState<RecordFile[]>([]);
   const [borrowerType, setBorrowerType] = useState<'Employee' | 'Depositor'>('Employee');
   const [employeeCode, setEmployeeCode] = useState('');
@@ -54,17 +59,21 @@ export function IssuePage() {
   const [receipt, setReceipt] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [borrowerPage, setBorrowerPage] = useState(1);
+  const requestAttempt = useRef<{ signature: string; id: string } | null>(null);
   const scanInputRef = useRef<HTMLInputElement>(null);
+  const scanQueue = useRef<Promise<void>>(Promise.resolve());
 
-  // Employees and the borrower roll-up both live in the API now, so they are
-  // asked for rather than derived from a local snapshot.
+  // The borrower roll-up lives in the API; the employee matches are fetched by
+  // the combobox itself. The picked employee is looked up by code so the
+  // receipt carries the department exactly as filed.
   const { data: employeePage } = useQuery(
-    () => service.employees.list({ search: employeeSearch, pageSize: 100, status: 'Active' }),
-    [employeeSearch],
+    () => service.employees.list({ pageSize: 500, status: 'Active' }),
+    [],
     EMPTY_EMPLOYEES,
   );
   const employees = employeePage.items;
-  const employee = employees.find((item) => item.employeeCode === employeeCode);
+  const employee = employees.find((item) => item.employeeCode === employeeCode) ?? null;
   const { data: fileSearchPage } = useQuery(
     () =>
       fileSearch.trim().length >= 2
@@ -80,41 +89,43 @@ export function IssuePage() {
     '…',
   );
   const { data: borrowers, reload: reloadBorrowers } = useQuery(
-    () => service.issues.borrowers(),
-    [],
-    [] as BorrowerRow[],
+    () => service.issues.borrowers({ page: borrowerPage, pageSize: 25 }),
+    [borrowerPage],
+    EMPTY_BORROWERS,
     // Issue and return on another desk change who still has files out.
     ['issues'],
   );
 
-  // A scan is two round trips (exact barcode, then the search fallback), so it
-  // is held while in flight; a USB scanner can fire faster than the API answers.
-  const addScan = async (raw: string) => {
+  // A barcode is an exact identity. Never turn a failed scan into a fuzzy first
+  // search result, and queue bursts so a slower lookup cannot drop the next code.
+  const addScan = (raw: string) => {
     const value = raw.trim();
     if (!value) return;
-    setScanning(true);
-    try {
-      const exact = barcode ? await service.files.byBarcode(value) : null;
-      const fallback = exact ? null : await service.files.list({ search: value, pageSize: 1 });
-      const file = exact ?? fallback?.items[0];
-      if (!file) {
-        setError(`Nothing in the registry matches "${value}".`);
-        return;
+    scanQueue.current = scanQueue.current.then(async () => {
+      setScanning(true);
+      try {
+        const file = barcode ? await service.files.byBarcode(value) : null;
+        if (!file) {
+          setError(
+            `No exact barcode match for "${value}". Search the registry and choose a file to add.`,
+          );
+          return;
+        }
+        if (file.status !== 'Available') {
+          setError(`${ref(file)} is ${file.status.toLowerCase()} and cannot be issued.`);
+          return;
+        }
+        setError(null);
+        setCart((current) =>
+          current.some((item) => item.id === file.id) ? current : [...current, file],
+        );
+      } catch (error) {
+        setError(error instanceof Error ? error.message : 'The scan could not be resolved.');
+      } finally {
+        if (scanInputRef.current?.value.trim() === value) setScan('');
+        setScanning(false);
       }
-      if (cart.some((item) => item.id === file.id)) {
-        setError(`${ref(file)} is already on this receipt.`);
-        return;
-      }
-      if (file.status !== 'Available') {
-        setError(`${ref(file)} is ${file.status.toLowerCase()} and cannot be issued.`);
-        return;
-      }
-      setError(null);
-      setCart((current) => [...current, file]);
-      setScan('');
-    } finally {
-      setScanning(false);
-    }
+    });
   };
 
   // D2: a barcode gun may not send Enter; a fast keystroke burst in the scan
@@ -128,22 +139,35 @@ export function IssuePage() {
   const commit = async () => {
     setCommitting(true);
     try {
-      const result = await service.issues.issueFiles({
+      const payload = {
         borrowerType,
         borrowerEmployeeCode: borrowerType === 'Employee' ? employeeCode : depositorCode,
+        // A picked employee files under their own name; a typed-but-unmatched
+        // name is recorded as typed (the notice on screen says so).
         borrowerName:
-          borrowerType === 'Employee' ? (employee?.name ?? '') : 'Court advocate (walk-in)',
+          borrowerType === 'Employee'
+            ? (employee?.name ?? employeeQuery.trim())
+            : 'Court advocate (walk-in)',
         department: borrowerType === 'Employee' ? (employee?.department ?? '') : 'Legal',
         purpose,
         fileIds: cart.map((file) => file.id),
         dueAt,
         remark,
+      };
+      const signature = JSON.stringify(payload);
+      if (!requestAttempt.current || requestAttempt.current.signature !== signature) {
+        requestAttempt.current = { signature, id: window.crypto.randomUUID() };
+      }
+      const result = await service.issues.issueFiles({
+        ...payload,
+        requestId: requestAttempt.current.id,
       });
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setReceipt(result.value.receiptNumber);
+      requestAttempt.current = null;
       setError(null);
       setCart([]);
       setPurpose('');
@@ -165,9 +189,8 @@ export function IssuePage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker="Physical movement"
         title="Issue desk"
-        description="Scan one file or a whole requisition. Several files can go out on a single receipt, which is what the legacy multipleFileIssue flow did."
+        description="Scan one file or a whole requisition — several files can go out on one receipt."
         actions={
           <Link to="/return" className="focus-ring text-xs font-semibold text-accent">
             Go to return desk
@@ -379,30 +402,20 @@ export function IssuePage() {
             </Field>
 
             {borrowerType === 'Employee' ? (
-              <div className="space-y-2">
-                <Field label="Find employee" htmlFor="issue-employee-search">
-                  <TextInput
-                    id="issue-employee-search"
-                    value={employeeSearch}
-                    onChange={(event) => setEmployeeSearch(event.target.value)}
-                    placeholder="Search by employee name, code or department"
-                  />
-                </Field>
-                <Field label="Employee" htmlFor="issue-employee" required>
-                  <SelectInput
-                    id="issue-employee"
-                    value={employeeCode}
-                    onChange={(event) => setEmployeeCode(event.target.value)}
-                  >
-                    <option value="">Select an employee</option>
-                    {employees.map((item) => (
-                      <option key={item.id} value={item.employeeCode}>
-                        {item.employeeCode} · {item.name} · {item.department}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </Field>
-              </div>
+              <EmployeeCombobox
+                text={employeeQuery}
+                selected={employee}
+                onTextChange={(text) => {
+                  setEmployeeQuery(text);
+                  if (employeeCode) setEmployeeCode('');
+                }}
+                onSelect={(picked) => {
+                  setEmployeeCode(picked.employeeCode);
+                  setEmployeeQuery(`${picked.employeeCode} · ${picked.name}`);
+                }}
+                onClear={() => setEmployeeCode('')}
+                hint="Results appear as you type — pick one, or leave the typed name to record it as written."
+              />
             ) : (
               <Field
                 label="Depositor code"
@@ -457,7 +470,16 @@ export function IssuePage() {
             <div className="flex flex-wrap gap-2">
               <Button
                 className="flex-1"
-                disabled={!allowed('issue.issue') || cart.length === 0 || scanning || committing}
+                disabled={
+                  !allowed('issue.issue') ||
+                  cart.length === 0 ||
+                  scanning ||
+                  committing ||
+                  (borrowerType === 'Employee' &&
+                    employeeCode.length === 0 &&
+                    employeeQuery.trim().length === 0) ||
+                  (borrowerType === 'Depositor' && depositorCode.trim().length === 0)
+                }
                 icon={<CheckCircle size={17} />}
                 onClick={() => void commit()}
               >
@@ -485,12 +507,19 @@ export function IssuePage() {
         </Card>
       </div>
 
-      <BorrowerPanel rows={borrowers} />
+      <BorrowerPanel page={borrowers} onPage={setBorrowerPage} />
     </div>
   );
 }
 
-function BorrowerPanel({ rows }: { rows: BorrowerRow[] }) {
+function BorrowerPanel({
+  page,
+  onPage,
+}: {
+  page: Page<BorrowerRow>;
+  onPage: (page: number) => void;
+}) {
+  const rows = page.items;
   return (
     <Card padding={false} className="overflow-hidden">
       <div className="border-b border-base p-5">
@@ -499,7 +528,7 @@ function BorrowerPanel({ rows }: { rows: BorrowerRow[] }) {
           `borrow_list` equivalent — every borrower with files still out, oldest due first.
         </p>
       </div>
-      {rows.length === 0 ? (
+      {page.total === 0 ? (
         <div className="p-6">
           <EmptyState
             title="Nothing is out on loan"
@@ -563,6 +592,15 @@ function BorrowerPanel({ rows }: { rows: BorrowerRow[] }) {
               </li>
             ))}
           </ul>
+          {page.total > page.pageSize && (
+            <Pagination
+              page={page.page}
+              pageSize={page.pageSize}
+              total={page.total}
+              onPage={onPage}
+              label="borrowers"
+            />
+          )}
         </>
       )}
     </Card>

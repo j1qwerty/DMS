@@ -13,6 +13,8 @@ import { newId, store, timestamp } from '../store';
 import type { AppUser } from '../../types';
 import { appendLoginHistory, clientIp, log } from './audit';
 import { session } from './session';
+import { permissionsFor } from '../permissions';
+import { clearRecentData, recentScope } from '../../lib/recent';
 
 const DEMO_PASSWORD = 'demo1234';
 const OTP_TTL_MINUTES = 5;
@@ -86,6 +88,8 @@ function browserAgent(): string {
 
 function completeSignIn(user: AppUser): AppUser {
   const updated: AppUser = { ...user, lastLoginAt: timestamp() };
+  const previous = session.get();
+  if (previous && previous.id !== updated.id) clearRecentData(recentScope(previous));
   store.update((draft) => {
     const index = draft.users.findIndex((row) => row.id === user.id);
     if (index >= 0) draft.users[index] = updated;
@@ -113,6 +117,12 @@ export const authService: AuthApi = {
     }
     recordAttempt(userName, 'Success', 'Web', 'Web login accepted', browserAgent());
     return ok(completeSignIn(user));
+  },
+
+  async refreshCapabilities() {
+    const user = session.get();
+    if (!user) return err('Sign in before refreshing permissions.');
+    return ok([...permissionsFor(user.role)]);
   },
 
   async requestOtp(userName) {
@@ -199,6 +209,7 @@ export const authService: AuthApi = {
   async signOut() {
     const user = session.get();
     if (!user) return;
+    clearRecentData(recentScope(user));
 
     // Cleared before the audit write, so the route guard redirects without
     // waiting for anything. The actor is captured above because the write needs

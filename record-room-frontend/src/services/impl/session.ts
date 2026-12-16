@@ -87,6 +87,14 @@ export const session = {
     // its callback already sees the new session.
     listeners.forEach((listener) => listener());
   },
+  /** Applies a session value written by another tab without writing it back. */
+  syncFromStorage(raw: string | null): { previous: AppUser | null; current: AppUser | null } {
+    const previous = session.get();
+    const next = parseStored(raw);
+    current = next;
+    listeners.forEach((listener) => listener());
+    return { previous, current: next };
+  },
   /**
    * Subscribes to sign-in and sign-out.
    *
@@ -99,17 +107,32 @@ export const session = {
       listeners.delete(listener);
     };
   },
-  /** Display name for audit rows; falls back to `system` for seeded events. */
+  /**
+   * Display name for audit rows; falls back to `system` for seeded events.
+   *
+   * Reads `get()`, not the module variable: after a page refresh the session is
+   * restored from localStorage lazily, so `current` is still null here — reading
+   * it directly wrote every post-refresh custody/audit actor as `system`.
+   */
   actorName(): string {
-    return current?.displayName ?? current?.userName ?? 'system';
+    const user = session.get();
+    return user?.displayName ?? user?.userName ?? 'system';
   },
   userName(): string {
-    return current?.userName ?? 'system';
+    return session.get()?.userName ?? 'system';
   },
   role(): Role {
-    return current?.role ?? 'Operator';
+    return session.get()?.role ?? 'Operator';
   },
   isSignedIn(): boolean {
     return session.get() !== null;
   },
 };
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== SESSION_KEY) return;
+    const change = session.syncFromStorage(event.newValue);
+    window.dispatchEvent(new CustomEvent('rr-session-storage', { detail: change }));
+  });
+}

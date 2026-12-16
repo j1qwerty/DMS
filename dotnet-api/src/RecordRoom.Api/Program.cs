@@ -2,7 +2,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Text;
 using Hangfire;
 using Hangfire.MemoryStorage;
+using Hangfire.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -11,18 +13,45 @@ using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
 using RecordRoom.Api.Infrastructure.Auth;
 using RecordRoom.Api.Infrastructure.Cache;
+using RecordRoom.Api.Infrastructure.Configuration;
 using RecordRoom.Api.Infrastructure.Data;
 using RecordRoom.Api.Infrastructure.Features;
 using RecordRoom.Api.Infrastructure.Jobs;
+using RecordRoom.Api.Infrastructure.Ocr;
 using RecordRoom.Api.Infrastructure.RateLimiting;
 using RecordRoom.Api.Infrastructure.Realtime;
 using StackExchange.Redis;
+using Microsoft.AspNetCore.Authorization;
 
+const string realtimeHubPath = "/hubs/recordroom";
 var builder = WebApplication.CreateBuilder(args);
 
 // ---------------------------------------------------------------- configuration
+// A .env file next to the app is the one-file deployment story: storage root,
+// demo mode, OCR settings, the feature-edit lock — everything an operator
+// should not need a redeploy for. Inserted ahead of the environment-variables
+// source so a real env var (or the command line) still overrides the file.
+var envFilePath = Environment.GetEnvironmentVariable("DOTNET_ENV_FILE")
+                  ?? Path.Combine(builder.Environment.ContentRootPath, ".env");
+var envSourceIndex = builder.Configuration.Sources.ToList().FindIndex(
+    s => s is Microsoft.Extensions.Configuration.EnvironmentVariables.EnvironmentVariablesConfigurationSource);
+if (envSourceIndex >= 0)
+    builder.Configuration.Sources.Insert(envSourceIndex, new EnvFileConfigurationSource(envFilePath));
+else
+    builder.Configuration.AddEnvFile(envFilePath);
+
 var connectionString = builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException("ConnectionStrings:Default is required.");
+
+// Demo auth includes code previews and a fixed PIN. It is available only in an
+// explicitly enabled Development demo, even if production config turns on the
+// demo registry for another reason.
+var demoMode = builder.Configuration.GetValue("App:DemoMode", false);
+var demoAuth = DemoAuthOptions.ForEnvironment(builder.Environment.EnvironmentName, demoMode);
+builder.Services.AddSingleton(demoAuth);
+var bootstrapAdmin = builder.Environment.IsProduction()
+    ? builder.Configuration.GetSection("BootstrapAdmin").Get<DatabaseSeeder.BootstrapAdminOptions>()
+    : null;
 
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
@@ -69,6 +98,42 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             // The API is the authorization boundary, so the role claim is trusted.
             RoleClaimType = System.Security.Claims.ClaimTypes.Role,
         };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                try
+                {
+                    var sessions = context.HttpContext.RequestServices
+                        .GetRequiredService<ISessionStateValidator>();
+                    if (!await sessions.IsCurrentAsync(
+                            context.Principal, context.HttpContext.RequestAborted))
+                        context.Fail("The session is no longer active.");
+                }
+                catch (Exception ex)
+                {
+                    // A database or session-store failure must never turn into an
+                    // accepted bearer token. The exception message contains no token.
+                    var logger = context.HttpContext.RequestServices
+                        .GetRequiredService<ILoggerFactory>().CreateLogger("JwtSessionValidation");
+                    logger.LogError(ex, "JWT session state check failed; request denied.");
+                    context.Fail("The session could not be verified.");
+                }
+            },
+            OnMessageReceived = context =>
+            {
+                // Browser WebSockets and EventSource cannot set the bearer header.
+                // Only the hub transport endpoint can accept a token in the URL.
+                if (context.Request.Path == realtimeHubPath &&
+                    !context.Request.Headers.ContainsKey("Authorization"))
+                {
+                    var token = context.Request.Query["access_token"];
+                    if (token.Count == 1)
+                        context.Token = token[0];
+                }
+                return Task.CompletedTask;
+            },
+        };
     });
 
 builder.Services.AddAuthorization();
@@ -79,6 +144,8 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .WithOrigins(allowedOrigins)
     .AllowAnyHeader()
     .AllowAnyMethod()
+    .WithExposedHeaders(
+        "Content-Disposition", "X-Report-Row-Count", "X-Report-Total-Row-Count", "X-Report-Truncated")
     // Required for the SignalR websocket fallback.
     .AllowCredentials()));
 
@@ -133,6 +200,10 @@ builder.Services.AddSingleton<ICacheService>(sp =>
 // In-memory storage by default so the app runs with no extra infrastructure.
 // Set Hangfire:Storage=SqlServer to persist jobs in the same SQL Server.
 var hangfireStorage = builder.Configuration["Hangfire:Storage"] ?? "InMemory";
+if (builder.Environment.IsProduction()
+    && !string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase))
+    throw new InvalidOperationException(
+        "Production requires Hangfire:Storage=SqlServer so queued OCR and other background jobs survive restarts.");
 builder.Services.AddHangfire(config =>
 {
     if (string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase))
@@ -149,18 +220,32 @@ var pruneCron = builder.Configuration["Hangfire:AuditRetentionCron"] ?? "30 2 * 
 // Optional features (see FeatureFlags). A singleton that reads configuration on demand,
 // so changing Features:BarcodeEnabled needs no restart where configuration reloads.
 builder.Services.AddSingleton<IFeatureFlags, FeatureFlags>();
+builder.Services.AddSingleton<FeatureFlagSnapshotGate>();
 builder.Services.AddScoped<IFileRefs, FileRefs>();
 
 // Scoped, not singleton: it stamps audit rows with the caller identity, which comes from IHttpContextAccessor.
 builder.Services.AddScoped<IAuditWriter, AuditWriter>();
+builder.Services.AddScoped<IDocumentAccessAudit, DocumentAccessAudit>();
+builder.Services.AddScoped<ISessionStateValidator, SessionStateValidator>();
+builder.Services.AddScoped<SessionRevocationHubFilter>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ICurrentUserAccessor, CurrentUserAccessor>();
 builder.Services.AddScoped<ILocationsService, LocationsService>();
 builder.Services.AddScoped<IFilesService, FilesService>();
 builder.Services.AddScoped<IRecordFileDocumentsService, RecordFileDocumentsService>();
+builder.Services.AddScoped<IStudioPdfImportJobService, StudioPdfImportJobService>();
 builder.Services.AddSingleton<IPrivateDocumentStore, PrivateDocumentStore>();
+builder.Services.AddHostedService<PendingDocumentWriteCleanupService>();
 builder.Services.AddScoped<IIssuesService, IssuesService>();
 builder.Services.AddScoped<IFileScansService, FileScansService>();
+builder.Services.AddScoped<IPdfCompressionService, PdfCompressionService>();
+builder.Services.AddSingleton<RecordRoom.Api.Infrastructure.Imaging.IScanEnhancer, RecordRoom.Api.Infrastructure.Imaging.ScanEnhancer>();
+builder.Services.AddSingleton<StudioPdfBuildConcurrencyGate>();
+builder.Services.AddScoped<IScanStudioService, ScanStudioService>();
+builder.Services.AddScoped<ICustodyService, CustodyService>();
+builder.Services.AddScoped<IFeatureSettingsService, FeatureSettingsService>();
+builder.Services.AddScoped<IPermissionService, PermissionService>();
+builder.Services.AddScoped<RoleRealtimePermissionReconciler>();
 builder.Services.AddScoped<IEmployeesService, EmployeesService>();
 builder.Services.AddScoped<IUsersService, UsersService>();
 builder.Services.AddScoped<IContentService, ContentService>();
@@ -168,10 +253,45 @@ builder.Services.AddScoped<IUploadsService, UploadsService>();
 builder.Services.AddScoped<IBulkService, BulkService>();
 builder.Services.AddScoped<IBarcodeService, BarcodeService>();
 builder.Services.AddScoped<IReadService, ReadService>();
+builder.Services.AddScoped<IDepartmentsService, DepartmentsService>();
+builder.Services.AddSingleton<RecordRoom.Api.Infrastructure.Ocr.IOcrEngine, RecordRoom.Api.Infrastructure.Ocr.TesseractOcrEngine>();
+builder.Services.AddSingleton<RecordRoom.Api.Infrastructure.Ocr.PaddleOcrEngine>();
+builder.Services.AddScoped<RecordRoom.Api.Infrastructure.Ocr.IOcrEngineSelector, RecordRoom.Api.Infrastructure.Ocr.OcrEngineSelector>();
+builder.Services.AddScoped<RecordRoom.Api.Infrastructure.Ocr.OcrTextExtractor>();
+builder.Services.AddScoped<IOcrService, OcrService>();
+builder.Services.AddScoped<IScanOcrJobService, ScanOcrJobService>();
 builder.Services.AddScoped<IReportsService, ReportsService>();
 builder.Services.AddScoped<RecordRoomJobs>();
+builder.Services.AddScoped<ScanProcessingJobs>();
+// The background worker: it dequeues both the recurring definitions below and
+// the fire-and-forget jobs the request paths enqueue (the scan OCR pass after
+// an upload), so it is registered unconditionally — EnableScheduling gates
+// only the cron definitions, not enqueued work.
+builder.Services.AddHangfireServer(options =>
+{
+    // Short polling so a fresh deployment does not idle until the next tick.
+    options.SchedulePollingInterval = TimeSpan.FromSeconds(15);
+});
 builder.Services.AddSingleton<IRealtimePublisher, RealtimePublisher>();
+builder.Services.AddSingleton<RealtimeSubscriptionRegistry>();
+builder.Services.AddSingleton<RolePermissionGate>();
+builder.Services.AddSingleton<SessionRevocationRelay>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SessionRevocationRelay>());
+builder.Services.AddHostedService<SessionRevocationFallbackPoller>();
+builder.Services.AddSingleton<RolePermissionInvalidationRelay>();
+builder.Services.AddSingleton<IRolePermissionInvalidationPublisher>(sp =>
+    sp.GetRequiredService<RolePermissionInvalidationRelay>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<RolePermissionInvalidationRelay>());
+builder.Services.AddHostedService<RolePermissionRevisionPoller>();
+builder.Services.AddHostedService<FeatureFlagSnapshotPoller>();
 builder.Services.AddHttpContextAccessor();
+
+// Permission policies (§3.7): [Authorize(Policy = "perm:...")] resolves against
+// the editable matrix, so a revoked grant is enforced on the next request, not
+// just hidden in the UI. The provider manufactures perm:* policies on demand;
+// the handler consults the cached matrix per role.
+builder.Services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
+builder.Services.AddScoped<IAuthorizationHandler, PermissionHandler>();
 // Enums must serialize as strings: the frontend contract uses readable status
 // values ("Issued", "Partially returned"), and numbers would make the client's
 // StatusBadge fall through to its neutral default.
@@ -187,6 +307,8 @@ builder.Services.AddControllers()
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(
     new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var signalR = builder.Services.AddSignalR();
+signalR.AddHubOptions<RecordRoomHub>(options =>
+    options.AddFilter(typeof(SessionRevocationHubFilter)));
 
 // Redis backplane for SignalR. Without it, realtime events raised on one API
 // node never reach a client connected to another, so a second node silently
@@ -236,6 +358,44 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
 
+    // Where every uploaded scan, map and built deliverable PDF lives on disk.
+    // The database stores only generated storage keys — never paths — so moving
+    // this directory (set FileStorage__RootPath here or as an environment
+    // variable) never touches the data.
+    var documentStore = scope.ServiceProvider.GetRequiredService<IPrivateDocumentStore>();
+    logger.LogInformation(
+        "Document storage root: {Root} (override with FileStorage__RootPath; default App_Data/documents)",
+        documentStore.RootPath);
+
+    var startupStorageWritable = documentStore.ProbeWritable();
+    var startupOcrAvailable = false;
+    try
+    {
+        startupOcrAvailable = (await scope.ServiceProvider.GetRequiredService<IOcrEngineSelector>()
+            .GetAsync()).Describe().Available;
+    }
+    catch
+    {
+        // Keep startup signals categorical; provider exceptions can include paths.
+    }
+    logger.LogInformation(
+        "OCR dependencies at startup: storageWritable {StorageWritable}, engineAvailable {EngineAvailable}.",
+        startupStorageWritable, startupOcrAvailable);
+
+    if (app.Environment.IsProduction())
+    {
+        var configuredStorageRoot = app.Configuration["FileStorage:RootPath"];
+        if (string.IsNullOrWhiteSpace(configuredStorageRoot) || !Path.IsPathRooted(configuredStorageRoot))
+            throw new InvalidOperationException(
+                "Production requires FileStorage:RootPath to be explicitly configured as an absolute persistent path.");
+        if (IsSameOrInside(app.Environment.ContentRootPath, documentStore.RootPath))
+            throw new InvalidOperationException(
+                "Production document storage must be outside the API content root so deployments cannot erase documents.");
+        if (!startupStorageWritable)
+            throw new InvalidOperationException(
+                "The configured production document storage is not writable by the API process.");
+    }
+
     if (app.Configuration.GetValue("Database:MigrateOnStartup", true))
     {
         try
@@ -245,9 +405,11 @@ using (var scope = app.Services.CreateScope())
         }
         catch (Exception ex)
         {
-            // A database that is not reachable must not crash the process.
-            // /api/health reports the degradation and the app still starts.
-            logger.LogError(ex, "Database migration failed. The API starts but data endpoints will error.");
+            logger.LogError(ex, "Database migration failed.");
+            // In production, never let a live-looking API accept traffic against a
+            // schema that could not be migrated. Staging and local runs keep the
+            // degraded-start behavior so operators can inspect the failure.
+            if (app.Environment.IsProduction()) throw;
         }
     }
 
@@ -255,12 +417,31 @@ using (var scope = app.Services.CreateScope())
     {
         try
         {
-            await DatabaseSeeder.SeedAsync(db, logger);
+            // Demo mode controls registry fixtures. Demo accounts are separately
+            // gated by Development-only DemoAuthOptions; no shared-password
+            // accounts are created as a production startup side effect.
+            var configuredDemoMode = app.Configuration.GetValue("App:DemoMode", false);
+            await DatabaseSeeder.SeedAsync(
+                db, logger, configuredDemoMode, demoAuth.Enabled, bootstrapAdmin, default);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Seeding failed.");
         }
+    }
+
+    // The Admin's feature-switch choices are rows; overlay them onto the
+    // singleton so endpoint gating sees the live state from the first request.
+    try
+    {
+        var flags = scope.ServiceProvider.GetRequiredService<IFeatureFlags>();
+        var rows = await db.FeatureSettings.AsNoTracking()
+            .ToDictionaryAsync(s => s.FeatureKey, s => s.Enabled);
+        flags.Apply(rows);
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "Could not load feature settings; configuration defaults apply.");
     }
 }
 
@@ -280,13 +461,25 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapHub<RecordRoomHub>("/hubs/recordroom");
+app.MapHub<RecordRoomHub>(realtimeHubPath, options => options.CloseOnAuthenticationExpiration = true)
+    .RequireAuthorization();
+
+app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
+    job => job.QueueUnprocessedDocumentsAsync(0, CancellationToken.None));
+app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
+    job => job.RecoverAttachmentOcrJobsAsync(CancellationToken.None));
+app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
+    job => job.RecoverScanOcrJobsAsync(CancellationToken.None));
+app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
+    job => job.ReconcileStudioPdfImportJobsAsync(CancellationToken.None));
+app.Services.GetRequiredService<IBackgroundJobClient>().Enqueue<ScanProcessingJobs>(
+    job => job.ReconcileProcessedScanBlobCleanupsAsync(CancellationToken.None));
 
 // ------------------------------------------------------------------ scheduling
-// Registered after the host is built so the recurring definitions exist before
-// the first request can enqueue work. Guarded by configuration: a test run or a
-// read-only replica should not start sweeping the registry behind the operator's
-// back.
+// Guarded by configuration: a test run or a read-only replica should not start
+// sweeping the registry behind the operator's back. The worker itself is
+// registered with the services above (AddHangfireServer) so enqueued jobs run
+// even when the cron definitions are off.
 if (app.Configuration.GetValue("Hangfire:EnableScheduling", true))
 {
     // IRecurringJobManager from DI, not the static RecurringJob helper: the
@@ -306,18 +499,32 @@ if (app.Configuration.GetValue("Hangfire:EnableScheduling", true))
         pruneCron,
         new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
-    // Starts the background worker. Without this the recurring definitions above
-    // are written to storage but nothing ever dequeues or runs them, so the
-    // overdue sweep and audit retention silently never happen.
-    app.UseHangfireServer(new BackgroundJobServerOptions
-    {
-        // Schedule the overdue sweep on a short interval so a fresh deployment
-        // does not idle until the next cron tick.
-        SchedulePollingInterval = TimeSpan.FromSeconds(15),
-    });
+    recurring.AddOrUpdate<ScanProcessingJobs>(
+        "reconcile-attachment-ocr-jobs",
+        job => job.ReconcileAttachmentOcrJobsAsync(CancellationToken.None),
+        Cron.Minutely(),
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
+    recurring.AddOrUpdate<ScanProcessingJobs>(
+        "reconcile-scan-ocr-jobs",
+        job => job.ReconcileScanOcrJobsAsync(CancellationToken.None),
+        Cron.Minutely(),
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
+    recurring.AddOrUpdate<ScanProcessingJobs>(
+        "reconcile-studio-pdf-import-jobs",
+        job => job.ReconcileStudioPdfImportJobsAsync(CancellationToken.None),
+        Cron.Minutely(),
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
+    recurring.AddOrUpdate<ScanProcessingJobs>(
+        "reconcile-processed-scan-blob-cleanups",
+        job => job.ReconcileProcessedScanBlobCleanupsAsync(CancellationToken.None),
+        Cron.Minutely(),
+        new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
     app.Logger.LogInformation(
-        "Hangfire scheduled and worker started: overdue receipts '{OverdueCron}', audit retention '{PruneCron}' (UTC).",
+        "Hangfire recurring jobs scheduled: overdue receipts '{OverdueCron}', audit retention '{PruneCron}' (UTC).",
         overdueCron,
         pruneCron);
 }
@@ -326,14 +533,18 @@ else
     app.Logger.LogInformation("Hangfire scheduling is disabled by configuration.");
 }
 
-app.MapGet("/api/health", async (AppDbContext db, ICacheService cache) =>
+app.MapGet("/api/health", async (
+    AppDbContext db,
+    IPrivateDocumentStore documentStore,
+    IOcrEngineSelector ocrSelector,
+    ILogger<Program> logger) =>
 {
     var dbOk = true;
-    var dbError = "Connected";
+    var dbStatus = "Connected";
     try
     {
         dbOk = await db.Database.CanConnectAsync();
-        if (!dbOk) dbError = "Not reachable";
+        if (!dbOk) dbStatus = "Unavailable";
 
         // Reachability is not the same as a usable schema. A migration that fails
         // on boot leaves the process alive and the port open, so without this the
@@ -344,32 +555,77 @@ app.MapGet("/api/health", async (AppDbContext db, ICacheService cache) =>
             if (pending.Length > 0)
             {
                 dbOk = false;
-                dbError = $"{pending.Length} pending migration(s): {string.Join(", ", pending)}";
+                dbStatus = "Pending migrations";
             }
         }
     }
     catch (Exception ex)
     {
         dbOk = false;
-        dbError = ex.Message;
+        dbStatus = "Unavailable";
+        logger.LogWarning(ex, "Readiness database probe failed.");
     }
 
-    return Results.Ok(new HealthDto(
-        dbOk ? "Healthy" : "Degraded",
-        dbError,
-        // Only claim the distributed cache when it is genuinely reachable. With
-        // abortConnect=false the multiplexer is constructed even if Redis is
-        // down, so IsDistributed alone would report a healthy cache that caches
-        // nothing. A cache failure is not a reason to fail the whole app, so it
-        // is surfaced here rather than folded into the overall status.
-        cache.IsDistributed && cache.IsReachable,
-        string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase)
-            ? "SqlServer"
-            : "InMemory",
-        DateTime.UtcNow));
+    var storageOk = documentStore.ProbeWritable();
+    var storageStatus = storageOk ? "Writable" : "Unavailable";
+
+    var ocrOk = false;
+    try
+    {
+        ocrOk = (await ocrSelector.GetAsync()).Describe().Available;
+    }
+    catch
+    {
+        logger.LogWarning("Readiness OCR probe failed with category engine_probe_failed.");
+    }
+    var ocrStatus = ocrOk ? "Available" : "Unavailable";
+
+    var persistentHangfire = string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase);
+    var workerConnected = false;
+    if (persistentHangfire && dbOk)
+    {
+        try
+        {
+            workerConnected = JobStorage.Current.GetMonitoringApi().Servers().Count > 0;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Readiness Hangfire worker probe failed.");
+        }
+    }
+    var hangfireStatus = persistentHangfire
+        ? workerConnected ? "Persistent worker connected" : "Persistent worker unavailable"
+        : "In-memory (non-persistent)";
+
+    var productionReady = dbOk && storageOk && persistentHangfire && workerConnected && ocrOk;
+    var status = productionReady ? "Healthy" : "Degraded";
+    if (!productionReady)
+    {
+        // This anonymous endpoint is also used by load balancers. Keep its body
+        // minimal; dependency categories belong in server-side diagnostics.
+        logger.LogWarning(
+            "Readiness degraded: database {DatabaseStatus}, storage {StorageStatus}, Hangfire {HangfireStatus}, OCR {OcrStatus}.",
+            dbStatus, storageStatus, hangfireStatus, ocrStatus);
+    }
+
+    return Results.Json(new { status }, statusCode: status == "Healthy" || !app.Environment.IsProduction()
+        ? StatusCodes.Status200OK
+        : StatusCodes.Status503ServiceUnavailable);
 }).WithTags("Health").AllowAnonymous();
 
 app.Run();
+
+static bool IsSameOrInside(string parentPath, string candidatePath)
+{
+    var parent = Path.GetFullPath(parentPath);
+    var candidate = Path.GetFullPath(candidatePath);
+    var relative = Path.GetRelativePath(parent, candidate);
+    return relative == "."
+        || (!Path.IsPathRooted(relative)
+            && relative != ".."
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal));
+}
 
 /// <summary>Exposed so the integration tests can boot the real pipeline.</summary>
 public partial class Program;

@@ -13,6 +13,7 @@ export function Pagination({
   pageSize,
   total,
   collectionTotal,
+  collectionTotalKind,
   onPage,
   onPageSize,
   label = 'records',
@@ -22,6 +23,7 @@ export function Pagination({
   total: number;
   /** Full registry size when it differs from the filtered `total`. */
   collectionTotal?: number;
+  collectionTotalKind?: 'measured' | 'demo-estimate';
   onPage: (page: number) => void;
   onPageSize?: (pageSize: number) => void;
   label?: string;
@@ -36,9 +38,18 @@ export function Pagination({
         Showing <span className="font-semibold">{first}</span>–
         <span className="font-semibold">{last}</span> of{' '}
         <span className="font-semibold">{total.toLocaleString('en-IN')}</span> filtered {label}
-        {collectionTotal !== undefined && collectionTotal !== total && (
-          <> · {collectionTotal.toLocaleString('en-IN')} in the registry</>
-        )}
+        {collectionTotal !== undefined &&
+          (collectionTotal !== total || collectionTotalKind !== undefined) && (
+            <>
+              {' · '}
+              {collectionTotal.toLocaleString('en-IN')}{' '}
+              {collectionTotalKind === 'demo-estimate'
+                ? 'estimated demo registry size'
+                : collectionTotalKind === 'measured'
+                  ? 'measured registry total'
+                  : 'in the registry'}
+            </>
+          )}
       </p>
       <div className="flex items-center gap-2">
         {onPageSize && (

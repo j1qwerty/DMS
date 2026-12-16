@@ -1,19 +1,27 @@
 import { useMemo, useState } from 'react';
+import { useFeatures } from '../lib/features';
 import { Barcode, CheckCircle, Printer, QrCode, WarningCircle } from '@phosphor-icons/react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Field, SelectInput, TextInput } from '../components/ui/Field';
+import { Pagination } from '../components/ui/Pagination';
 import { BarcodeSymbol } from '../components/BarcodeSymbol';
-import { useFlash, useQuery, useService } from '../hooks/useService';
+import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
 import { buildQrPayload } from '../lib/barcode';
 import type { Area, BarcodeJob, BarcodePayload, BarcodeSubject, RecordFile, Room } from '../types';
 import type { Page } from '../services/contracts';
 
 const EMPTY_ROOMS: Room[] = [];
 const EMPTY_AREAS: Area[] = [];
-const EMPTY_FILES: Page<RecordFile> = { items: [], total: 0, page: 1, pageSize: 200 };
+const BARCODE_FILE_PAGE_SIZE = 50;
+const EMPTY_FILES: Page<RecordFile> = {
+  items: [],
+  total: 0,
+  page: 1,
+  pageSize: BARCODE_FILE_PAGE_SIZE,
+};
 const EMPTY_SUBJECTS: BarcodeSubject[] = [];
 const EMPTY_PAYLOADS: BarcodePayload | null = null;
 const EMPTY_JOBS: BarcodeJob[] = [];
@@ -33,29 +41,74 @@ interface Target {
  */
 export function BarcodesPage() {
   const service = useService();
+  const { barcode, recordRoom } = useFeatures();
+  const { allowed } = useSession();
+  const canQueuePrint = allowed('barcodes.print');
 
   const [subject, setSubject] = useState<BarcodeSubject>('File');
   const [targetId, setTargetId] = useState('');
+  const [fileSearch, setFileSearch] = useState('');
+  const [filePage, setFilePage] = useState(1);
   const [quantity, setQuantity] = useState(1);
   const { success, danger } = useFlash();
 
-  // Every read on this page crosses the network now: the location tree for the
-  // non-file subjects, the registry for file subjects, and the subject list for
-  // the picker. The picker resets the target on change, so no default is seeded.
-  const { data: subjects } = useQuery(() => service.barcodes.subjects(), [], EMPTY_SUBJECTS);
-  const { data: rooms } = useQuery(() => service.locations.listRooms(), [], EMPTY_ROOMS);
-  const { data: areas } = useQuery(() => service.locations.areas(), [], EMPTY_AREAS);
-  const { data: files } = useQuery(() => service.files.list({ pageSize: 200 }), [], EMPTY_FILES);
+  // Preview-only access reads the searchable file registry and one exact file
+  // payload. Subject, location and print-job reads stay inside the print path.
+  const { data: subjects } = useQuery(
+    () => (canQueuePrint ? service.barcodes.subjects() : Promise.resolve(EMPTY_SUBJECTS)),
+    [canQueuePrint],
+    EMPTY_SUBJECTS,
+  );
+  const availableSubjects = canQueuePrint
+    ? recordRoom
+      ? subjects
+      : subjects.filter((item) => item === 'File')
+    : (['File'] as BarcodeSubject[]);
+  const activeSubject = canQueuePrint
+    ? availableSubjects.includes(subject)
+      ? subject
+      : (availableSubjects[0] ?? 'File')
+    : 'File';
+  const { data: rooms } = useQuery(
+    () =>
+      canQueuePrint && recordRoom
+        ? service.locations.listRooms()
+        : Promise.resolve(EMPTY_ROOMS),
+    [canQueuePrint, recordRoom],
+    EMPTY_ROOMS,
+  );
+  const { data: areas } = useQuery(
+    () =>
+      canQueuePrint && recordRoom ? service.locations.areas() : Promise.resolve(EMPTY_AREAS),
+    [canQueuePrint, recordRoom],
+    EMPTY_AREAS,
+  );
+  const {
+    data: files,
+    loading: loadingFiles,
+    error: filesError,
+    reload: reloadFiles,
+  } = useQuery(
+    () =>
+      activeSubject === 'File'
+        ? service.files.list({ search: fileSearch, page: filePage, pageSize: BARCODE_FILE_PAGE_SIZE })
+        : Promise.resolve(EMPTY_FILES),
+    [activeSubject, fileSearch, filePage],
+    { ...EMPTY_FILES, pageSize: BARCODE_FILE_PAGE_SIZE },
+  );
   const { data: jobs, reload: reloadJobs } = useQuery(
-    () => service.barcodes.jobs(),
-    [],
+    () => (canQueuePrint ? service.barcodes.jobs() : Promise.resolve(EMPTY_JOBS)),
+    [canQueuePrint],
     EMPTY_JOBS,
   );
 
   const targets: Target[] = useMemo(() => {
-    if (subject === 'File')
-      return files.items.map((f) => ({ id: f.id, label: `${f.fileBarcode} · ${f.subject}` }));
-    if (subject === 'Shelf')
+    if (activeSubject === 'File')
+      return files.items.map((f) => ({
+        id: f.id,
+        label: `${barcode ? f.fileBarcode : f.fileNumber} · ${f.subject}`,
+      }));
+    if (activeSubject === 'Shelf')
       return rooms.flatMap((room) =>
         room.storageUnits.flatMap((unit) =>
           unit.shelves.map((shelf) => ({
@@ -64,31 +117,42 @@ export function BarcodesPage() {
           })),
         ),
       );
-    if (subject === 'Almirah')
+    if (activeSubject === 'Almirah')
       return rooms.flatMap((room) =>
         room.storageUnits.map((unit) => ({ id: unit.id, label: `${room.code} · ${unit.code}` })),
       );
-    if (subject === 'Section')
+    if (activeSubject === 'Section')
       return rooms.flatMap((room) =>
         room.sections.map((section) => ({
           id: section.id,
           label: `${room.code} · ${section.name}`,
         })),
       );
-    if (subject === 'Room')
+    if (activeSubject === 'Room')
       return rooms.map((room) => ({ id: room.id, label: `${room.code} · ${room.name}` }));
     return areas.map((area) => ({ id: area.id, label: `${area.name} · ${area.pincode}` }));
-  }, [subject, files, rooms, areas]);
+  }, [activeSubject, files, rooms, areas, barcode]);
 
-  const { data: payload } = useQuery(
-    () => service.barcodes.payloadFor(subject, targetId),
-    [subject, targetId],
+  const {
+    data: payload,
+    loading: loadingPayload,
+    error: payloadError,
+    reload: reloadPayload,
+  } = useQuery(
+    () =>
+      targetId
+        ? canQueuePrint
+          ? service.barcodes.payloadFor(activeSubject, targetId)
+          : service.files.filePreview(targetId)
+        : Promise.resolve(EMPTY_PAYLOADS),
+    [activeSubject, targetId, canQueuePrint],
     EMPTY_PAYLOADS,
   );
+  const payloadReady = Boolean(targetId && payload && !loadingPayload && !payloadError);
 
   const queue = async () => {
-    if (!targetId) return;
-    const result = await service.barcodes.createJob({ subject, targetId, quantity });
+    if (!payloadReady || !canQueuePrint) return;
+    const result = await service.barcodes.createJob({ subject: activeSubject, targetId, quantity });
     if (result.ok) {
       success(`Queued ${result.value.quantity} label(s) for ${result.value.label}.`);
     } else {
@@ -106,13 +170,22 @@ export function BarcodesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker="Barcode center"
-        title="Generate, print and validate labels"
-        description="Code 128 is the default machine-readable format. The human-readable identifier is always printed next to the symbol."
+        title={canQueuePrint ? 'Generate, print and validate labels' : 'Preview file labels'}
+        description={
+          canQueuePrint
+            ? 'Print Code 128 labels and QR stickers.'
+            : 'Search for a file and preview its Code 128 label and QR payload.'
+        }
         actions={
-          <Button icon={<Printer size={17} />} onClick={print} disabled={!payload}>
-            Print label sheet
-          </Button>
+          canQueuePrint ? (
+            <Button
+              icon={<Printer size={17} />}
+              onClick={print}
+              disabled={!payloadReady || !canQueuePrint}
+            >
+              Print label sheet
+            </Button>
+          ) : undefined
         }
       />
 
@@ -121,37 +194,112 @@ export function BarcodesPage() {
           <div className="flex items-center gap-3">
             <Barcode size={22} className="text-accent" />
             <div>
-              <p className="text-sm font-semibold">Build a print job</p>
-              <p className="muted text-xs">Pick a target and queue the labels.</p>
+              <p className="text-sm font-semibold">
+                {canQueuePrint ? 'Build a print job' : 'Find a file label'}
+              </p>
+              <p className="muted text-xs">
+                {canQueuePrint
+                  ? 'Pick a target and queue the labels.'
+                  : 'Choose a file to preview its label.'}
+              </p>
             </div>
           </div>
 
           <div className="mt-5 space-y-4">
-            <Field label="Label subject" htmlFor="barcode-subject">
-              <SelectInput
-                id="barcode-subject"
-                value={subject}
-                onChange={(event) => {
-                  const next = event.target.value as BarcodeSubject;
-                  setSubject(next);
-                  setTargetId('');
-                }}
-              >
-                {subjects.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </SelectInput>
-            </Field>
+            {canQueuePrint && (
+              <Field label="Label subject" htmlFor="barcode-subject">
+                <SelectInput
+                  id="barcode-subject"
+                  value={activeSubject}
+                  onChange={(event) => {
+                    const next = event.target.value as BarcodeSubject;
+                    setSubject(next);
+                    setTargetId('');
+                    setFileSearch('');
+                    setFilePage(1);
+                  }}
+                >
+                  {availableSubjects.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </SelectInput>
+              </Field>
+            )}
+
+            {activeSubject === 'File' && (
+              <>
+                <Field label="Find a file" htmlFor="barcode-file-search">
+                  <TextInput
+                    id="barcode-file-search"
+                    value={fileSearch}
+                    onChange={(event) => {
+                      setFileSearch(event.target.value);
+                      setFilePage(1);
+                      setTargetId('');
+                    }}
+                    placeholder="Search file number, barcode or subject"
+                  />
+                </Field>
+                {filesError ? (
+                  <div className="rounded-xl border border-base p-3" role="alert">
+                    <p className="text-xs font-semibold">File targets could not be loaded.</p>
+                    <p className="muted mt-1 text-xs">{filesError}</p>
+                    <Button className="mt-2" size="sm" variant="secondary" onClick={reloadFiles}>
+                      Retry file search
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="muted text-xs" role="status">
+                    {loadingFiles
+                      ? 'Searching files…'
+                      : `${files.items.length} shown · ${files.total} matching file(s)`}
+                  </p>
+                )}
+                {!filesError && !loadingFiles && files.total === 0 && (
+                  <p className="rounded-xl border border-base p-3 text-xs" role="status">
+                    {fileSearch.trim()
+                      ? 'No files match that search. Try a file number, barcode or subject.'
+                      : 'No file targets are available.'}
+                  </p>
+                )}
+                {!filesError && files.total > BARCODE_FILE_PAGE_SIZE && (
+                  <Pagination
+                    page={files.page}
+                    pageSize={files.pageSize}
+                    total={files.total}
+                    collectionTotal={files.collectionTotal}
+                    collectionTotalKind={files.collectionTotalKind}
+                    onPage={(next) => {
+                      setTargetId('');
+                      setFilePage(next);
+                    }}
+                    label="file targets"
+                  />
+                )}
+              </>
+            )}
 
             <Field label="Target" htmlFor="barcode-target" required>
               <SelectInput
                 id="barcode-target"
                 value={targetId}
                 onChange={(event) => setTargetId(event.target.value)}
+                disabled={
+                  activeSubject === 'File' &&
+                  (loadingFiles || Boolean(filesError) || files.items.length === 0)
+                }
               >
-                <option value="">Select a target</option>
+                <option value="">
+                  {activeSubject === 'File' && loadingFiles
+                    ? 'Loading file targets…'
+                    : activeSubject === 'File' && filesError
+                      ? 'Retry file search to select a target'
+                      : activeSubject === 'File' && files.items.length === 0
+                        ? 'No matching files'
+                        : 'Select a target'}
+                </option>
                 {targets.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}
@@ -160,25 +308,56 @@ export function BarcodesPage() {
               </SelectInput>
             </Field>
 
-            <Field label="Quantity" htmlFor="barcode-qty" hint="1 to 500.">
-              <TextInput
-                id="barcode-qty"
-                type="number"
-                min={1}
-                max={500}
-                value={quantity}
-                onChange={(event) => setQuantity(Number(event.target.value))}
-              />
-            </Field>
+            {canQueuePrint && (
+              <Field label="Quantity" htmlFor="barcode-qty" hint="1 to 500.">
+                <TextInput
+                  id="barcode-qty"
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={quantity}
+                  onChange={(event) => setQuantity(Number(event.target.value))}
+                />
+              </Field>
+            )}
 
-            <Button
-              className="w-full"
-              onClick={() => void queue()}
-              disabled={!payload}
-              icon={<Printer size={17} />}
-            >
-              Queue print job
-            </Button>
+            {targetId && loadingPayload && (
+              <p className="muted rounded-xl border border-base p-3 text-xs" role="status">
+                Loading label payload…
+              </p>
+            )}
+            {targetId && payloadError && (
+              <div className="rounded-xl border border-base p-3" role="alert">
+                <p className="text-xs font-semibold">Label payload could not be loaded.</p>
+                <p className="muted mt-1 text-xs">{payloadError}</p>
+                <Button className="mt-2" size="sm" variant="secondary" onClick={reloadPayload}>
+                  Retry payload lookup
+                </Button>
+              </div>
+            )}
+            {targetId && !loadingPayload && !payloadError && !payload && (
+              <p className="rounded-xl border border-base p-3 text-xs" role="status">
+                No label payload was found for this target. Choose another target.
+              </p>
+            )}
+
+            {!canQueuePrint && (
+              <p className="rounded-xl border border-base p-3 text-xs leading-5" role="status">
+                Label preview is available, but printing and print queue access require the{' '}
+                <span className="font-mono">barcodes.print</span> permission. Ask an administrator
+                if you need access.
+              </p>
+            )}
+            {canQueuePrint && (
+              <Button
+                className="w-full"
+                onClick={() => void queue()}
+                disabled={!payloadReady}
+                icon={<Printer size={17} />}
+              >
+                Queue print job
+              </Button>
+            )}
           </div>
         </Card>
 
@@ -191,7 +370,7 @@ export function BarcodesPage() {
             {payload ? (
               <div className="rounded-xl border border-base p-5">
                 <p className="text-xs font-bold uppercase tracking-widest text-accent">
-                  {subject} label
+                  {activeSubject} label
                 </p>
                 <p className="mt-2 font-mono text-lg font-bold">{payload.label}</p>
                 <div className="mt-4 text-[var(--rr-text)]">
@@ -210,10 +389,19 @@ export function BarcodesPage() {
                 </div>
               </div>
             ) : (
-              <p className="muted text-sm">Select a target to preview its label.</p>
+              <p className="muted text-sm">
+                {!targetId
+                  ? 'Select a target to preview its label.'
+                  : loadingPayload
+                    ? 'Loading label payload…'
+                    : payloadError
+                      ? 'The label preview is unavailable until the payload loads.'
+                      : 'No label payload is available for this target.'}
+              </p>
             )}
           </Card>
 
+          {canQueuePrint ? (
           <Card padding={false} className="overflow-hidden">
             <div className="flex items-center justify-between border-b border-base p-5">
               <div>
@@ -267,6 +455,7 @@ export function BarcodesPage() {
               </ul>
             )}
           </Card>
+          ) : null}
         </div>
       </div>
 
@@ -285,9 +474,11 @@ export function BarcodesPage() {
         </div>
       </Card>
 
-      <p className="muted text-xs">
-        {rooms.length} rooms, {files.total} registry rows loaded.
-      </p>
+      {canQueuePrint && (
+        <p className="muted text-xs">
+          {rooms.length} rooms, {files.total} registry rows loaded.
+        </p>
+      )}
     </div>
   );
 }

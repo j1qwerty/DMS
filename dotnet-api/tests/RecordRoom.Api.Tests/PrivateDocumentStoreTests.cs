@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using RecordRoom.Api.Application.Services;
 
 namespace RecordRoom.Api.Tests;
@@ -11,7 +12,7 @@ namespace RecordRoom.Api.Tests;
 public sealed class PrivateDocumentStoreTests
 {
     [Fact]
-    public async Task SavesHashesReadsAndDeletesUploadedPdfBytes()
+    public async Task SavesHashesAndDeletesUploadedPdfWhileAnOpenReaderCanFinish()
     {
         var root = Path.Combine(Path.GetTempPath(), "recordroom-doc-tests", Guid.NewGuid().ToString("N"));
         var store = CreateStore(root);
@@ -29,17 +30,16 @@ public sealed class PrivateDocumentStoreTests
             Assert.Equal("application/pdf", saved.ContentType);
             Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)), saved.Sha256);
 
-            // Windows keeps a delete pending while a read handle is open, so close it first.
             var opened = await store.OpenReadAsync(saved.StorageKey);
             Assert.NotNull(opened);
-            using (opened!)
+            await using (opened)
             {
+                await store.DeleteAsync(saved.StorageKey);
                 using var copy = new MemoryStream();
                 await opened.CopyToAsync(copy);
                 Assert.Equal(bytes, copy.ToArray());
             }
 
-            await store.DeleteAsync(saved.StorageKey);
             Assert.Null(await store.OpenReadAsync(saved.StorageKey));
         }
         finally
@@ -78,6 +78,39 @@ public sealed class PrivateDocumentStoreTests
         }
     }
 
+    [Fact]
+    public async Task ImportedPdfPageRetryReusesOnlyIdenticalContent()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "recordroom-doc-tests", Guid.NewGuid().ToString("N"));
+        var store = CreateStore(root);
+        var jobId = Guid.NewGuid();
+        var bytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3 };
+
+        try
+        {
+            var first = await store.SaveImportedPdfPageAsync(jobId, 3, bytes, "source-page.png");
+            var retry = await store.SaveImportedPdfPageAsync(jobId, 3, bytes, "source-page.png");
+            var conflict = await store.SaveImportedPdfPageAsync(
+                jobId, 3, [0x89, 0x50, 0x4E, 0x47, 9], "source-page.png");
+
+            Assert.True(first.IsSuccess);
+            Assert.True(retry.IsSuccess);
+            Assert.Equal(first.Value.StorageKey, retry.Value.StorageKey);
+            Assert.False(conflict.IsSuccess);
+            Assert.Contains(conflict.Errors, error => error.Message.Contains("different content", StringComparison.Ordinal));
+
+            await using var opened = await store.OpenReadAsync(first.Value.StorageKey);
+            Assert.NotNull(opened);
+            using var copy = new MemoryStream();
+            await opened!.CopyToAsync(copy);
+            Assert.Equal(bytes, copy.ToArray());
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static PrivateDocumentStore CreateStore(string root)
     {
         var configuration = new ConfigurationBuilder()
@@ -87,7 +120,7 @@ public sealed class PrivateDocumentStoreTests
                 ["FileStorage:MaxUploadBytes"] = "1048576",
             })
             .Build();
-        return new PrivateDocumentStore(configuration, new TestHostEnvironment());
+        return new PrivateDocumentStore(configuration, new TestHostEnvironment(), NullLogger<PrivateDocumentStore>.Instance);
     }
 
     private static FormFile CreateFormFile(Stream stream, string filename) => new(

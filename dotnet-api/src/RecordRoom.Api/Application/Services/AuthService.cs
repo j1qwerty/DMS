@@ -10,8 +10,16 @@ using RecordRoom.Api.Infrastructure.Auth;
 using RecordRoom.Api.Infrastructure.Cache;
 using RecordRoom.Api.Infrastructure.Features;
 using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Realtime;
 
 namespace RecordRoom.Api.Application.Services;
+
+/// <summary>Controls auth flows that expose demo credentials through the API or logs.</summary>
+public sealed record DemoAuthOptions(bool Enabled)
+{
+    public static DemoAuthOptions ForEnvironment(string environmentName, bool demoMode) =>
+        new(demoMode && string.Equals(environmentName, "Development", StringComparison.OrdinalIgnoreCase));
+}
 
 public sealed class JwtOptions
 {
@@ -29,9 +37,9 @@ public interface IAuthService
     Task<Result<AuthTokenResponse>> SignInWithPinAsync(PinLoginRequest request, string ip, string userAgent, CancellationToken ct = default);
     Task<Result<string>> RequestRecoveryAsync(string userName, CancellationToken ct = default);
     Task<Result<UserDto>> RecoverPasswordAsync(PasswordResetRequest request, CancellationToken ct = default);
-    Task SignOutAsync(int userId, string ip, CancellationToken ct = default);
-    string[] PermissionsFor(Role role);
-    string GenerateToken(AppUser user);
+    Task SignOutAsync(int userId, string sessionId, string ip, CancellationToken ct = default);
+    /// <summary>Effective capabilities for the role: the matrix, minus feature groups that are off.</summary>
+    Task<string[]> PermissionsForAsync(Role role, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -42,12 +50,15 @@ public interface IAuthService
 public sealed class AuthService(
     AppDbContext db,
     IOptions<JwtOptions> jwt,
+    DemoAuthOptions demoAuth,
     ICacheService cache,
     IAuditWriter audit,
-    IFeatureFlags flags,
-    ILogger<AuthService> logger) : IAuthService
+    IPermissionService permissions,
+    ILogger<AuthService> logger,
+    IRealtimePublisher? realtime = null) : IAuthService
 {
     private readonly JwtOptions _jwt = jwt.Value;
+    private readonly bool _demoAuthEnabled = demoAuth.Enabled;
     private static readonly TimeSpan OtpTtl = TimeSpan.FromMinutes(5);
 
     // Demo PIN for the employee flow. Production reads this from the employee record.
@@ -59,7 +70,7 @@ public sealed class AuthService(
 
     private async Task RecordAttemptAsync(
         string userName, AppUser? user, LoginOutcome outcome, string channel,
-        string detail, string ip, string userAgent, CancellationToken ct)
+        string detail, string ip, string userAgent, CancellationToken ct, string? sessionId = null)
     {
         db.LoginHistory.Add(new LoginHistoryEntry
         {
@@ -68,6 +79,7 @@ public sealed class AuthService(
             Channel = channel,
             Ip = ip,
             UserAgent = userAgent,
+            SessionId = sessionId,
             LoginAt = DateTime.UtcNow,
             Outcome = outcome,
             Detail = detail,
@@ -81,13 +93,13 @@ public sealed class AuthService(
 
     private string NewOtp() => Random.Shared.Next(100_000, 1_000_000).ToString();
 
-    private AuthTokenResponse BuildToken(AppUser user)
+    private async Task<AuthTokenResponse> BuildTokenAsync(AppUser user, string sessionId, CancellationToken ct)
     {
         var expires = DateTime.UtcNow.AddMinutes(_jwt.ExpiryMinutes);
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new(JwtRegisteredClaimNames.Jti, sessionId),
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Name, user.DisplayName),
             new(ClaimTypes.Role, user.Role.ToString()),
@@ -110,7 +122,7 @@ public sealed class AuthService(
             new JwtSecurityTokenHandler().WriteToken(token),
             expires,
             ToDto(user),
-            PermissionsFor(user.Role));
+            await PermissionsForAsync(user.Role, ct));
     }
 
     private async Task<AppUser> TouchAsync(AppUser user, CancellationToken ct)
@@ -138,6 +150,15 @@ public sealed class AuthService(
             return Result<AuthTokenResponse>.Fail(
                 "This account is deactivated. Ask an administrator to re-enable it.", "userName");
         }
+        // Existing installations may already contain accounts seeded with the
+        // shared demo password. Reject it outside demo mode without mutating
+        // existing accounts during startup.
+        if (!_demoAuthEnabled && request.Password == DatabaseSeeder.DemoPassword)
+        {
+            await RecordAttemptAsync(request.UserName, user, LoginOutcome.Failed, "Web",
+                "Demo credential rejected outside demo mode", ip, userAgent, ct);
+            return Result<AuthTokenResponse>.Fail("Incorrect password.", "password");
+        }
         if (!PasswordHasher.Verify(request.Password ?? string.Empty, user.PasswordHash, user.PasswordSalt))
         {
             await RecordAttemptAsync(request.UserName, user, LoginOutcome.Failed, "Web",
@@ -145,16 +166,20 @@ public sealed class AuthService(
             return Result<AuthTokenResponse>.Fail("Incorrect password.", "password");
         }
 
+        var sessionId = Guid.NewGuid().ToString("N");
         await RecordAttemptAsync(request.UserName, user, LoginOutcome.Success, "Web",
-            "Web login accepted", ip, userAgent, ct);
+            "Web login accepted", ip, userAgent, ct, sessionId);
         var tracked = await TouchAsync(user, ct);
         await db.SaveChangesAsync(ct);
-        return Result<AuthTokenResponse>.Ok(BuildToken(tracked));
+        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, sessionId, ct));
     }
 
     public async Task<Result<OtpChallengeResponse>> RequestOtpAsync(
         OtpRequest request, string ip, string userAgent, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<OtpChallengeResponse>.Fail("One-time-password sign-in is disabled.", "otp");
+
         var user = await FindAsync(request.UserName, ct);
         if (user is null)
             return Result<OtpChallengeResponse>.Fail(
@@ -174,6 +199,9 @@ public sealed class AuthService(
     public async Task<Result<AuthTokenResponse>> SignInWithOtpAsync(
         OtpVerifyRequest request, string ip, string userAgent, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<AuthTokenResponse>.Fail("One-time-password sign-in is disabled.", "otp");
+
         var user = await FindAsync(request.UserName, ct);
         if (user is null) return Result<AuthTokenResponse>.Fail("Unknown user name.", "userName");
 
@@ -188,16 +216,20 @@ public sealed class AuthService(
         }
 
         await cache.RemoveAsync(CacheKeys.Otp(user.UserName));
+        var sessionId = Guid.NewGuid().ToString("N");
         await RecordAttemptAsync(request.UserName, user, LoginOutcome.Success, "Mobile",
-            "Mobile OTP login accepted", ip, userAgent, ct);
+            "Mobile OTP login accepted", ip, userAgent, ct, sessionId);
         var tracked = await TouchAsync(user, ct);
         await db.SaveChangesAsync(ct);
-        return Result<AuthTokenResponse>.Ok(BuildToken(tracked));
+        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, sessionId, ct));
     }
 
     public async Task<Result<AuthTokenResponse>> SignInWithPinAsync(
         PinLoginRequest request, string ip, string userAgent, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<AuthTokenResponse>.Fail("PIN sign-in is disabled.", "pin");
+
         var user = await FindAsync(request.UserName, ct);
         if (user is null) return Result<AuthTokenResponse>.Fail("Unknown user name.", "userName");
 
@@ -208,15 +240,19 @@ public sealed class AuthService(
             return Result<AuthTokenResponse>.Fail("Incorrect PIN.", "pin");
         }
 
+        var sessionId = Guid.NewGuid().ToString("N");
         await RecordAttemptAsync(request.UserName, user, LoginOutcome.Success, "Mobile",
-            "Mobile PIN login accepted", ip, userAgent, ct);
+            "Mobile PIN login accepted", ip, userAgent, ct, sessionId);
         var tracked = await TouchAsync(user, ct);
         await db.SaveChangesAsync(ct);
-        return Result<AuthTokenResponse>.Ok(BuildToken(tracked));
+        return Result<AuthTokenResponse>.Ok(await BuildTokenAsync(tracked, sessionId, ct));
     }
 
     public async Task<Result<string>> RequestRecoveryAsync(string userName, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<string>.Fail("Password recovery is disabled.", "userName");
+
         var user = await FindAsync(userName, ct);
         if (user is null) return Result<string>.Fail("Unknown user name.", "userName");
 
@@ -228,6 +264,9 @@ public sealed class AuthService(
 
     public async Task<Result<UserDto>> RecoverPasswordAsync(PasswordResetRequest request, CancellationToken ct = default)
     {
+        if (!_demoAuthEnabled)
+            return Result<UserDto>.Fail("Password recovery is disabled.", "otp");
+
         var user = await FindAsync(request.UserName, ct);
         if (user is null) return Result<UserDto>.Fail("Unknown user name.", "userName");
 
@@ -260,37 +299,42 @@ public sealed class AuthService(
         return Result<UserDto>.Ok(ToDto(user));
     }
 
-    public async Task SignOutAsync(int userId, string ip, CancellationToken ct = default)
+    public async Task SignOutAsync(int userId, string sessionId, string ip, CancellationToken ct = default)
     {
-        var open = await db.LoginHistory
-            .Where(e => e.UserName != null && e.LogoutAt == null && e.Outcome == LoginOutcome.Success)
-            .OrderByDescending(e => e.LoginAt)
-            .FirstOrDefaultAsync(ct);
-        var name = open?.UserName;
-        if (name is null)
-        {
-            name = (await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct))?.UserName;
-        }
-        if (name is null) return;
-
-        if (open is not null) open.LogoutAt = DateTime.UtcNow;
-        await audit.LogAsync(db, AuditAction.Logout, "Session", userId.ToString(),
-            "session=active", "session=closed", $"{name} signed out");
+        if (string.IsNullOrWhiteSpace(sessionId)) return;
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null) return;
+        var open = await db.LoginHistory.FirstOrDefaultAsync(e =>
+            e.SessionId == sessionId && e.UserName == user.UserName
+            && e.LogoutAt == null && e.Outcome == LoginOutcome.Success, ct);
+        if (open is null) return;
+        open.LogoutAt = DateTime.UtcNow;
+        // Link the audit event to the exact successful login-history row while
+        // keeping the token's session identifier out of the general audit log.
+        await audit.LogAsync(db, AuditAction.Logout, "Session", open.Id.ToString(),
+            "session=active", "session=closed", $"{user.UserName} signed out");
         await db.SaveChangesAsync(ct);
+        if (realtime is not null)
+            await realtime.PublishSessionRevokedAsync(sessionId);
     }
 
     public static UserDto ToDto(AppUser user) => new(
         user.Id, user.UserName, user.DisplayName, user.Role.ToString(),
         user.EmployeeCode, user.Active, user.LastLoginAt);
 
-    public string GenerateToken(AppUser user) => BuildToken(user).Token;
+    /// <summary>Capabilities for a role, minus the ones whose feature group is switched off.</summary>
+    public Task<string[]> PermissionsForAsync(Role role, CancellationToken ct = default) =>
+        permissions.VisibleForAsync(role.ToString(), ct);
 
-    /// <summary>Capabilities for a role, minus the ones whose feature is switched off.</summary>
-    public string[] PermissionsFor(Role role) => WithFeatures(PermissionsForRole(role), flags.BarcodeEnabled);
-
-    /// <summary>Barcode label printing is meaningless while barcodes are off, so it is not offered.</summary>
-    public static string[] WithFeatures(string[] permissions, bool barcodeEnabled) =>
-        barcodeEnabled ? permissions : permissions.Where(p => p != "barcodes.print").ToArray();
+    /// <summary>
+    /// Permissions whose feature group is off are not offered. Static so the
+    /// pure-logic tests can exercise it without a database.
+    /// </summary>
+    public static string[] WithFeatures(string[] permissions, bool barcodeEnabled, bool recordRoomEnabled = true) =>
+        permissions
+            .Where(p => barcodeEnabled || p != "barcodes.print")
+            .Where(p => recordRoomEnabled || !p.StartsWith("locations.", StringComparison.Ordinal))
+            .ToArray();
 
     /// <summary>Same capability list as the frontend <c>services/permissions.ts</c>.</summary>
     public static string[] PermissionsForRole(Role role) => role switch
@@ -300,14 +344,17 @@ public sealed class AuthService(
             "files.view", "files.create", "files.edit", "files.bulkImport",
             "issue.issue", "issue.return", "locations.view", "locations.edit",
             "digitization.view", "digitization.upload", "digitization.review",
+            "studio.use",
             "employees.view", "employees.edit", "users.view", "users.edit",
-            "audit.view", "reports.view", "reports.export", "barcodes.print",
+            "audit.view", "audit.fileViews", "reports.view", "reports.export",
+            "barcodes.print",
         ],
         Role.Supervisor =>
         [
             "files.view", "files.create", "files.edit", "files.bulkImport",
             "issue.issue", "issue.return", "locations.view", "locations.edit",
             "digitization.view", "digitization.upload", "digitization.review",
+            "studio.use",
             "employees.view", "employees.edit", "users.view",
             "audit.view", "reports.view", "reports.export", "barcodes.print",
         ],
@@ -315,8 +362,10 @@ public sealed class AuthService(
         [
             "files.view", "files.create", "issue.issue", "issue.return",
             "locations.view", "digitization.view", "digitization.upload",
-            "employees.view", "reports.view", "barcodes.print",
+            "studio.use", "employees.view", "reports.view", "barcodes.print",
         ],
-        _ => ["files.view", "digitization.view", "reports.view"],
+        // The studio is where operators and employees prepare pages, so it is
+        // granted by default and an admin can revoke it per role.
+        _ => ["files.view", "digitization.view", "studio.use", "reports.view"],
     };
 }

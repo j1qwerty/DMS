@@ -11,13 +11,18 @@
  */
 
 import type {
+  DocumentDerivative,
+  DocumentOcrJob,
   AppUser,
   Area,
   AuditEntry,
   BarcodeJob,
   BarcodePayload,
   BulkImportJob,
+  BulkImportJobSummary,
   BulkImportRow,
+  CustodyEvent,
+  Department,
   DashboardStats,
   Employee,
   FileScan,
@@ -31,7 +36,12 @@ import type {
   ReportDefinition,
   Room,
   ScanResult,
+  ScanOcrJob,
+  ScanOcrJobStatus,
+  ScanOcrSourceVariant,
   Section,
+  StudioPdfImportFailure,
+  StudioPdfImportJob,
   Shelf,
   StorageUnit,
   TimelineEvent,
@@ -40,10 +50,10 @@ import type { ReportKey } from '../../types';
 import { toId } from './client';
 import { cleanDisplayText } from '../../lib/utils';
 
-const str = (value: unknown): string =>
+export const str = (value: unknown): string =>
   value === null || value === undefined ? '' : cleanDisplayText(String(value));
 
-const num = (value: unknown, fallback = 0): number =>
+export const num = (value: unknown, fallback = 0): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
 // ---------------------------------------------------------------- identity
@@ -232,6 +242,7 @@ export function toFile(dto: Record<string, unknown>): RecordFile {
     holder: dto.holder ? str(dto.holder) : undefined,
     holderEmployeeCode: dto.holderEmployeeCode ? str(dto.holderEmployeeCode) : undefined,
     description: str(dto.description),
+    matchedVia: dto.matchedVia === 'ocr' ? 'ocr' : undefined,
   };
 }
 
@@ -367,6 +378,85 @@ export function toFileScan(dto: Record<string, unknown>): FileScan {
     sha256: dto.sha256 ? str(dto.sha256) : undefined,
     pageCount: dto.pageCount == null ? undefined : num(dto.pageCount),
     pageIndex: dto.pageIndex == null ? undefined : num(dto.pageIndex),
+    sourceAttachmentFileName: str(dto.sourceAttachmentFileName) || undefined,
+    sourceAttachmentVersion:
+      dto.sourceAttachmentVersion == null ? undefined : num(dto.sourceAttachmentVersion),
+    studioPdfImportJobId: str(dto.studioPdfImportJobId) || undefined,
+    sourceSha256: str(dto.sourceSha256) || undefined,
+    orderIndex: num(dto.orderIndex),
+    orderRevision: dto.orderRevision ? str(dto.orderRevision) : undefined,
+    workspaceRevision: dto.workspaceRevision ? str(dto.workspaceRevision) : undefined,
+    sourceRevision: dto.sourceRevision ? str(dto.sourceRevision) : undefined,
+    dpi: dto.dpi == null ? undefined : num(dto.dpi),
+    enhancement: str(dto.enhancement) || undefined,
+    hasProcessed: dto.hasProcessed === true,
+    ocrText: dto.ocrText == null ? undefined : String(dto.ocrText),
+    ocrRevision: dto.ocrRevision == null ? undefined : num(dto.ocrRevision),
+    ocrTextSource: str(dto.ocrTextSource) || undefined,
+  };
+}
+
+export function toScanOcrJob(dto: Record<string, unknown>): ScanOcrJob {
+  const status = str(dto.status);
+  const variant = str(dto.sourceVariant);
+  return {
+    id: str(dto.id),
+    scanId: toId(dto.scanId as number),
+    sourceRevision: str(dto.sourceRevision),
+    sourceVariant: variant === 'processed' ? 'processed' : ('original' as ScanOcrSourceVariant),
+    engine: str(dto.engine),
+    languages: str(dto.languages),
+    model: str(dto.model),
+    status:
+      status === 'Queued' || status === 'Running' || status === 'Completed' || status === 'Failed'
+        ? (status as ScanOcrJobStatus)
+        : 'Failed',
+    stage: str(dto.stage),
+    requestedAt: str(dto.requestedAt),
+    startedAt: dto.startedAt == null ? null : str(dto.startedAt),
+    finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
+    totalPages: dto.totalPages == null ? null : num(dto.totalPages),
+    pagesCompleted: num(dto.pagesCompleted),
+    savedPages: num(dto.savedPages),
+    blankPages: num(dto.blankPages),
+    failedPages: num(dto.failedPages),
+    skippedCorrections: num(dto.skippedCorrections),
+    resultRevision: dto.resultRevision == null ? null : num(dto.resultRevision),
+    failureCode: dto.failureCode == null ? null : str(dto.failureCode),
+  };
+}
+
+// ------------------------------------------------------------- custody chain
+
+export function toCustodyEvent(dto: Record<string, unknown>): CustodyEvent {
+  return {
+    id: toId(dto.id as number),
+    direction: str(dto.direction) as CustodyEvent['direction'],
+    batchRef: str(dto.batchRef),
+    department: str(dto.department),
+    vendor: str(dto.vendor),
+    fileCount: num(dto.fileCount),
+    reconciledCount: dto.reconciledCount == null ? null : num(dto.reconciledCount),
+    reconciledBy: dto.reconciledBy ? str(dto.reconciledBy) : null,
+    reconciledAt: dto.reconciledAt ? str(dto.reconciledAt) : null,
+    returnedCount: dto.returnedCount == null ? 0 : num(dto.returnedCount),
+    sourceCustodyId: dto.sourceCustodyId ? toId(dto.sourceCustodyId as number) : null,
+    recordedBy: str(dto.recordedBy),
+    recordedAt: str(dto.recordedAt),
+    signedOffBy: dto.signedOffBy ? str(dto.signedOffBy) : null,
+    signedOffAt: dto.signedOffAt ? str(dto.signedOffAt) : null,
+    remarks: str(dto.remarks),
+  };
+}
+
+export function toDepartment(dto: Record<string, unknown>): Department {
+  return {
+    id: toId(dto.id as number),
+    name: str(dto.name),
+    code: str(dto.code),
+    remarks: str(dto.remarks),
+    employeeCount: num(dto.employeeCount),
+    createdAt: str(dto.createdAt),
   };
 }
 
@@ -406,6 +496,117 @@ export function toRecordFileDocument(dto: Record<string, unknown>): RecordFileDo
     uploadedAt: str(dto.uploadedAt),
     uploadedBy: str(dto.uploadedBy),
     pageCount: dto.pageCount == null ? undefined : num(dto.pageCount),
+    studioImportPending: dto.studioImportPending === true,
+    uploadOperationId: dto.uploadOperationId ? str(dto.uploadOperationId) : undefined,
+  };
+}
+
+export function toDocumentOcrJob(dto: Record<string, unknown>): DocumentOcrJob {
+  const status = str(dto.status);
+  return {
+    id: str(dto.id),
+    fileId: toId(dto.fileId as number),
+    documentId: toId(dto.documentId as number),
+    sourceVersion: num(dto.sourceVersion),
+    engine: dto.engine == null ? null : str(dto.engine),
+    languages: dto.languages == null ? null : str(dto.languages),
+    model: dto.model == null ? null : str(dto.model),
+    status:
+      status === 'Queued' || status === 'Running' || status === 'Completed' || status === 'Failed'
+        ? status
+        : 'Failed',
+    stage: str(dto.stage),
+    requestedAt: str(dto.requestedAt),
+    startedAt: dto.startedAt == null ? null : str(dto.startedAt),
+    finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
+    totalPages: dto.totalPages == null ? null : num(dto.totalPages),
+    pagesCompleted: num(dto.pagesCompleted),
+    pagesSucceeded: num(dto.pagesSucceeded),
+    pagesBlank: num(dto.pagesBlank),
+    pagesFailed: num(dto.pagesFailed),
+    pagesSkippedCorrections:
+      typeof dto.pagesSkippedCorrections === 'number' &&
+      Number.isInteger(dto.pagesSkippedCorrections) &&
+      dto.pagesSkippedCorrections >= 0
+        ? dto.pagesSkippedCorrections
+        : undefined,
+    pagesPreservedLegacy:
+      typeof dto.pagesPreservedLegacy === 'number' &&
+      Number.isInteger(dto.pagesPreservedLegacy) &&
+      dto.pagesPreservedLegacy >= 0
+        ? dto.pagesPreservedLegacy
+        : undefined,
+    pageOutcomes: Array.isArray(dto.pageOutcomes)
+      ? dto.pageOutcomes.flatMap((item) => {
+          if (typeof item !== 'object' || item === null || Array.isArray(item)) return [];
+          const outcome = item as Record<string, unknown>;
+          const page = num(outcome.page);
+          const kind = str(outcome.outcome);
+          if (!Number.isInteger(page) || page <= 0) return [];
+          if (
+            kind !== 'success' &&
+            kind !== 'blank' &&
+            kind !== 'failure' &&
+            kind !== 'skipped_correction' &&
+            kind !== 'preserved_legacy'
+          )
+            return [];
+          return [
+            {
+              page,
+              outcome: kind,
+              failureCode: outcome.failureCode == null ? null : str(outcome.failureCode),
+            },
+          ];
+        })
+      : [],
+    resultRevision: dto.resultRevision == null ? null : num(dto.resultRevision),
+    failureCode: dto.failureCode == null ? null : str(dto.failureCode),
+  };
+}
+
+export function toStudioPdfImportJob(dto: Record<string, unknown>): StudioPdfImportJob {
+  const status = str(dto.status);
+  return {
+    id: str(dto.id),
+    fileId: toId(dto.fileId as number),
+    documentId: toId(dto.documentId as number),
+    sourceVersion: num(dto.sourceVersion),
+    sourceSha256: str(dto.sourceSha256),
+    mode: str(dto.mode) === 'Replace' ? 'Replace' : 'Append',
+    expectedWorkspaceRevision:
+      dto.expectedWorkspaceRevision == null ? null : str(dto.expectedWorkspaceRevision),
+    status:
+      status === 'Requested' ||
+      status === 'Queued' ||
+      status === 'Running' ||
+      status === 'Completed' ||
+      status === 'Failed'
+        ? status
+        : 'Failed',
+    stage: str(dto.stage),
+    requestedAt: str(dto.requestedAt),
+    startedAt: dto.startedAt == null ? null : str(dto.startedAt),
+    finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
+    totalPages: dto.totalPages == null ? null : num(dto.totalPages),
+    pagesImported: num(dto.pagesImported),
+    failureCode: dto.failureCode == null ? null : str(dto.failureCode),
+  };
+}
+
+export function toStudioPdfImportFailure(dto: Record<string, unknown>): StudioPdfImportFailure {
+  return {
+    documentId: toId(dto.documentId as number),
+    filename: str(dto.fileName),
+    jobId: str(dto.jobId),
+    sourceVersion: num(dto.sourceVersion),
+    status: 'Failed',
+    stage: str(dto.stage),
+    requestedAt: str(dto.requestedAt),
+    finishedAt: dto.finishedAt == null ? null : str(dto.finishedAt),
+    totalPages: dto.totalPages == null ? null : num(dto.totalPages),
+    pagesImported: num(dto.pagesImported),
+    failureCode: dto.failureCode == null ? null : str(dto.failureCode),
   };
 }
 
@@ -419,16 +620,31 @@ export function toBulkJob(dto: Record<string, unknown>): BulkImportJob {
     createdAt: str(dto.createdAt),
     createdBy: str(dto.createdBy),
     status: str(dto.status) as BulkImportJob['status'],
-    rows: (Array.isArray(dto.rows) ? (dto.rows as Record<string, unknown>[]) : []).map(
-      (row): BulkImportRow => ({
-        rowNo: num(row.rowNo),
-        fileBarcode: str(row.fileBarcode),
-        subject: str(row.subject),
-        shelfBarcode: str(row.shelfBarcode),
-        result: str(row.result) as BulkImportRow['result'],
-        detail: str(row.detail),
-      }),
-    ),
+    accepted: num(dto.accepted),
+    rejected: num(dto.rejected),
+    duplicates: num(dto.duplicates),
+  };
+}
+
+export function toBulkRow(dto: Record<string, unknown>): BulkImportRow {
+  return {
+    rowNo: num(dto.rowNo),
+    fileBarcode: str(dto.fileBarcode),
+    subject: str(dto.subject),
+    shelfBarcode: str(dto.shelfBarcode),
+    result: str(dto.result) as BulkImportRow['result'],
+    detail: str(dto.detail),
+  };
+}
+
+export function toBulkJobSummary(dto: Record<string, unknown>): BulkImportJobSummary {
+  return {
+    id: toId(dto.id as number),
+    filename: str(dto.fileName),
+    folder: str(dto.folder),
+    createdAt: str(dto.createdAt),
+    createdBy: str(dto.createdBy),
+    status: str(dto.status) as BulkImportJob['status'],
     accepted: num(dto.accepted),
     rejected: num(dto.rejected),
     duplicates: num(dto.duplicates),
@@ -440,6 +656,10 @@ export function toBulkJob(dto: Record<string, unknown>): BulkImportJob {
 export function toStats(dto: Record<string, unknown>): DashboardStats {
   return {
     totalRecords: num(dto.totalRecords),
+    registryTotalKind: dto.registryTotalKind === 'demo-estimate' ? 'demo-estimate' : 'measured',
+    registryCountAsOf: str(dto.registryCountAsOf),
+    mappedRecords: num(dto.mappedRecords),
+    mappingDenominator: num(dto.mappingDenominator),
     mappedPercent: num(dto.mappedPercent),
     issuedNow: num(dto.issuedNow),
     dueToday: num(dto.dueToday),
@@ -509,5 +729,65 @@ export function toReportDefinition(dto: Record<string, unknown>): ReportDefiniti
     description: str(dto.description),
     columns: (Array.isArray(dto.columns) ? (dto.columns as unknown[]) : []).map(str),
     legacySource: str(dto.legacySource),
+  };
+}
+
+export function toDerivative(dto: Record<string, unknown>): DocumentDerivative {
+  return {
+    id: String(dto.id),
+    fileId: String(dto.fileId ?? ''),
+    fileBarcode: str(dto.fileBarcode),
+    fileNumber: str(dto.fileNumber) || undefined,
+    kind: str(dto.kind) || 'Pdf',
+    filename: str(dto.fileName),
+    sizeBytes: dto.sizeBytes == null ? undefined : num(dto.sizeBytes),
+    sha256: str(dto.sha256) || undefined,
+    pageCount: num(dto.pageCount),
+    sourceVersions: str(dto.sourceVersions),
+    includesOcrText: dto.includesOcrText === true,
+    textLayerOutcome: str(dto.textLayerOutcome) || undefined,
+    provenance: toDerivativeProvenance(dto.provenance),
+    buildOperationId: str(dto.buildOperationId) || undefined,
+    createdAt: str(dto.createdAt),
+    createdBy: str(dto.createdBy),
+    status: (str(dto.status) || 'Pending approval') as DocumentDerivative['status'],
+    reviewedBy: str(dto.reviewedBy) || undefined,
+    reviewedAt: str(dto.reviewedAt) || undefined,
+    reviewNote: str(dto.reviewNote) || undefined,
+    compressedFrom: str(dto.compressedFrom) || undefined,
+    compressionLevel: str(dto.compressionLevel) || undefined,
+    savedPercent: dto.savedPercent == null ? undefined : num(dto.savedPercent),
+  };
+}
+
+function toDerivativeProvenance(value: unknown): DocumentDerivative['provenance'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const dto = value as Record<string, unknown>;
+  const pages = Array.isArray(dto.pages) ? dto.pages : [];
+  return {
+    schemaVersion: num(dto.schemaVersion),
+    operation: str(dto.operation),
+    sourceKind: str(dto.sourceKind),
+    sourceId: dto.sourceId == null ? undefined : num(dto.sourceId),
+    sourceVersion: dto.sourceVersion == null ? undefined : num(dto.sourceVersion),
+    sourceSha256: str(dto.sourceSha256) || undefined,
+    sourceOcrRevision: dto.sourceOcrRevision == null ? undefined : num(dto.sourceOcrRevision),
+    sourceVariant: str(dto.sourceVariant) || undefined,
+    parentDerivativeId: dto.parentDerivativeId == null ? undefined : num(dto.parentDerivativeId),
+    pages: pages.map((item): NonNullable<DocumentDerivative['provenance']>['pages'][number] => {
+      const page = item as Record<string, unknown>;
+      return {
+        outputPage: num(page.outputPage),
+        scanId: page.scanId == null ? undefined : num(page.scanId),
+        scanPageNo: page.scanPageNo == null ? undefined : num(page.scanPageNo),
+        scanVersion: page.scanVersion == null ? undefined : num(page.scanVersion),
+        sourceVariant: str(page.sourceVariant) || undefined,
+        sourceSha256: str(page.sourceSha256) || undefined,
+        sourceSettings: str(page.sourceSettings) || undefined,
+        ocrRevision: page.ocrRevision == null ? undefined : num(page.ocrRevision),
+        textSource: str(page.textSource) || 'unknown',
+        textOutcome: str(page.textOutcome) || 'unknown',
+      };
+    }),
   };
 }

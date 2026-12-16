@@ -1,181 +1,269 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChartBar, DownloadSimple, FileCsv, ShieldCheck } from '@phosphor-icons/react';
+import { useState } from 'react';
+import { DownloadSimple, Table } from '@phosphor-icons/react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Pagination } from '../components/ui/Pagination';
+import { RowSkeleton } from '../components/ui/Skeletons';
 import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
-import { exportReport } from '../services';
+import { dataSource } from '../services';
+import { cn } from '../lib/utils';
 import type { ReportDefinition, ReportKey } from '../types';
 import type { ReportResult } from '../services/contracts';
 
 const PAGE_SIZE = 12;
+function formatGeneratedAt(value: string): string {
+  // The local adapter's timestamp has no suffix, but is made from toISOString()
+  // and therefore represents UTC too. Make that explicit instead of letting the
+  // browser silently reinterpret it in each operator's local timezone.
+  const utcValue = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value)
+    ? `${value.replace(' ', 'T')}:00Z`
+    : value;
+  const date = new Date(utcValue);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'UTC',
+    timeZoneName: 'short',
+  }).format(date);
+}
 
 /**
- * Reports.
- *
- * The buttons here were dead. Each definition now builds real rows from the
- * service collections, previews them, and exports CSV — recording the export on
- * the audit trail the way `User.php` logged its `*ExcelFile` runs.
+ * Reports, redesigned: no card gallery — one tab per report, the table right
+ * under it. A tab builds its report on demand, so the page never compiles the
+ * whole registry to decide what to show. Exports stay CSV and audited.
  */
 export function ReportsPage() {
   const service = useService();
   const { allowed } = useSession();
+  const { success, danger } = useFlash();
 
-  // Definitions are a plain read, so they come through a query. The first paint
-  // has none yet, hence the empty seed.
-  const { data: definitions } = useQuery(
+  const {
+    data: definitions,
+    loading: definitionsLoading,
+    error: definitionsError,
+    reload: reloadDefinitions,
+  } = useQuery(
     () => service.reports.definitions(),
     [],
     [] as ReportDefinition[],
   );
 
   const [active, setActive] = useState<ReportKey | null>(null);
-  const [result, setResult] = useState<ReportResult | null>(null);
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [exporting, setExporting] = useState(false);
   const [page, setPage] = useState(1);
-  const { success } = useFlash();
 
-  /**
-   * Builds every definition in one batch.
-   *
-   * `build` is a user action, not a render-time read: it compiles rows from the
-   * whole registry. The card badges want a row count per definition, so building
-   * all of them together costs the same round trips as building one and avoids a
-   * second pass when the selection changes.
-   */
-  const loadReports = async (key: ReportKey) => {
-    const built = await buildAll(service, definitions);
-    setActive(key);
-    setPage(1);
-    setCounts(Object.fromEntries(built.map((item) => [item.definition.key, item.rows.length])));
-    setResult(built.find((item) => item.definition.key === key) ?? null);
-  };
-
-  // Nothing is built until the definitions arrive, so the first definition is
-  // preselected once. The build is a deliberate async step rather than a
-  // `useQuery` dep: it compiles rows from the whole registry, and re-running it
-  // because a dep changed would be a full rebuild for no user action.
-  const primed = useRef(false);
-  useEffect(() => {
-    if (definitions.length === 0 || primed.current) return;
-    primed.current = true;
-    let live = true;
-    buildAll(service, definitions).then((built) => {
-      if (!live) return;
-      const first = built[0];
-      if (!first) return;
-      setActive(first.definition.key);
-      setCounts(Object.fromEntries(built.map((item) => [item.definition.key, item.rows.length])));
-      setResult(first);
-    });
-    return () => {
-      live = false;
-    };
-  }, [service, definitions]);
+  // Default to the first available report. The query key changes with the
+  // selected tab, so useQuery discards responses from reports left in flight.
+  const reportKey = active ?? definitions[0]?.key ?? null;
+  const reportQuery = useQuery(
+    () => (reportKey ? service.reports.build(reportKey) : Promise.resolve(null)),
+    [reportKey],
+    null as ReportResult | null,
+  );
+  const result = reportQuery.data;
 
   const runExport = async () => {
-    if (!active) return;
-    const built = await exportReport(active);
-    success(
-      `${built.definition.title} exported with ${built.rows.length} row(s). The export is on the audit trail.`,
-    );
+    if (!allowed('reports.export') || !reportKey || !result || exporting) return;
+    setExporting(true);
+    try {
+      const exported = await service.reports.exportCsv(reportKey);
+      const title = activeDefinition?.title ?? 'Report';
+      const count = exported.rowCount;
+      const scope = exported.isTruncated
+        ? ` The CSV contains ${count?.toLocaleString('en-IN') ?? 'a bounded number of'} row(s) out of ${exported.totalRowCount?.toLocaleString('en-IN') ?? 'the matching scope'}.`
+        : count !== undefined
+          ? ` The CSV contains ${count.toLocaleString('en-IN')} row(s).`
+          : ' The API applied this report’s bounded export scope; see the preview for the returned-row and cap details.';
+      success(`${title} CSV downloaded.${scope}`);
+    } catch (error) {
+      danger(error instanceof Error ? error.message : 'The report could not be exported.');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const rows = result ? result.rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
+  const activeDefinition = definitions.find((def) => def.key === reportKey);
+  const returnedRowCount = result?.rowCount ?? result?.rows.length ?? 0;
+  const totalRowCount = result?.totalRowCount ?? returnedRowCount;
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-5">
       <PageHeader
-        kicker="Reporting"
-        title="Reports & dashboards"
-        description="Every report is built from the same collections the desks write to, so a preview can never disagree with the registry."
+        title="Reports"
+        description="Built live from the same data the desks write — pick a tab, read the table, export CSV."
         actions={
           allowed('reports.export') && (
-            <Button icon={<DownloadSimple size={17} />} onClick={runExport}>
-              Export CSV
+            <Button
+              icon={<DownloadSimple size={17} />}
+              onClick={runExport}
+              disabled={!result || exporting}
+            >
+              {exporting ? 'Exporting…' : 'Export CSV'}
             </Button>
           )
         }
       />
 
-      <div className="grid gap-4 md:grid-cols-4">
-        <Kpi label="Reports available" value={String(definitions.length)} />
-        <Kpi label="Rows in view" value={String(result?.rows.length ?? 0)} />
-        <Kpi label="Format" value="CSV" />
-        <Kpi
-          label="Legacy source"
-          value={result ? result.definition.legacySource.split('·')[0].trim() : '—'}
-        />
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {definitions.map((definition) => {
-          const isActive = definition.key === active;
-          const count = counts[definition.key] ?? 0;
-          return (
-            <button
-              key={definition.key}
-              type="button"
-              onClick={() => void loadReports(definition.key)}
-              className={`focus-ring rounded-2xl border p-5 text-left transition ${
-                isActive
-                  ? 'border-[var(--rr-accent)] bg-accent-soft'
-                  : 'border-base bg-[var(--rr-surface)] hover:border-[var(--rr-accent)]'
-              }`}
+      {/* One tab per report kind; the table follows directly. */}
+      <div className="no-scrollbar flex gap-1.5 overflow-x-auto rounded-xl border border-base bg-[var(--rr-bg)] p-1.5">
+        {definitions.map((definition) => (
+          <button
+            key={definition.key}
+            type="button"
+            onClick={() => {
+              setActive(definition.key);
+              setPage(1);
+            }}
+            title={definition.description}
+            className={cn(
+              'focus-ring inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold transition',
+              reportKey === definition.key
+                ? 'bg-[var(--rr-accent-fill)] text-white shadow-sm'
+                : 'text-[var(--rr-muted)] hover:bg-[var(--rr-surface-2)] hover:text-[var(--rr-text)]',
+            )}
+          >
+            {definition.title}
+          </button>
+        ))}
+        {definitions.length === 0 && definitionsLoading && (
+          <span className="muted p-2 text-xs" role="status">
+            Loading reports…
+          </span>
+        )}
+        {definitions.length === 0 && !definitionsLoading && !definitionsError && (
+          <span className="muted p-2 text-xs">No reports are available.</span>
+        )}
+        {definitions.length > 0 && definitionsError && (
+          <div className="flex min-w-0 items-center gap-2 px-2 text-xs" role="status">
+            <span className="text-[var(--rr-danger)]">Could not refresh report options.</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={definitionsLoading}
+              onClick={reloadDefinitions}
             >
-              <div className="flex items-start justify-between gap-3">
-                <span className={`rounded-lg p-2 ${isActive ? 'text-accent' : 'muted'}`}>
-                  <ChartBar size={18} />
-                </span>
-                <Badge tone={count > 0 ? 'info' : 'neutral'}>{count} rows</Badge>
-              </div>
-              <p className="mt-4 text-sm font-semibold">{definition.title}</p>
-              <p className="muted mt-2 text-xs leading-5">{definition.description}</p>
-            </button>
-          );
-        })}
+              Retry
+            </Button>
+          </div>
+        )}
       </div>
 
       <Card padding={false} className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-base p-5">
-          <div>
-            <p className="text-sm font-semibold">{result?.definition.title ?? 'Building report'}</p>
-            <p className="muted mt-1 text-xs">
-              {result
-                ? `Generated ${result.generatedAt} · ${result.definition.legacySource}`
-                : 'Compiling rows from the registry collections.'}
+        {/* table header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-base px-5 py-4">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 text-sm font-semibold">
+              <Table size={16} className="text-accent" />
+              {activeDefinition?.title ?? '—'}
             </p>
+            <p className="muted mt-0.5 truncate text-xs">
+              {activeDefinition?.description ?? ''}
+              {result
+                ? ` · ${returnedRowCount.toLocaleString('en-IN')} returned row(s) · generated ${formatGeneratedAt(result.generatedAt)}`
+                : ''}
+            </p>
+            {result ? (
+              <p className="muted mt-1 text-xs" role="note">
+                {dataSource === 'api'
+                  ? `The API returned ${returnedRowCount.toLocaleString('en-IN')} row(s)${
+                      result.isTruncated
+                        ? ` out of ${totalRowCount.toLocaleString('en-IN')} matching rows`
+                        : ''
+                    }.`
+                  : `The local demo returned ${returnedRowCount.toLocaleString('en-IN')} row(s).`}{' '}
+                {result.isTruncated
+                  ? 'This result is capped at 5,000 rows; the total includes matching rows beyond the returned set. '
+                  : ''}
+                The table shows up to {PAGE_SIZE} rows per page. The app has no configured display
+                timezone; timestamps here are shown in UTC.
+              </p>
+            ) : null}
           </div>
-          <Badge tone="neutral">
-            <FileCsv size={13} /> RFC 4180 CSV
-          </Badge>
+          {result && (
+            <Badge tone="neutral">{result.definition.legacySource.split('·')[0].trim()}</Badge>
+          )}
         </div>
 
-        {!result ? (
-          <div className="p-6">
+        {reportQuery.error && result && !reportQuery.loading && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-base px-5 py-3 text-sm"
+            role="status"
+          >
+            <span className="text-[var(--rr-danger)]">
+              Refresh failed. Showing the last loaded rows. {reportQuery.error}
+            </span>
+            <Button size="sm" variant="secondary" onClick={reportQuery.reload}>
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {!reportKey && definitionsLoading ? (
+          <div className="p-4">
+            <RowSkeleton rows={6} />
+          </div>
+        ) : !reportKey && definitionsError ? (
+          <div className="p-6" role="alert">
             <EmptyState
-              title="Building the report"
-              description="Rows are compiled server-side from the same collections the desks write to."
+              title="Could not load reports"
+              description={definitionsError}
+              action={
+                <Button
+                  variant="secondary"
+                  disabled={definitionsLoading}
+                  onClick={reloadDefinitions}
+                >
+                  Retry
+                </Button>
+              }
             />
           </div>
-        ) : result.rows.length === 0 ? (
+        ) : !reportKey ? (
+          <div className="p-6">
+            <EmptyState
+              title="No reports available"
+              description="No reports are currently configured for this workspace."
+            />
+          </div>
+        ) : reportQuery.loading || (reportKey && !result && !reportQuery.error) ? (
+          <div className="p-4">
+            <RowSkeleton rows={6} />
+          </div>
+        ) : reportQuery.error && !result ? (
+          <div className="p-6" role="alert">
+            <EmptyState
+              title="Could not build this report"
+              description={reportQuery.error}
+              action={
+                <Button variant="secondary" onClick={reportQuery.reload}>
+                  Retry
+                </Button>
+              }
+            />
+          </div>
+        ) : !result || result.rows.length === 0 ? (
           <div className="p-6">
             <EmptyState
               title="No rows for this report"
-              description="Issue or return a file, or run a digitization review, and the data will appear here."
+              description="There is nothing to report on yet — the tables fill as the desks write data."
             />
           </div>
         ) : (
           <>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[900px] text-left text-sm">
-                <thead className="bg-[var(--rr-bg)] text-xs uppercase tracking-wider muted">
-                  <tr>
+                <thead>
+                  <tr className="border-b border-base text-xs uppercase tracking-wider text-[var(--rr-muted)]">
                     {result.columns.map((column) => (
-                      <th key={column} className="whitespace-nowrap px-5 py-3">
+                      <th key={column} className="px-4 py-3 font-semibold">
                         {column}
                       </th>
                     ))}
@@ -183,13 +271,19 @@ export function ReportsPage() {
                 </thead>
                 <tbody className="divide-y divide-[var(--rr-border)]">
                   {rows.map((row, index) => (
-                    <tr key={`${row[0]}-${index}`} className="hover:bg-[var(--rr-bg)]">
+                    <tr
+                      key={`${active}-${(page - 1) * PAGE_SIZE + index}`}
+                      className="transition hover:bg-[var(--rr-surface-2)]"
+                    >
                       {row.map((cell, cellIndex) => (
                         <td
-                          key={`${cell}-${cellIndex}`}
-                          className={`whitespace-nowrap px-5 py-3 text-xs ${cellIndex === 0 ? 'font-mono font-semibold text-accent' : ''}`}
+                          key={cellIndex}
+                          className={cn(
+                            'px-4 py-3 text-[13px]',
+                            cellIndex === 0 && 'font-semibold',
+                          )}
                         >
-                          {cell === '' ? '—' : String(cell)}
+                          {String(cell)}
                         </td>
                       ))}
                     </tr>
@@ -197,56 +291,17 @@ export function ReportsPage() {
                 </tbody>
               </table>
             </div>
-            <Pagination
-              page={page}
-              pageSize={PAGE_SIZE}
-              total={result.rows.length}
-              label="rows"
-              onPage={setPage}
-            />
+            <div className="border-t border-base p-4">
+              <Pagination
+                page={page}
+                pageSize={PAGE_SIZE}
+                total={result.rows.length}
+                onPage={setPage}
+              />
+            </div>
           </>
         )}
       </Card>
-
-      <Card>
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div className="flex gap-3">
-            <ShieldCheck size={20} className="mt-0.5 shrink-0 text-accent" />
-            <div>
-              <p className="text-sm font-semibold">Report governance</p>
-              <p className="muted mt-1 text-xs leading-6">
-                CSV is emitted first because it needs no dependency and opens in Excel. The .NET 10
-                reports worker will serve real <span className="font-mono">.xlsx</span> from the
-                same definitions, with the caller&apos;s data scope applied and an audit event per
-                run.
-              </p>
-            </div>
-          </div>
-        </div>
-      </Card>
     </div>
-  );
-}
-
-/**
- * Builds every definition in one batch.
- *
- * The card badges want a row count per definition, so building them together
- * costs no more round trips than building the one on screen, and the selection
- * is picked straight out of the same batch.
- */
-async function buildAll(
-  service: ReturnType<typeof useService>,
-  definitions: ReportDefinition[],
-): Promise<ReportResult[]> {
-  return Promise.all(definitions.map((item) => service.reports.build(item.key)));
-}
-
-function Kpi({ label, value }: { label: string; value: string }) {
-  return (
-    <Card>
-      <p className="muted text-[10px] uppercase tracking-wider">{label}</p>
-      <p className="mt-2 text-2xl font-semibold">{value}</p>
-    </Card>
   );
 }

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     End-to-end API smoke test. Exercises the real HTTP surface against a real
     SQL Server: auth, the legacy guards, multi-file issue with a partial
@@ -73,24 +73,56 @@ function Invoke-Api {
 
     try {
         $response = Invoke-WebRequest @params
+        $status = [int]$response.StatusCode
         $text = $response.Content
     }
     catch {
-        $status = [int]$_.Exception.Response.StatusCode
-        $text = ''
-        try {
-            $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())
-            $text = $reader.ReadToEnd()
-        } catch { }
-        if ($Raw) { return [pscustomobject]@{ Status = $status; Body = $text } }
-        return [pscustomobject]@{ Status = $status; Body = $text }
+        $response = $_.Exception.Response
+        if ($null -eq $response) {
+            $status = 0
+            $text = $_.Exception.Message
+        }
+        else {
+            $status = [int]$response.StatusCode
+            $text = [string]$_.ErrorDetails.Message
+            if (-not $text) {
+                try {
+                    $errorStream = $response.GetResponseStream()
+                    $reader = New-Object System.IO.StreamReader($errorStream)
+                    try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                } catch { }
+            }
+        }
     }
 
-    if ($Raw) { return [pscustomobject]@{ Status = 200; Body = $text } }
+    if ($status -ge 400) { Write-Host "  HTTP $status $Method $Path — $text" -ForegroundColor DarkYellow }
+    if ($Raw) { return [pscustomobject]@{ Status = $status; Body = $text } }
 
     $data = $null
     if ($text.Length -gt 0) { try { $data = $text | ConvertFrom-Json } catch { $data = $text } }
-    return [pscustomobject]@{ Status = 200; Body = $text; Data = $data }
+    return [pscustomobject]@{ Status = $status; Body = $text; Data = $data }
+}
+
+function Invoke-MultipartApi {
+    param(
+        [string] $Uri,
+        [string] $Token,
+        [string] $FilePath,
+        [string] $ContentType
+    )
+
+    $lines = @(& curl.exe -s -w "`n%{http_code}" -X POST $Uri `
+        -H "Authorization: Bearer $Token" `
+        -F "document=@$FilePath;type=$ContentType")
+    if ($LASTEXITCODE -ne 0) { throw "curl.exe failed with exit code $LASTEXITCODE for $Uri" }
+    if ($lines.Count -eq 0 -or [string]$lines[-1] -notmatch '^\d{3}$') {
+        throw "curl.exe did not return an HTTP status for $Uri"
+    }
+
+    $text = if ($lines.Count -gt 1) { $lines[0..($lines.Count - 2)] -join "`n" } else { '' }
+    $data = $null
+    if ($text.Length -gt 0) { try { $data = $text | ConvertFrom-Json } catch { $data = $text } }
+    return [pscustomobject]@{ Status = [int]$lines[-1]; Body = $text; Data = $data }
 }
 
 function Get-Token {
@@ -122,7 +154,7 @@ trap {
 Write-Step 'Health'
 $health = Invoke-Api -Path '/api/health'
 Assert-Equal 200 $health.Status 'GET /api/health responds'
-Assert-Equal 'Connected' $health.Data.database 'SQL Server is reachable'
+Assert-True (@('Healthy', 'Degraded') -contains $health.Data.status) 'health reports a recognized status'
 
 # ============================================================ config
 Write-Step 'Product config and feature switch'
@@ -130,6 +162,8 @@ $config = Invoke-Api -Path '/api/config'
 Assert-Equal 200 $config.Status 'GET /api/config is public'
 Assert-Equal 'Document Management System' $config.Data.appName 'the product is named Document Management System'
 Assert-True ($config.Data.features.barcode -is [bool]) 'config reports the barcode feature as true/false'
+Assert-True ($null -ne $config.Data.ocr) 'config reports the OCR engine status'
+Assert-True ($config.Data.ocr.enabled -is [bool]) 'config reports OCR enabled as a boolean'
 $barcodeOn = [bool]$config.Data.features.barcode
 Write-Host "  (barcode features are $(if ($barcodeOn) { 'ON' } else { 'OFF' }); set Features__BarcodeEnabled to test the other state)"
 
@@ -173,6 +207,96 @@ $pin = Invoke-Api -Method POST -Path '/api/auth/pin' -Body @{ userName = 'operat
 Assert-Equal 200 $pin.Status 'PIN sign-in works with the demo PIN'
 $badPin = Invoke-Api -Method POST -Path '/api/auth/pin' -Body @{ userName = 'operator'; pin = '9999' }
 Assert-Equal 400 $badPin.Status 'a wrong PIN is rejected'
+
+# ============================================================ feature groups
+Write-Step 'Feature switch groups (ZILA_PANCHAYAT_CC §F)'
+$configAll = Invoke-Api -Path '/api/config'
+Assert-True ($configAll.Data.features.barcode -is [bool]) 'config reports the barcode group'
+Assert-True ($configAll.Data.features.recordRoom -is [bool]) 'config reports the record room group'
+Assert-True ($configAll.Data.features.maps -is [bool]) 'config reports the maps group'
+Assert-True ($configAll.Data.features.support -is [bool]) 'config reports the support group'
+$initialGroups = @{
+    barcode      = [bool]$configAll.Data.features.barcode
+    recordRoom   = [bool]$configAll.Data.features.recordRoom
+    maps         = [bool]$configAll.Data.features.maps
+    support      = [bool]$configAll.Data.features.support
+}
+Write-Host "  (seeded state: barcode=$($initialGroups.barcode) recordRoom=$($initialGroups.recordRoom) maps=$($initialGroups.maps) support=$($initialGroups.support))"
+
+$empFlip = Invoke-Api -Method PUT -Path '/api/config/features' -Token $employeeToken -Body @{
+    features = @{ barcode = $true }
+}
+Assert-Equal 403 $empFlip.Status 'a non-admin cannot change feature visibility'
+$badKey = Invoke-Api -Method PUT -Path '/api/config/features' -Token $admin -Body @{
+    features = @{ teleport = $true }
+}
+Assert-Equal 400 $badKey.Status 'an unknown feature group is refused'
+
+# The rest of the suite exercises every hidden group, so they come on now and
+# the initial state is restored before the summary.
+$flipOn = Invoke-Api -Method PUT -Path '/api/config/features' -Token $admin -Body @{
+    features = @{ barcode = $true; recordRoom = $true; maps = $true; support = $true }
+}
+Assert-Equal 200 $flipOn.Status 'an admin can turn feature groups on'
+$afterOn = Invoke-Api -Path '/api/config'
+Assert-True ([bool]$afterOn.Data.features.recordRoom) 'GET /api/config reflects the live switch state'
+
+# ============================================================ OCR engine
+Write-Step 'OCR engine settings'
+$initialEngine = $afterOn.Data.ocr.engine
+$alternative = if ($initialEngine -eq 'paddleocr') { 'tesseract' } else { 'paddleocr' }
+$employeeEngine = Invoke-Api -Method PUT -Path '/api/config/ocr-engine' -Token $employeeToken -Body @{
+    engine = $alternative
+}
+Assert-Equal 403 $employeeEngine.Status 'only admins can change the OCR engine'
+$supervisorEngine = Invoke-Api -Method PUT -Path '/api/config/ocr-engine' -Token $supervisorToken -Body @{
+    engine = $alternative
+}
+Assert-Equal 403 $supervisorEngine.Status 'a supervisor cannot change the OCR engine'
+$invalidEngine = Invoke-Api -Method PUT -Path '/api/config/ocr-engine' -Token $admin -Body @{
+    engine = 'unsupported'
+}
+Assert-Equal 400 $invalidEngine.Status 'unknown OCR engines are rejected'
+try {
+    $switchEngine = Invoke-Api -Method PUT -Path '/api/config/ocr-engine' -Token $admin -Body @{
+        engine = $alternative
+    }
+    Assert-Equal 200 $switchEngine.Status 'an admin can switch OCR engines'
+    $liveEngine = Invoke-Api -Path '/api/config'
+    Assert-Equal $alternative $liveEngine.Data.ocr.engine 'config returns the selected engine'
+} finally {
+    $restoreEngine = Invoke-Api -Method PUT -Path '/api/config/ocr-engine' -Token $admin -Body @{
+        engine = $initialEngine
+    }
+    Assert-Equal 200 $restoreEngine.Status 'the initial OCR engine is restored'
+}
+
+# ============================================================ permissions matrix
+Write-Step 'Editable permission matrix (§3.7)'
+$empMatrix = Invoke-Api -Path '/api/permissions/matrix' -Token $employeeToken
+Assert-Equal 403 $empMatrix.Status 'an employee cannot read the permission matrix'
+$matrix = Invoke-Api -Path '/api/permissions/matrix' -Token $admin
+Assert-Equal 200 $matrix.Status 'GET /api/permissions/matrix responds for users.view holders'
+Assert-Equal 4 $matrix.Data.data.roles.Count 'the matrix covers all four roles'
+Assert-True ($matrix.Data.data.permissions.Count -ge 19) 'the permission catalogue is complete'
+
+# Enforcement is real: audit.view is not granted to Operator in the v1 lists.
+$opAuditBefore = Invoke-Api -Path '/api/audit' -Token $operatorToken
+$grant = Invoke-Api -Method PUT -Path '/api/permissions/Operator/audit.view' -Token $admin -Body @{ granted = $true }
+Assert-Equal 200 $grant.Status 'an admin can grant audit.view to Operator'
+$opAuditDuring = Invoke-Api -Path '/api/audit' -Token $operatorToken
+Assert-Equal 200 $opAuditDuring.Status 'the granted permission is enforced on the very next request'
+$revoke = Invoke-Api -Method PUT -Path '/api/permissions/Operator/audit.view' -Token $admin -Body @{ granted = $false }
+Assert-Equal 200 $revoke.Status 'an admin can revoke the grant again'
+$opAuditAfter = Invoke-Api -Path '/api/audit' -Token $operatorToken
+Assert-Equal 403 $opAuditAfter.Status 'the revoked permission is refused on the very next request'
+
+$fixedAdmin = Invoke-Api -Method PUT -Path '/api/permissions/Admin/files.view' -Token $admin -Body @{ granted = $false }
+Assert-Equal 400 $fixedAdmin.Status 'the Admin row is fixed and cannot be edited'
+$unknownPerm = Invoke-Api -Method PUT -Path '/api/permissions/Operator/teleport.files' -Token $admin -Body @{ granted = $true }
+Assert-Equal 400 $unknownPerm.Status 'an unknown permission is refused'
+$unknownRole = Invoke-Api -Method PUT -Path '/api/permissions/Wizard/files.view' -Token $admin -Body @{ granted = $true }
+Assert-Equal 400 $unknownRole.Status 'an unknown role is refused'
 
 # ============================================================ locations
 Write-Step 'Location hierarchy and guards'
@@ -255,7 +379,8 @@ $files = Invoke-Api -Path '/api/files?pageSize=50' -Token $admin
 Assert-Equal 200 $files.Status 'GET /api/files responds'
 $page = $files.Data.data
 Assert-True ($page.total -gt 0) "files are returned (got $($page.total))"
-Assert-Equal 2478450 $page.collectionTotal 'collectionTotal reports the legacy registry size'
+Assert-Equal 'measured' $page.collectionTotalKind 'collectionTotal is a measured API value'
+Assert-True ($page.collectionTotal -ge $page.total) 'collectionTotal includes the current filtered page'
 Assert-True ($page.items.Count -le 50) 'pageSize caps the returned window'
 
 $first = @($page.items)[0]
@@ -263,14 +388,24 @@ Assert-True ($first.fileBarcode) 'each file carries a barcode'
 Assert-True ($null -ne $first.lastMovement) 'each file carries a last-movement stamp'
 
 $byBarcode = Invoke-Api -Path "/api/files/by-barcode/$($first.fileBarcode)" -Token $admin
-if ($barcodeOn) {
-    Assert-Equal 200 $byBarcode.Status 'a file resolves by barcode'
-    Assert-Equal $first.id $byBarcode.Data.data.id 'barcode lookup returns the same row'
-} else {
-    Assert-Equal 404 $byBarcode.Status 'barcode lookup is blocked while barcode features are off'
-    $barcodeApi = Invoke-Api -Path '/api/barcodes/jobs' -Token $admin
-    Assert-Equal 404 $barcodeApi.Status 'the barcode endpoints are blocked while barcode features are off'
+Assert-Equal 200 $byBarcode.Status 'a file resolves by barcode'
+Assert-Equal $first.id $byBarcode.Data.data.id 'barcode lookup returns the same row'
+
+# The gate itself. The feature-switch step above turns every group on so the
+# rest of the run can exercise the hidden surfaces, so it is checked by
+# flipping barcode off here instead of trusting the seeded state.
+$barcodeOff = Invoke-Api -Method PUT -Path '/api/config/features' -Token $admin -Body @{
+    features = @{ barcode = $false }
 }
+Assert-Equal 200 $barcodeOff.Status 'barcode can be switched off at runtime'
+$blockedLookup = Invoke-Api -Path "/api/files/by-barcode/$($first.fileBarcode)" -Token $admin
+Assert-Equal 404 $blockedLookup.Status 'barcode lookup is blocked while barcode features are off'
+$blockedApi = Invoke-Api -Path '/api/barcodes/jobs' -Token $admin
+Assert-Equal 404 $blockedApi.Status 'the barcode endpoints are blocked while barcode features are off'
+$barcodeBack = Invoke-Api -Method PUT -Path '/api/config/features' -Token $admin -Body @{
+    features = @{ barcode = $true }
+}
+Assert-Equal 200 $barcodeBack.Status 'barcode is switched back on for the rest of the run'
 
 $departments = Invoke-Api -Path '/api/files/departments' -Token $admin
 Assert-True (@($departments.Data.data).Count -gt 0) 'departments are listed for filtering'
@@ -422,9 +557,10 @@ Assert-True ($null -eq $unplacedCreate.Data.data.roomId) 'an unplaced file has n
 $unplacedId = $unplacedCreate.Data.data.id
 
 $issueUnplaced = Invoke-Api -Method POST -Path '/api/issues' -Token $admin -Body @{
-    borrowerType = 'Employee'; borrowerEmployeeCode = 'EMP0002'; borrowerName = 'Sita Devi'
+    borrowerType = 'Employee'; borrowerEmployeeCode = 'EMP0001'; borrowerName = 'Ramesh Kumar'
     department = 'Establishment'; purpose = 'Smoke test unplaced issue'
     fileIds = @($unplacedId)
+    requestId = [guid]::NewGuid()
     dueAt = (Get-Date).AddDays(7).ToString('yyyy-MM-ddTHH:mm:ss'); remark = ''
 }
 Assert-Equal 200 $issueUnplaced.Status 'an unplaced file is issuable by barcode'
@@ -453,6 +589,7 @@ $noBorrower = Invoke-Api -Method POST -Path '/api/issues' -Token $admin -Body @{
     borrowerType = 'Employee'; borrowerEmployeeCode = ''; borrowerName = ''
     department = 'Establishment'; purpose = 'test'
     fileIds = @($targets[0].id); dueAt = (Get-Date).AddDays(14).ToString('yyyy-MM-ddTHH:mm:ss'); remark = ''
+    requestId = [guid]::NewGuid()
 }
 Assert-Equal 400 $noBorrower.Status 'issuing without a borrower is refused'
 
@@ -461,6 +598,7 @@ $dupeScan = Invoke-Api -Method POST -Path '/api/issues' -Token $admin -Body @{
     department = 'Establishment'; purpose = 'test'
     fileIds = @($targets[0].id, $targets[0].id)
     dueAt = (Get-Date).AddDays(14).ToString('yyyy-MM-ddTHH:mm:ss'); remark = ''
+    requestId = [guid]::NewGuid()
 }
 Assert-Equal 400 $dupeScan.Status 'scanning the same file twice on one receipt is refused'
 
@@ -469,6 +607,7 @@ $issued = Invoke-Api -Method POST -Path '/api/issues' -Token $admin -Body @{
     department = 'Establishment'; purpose = 'Smoke test multi-file issue'
     fileIds = @($targets[0].id, $targets[1].id)
     dueAt = (Get-Date).AddDays(14).ToString('yyyy-MM-ddTHH:mm:ss'); remark = 'created by the smoke test'
+    requestId = [guid]::NewGuid()
 }
 Assert-Equal 200 $issued.Status 'a multi-file receipt is created'
 $receiptId = $issued.Data.data.id
@@ -480,8 +619,11 @@ foreach ($t in $targets) {
     Assert-Equal 'Issued' $after.Data.data.status "$($t.fileBarcode) flipped to Issued"
 }
 
-$borrowers = Invoke-Api -Path '/api/issues/borrowers' -Token $admin
-Assert-True (@($borrowers.Data.data).Count -gt 0) 'the borrower list includes the new receipt'
+$borrowers = Invoke-Api -Path '/api/issues/borrowers?page=1&pageSize=25' -Token $admin
+Assert-True (@($borrowers.Data.data.items).Count -gt 0) 'the borrower page includes the new receipt'
+Assert-True ($borrowers.Data.data.total -gt 0) 'the borrower page returns its filtered total'
+Assert-Equal 1 $borrowers.Data.data.page 'the borrower page reports the requested page'
+Assert-True ($borrowers.Data.data.pageSize -le 200) 'the borrower page size stays bounded'
 
 $partial = Invoke-Api -Method POST -Path "/api/issues/$receiptId/return" -Token $admin -Body @{
     fileIds = @($targets[0].id); condition = 'Good'
@@ -565,20 +707,26 @@ if (-not $SkipDestructive) {
     [IO.File]::WriteAllBytes($scanPdf, [Text.Encoding]::ASCII.GetBytes(
         "%PDF-1.4`n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj`n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj`n" +
         "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj`ntrailer<</Size 4/Root 1 0 R>>`n%%EOF"))
-    $raw = curl.exe -s -X POST "$BaseUrl/api/scans/$($page1.Data.data.id)/document" `
-        -H "Authorization: Bearer $admin" `
-        -F "document=@$scanPdf;type=application/pdf"
-    $uploaded = $raw | ConvertFrom-Json
+    $uploaded = Invoke-MultipartApi -Uri "$BaseUrl/api/scans/$($page1.Data.data.id)/document" `
+        -Token $admin -FilePath $scanPdf -ContentType 'application/pdf'
+    Assert-Equal 200 $uploaded.Status 'the registered scan upload responds'
+    $uploaded = $uploaded.Data
     Assert-True ([bool]$uploaded.success) 'the scanned image is attached to the page row'
     $page3 = $uploaded.data
     Assert-Equal $page1.Data.data.id $page3.id 'attaching the scan fills the registration row in place'
     Assert-Equal 1 $page3.version 'the attached scan keeps version 1'
     Assert-True ($page3.pageCount -eq 1) 'the pdf page count is stored on the scan'
 
+    # studio.use is granted to every role by default and an admin can revoke it
+    # per role, so the gate is the matrix cell, not a hard-coded role.
+    $revokeStudioAdd = Invoke-Api -Method PUT -Path '/api/permissions/Employee/studio.use' -Token $admin -Body @{ granted = $false }
+    Assert-Equal 200 $revokeStudioAdd.Status 'studio.use is revoked from Employee for the gate check'
     $empAdd = Invoke-Api -Method POST -Path "/api/files/$newFileId/scans" -Token $employeeToken -Body @{
         fileName = ''; pageNo = 2; documentSize = 'A4'
     }
-    Assert-Equal 403 $empAdd.Status 'an employee cannot register scan pages'
+    Assert-Equal 403 $empAdd.Status 'an employee without studio.use cannot register scan pages'
+    $restoreStudioAdd = Invoke-Api -Method PUT -Path '/api/permissions/Employee/studio.use' -Token $admin -Body @{ granted = $true }
+    Assert-Equal 200 $restoreStudioAdd.Status 'studio.use is restored to Employee'
     $opReview = Invoke-Api -Method POST -Path "/api/scans/$($page2.Data.data.id)/review" -Token $operatorToken -Body @{
         decision = 'Approved'; note = ''
     }
@@ -590,10 +738,12 @@ if (-not $SkipDestructive) {
 
     $noReason = Invoke-Api -Method POST -Path "/api/scans/$($page2.Data.data.id)/review" -Token $admin -Body @{
         decision = 'Rejected'; note = '  '
+        expectedWorkspaceRevision = (Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin).Data.data[0].workspaceRevision
     }
     Assert-Equal 400 $noReason.Status 'a rejection without a reason is refused'
     $approved = Invoke-Api -Method POST -Path "/api/scans/$($page2.Data.data.id)/review" -Token $admin -Body @{
         decision = 'Approved'; note = ''
+        expectedWorkspaceRevision = (Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin).Data.data[0].workspaceRevision
     }
     Assert-Equal 200 $approved.Status 'a scan page can be approved'
 
@@ -613,11 +763,13 @@ if (-not $SkipDestructive) {
 
     $reviewAll = Invoke-Api -Method POST -Path "/api/files/$newFileId/scans/review-all" -Token $admin -Body @{
         decision = 'Approved'; note = ''
+        expectedWorkspaceRevision = (Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin).Data.data[0].workspaceRevision
     }
     Assert-Equal 200 $reviewAll.Status 'every pending page of a file can be approved at once'
     Assert-Equal 1 $reviewAll.Data.data 'the bulk review reports how many pages moved'
     $reviewAllAgain = Invoke-Api -Method POST -Path "/api/files/$newFileId/scans/review-all" -Token $admin -Body @{
         decision = 'Approved'; note = ''
+        expectedWorkspaceRevision = (Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin).Data.data[0].workspaceRevision
     }
     Assert-Equal 400 $reviewAllAgain.Status 'a bulk review with nothing pending is refused'
 
@@ -625,6 +777,8 @@ if (-not $SkipDestructive) {
     Assert-Equal 400 $supRemoveApproved.Status 'a supervisor cannot remove an approved scan'
     $adminRemoveApproved = Invoke-Api -Method DELETE -Path "/api/scans/$($page2.Data.data.id)" -Token $admin
     Assert-Equal 200 $adminRemoveApproved.Status 'an admin can remove an approved scan'
+    $adminRemoveMetadataPage = Invoke-Api -Method DELETE -Path "/api/scans/$($page3.Data.data.id)" -Token $admin
+    Assert-Equal 200 $adminRemoveMetadataPage.Status 'the metadata-only review fixture is removed before PDF build'
 }
 
 # ============================================================ barcodes
@@ -730,7 +884,7 @@ Assert-True ($export.Body -match 'Barcode,Number,Subject') 'the CSV has the expe
 Write-Step 'Dashboard aggregates'
 $stats = Invoke-Api -Path '/api/dashboard/stats' -Token $admin
 Assert-Equal 200 $stats.Status 'GET /api/dashboard/stats responds'
-Assert-Equal 2478450 $stats.Data.data.totalRecords 'the dashboard reports the registry size'
+Assert-True ($stats.Data.data.totalRecords -ge $page.collectionTotal) 'the dashboard reports the measured registry size'
 Assert-True ($stats.Data.data.mappedPercent -ge 0 -and $stats.Data.data.mappedPercent -le 100) 'mapped percent is a real percentage'
 $activity = Invoke-Api -Path '/api/dashboard/activity?limit=5' -Token $admin
 Assert-Equal 200 $activity.Status 'GET /api/dashboard/activity responds'
@@ -770,23 +924,57 @@ if (-not $SkipDestructive) {
     [IO.File]::WriteAllBytes($scanPdf, [Text.Encoding]::ASCII.GetBytes(
         "%PDF-1.4`n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj`n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj`n" +
         "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj`ntrailer<</Size 4/Root 1 0 R>>`n%%EOF"))
-    $raw = curl.exe -s -X POST "$BaseUrl/api/files/$newFileId/documents" `
-        -H "Authorization: Bearer $admin" `
-        -F "document=@$scanPdf;type=application/pdf"
-    $uploaded = $raw | ConvertFrom-Json
+    $uploadedResponse = Invoke-MultipartApi -Uri "$BaseUrl/api/files/$newFileId/documents" `
+        -Token $admin -FilePath $scanPdf -ContentType 'application/pdf'
+    Assert-Equal 200 $uploadedResponse.Status 'a record file document upload responds'
+    $uploaded = $uploadedResponse.Data
     Assert-True ([bool]$uploaded.success) 'a scan version is uploaded'
     $scanId = $uploaded.data.id
     Assert-True ($scanId -gt 0) 'the upload returns the stored version id'
+    $ocrPath = "/api/files/$newFileId/documents/$scanId/ocr"
+    $jobAccepted = Invoke-Api -Method POST -Path "$ocrPath/jobs" -Token $admin
+    Assert-Equal 202 $jobAccepted.Status 'the versioned OCR job endpoint accepts a rerun'
+    Assert-True ($null -ne $jobAccepted.Data.data.id) 'the accepted OCR job returns a stable id'
+    Assert-Equal $scanId $jobAccepted.Data.data.documentId 'the OCR job is scoped to the selected attachment version'
+    $jobId = $jobAccepted.Data.data.id
+    $jobRead = Invoke-Api -Path "$ocrPath/jobs/$jobId" -Token $admin
+    Assert-Equal 200 $jobRead.Status 'an exact OCR job snapshot can be read'
+    Assert-Equal $jobId $jobRead.Data.data.id 'the exact OCR job route returns the requested job'
+    $latestJob = Invoke-Api -Path "$ocrPath/jobs/latest" -Token $admin
+    Assert-Equal 200 $latestJob.Status 'the latest OCR job snapshot can be read'
+    Assert-Equal $jobId $latestJob.Data.data.id 'the latest OCR job route is scoped to this attachment version'
+    $rerun = Invoke-Api -Method POST -Path $ocrPath -Token $admin
+    Assert-Equal 200 $rerun.Status 'the attachment OCR rerun is accepted'
+    Assert-True ($rerun.Data.success -and $rerun.Data.data -eq $true) 'the current rerun response reports acceptance'
+    $baselineOcr = Invoke-Api -Path $ocrPath -Token $admin
+    Assert-Equal 200 $baselineOcr.Status 'the attachment OCR baseline can be read after rerun'
+    Assert-True ($null -ne $baselineOcr.Data.data) 'the current attachment OCR payload is a page map'
+    $snapshot = Invoke-Api -Path "$ocrPath/snapshot" -Token $admin
+    Assert-Equal 200 $snapshot.Status 'the saved OCR snapshot can be read'
+    $revision = $snapshot.Data.data.revision
+    $pageCorrection = Invoke-Api -Method PUT -Path "$ocrPath/1" -Token $admin -Body @{
+        text = 'Saved OCR smoke text'; expectedRevision = $revision
+    }
+    Assert-Equal 200 $pageCorrection.Status 'OCR corrections are saved against a stored version'
+    $staleCorrection = Invoke-Api -Method PUT -Path "$ocrPath/1" -Token $admin -Body @{
+        text = 'Stale OCR text'; expectedRevision = $revision
+    }
+    Assert-Equal 409 $staleCorrection.Status 'a stale OCR edit receives a conflict'
+    $conflictError = $staleCorrection.Data.errors | Select-Object -First 1
+    Assert-Equal 'expectedRevision' $conflictError.field 'an OCR conflict identifies the stale precondition'
+    Assert-True ($staleCorrection.Data.data.currentRevision -gt $revision) 'an OCR conflict reports the latest revision'
+    $ocrMap = Invoke-Api -Path $ocrPath -Token $admin
+    Assert-Equal 'Saved OCR smoke text' $ocrMap.Data.data.'1' 'the saved version OCR is returned'
 
     $empDelete = Invoke-Api -Method DELETE -Path "/api/files/$newFileId/documents/$scanId" -Token $employeeToken
     Assert-Equal 403 $empDelete.Status 'an employee cannot delete a scan version'
     $opDelete = Invoke-Api -Method DELETE -Path "/api/files/$newFileId/documents/$scanId" -Token $operatorToken
     Assert-Equal 403 $opDelete.Status 'an operator cannot delete a scan version'
-    $supDelete = Invoke-Api -Method DELETE -Path "/api/files/$newFileId/documents/$scanId" -Token $supervisorToken
-    Assert-Equal 403 $supDelete.Status 'a supervisor cannot delete a scan version'
 
-    $adminDelete = Invoke-Api -Method DELETE -Path "/api/files/$newFileId/documents/$scanId" -Token $admin
-    Assert-Equal 200 $adminDelete.Status 'an admin can delete a scan version'
+    # files.edit is the gate, and Supervisor holds it, so a supervisor can remove
+    # a stored version. The second delete is the guard that keeps it honest.
+    $supDelete = Invoke-Api -Method DELETE -Path "/api/files/$newFileId/documents/$scanId" -Token $supervisorToken
+    Assert-Equal 200 $supDelete.Status 'a supervisor can delete a scan version (files.edit)'
     $gone = Invoke-Api -Method DELETE -Path "/api/files/$newFileId/documents/$scanId" -Token $admin
     Assert-Equal 400 $gone.Status 'deleting an already removed scan version is refused'
 }
@@ -811,6 +999,412 @@ $unsafe = Invoke-Api -Method POST -Path '/api/media-links' -Token $employeeToken
     title = 'Unsafe'; url = 'javascript:alert(1)'; alt = 'nope'
 }
 Assert-Equal 400 $unsafe.Status 'a non-http(s) media URL is refused'
+
+# ============================================================ custody chain
+Write-Step 'Custody chain — intake register and return sign-off'
+
+$empCustodyList = Invoke-Api -Path '/api/custody' -Token $employeeToken
+Assert-Equal 200 $empCustodyList.Status 'any authenticated user can read the custody register'
+
+$empCustodyWrite = Invoke-Api -Method POST -Path '/api/custody' -Token $employeeToken -Body @{
+    direction = 'Intake'; department = 'Audit'; fileCount = 3
+}
+Assert-Equal 403 $empCustodyWrite.Status 'an employee cannot record custody'
+
+$opCustodyWrite = Invoke-Api -Method POST -Path '/api/custody' -Token $operatorToken -Body @{
+    direction = 'Intake'; department = 'Audit'; fileCount = 3
+}
+Assert-Equal 403 $opCustodyWrite.Status 'an operator cannot record custody'
+
+$badCustody = Invoke-Api -Method POST -Path '/api/custody' -Token $admin -Body @{
+    direction = 'Intake'; department = ''; fileCount = 0
+}
+Assert-Equal 400 $badCustody.Status 'an intake without a department or count is refused'
+
+$intake = Invoke-Api -Method POST -Path '/api/custody' -Token $admin -Body @{
+    direction = 'Intake'; department = 'Audit'; fileCount = 5
+    batchRef = 'DIG-SMOKE'; vendor = 'ScanServe'; remarks = 'Smoke-test intake.'
+}
+Assert-Equal 200 $intake.Status 'an intake is recorded'
+$custodyId = $intake.Data.data.id
+Assert-Equal 'Intake' $intake.Data.data.direction 'the intake keeps the contract direction word'
+Assert-Equal 'Farida Begum' $intake.Data.data.recordedBy 'the intake names the recorder by display name'
+
+$reconcile = Invoke-Api -Method POST -Path "/api/custody/$custodyId/reconcile" -Token $admin -Body @{
+    reconciledCount = 4
+    requestId = [guid]::NewGuid().ToString()
+    remarks = 'One file short at counting.'
+}
+Assert-Equal 200 $reconcile.Status 'the intake is reconciled'
+Assert-Equal 4 $reconcile.Data.data.reconciledCount 'the counted total is stored'
+
+$return = Invoke-Api -Method POST -Path '/api/custody' -Token $admin -Body @{
+    direction = 'Return'; department = 'Audit'; fileCount = 4; batchRef = 'DIG-SMOKE'
+}
+Assert-Equal 200 $return.Status 'a return is recorded'
+$returnId = $return.Data.data.id
+
+$returnCount = Invoke-Api -Method POST -Path "/api/custody/$returnId/reconcile" -Token $admin -Body @{
+    reconciledCount = 4
+    requestId = [guid]::NewGuid().ToString()
+}
+Assert-Equal 400 $returnCount.Status 'a return cannot be reconciled'
+
+$signOff = Invoke-Api -Method POST -Path "/api/custody/$returnId/sign-off" -Token $admin -Body @{
+    signedOffBy = 'Audit Officer'
+}
+Assert-Equal 200 $signOff.Status 'the return is signed off'
+Assert-Equal 'Audit Officer' $signOff.Data.data.signedOffBy 'the sign-off names the signer'
+Assert-True ($null -ne $signOff.Data.data.signedOffAt) 'the sign-off stamps a time'
+
+$reSign = Invoke-Api -Method POST -Path "/api/custody/$returnId/sign-off" -Token $admin -Body @{ }
+Assert-Equal 400 $reSign.Status 'a signed-off event cannot be signed off twice'
+
+$intakeSign = Invoke-Api -Method POST -Path "/api/custody/$custodyId/sign-off" -Token $admin -Body @{ }
+Assert-Equal 200 $intakeSign.Status 'a reconciled intake can be signed off'
+Assert-Equal 'Farida Begum' $intakeSign.Data.data.signedOffBy 'a blank sign-off defaults to the current user'
+
+$reCount = Invoke-Api -Method POST -Path "/api/custody/$custodyId/reconcile" -Token $admin -Body @{
+    reconciledCount = 5
+    requestId = [guid]::NewGuid().ToString()
+}
+Assert-Equal 400 $reCount.Status 'a signed-off event can no longer be changed'
+
+$filtered = Invoke-Api -Path '/api/custody?direction=Intake&search=SMOKE' -Token $admin
+Assert-Equal 200 $filtered.Status 'the register filters by direction and text'
+Assert-True ($filtered.Data.data.items.Count -ge 1) 'the smoke-test intake appears in the filtered register'
+
+# ============================================================ departments
+Write-Step 'Managed departments (round 3)'
+$departments = Invoke-Api -Path '/api/departments' -Token $admin
+Assert-Equal 200 $departments.Status 'GET /api/departments responds'
+Assert-True ($departments.Data.data.Count -ge 8) 'the seeded department list is present'
+Assert-True (@($departments.Data.data | Where-Object { $_.name -eq 'Revenue' }).Count -eq 1) 'Revenue is in the list with its code'
+
+$empDepartments = Invoke-Api -Path '/api/departments' -Token $employeeToken
+Assert-Equal 403 $empDepartments.Status 'department reads require employees.view'
+$opCreateDept = Invoke-Api -Method POST -Path '/api/departments' -Token $operatorToken -Body @{
+    name = 'Zonal Audit'; code = 'ZA'
+}
+Assert-Equal 403 $opCreateDept.Status 'an operator cannot add departments'
+
+$newDept = Invoke-Api -Method POST -Path '/api/departments' -Token $admin -Body @{
+    name = 'Smoke Department'; code = 'SMK'; remarks = 'harness row'
+}
+Assert-Equal 200 $newDept.Status 'an admin adds a department'
+$dupDept = Invoke-Api -Method POST -Path '/api/departments' -Token $admin -Body @{
+    name = 'Smoke Department'; code = 'OTHER'
+}
+Assert-Equal 400 $dupDept.Status 'a duplicate department name is refused'
+$dupCode = Invoke-Api -Method POST -Path '/api/departments' -Token $admin -Body @{
+    name = 'Another Name'; code = 'SMK'
+}
+Assert-Equal 400 $dupCode.Status 'a duplicate department code is refused'
+
+$renamedDept = Invoke-Api -Method PUT -Path "/api/departments/$($newDept.Data.data.id)" -Token $admin -Body @{
+    name = 'Smoke Department Renamed'; code = 'SMK'
+}
+Assert-Equal 200 $renamedDept.Status 'an admin renames the department'
+Assert-Equal 'Smoke Department Renamed' $renamedDept.Data.data.name 'the rename round-trips'
+
+# Deleting a department employees still use is refused; the smoke row is unused.
+$inUse = ($departments.Data.data | Where-Object { $_.employeeCount -gt 0 } | Select-Object -First 1)
+if ($inUse) {
+    $refusedDelete = Invoke-Api -Method DELETE -Path "/api/departments/$($inUse.id)" -Token $admin
+    Assert-Equal 400 $refusedDelete.Status 'a department with employees cannot be deleted'
+}
+$deletedDept = Invoke-Api -Method DELETE -Path "/api/departments/$($newDept.Data.data.id)" -Token $admin
+Assert-Equal 200 $deletedDept.Status 'an unused department can be deleted'
+
+# ============================================================ custody returns
+Write-Step 'Custody returns against an intake batch (round 3)'
+$returnIntake = Invoke-Api -Method POST -Path '/api/custody' -Token $admin -Body @{
+    direction = 'Intake'; department = 'Revenue'; fileCount = 10
+    batchRef = 'SMOKE-RETURNS'; vendor = 'ScanServe'
+}
+Assert-Equal 200 $returnIntake.Status 'a 10-file intake is recorded'
+$returnIntakeId = $returnIntake.Data.data.id
+
+$partial = Invoke-Api -Method POST -Path "/api/custody/$returnIntakeId/return" -Token $admin -Body @{
+    fileCount = 6; remarks = 'first half back'; requestId = [guid]::NewGuid()
+}
+Assert-Equal 200 $partial.Status 'a partial return of 6 of 10 is recorded'
+Assert-Equal 'Return' $partial.Data.data.direction 'the return row carries the Return direction'
+Assert-True ($null -ne $partial.Data.data.sourceCustodyId) 'the return is linked to its intake'
+
+$over = Invoke-Api -Method POST -Path "/api/custody/$returnIntakeId/return" -Token $admin -Body @{
+    fileCount = 5; requestId = [guid]::NewGuid()
+}
+Assert-Equal 400 $over.Status 'returning more than the remaining 4 is refused'
+
+$rest = Invoke-Api -Method POST -Path "/api/custody/$returnIntakeId/return" -Token $admin -Body @{
+    fileCount = 4; remarks = 'rest back'; requestId = [guid]::NewGuid()
+}
+Assert-Equal 200 $rest.Status 'the remaining 4 are returned'
+
+$none = Invoke-Api -Method POST -Path "/api/custody/$returnIntakeId/return" -Token $admin -Body @{
+    fileCount = 1; requestId = [guid]::NewGuid()
+}
+Assert-Equal 400 $none.Status 'a fully returned batch refuses another return'
+
+$afterReturns = Invoke-Api -Path "/api/custody?search=SMOKE-RETURNS" -Token $admin
+$intakeRow = @($afterReturns.Data.data.items | Where-Object { $_.id -eq $returnIntakeId })[0]
+Assert-Equal 10 $intakeRow.returnedCount 'the intake row reports 10 of 10 returned'
+$returnsList = Invoke-Api -Path "/api/custody/$returnIntakeId/returns" -Token $admin
+Assert-Equal 2 @($returnsList.Data.data).Count 'the batch lists its two return rows'
+
+# ============================================================ file views
+Write-Step 'File-view tracking (round 3)'
+$viewFile = Invoke-Api -Path "/api/files/$newFileId" -Token $admin
+Assert-Equal 200 $viewFile.Status 'opening the file detail responds'
+$viewFile2 = Invoke-Api -Path "/api/files/$newFileId" -Token $supervisorToken
+Assert-Equal 200 $viewFile2.Status 'a second viewer opens the same file'
+
+$empViews = Invoke-Api -Path '/api/audit/file-views' -Token $employeeToken
+Assert-Equal 403 $empViews.Status 'an employee cannot read the file-view trail'
+$views = Invoke-Api -Path '/api/audit/file-views' -Token $admin
+Assert-Equal 200 $views.Status 'the admin reads the file-view trail'
+$viewRows = @($views.Data.data.entries | Where-Object { $_.entityId -eq "$newFileId" })
+Assert-True ($viewRows.Count -ge 2) 'both opens of the file are on the trail'
+
+# The permission is a matrix cell: grant it to Supervisor and it works at once.
+$grantViews = Invoke-Api -Method PUT -Path '/api/permissions/Supervisor/audit.fileViews' -Token $admin -Body @{ granted = $true }
+Assert-Equal 200 $grantViews.Status 'audit.fileViews is granted to Supervisor'
+$supViews = Invoke-Api -Path '/api/audit/file-views' -Token $supervisorToken
+Assert-Equal 200 $supViews.Status 'the supervisor can now read the file-view trail'
+$revokeViews = Invoke-Api -Method PUT -Path '/api/permissions/Supervisor/audit.fileViews' -Token $admin -Body @{ granted = $false }
+Assert-Equal 200 $revokeViews.Status 'the grant is revoked again'
+$supViewsAfter = Invoke-Api -Path '/api/audit/file-views' -Token $supervisorToken
+Assert-Equal 403 $supViewsAfter.Status 'the revoked grant is refused on the next request'
+
+# ============================================================ audit groups
+Write-Step 'Audit trail groups (round 3)'
+$groupDocuments = Invoke-Api -Path '/api/audit?group=documents' -Token $admin
+Assert-Equal 200 $groupDocuments.Status 'the documents group responds'
+$documentEntities = @($groupDocuments.Data.data.entries | Select-Object -ExpandProperty entity -Unique)
+Assert-True ($documentEntities.Count -ge 1) 'the documents group has entries'
+foreach ($entity in $documentEntities) {
+    Assert-True (@('RecordFile','MapUpload','BulkImportJob','BarcodeJob','Department') -contains $entity) "documents group carries only registry entities ($entity)"
+}
+$groupDigitization = Invoke-Api -Path '/api/audit?group=digitization' -Token $admin
+Assert-Equal 200 $groupDigitization.Status 'the digitization group responds'
+$digitizationEntities = @($groupDigitization.Data.data.entries | Select-Object -ExpandProperty entity -Unique)
+foreach ($entity in $digitizationEntities) {
+    Assert-True (@('FileScanPage','CustodyEvent','DocumentDerivative') -contains $entity) "digitization group carries only scan-pipeline entities ($entity)"
+}
+$groupLogins = Invoke-Api -Path '/api/audit?group=logins-issues' -Token $admin
+Assert-Equal 200 $groupLogins.Status 'the logins-issues group responds'
+
+# ============================================================ studio permission
+Write-Step 'Scan studio permission (studio.use)'
+# The studio permission is granted to every role by default; an employee — who
+# never had digitization.upload — can now prepare pages.
+$empPage = Invoke-Api -Method POST -Path "/api/files/$newFileId/scans" -Token $employeeToken -Body @{
+    fileName = 'employee-studio-page.png'; pageNo = 81; documentSize = 'A4'
+}
+Assert-Equal 200 $empPage.Status 'an employee can add a studio page'
+$empWorkspace = Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin
+$empOrderRevision = $empWorkspace.Data.data[0].orderRevision
+$empReorder = Invoke-Api -Method PUT -Path "/api/files/$newFileId/scans/order" -Token $employeeToken -Body @{
+    scanIds = @($empWorkspace.Data.data | ForEach-Object { $_.id })
+    expectedOrderRevision = $empOrderRevision
+}
+Assert-Equal 200 $empReorder.Status 'an employee can save the studio order'
+
+# Revoke studio.use from Employee and the next request is refused.
+$revokeStudio = Invoke-Api -Method PUT -Path '/api/permissions/Employee/studio.use' -Token $admin -Body @{ granted = $false }
+Assert-Equal 200 $revokeStudio.Status 'studio.use is revoked from Employee'
+$empPageAfter = Invoke-Api -Method POST -Path "/api/files/$newFileId/scans" -Token $employeeToken -Body @{
+    fileName = 'employee-studio-page-2.png'; pageNo = 82; documentSize = 'A4'
+}
+Assert-Equal 403 $empPageAfter.Status 'the revoked studio permission is enforced at once'
+$restoreStudio = Invoke-Api -Method PUT -Path '/api/permissions/Employee/studio.use' -Token $admin -Body @{ granted = $true }
+Assert-Equal 200 $restoreStudio.Status 'studio.use is restored to Employee'
+
+# ============================================================ full-text search
+Write-Step 'Registry search + OCR text (§3.1)'
+# The seeded first under-digitization file carries OCR text containing
+# "record programme" — a token none of its own metadata fields hold.
+$ocrSearch = Invoke-Api -Path '/api/files?search=programme' -Token $admin
+Assert-Equal 200 $ocrSearch.Status 'the registry search responds'
+$ocrHits = @($ocrSearch.Data.data.items | Where-Object { $_.matchedVia -eq 'ocr' })
+Assert-True ($ocrHits.Count -ge 1) 'a file whose OCR text alone matches is returned and flagged matchedVia=ocr'
+$plainSearch = Invoke-Api -Path '/api/files?search=Revenue' -Token $admin
+Assert-Equal 200 $plainSearch.Status 'a metadata search still works alongside the OCR path'
+
+# ============================================================ scan studio
+Write-Step 'Scan studio + deliverable PDF (§3.4/§3.5)'
+$studioPage = Invoke-Api -Method POST -Path "/api/files/$newFileId/scans" -Token $admin -Body @{
+    fileName = 'studio-page.png'; pageNo = 71; documentSize = 'A4'
+}
+Assert-Equal 200 $studioPage.Status 'a scan page row is created for the studio'
+$studioScanId = $studioPage.Data.data.id
+
+# Invoke-WebRequest on Windows PowerShell 5.1 cannot post a multipart form, so
+# the upload goes through curl.exe. A real 1x1 PNG decodes for every enhancer op.
+$studioPng = Join-Path $env:TEMP 'rr-smoke-studio.png'
+[IO.File]::WriteAllBytes($studioPng, [Convert]::FromBase64String(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='))
+$scanUploadResponse = Invoke-MultipartApi -Uri "$BaseUrl/api/scans/$studioScanId/document" `
+    -Token $admin -FilePath $studioPng -ContentType 'image/png'
+Assert-Equal 200 $scanUploadResponse.Status 'the studio page upload responds'
+$scanUpload = $scanUploadResponse.Data
+Assert-True ([bool]$scanUpload.success) 'the studio page image is attached'
+
+$worklistTerm = [uri]::EscapeDataString($scanUpload.data.fileNumber)
+$studioWorklist = Invoke-Api -Path "/api/digitization/progress?search=$worklistTerm" -Token $operatorToken
+Assert-Equal 200 $studioWorklist.Status 'the operator can load and search the worklist'
+$studioProgress = $studioWorklist.Data.data | Where-Object { $_.fileId -eq $newFileId } | Select-Object -First 1
+Assert-True ($null -ne $studioProgress -and $studioProgress.pagesTotal -gt 0) 'the worklist includes registered Studio pages'
+
+$studioWorkspace = Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin
+$studioOrderRevision = $studioWorkspace.Data.data[0].orderRevision
+$order = Invoke-Api -Method PUT -Path "/api/files/$newFileId/scans/order" -Token $admin -Body @{
+    scanIds = @($studioWorkspace.Data.data | ForEach-Object { $_.id })
+    expectedOrderRevision = $studioOrderRevision
+}
+Assert-Equal 200 $order.Status 'the composition order is saved'
+$foreignOrder = Invoke-Api -Method PUT -Path "/api/files/$newFileId/scans/order" -Token $admin -Body @{
+    scanIds = @(999999)
+    expectedOrderRevision = $studioOrderRevision
+}
+Assert-Equal 400 $foreignOrder.Status 'a scan id from another file is refused in the order'
+
+$sourceRevision = ($studioWorkspace.Data.data | Where-Object { $_.id -eq $studioScanId } | Select-Object -First 1).sourceRevision
+$rotate = Invoke-Api -Method POST -Path "/api/scans/$studioScanId/rotate" -Token $admin -Body @{
+    degrees = 90; expectedSourceRevision = $sourceRevision
+}
+Assert-Equal 200 $rotate.Status 'the page is rotated (processed copy, original kept)'
+Assert-True ($rotate.Data.data.enhancement -like 'rotated*') 'the rotation is labelled on the page'
+$badRotate = Invoke-Api -Method POST -Path "/api/scans/$studioScanId/rotate" -Token $admin -Body @{ degrees = 45 }
+Assert-Equal 400 $badRotate.Status 'only quarter-turn rotations are accepted'
+$deskew = Invoke-Api -Method POST -Path "/api/scans/$studioScanId/enhance" -Token $admin -Body @{
+    operation = 'deskew'; expectedSourceRevision = $rotate.Data.data.sourceRevision
+}
+Assert-Equal 200 $deskew.Status 'the deskew operation runs'
+$processed = curl.exe -s -o - -w "`n%{http_code}" "$BaseUrl/api/scans/$studioScanId/content?variant=processed" -H "Authorization: Bearer $admin"
+Assert-True ($processed -match '^200$' -or $processed -match "`n200$") 'the processed variant is served'
+$revert = Invoke-Api -Method DELETE -Path "/api/scans/$studioScanId/enhancement?expectedSourceRevision=$([uri]::EscapeDataString($deskew.Data.data.sourceRevision))" -Token $admin
+Assert-Equal 200 $revert.Status 'the page reverts to its original scan'
+
+$ocrRun = Invoke-Api -Method POST -Path "/api/scans/$studioScanId/ocr" -Token $admin
+Assert-Equal 200 $ocrRun.Status 're-running OCR on a scan page responds'
+
+$ocrCorrectionPath = "/api/scans/$studioScanId/ocr/text"
+$currentStudioPage = (Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin).Data.data |
+    Where-Object { $_.id -eq $studioScanId } | Select-Object -First 1
+$unauthorizedCorrection = Invoke-Api -Method PUT -Path $ocrCorrectionPath -Token $employeeToken -Body @{
+    text = 'Employee text attempt'
+}
+Assert-Equal 403 $unauthorizedCorrection.Status 'the OCR text editor enforces upload permission'
+$corrected = Invoke-Api -Method PUT -Path $ocrCorrectionPath -Token $admin -Body @{
+    text = 'Corrected Studio OCR text'
+    expectedRevision = $currentStudioPage.ocrRevision
+    expectedSourceRevision = $currentStudioPage.sourceRevision
+}
+Assert-Equal 200 $corrected.Status 'Studio OCR correction saves through the API'
+$savedStudioRows = Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin
+$savedStudioPage = $savedStudioRows.Data.data | Where-Object { $_.id -eq $studioScanId } | Select-Object -First 1
+Assert-Equal 'Corrected Studio OCR text' $savedStudioPage.ocrText 'the saved correction is returned after reload'
+
+$approvePage = Invoke-Api -Method POST -Path "/api/scans/$studioScanId/review" -Token $admin -Body @{
+    decision = 'Approved'; note = 'Studio smoke test page'
+    expectedWorkspaceRevision = (Invoke-Api -Path "/api/files/$newFileId/scans" -Token $admin).Data.data[0].workspaceRevision
+}
+Assert-Equal 200 $approvePage.Status 'the studio page is approved'
+
+$noPdf = Invoke-Api -Method POST -Path "/api/files/999999/pdf" -Token $admin -Body @{ }
+Assert-Equal 400 $noPdf.Status 'building a deliverable for an unknown file is refused'
+$pdf = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf" -Token $admin -Body @{ }
+Assert-Equal 200 $pdf.Status 'the deliverable PDF is built from the approved pages'
+Assert-True ($pdf.Data.data.pageCount -ge 1) 'the deliverable reports its page count'
+$pdfList = Invoke-Api -Path "/api/files/$newFileId/pdf" -Token $admin
+Assert-True (@($pdfList.Data.data).Count -ge 1) 'the deliverable is listed on the file'
+$pdfId = $pdf.Data.data.id
+$pdfBytes = curl.exe -s "$BaseUrl/api/files/$newFileId/pdf/$pdfId/content" -H "Authorization: Bearer $admin"
+Assert-True ($pdfBytes -like '*%PDF*') 'the deliverable downloads as real PDF bytes'
+
+# ====================================================== deliverable review (round 4)
+Write-Step 'Deliverable PDF review (round 4)'
+Assert-Equal 'Pending approval' $pdf.Data.data.status 'a fresh build awaits reviewer approval'
+Assert-True (-not $pdf.Data.data.reviewedBy) 'an unreviewed build has no reviewer yet'
+
+$missingReviewStatus = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
+    decision = 'Approved'
+}
+Assert-Equal 400 $missingReviewStatus.Status 'a review without the observed status is refused'
+
+$empReview = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $employeeToken -Body @{
+    decision = 'Approved'; expectedStatus = 'Pending approval'
+}
+Assert-Equal 403 $empReview.Status 'an employee cannot review a deliverable'
+
+$badDecision = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
+    decision = 'Maybe'; expectedStatus = 'Pending approval'
+}
+Assert-Equal 400 $badDecision.Status 'an unknown review decision is refused'
+
+$rejectNoReason = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
+    decision = 'Rejected'; expectedStatus = 'Pending approval'
+}
+Assert-Equal 400 $rejectNoReason.Status 'a rejection without a reason is refused'
+
+$reject = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
+    decision = 'Rejected'; note = 'Smoke test: page order needs a fix'; expectedStatus = 'Pending approval'
+}
+Assert-Equal 200 $reject.Status 'a reviewer can reject a build with a reason'
+Assert-Equal 'Rejected' $reject.Data.data.status 'the rejected build carries its status'
+Assert-True ([bool]$reject.Data.data.reviewedBy) 'the rejection records the reviewer'
+Assert-Equal 'Smoke test: page order needs a fix' $reject.Data.data.reviewNote 'the rejection keeps the reason'
+
+$reReview = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
+    decision = 'Approved'; expectedStatus = 'Rejected'
+}
+Assert-Equal 409 $reReview.Status 'an already reviewed build cannot be reviewed again'
+
+$staleReview = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$pdfId/review" -Token $admin -Body @{
+    decision = 'Approved'; expectedStatus = 'Pending approval'
+}
+Assert-Equal 409 $staleReview.Status 'a review based on a stale pending status conflicts'
+Assert-Equal 'Rejected' $staleReview.Data.data.currentStatus 'the review conflict reports the current status'
+Assert-Equal 'expectedStatus' $staleReview.Data.errors[0].field 'the review conflict identifies its stale precondition'
+
+$rebuild = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf" -Token $admin -Body @{ }
+Assert-Equal 200 $rebuild.Status 'the deliverable can be rebuilt after a rejection'
+$approve = Invoke-Api -Method POST -Path "/api/files/$newFileId/pdf/$($rebuild.Data.data.id)/review" -Token $admin -Body @{
+    decision = 'Approved'; expectedStatus = 'Pending approval'
+}
+Assert-Equal 200 $approve.Status 'the fixed build is approved'
+Assert-Equal 'Approved' $approve.Data.data.status 'the approved build is the deliverable'
+
+$history = Invoke-Api -Path "/api/files/$newFileId/pdf" -Token $admin
+Assert-True (@($history.Data.data).Count -ge 2) 'every build stays in the history'
+Assert-Equal 'Approved' @($history.Data.data)[0].status 'the history lists the newest build first'
+$foreignReview = Invoke-Api -Method POST -Path "/api/files/999999/pdf/$pdfId/review" -Token $admin -Body @{
+    decision = 'Approved'; expectedStatus = 'Pending approval'
+}
+Assert-Equal 404 $foreignReview.Status 'a derivative from another file is not reviewable here'
+
+# ====================================================== split audit groups (round 4)
+Write-Step 'Split audit groups (round 4)'
+$logins = Invoke-Api -Path '/api/audit?group=logins&limit=50' -Token $admin
+Assert-Equal 200 $logins.Status 'the logins group is readable'
+Assert-True (@($logins.Data.data).Count -ge 1) 'the logins group has entries'
+$loginsEntities = @($logins.Data.data.entries | ForEach-Object { $_.entity } | Sort-Object -Unique)
+Assert-True ($loginsEntities.Count -eq 1 -and $loginsEntities[0] -eq 'Session') 'the logins group carries session entities only'
+
+$issues = Invoke-Api -Path '/api/audit?group=issues&limit=200' -Token $admin
+Assert-Equal 200 $issues.Status 'the issues group is readable'
+Assert-True (@($issues.Data.data).Count -ge 1) 'the issues group has entries'
+$issuesEntities = @($issues.Data.data | ForEach-Object { $_.entity } | Sort-Object -Unique)
+Assert-True (($issuesEntities | Where-Object { $_ -notin @('IssueRecord', 'MovementEvent') }).Count -eq 0) 'the issues group carries the issue / movement trail only'
+
+# ============================================================ restore switches
+Write-Step 'Feature groups restored to the seeded profile'
+$restore = Invoke-Api -Method PUT -Path '/api/config/features' -Token $admin -Body @{
+    features = $initialGroups
+}
+Assert-Equal 200 $restore.Status 'the seeded feature state is restored after the run'
 
 # ============================================================ summary
 Write-Host "`n================================" -ForegroundColor Cyan

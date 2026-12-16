@@ -5,22 +5,45 @@ record-room app; the frontend (`../record-room-frontend/`) is its only client.
 
 ## Running it
 
-Requires .NET 10 SDK and a reachable SQL Server (Express is fine). Default
-connection string targets `localhost` with Windows integrated security and
-creates the `RecordRoom` database on first run.
+Requires .NET 10 SDK and a reachable SQL Server (Express is fine). The
+development connection string targets `127.0.0.1` with Windows integrated
+security and creates the `RecordRoom` database on first run.
 
 ```bash
-cd src/RecordRoom.Api
+cd dotnet-api/src/RecordRoom.Api
+ASPNETCORE_ENVIRONMENT=Development App__DemoMode=true dotnet run --urls http://localhost:5199
+```
+
+In PowerShell, set the same options before running:
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
+$env:App__DemoMode = 'true'
 dotnet run --urls http://localhost:5199
 ```
 
-On startup the API applies EF migrations and, if the registry is empty, seeds
-the demo dataset (3 rooms, 14 files, 3 batches, 4 receipts, 8 employees,
-5 logins). Swagger is at `/swagger`, health at `/api/health`.
+Run the commands from the repository root. Demo registry data is seeded only
+when `App:DemoMode=true` and the registry is empty. Demo accounts, PIN login,
+and OTP/recovery previews require both `ASPNETCORE_ENVIRONMENT=Development`
+and `App__DemoMode=true`; production does not create shared demo accounts.
+
+On startup the API applies EF migrations. With demo mode enabled, it seeds the
+demo registry when empty (3 rooms, 14 files, 3 batches, 4 receipts, 8
+employees); Development demo auth also creates the demo logins. Swagger is at
+`/swagger`, readiness at `/api/health`, and anonymous client configuration at
+`/api/config`.
 
 ### Demo logins
 
-All use the password `Demo@12345`.
+The seeded accounts below are available only when the API runs in `Development`
+with `App:DemoMode=true`. Production does not seed built-in accounts, and the
+demo password is rejected there. For a production database with no users or
+business records (seeded settings and permission rows are allowed),
+set `BootstrapAdmin__UserName`, `BootstrapAdmin__DisplayName`, and a unique
+`BootstrapAdmin__Password` (at least 12 characters) for the first startup, then
+remove those values. This one-time bootstrap does not replace or rotate an
+existing account. Rotate old shared demo credentials through normal account
+management.
 
 | User | Role | Notes |
 | --- | --- | --- |
@@ -30,8 +53,9 @@ All use the password `Demo@12345`.
 | `employee` | Employee | read-only registry and reports |
 | `deputy.ceo` | Supervisor | deactivated, to exercise the refusal path |
 
-Mobile sign-in accepts PIN `1234`. OTP sign-in issues a code that is logged
-server-side and never returned over HTTP.
+In the explicit Development demo, mobile sign-in accepts PIN `1234`. OTP and
+recovery code previews are also demo-only; production disables these flows until
+an approved delivery path is configured.
 
 ## Tests
 
@@ -43,6 +67,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-api.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-api.ps1 -BaseUrl http://localhost:5199
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-api.ps1 -SkipDestructive   # read-only pass
 ```
+
+The `[CI]` GitHub Actions lane also runs the frontend's required live API
+contract against a fresh SQL Server service container. It builds and starts the
+API with migrations and demo seeding enabled, waits for `/api/health`, then
+runs `pnpm run test:api-contract:required`. That command refuses to skip when
+the API is unavailable. The ordinary frontend `pnpm test` suite remains
+offline and uses the in-memory adapter; its explicit skip behavior does not
+count as this live check.
 
 ## Production deploy
 
@@ -57,6 +89,79 @@ exists (the deploy script creates it).
 validation, multi-file issue with a partial return, audit and movement trails,
 digitization versioning, bulk classification, barcodes, reports, dashboard
 aggregates and role-based access control.
+
+### Linux / Ubuntu VPS Deployment & OCR Dependencies
+
+The OCR path is platform-neutral: it shells out to the `tesseract` CLI with the same arguments on Windows and Linux (`tesseract <page.png> stdout -l hin+eng --psm 3`, with `--tessdata-dir` added when resolved). On Windows, it auto-detects `C:\Program Files\Tesseract-OCR\tesseract.exe` if not on PATH. On Ubuntu/Debian, `apt` packages provide the CLI and optional system models.
+
+#### 1. System packages (Ubuntu / Debian VPS)
+
+```bash
+sudo apt-get update
+# Tesseract CLI + Hindi and English language models
+sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin
+
+# Deliverable PDF builder (QuestPDF/Skia): font config + fonts (including Devanagari for Hindi text)
+sudo apt-get install -y libfontconfig1 fonts-dejavu-core fonts-noto-devanagari
+
+# Verify installation
+tesseract --version && tesseract --list-langs
+```
+
+> **Note on fonts**: QuestPDF uses system fonts (`UseSystemFonts = true`). On minimal Linux images without `libfontconfig1`, PDF composition degrades. For Hindi text in deliverable PDFs, `fonts-noto-devanagari` (or `fonts-lohit-deva`) ensures clean Devanagari rendering.
+
+#### 2. Models & tessdata lookup order
+
+The repository ships `dotnet-api/tessdata/` (`eng.traineddata` + `hin.traineddata`), which `RecordRoom.Api.csproj` copies directly into the publish output directory. The lookup order is:
+1. Configured path (`Ocr:TessDataPath`)
+2. App folder (`AppContext.BaseDirectory/tessdata`)
+3. Working directory (`./tessdata`, `./dotnet-api/tessdata`, `../../tessdata`)
+4. Binary directory (`<tesseract-bin-dir>/tessdata`)
+5. System locations (`/usr/share/tesseract-ocr/5/tessdata`, `/usr/share/tesseract-ocr/4.00/tessdata`, `/usr/share/tessdata`)
+
+If you want to use the system models instead of the bundled files:
+```bash
+# Check location:
+dpkg -L tesseract-ocr-hin | grep traineddata
+# Set in /etc/recordroom/recordroom.env or .env:
+Ocr__TessDataPath=/usr/share/tesseract-ocr/5/tessdata
+```
+
+#### 3. Native bits & container images
+
+- **OpenCV**: The csproj references `OpenCvSharp5.official.runtime.linux-x64` unconditionally; `OpenCvSharp5.runtime.win` is wrapped in `Condition="$([MSBuild]::IsOSPlatform('Windows'))"`. Linux publishes get their native binaries automatically.
+- **PDF rasterization**: `Docnet.Core` (PDFium) ships `linux-x64` native binaries.
+- **Docker**: If containerizing `dotnet-api/`, include `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-hin`, `libfontconfig1`, `fonts-dejavu-core`, and `fonts-noto-devanagari` in the Dockerfile.
+
+#### 4. Production dependency verification
+
+Use the target operating system and deployment profile for this check. The
+API's `/api/health` endpoint returns only the aggregate `Healthy` or `Degraded`
+state. Server-side logs carry dependency categories for SQL connectivity and
+pending migrations, document-store writability, a connected persistent
+Hangfire worker, and availability of the selected OCR engine. Production
+returns HTTP `503` when one of those required dependencies is unavailable.
+`/api/config` is product configuration for clients; it is not the
+deployment-readiness endpoint.
+
+Follow [Production dependency verification](PRODUCTION-DEPENDENCY-CHECKLIST.md)
+for the required configuration, expected readiness response, and the native
+OCR/PDF smoke checks that readiness cannot perform.
+
+`/api/config` still reports the selected OCR engine's status. For Tesseract,
+the returned JSON includes an `ocr` block:
+```json
+{
+  "ocr": {
+    "enabled": true,
+    "available": true,
+    "engine": "tesseract",
+    "languages": "hin+eng",
+    "note": "Tesseract ready (hin+eng)."
+  }
+}
+```
+Setting `Ocr__Enabled=false` disables the entire OCR path if ever needed.
 
 ## Layout
 
@@ -106,8 +211,11 @@ the frontend contract uses (`"Partially returned"`, `"Under Digitization"`).
 in-memory cache is used and nothing else changes. A Redis fault mid-request is
 logged and served from memory rather than surfaced.
 
-**Hangfire is optional too.** In-memory storage by default so the app runs with
-no extra infrastructure. Set `Hangfire:Storage` to `SqlServer` to persist jobs.
+**Hangfire storage depends on the environment.** Development defaults to
+in-memory storage so the app runs without extra infrastructure. Production
+startup requires `Hangfire:Storage=SqlServer`; queued OCR and other background
+jobs must survive restarts. The SQL-backed worker is part of `/api/health`
+readiness.
 
 Two jobs are scheduled on startup, both UTC and both idempotent:
 
@@ -129,6 +237,9 @@ configuration, so a site can change the cadence without a rebuild.
 | `Jwt:ExpiryMinutes` | `120` | token lifetime |
 | `Database:MigrateOnStartup` | `true` | apply migrations on boot |
 | `Database:SeedOnStartup` | `true` | seed when the registry is empty |
+| `FileStorage:RootPath` | `App_Data/documents` (inside the API folder) | where uploaded scans, maps and studio-built PDFs live on disk; env `FileStorage__RootPath`. Relative → resolved against the API folder; absolute used as-is (`D:\RecordRoom\documents`). The effective path is logged as **`Document storage root`** at startup |
+| `FileStorage:MaxUploadBytes` | `50331648` (48 MiB, hard ceiling) | per-file upload limit; env `FileStorage__MaxUploadBytes` |
+| `Ocr:Enabled` | `true` | run the tesseract (hin+eng) pipeline on scan upload |
 | `Redis:ConnectionString` | empty | enables the Redis cache when set |
 | `Hangfire:Storage` | `InMemory` | or `SqlServer` |
 | `Hangfire:EnableScheduling` | `true` | register the recurring jobs on startup |
@@ -141,12 +252,48 @@ configuration, so a site can change the cadence without a rebuild.
 Migrations and the seeder never crash the process: a database that is not
 reachable yet is logged and reported by `/api/health` instead.
 
+### Files on disk, keys in the database
+
+The database never stores file paths. Every upload (scan page, map, record
+document) and every studio-built deliverable PDF is written under
+`FileStorage:RootPath` under a generated key (`<guid>.<ext>`); the tables carry
+only that `StorageKey` plus size / content type / SHA-256. Two consequences
+worth knowing:
+
+- moving the library is a folder copy plus one config change (`FileStorage__RootPath`)
+  — no database edit, because no row ever names a location;
+- a stored key is not a path, so nothing a client uploads can address a file
+  outside the root.
+
+Back up the database **and** the storage folder together: a row without its
+bytes shows an honest "no stored document" in the UI, and bytes without rows
+are unreachable.
+
+### OCR text is stored, not re-derived
+
+OCR results are persisted and reads never re-run recognition. The scan endpoint
+`POST /api/scans/{scanId}/ocr/jobs` accepts an exact source revision and
+variant, returns `202` with a job snapshot, and exposes the latest or exact job
+at `/api/scans/{scanId}/ocr/jobs/latest` and
+`/api/scans/{scanId}/ocr/jobs/{jobId}`. Attachment OCR uses the parallel
+`POST /api/files/{fileId}/documents/{documentId}/ocr/jobs` route, with matching
+latest and exact job reads. The synchronous `POST /api/scans/{scanId}/ocr` and
+the boolean attachment
+`POST /api/files/{fileId}/documents/{documentId}/ocr` route remains a
+compatibility endpoint; new clients should use the job routes. Saved text is
+returned by the source read routes and is used by search and Studio; the
+deliverable PDF snapshots it as an invisible text layer when built.
+
 ## Barcode switch and product config
 
 The product is a Document Management System; the record room (physical files, rooms, barcodes)
 is an additional section. `Features:BarcodeEnabled` turns the barcode part on or off (default on).
 
-`GET /api/config` (anonymous) returns `{ "appName": "Document Management System", "features": { "barcode": true } }`.
+`GET /api/config` is anonymous and returns the product name, feature flags,
+whether runtime feature settings are editable, demo-mode state, and OCR
+availability. The response follows `AppConfigDto` in
+`src/RecordRoom.Api/Application/Contracts/Dtos.cs`; it is not just the barcode
+flag.
 The frontend reads it at startup, so changing the setting needs no frontend rebuild.
 
 When it is **off**:
@@ -170,10 +317,15 @@ refused while the room has sections, almirahs or files. All three are audited an
 
 ## Real-time
 
-Hub at `/hubs/recordroom`. A client calls `Subscribe(channels)` with the
+The hub at `/hubs/recordroom` requires a signed-in session. A client calls `Subscribe(channels)` with the
 channels its view depends on (`files`, `locations`, `issues`, `movements`,
 `digitization`, `audit`, `dashboard`, `uploads`). Every connection joins
 `dashboard` automatically, so the stat cards stay live on every screen.
+
+Browser WebSocket and EventSource handshakes can carry the bearer token in the
+transport URL. The deployment script disables the Nginx access log for
+`/hubs/` to keep those URLs out of logs. Apply the same rule when configuring
+another reverse proxy.
 
 A write publishes `notification` to its channel and to `dashboard`, after
 clearing the cached aggregates so a client that refetches on the notification

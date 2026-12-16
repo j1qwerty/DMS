@@ -4,17 +4,21 @@ import { AppShell } from './layouts/AppShell';
 import { ToastHost } from './components/ui/Toasts';
 import { AdminLayout } from './admin/AdminLayout';
 import { RequireAuth, RequirePermission } from './layouts/RouteGuards';
-import { DashboardPage } from './pages/DashboardPage';
+// Overview is hidden for this deployment (round 6); the dashboard code stays for when it returns.
+// import { DashboardPage } from './pages/DashboardPage';
 import { LoginPage } from './pages/LoginPage';
 import { RequireFeature } from './components/RequireFeature';
 import { loadRuntimeFeatures } from './lib/features';
 import { apiBase } from './services/http/client';
+import { service } from './services';
+import { session } from './services/impl/session';
+import { realtime } from './services/realtime';
 
 /**
  * Routes are code-split so an operator opening the issue desk does not
  * download the location designer, the audit log or the barcode centre. The
- * dashboard and the login screen stay eager because they are the two entry
- * points a signed-out or landing user hits first.
+ * Login stays eager as the signed-out entry point. The overview/dashboard route
+ * is intentionally hidden in this deployment; `/` redirects to the registry.
  */
 
 const SearchPage = lazy(() =>
@@ -25,18 +29,14 @@ const RoomDetailPage = lazy(() =>
   import('./pages/RoomDetailPage').then((m) => ({ default: m.RoomDetailPage })),
 );
 const FilesPage = lazy(() => import('./pages/FilesPage').then((m) => ({ default: m.FilesPage })));
-const FileViewerPage = lazy(() =>
-  import('./pages/FileViewerPage').then((m) => ({ default: m.FileViewerPage })),
-);
 const FileDetailPage = lazy(() =>
   import('./pages/FileDetailPage').then((m) => ({ default: m.FileDetailPage })),
 );
 const NewFilePage = lazy(() =>
   import('./pages/NewFilePage').then((m) => ({ default: m.NewFilePage })),
 );
-const IssuePage = lazy(() => import('./pages/IssuePage').then((m) => ({ default: m.IssuePage })));
-const ReturnPage = lazy(() =>
-  import('./pages/ReturnPage').then((m) => ({ default: m.ReturnPage })),
+const IssueReturnDeskPage = lazy(() =>
+  import('./pages/IssueReturnDeskPage').then((m) => ({ default: m.IssueReturnDeskPage })),
 );
 const MovementPage = lazy(() =>
   import('./pages/MovementPage').then((m) => ({ default: m.MovementPage })),
@@ -47,6 +47,12 @@ const BarcodesPage = lazy(() =>
 const ScanPage = lazy(() => import('./pages/ScanPage').then((m) => ({ default: m.ScanPage })));
 const DigitizationPage = lazy(() =>
   import('./pages/DigitizationPage').then((m) => ({ default: m.DigitizationPage })),
+);
+const ReviewPage = lazy(() =>
+  import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })),
+);
+const ReviewFilePage = lazy(() =>
+  import('./pages/ReviewFilePage').then((m) => ({ default: m.ReviewFilePage })),
 );
 const ReportsPage = lazy(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
@@ -62,6 +68,9 @@ const UsersPage = lazy(() => import('./admin/UsersPage').then((m) => ({ default:
 const EmployeesPage = lazy(() =>
   import('./admin/EmployeesPage').then((m) => ({ default: m.EmployeesPage })),
 );
+const DepartmentsPage = lazy(() =>
+  import('./admin/DepartmentsPage').then((m) => ({ default: m.DepartmentsPage })),
+);
 const LocationsPage = lazy(() =>
   import('./admin/LocationsPage').then((m) => ({ default: m.LocationsPage })),
 );
@@ -72,11 +81,6 @@ const MapsPage = lazy(() => import('./admin/MapsPage').then((m) => ({ default: m
 const AuditPage = lazy(() => import('./admin/AuditPage').then((m) => ({ default: m.AuditPage })));
 
 /** Re-mounts the search page when the top-bar query changes so its input follows the URL. */
-function KeyedFilesPage() {
-  const [params] = useSearchParams();
-  return <FilesPage key={`${params.get('q') ?? ''}|${params.get('status') ?? ''}`} />;
-}
-
 function KeyedSearchPage() {
   const [params] = useSearchParams();
   return <SearchPage key={params.get('q') ?? ''} />;
@@ -103,10 +107,47 @@ const guarded = (
   </RequirePermission>
 );
 
+const guardedFeature = (
+  Page: ComponentType,
+  permission: Parameters<typeof RequirePermission>[0]['permission'],
+  feature: Parameters<typeof RequireFeature>[0]['feature'],
+) => (
+  <RequirePermission permission={permission}>
+    <RequireFeature feature={feature}>
+      <Page />
+    </RequireFeature>
+  </RequirePermission>
+);
+
 export function App() {
   // In http mode the API says which features are on; the build-time flag is the fallback.
   useEffect(() => {
-    if (import.meta.env.VITE_API_MODE === 'http') void loadRuntimeFeatures(apiBase());
+    if (import.meta.env.VITE_API_MODE !== 'http') return;
+    const refresh = () => {
+      void loadRuntimeFeatures(apiBase());
+      if (session.get()) void service.auth.refreshCapabilities();
+    };
+    refresh();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const refreshForTokenChange = () => {
+      if (session.get()) void service.auth.refreshCapabilities();
+    };
+    const unsubscribePermissionsChanged = realtime.onPermissionsChanged(() => {
+      if (session.get()) void service.auth.refreshCapabilities();
+    });
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('rr-auth-token-change', refreshForTokenChange);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      unsubscribePermissionsChanged();
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('rr-auth-token-change', refreshForTokenChange);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   }, []);
 
   return (
@@ -123,47 +164,118 @@ export function App() {
             }
           >
             <Route path="/" element={<Navigate to="/files" replace />} />
-            <Route path="/overview" element={<DashboardPage />} />
-            <Route path="/search" element={<KeyedSearchPage />} />
-            <Route path="/rooms" element={<RoomsPage />} />
-            <Route path="/rooms/:roomId" element={<RoomDetailPage />} />
-            <Route path="/files" element={<KeyedFilesPage />} />
+            {/* <Route path="/overview" element={<DashboardPage />} /> — Overview hidden (round 6). */}
+            <Route path="/search" element={guarded(KeyedSearchPage, 'files.view')} />
+            <Route
+              path="/rooms"
+              element={guardedFeature(RoomsPage, 'locations.view', 'recordRoom')}
+            />
+            <Route
+              path="/rooms/:roomId"
+              element={guardedFeature(RoomDetailPage, 'locations.view', 'recordRoom')}
+            />
+            <Route path="/files" element={guarded(FilesPage, 'files.view')} />
             <Route path="/files/new" element={guarded(NewFilePage, 'files.create')} />
-            <Route path="/files/:fileId" element={<FileDetailPage />} />
-            <Route path="/files/:fileId/scan" element={<FileViewerPage />} />
-            <Route path="/files/:fileId/map" element={<FileViewerPage />} />
-            <Route path="/maps" element={guarded(MapsPage, 'files.view')} />
-            <Route path="/issue" element={<IssuePage />} />
-            <Route path="/return" element={<ReturnPage />} />
-            <Route path="/movement" element={<MovementPage />} />
+            <Route path="/files/:fileId" element={guarded(FileDetailPage, 'files.view')} />
+            <Route path="/files/:fileId/details" element={guarded(FileDetailPage, 'files.view')} />
+            <Route path="/files/:fileId/scan" element={guarded(FileDetailPage, 'files.view')} />
+            <Route path="/files/:fileId/preview" element={guarded(FileDetailPage, 'files.view')} />
+            <Route path="/files/:fileId/ocr" element={guarded(FileDetailPage, 'files.view')} />
+            <Route
+              path="/files/:fileId/studio"
+              element={
+                <RequirePermission permission="files.view">
+                  <RequirePermission permission="studio.use">
+                    <FileDetailPage />
+                  </RequirePermission>
+                </RequirePermission>
+              }
+            />
+            <Route
+              path="/files/:fileId/map"
+              element={
+                <RequirePermission permission="files.view">
+                  <RequireFeature feature="maps" disabledContent={<FileDetailPage />}>
+                    <FileDetailPage />
+                  </RequireFeature>
+                </RequirePermission>
+              }
+            />
+            <Route
+              path="/maps"
+              element={guardedFeature(MapsPage, 'files.view', 'maps')}
+            />
+            {/* Round 6: one desk — the receipt log on the page, issue/return sections expand on demand. */}
+            <Route
+              path="/issue"
+              element={
+                <RequirePermission anyOf={['issue.issue', 'issue.return']}>
+                  <IssueReturnDeskPage />
+                </RequirePermission>
+              }
+            />
+            <Route
+              path="/return"
+              element={
+                <RequirePermission permission="issue.return">
+                  <IssueReturnDeskPage initialSection="return" />
+                </RequirePermission>
+              }
+            />
+            <Route
+              path="/movement"
+              element={
+                <RequirePermission anyOf={['issue.issue', 'issue.return']}>
+                  <MovementPage />
+                </RequirePermission>
+              }
+            />
             <Route
               path="/barcodes"
               element={
-                <RequireFeature feature="barcode">
-                  <BarcodesPage />
-                </RequireFeature>
+                <RequirePermission anyOf={['barcodes.print', 'files.view']}>
+                  <RequireFeature feature="barcode">
+                    <BarcodesPage />
+                  </RequireFeature>
+                </RequirePermission>
               }
             />
             <Route
               path="/scan"
+              element={guardedFeature(ScanPage, 'digitization.upload', 'barcode')}
+            />
+            <Route path="/digitization" element={guarded(DigitizationPage, 'digitization.view')} />
+            {/* The register moved under Digitization as a tab; old links follow. */}
+            <Route path="/custody" element={<Navigate to="/digitization?tab=custody" replace />} />
+            {/* Round 5: the scan review queue is its own Review section; one
+                file's decisions get their own page (not a modal). */}
+            <Route path="/review" element={guarded(ReviewPage, 'digitization.view')} />
+            <Route path="/review/:fileId" element={guarded(ReviewFilePage, 'digitization.view')} />
+            <Route path="/reports" element={guarded(ReportsPage, 'reports.view')} />
+            <Route
+              path="/support"
               element={
-                <RequireFeature feature="barcode">
-                  <ScanPage />
+                <RequireFeature feature="support">
+                  <SupportPage />
                 </RequireFeature>
               }
             />
-            <Route path="/digitization" element={<DigitizationPage />} />
-            <Route path="/reports" element={<ReportsPage />} />
-            <Route path="/support" element={<SupportPage />} />
             <Route path="/settings" element={<SettingsPage />} />
 
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={guarded(UsersPage, 'users.view')} />
               <Route path="users" element={guarded(UsersPage, 'users.view')} />
               <Route path="employees" element={guarded(EmployeesPage, 'employees.view')} />
-              <Route path="locations" element={guarded(LocationsPage, 'locations.view')} />
+              <Route path="departments" element={guarded(DepartmentsPage, 'employees.view')} />
+              <Route
+                path="locations"
+                element={guardedFeature(LocationsPage, 'locations.view', 'recordRoom')}
+              />
               <Route path="bulk-import" element={guarded(BulkImportPage, 'files.bulkImport')} />
-              <Route path="maps" element={guarded(MapsPage, 'files.view')} />
+              <Route
+                path="maps"
+                element={guardedFeature(MapsPage, 'files.view', 'maps')}
+              />
               <Route path="audit" element={guarded(AuditPage, 'audit.view')} />
             </Route>
 

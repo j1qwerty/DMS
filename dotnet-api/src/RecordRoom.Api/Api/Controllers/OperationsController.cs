@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
+using RecordRoom.Api.Infrastructure.Auth;
 
 namespace RecordRoom.Api.Api.Controllers;
 
@@ -13,20 +14,34 @@ namespace RecordRoom.Api.Api.Controllers;
 [Tags("Issues")]
 public class IssuesController(IIssuesService issues) : ControllerBase
 {
+    private static IResult IssueResult(Result<IssueDto> result)
+    {
+        if (result.IsSuccess) return Results.Ok(ApiResponse<IssueDto>.Ok(result.Value));
+
+        var isConflict = result.Errors.Any(error =>
+            error.Field is "issueConflict" or "returnConflict" or "issueRequestConflict");
+        var response = ApiResponse<IssueDto>.Fail(result.Errors);
+        return isConflict ? Results.Conflict(response) : Results.BadRequest(response);
+    }
+
     [HttpGet]
     public async Task<IResult> List(
         [FromQuery] string? status,
         [FromQuery] string? borrower,
+        [FromQuery] int? fileId,
         [FromQuery] bool? open,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
         CancellationToken ct = default) =>
         Results.Ok(ApiResponse<PagedResult<IssueDto>>.Ok(
-            await issues.ListAsync(status, borrower, open, page, pageSize, ct)));
+            await issues.ListAsync(status, borrower, fileId, open, page, pageSize, ct)));
 
     [HttpGet("borrowers")]
-    public async Task<IResult> Borrowers(CancellationToken ct) =>
-        Results.Ok(ApiResponse<BorrowerDto[]>.Ok(await issues.BorrowersAsync(ct)));
+    public async Task<IResult> Borrowers(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 25,
+        CancellationToken ct = default) =>
+        Results.Ok(ApiResponse<PagedResult<BorrowerDto>>.Ok(await issues.BorrowersAsync(page, pageSize, ct)));
 
     [HttpGet("overdue")]
     public async Task<IResult> Overdue(CancellationToken ct) =>
@@ -44,16 +59,16 @@ public class IssuesController(IIssuesService issues) : ControllerBase
     }
 
     /// <summary>Multi-file issue: several files against one receipt.</summary>
-    [Authorize(Roles = "Admin,Supervisor,Operator")]
+    [Authorize(Policy = "perm:issue.issue")]
     [HttpPost]
     public async Task<IResult> Issue(IssueInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await issues.IssueAsync(input, ct));
+        IssueResult(await issues.IssueAsync(input, ct));
 
     /// <summary>Partial return: the receipt settles when every line is back.</summary>
-    [Authorize(Roles = "Admin,Supervisor,Operator")]
+    [Authorize(Policy = "perm:issue.return")]
     [HttpPost("{id:long}/return")]
     public async Task<IResult> Return(long id, ReturnInput input, CancellationToken ct) =>
-        ApiResults.FromResult(await issues.ReturnAsync(id, input, ct));
+        IssueResult(await issues.ReturnAsync(id, input, ct));
 }
 
 [ApiController]
@@ -71,7 +86,18 @@ public class MovementsController(IReadService read) : ControllerBase
         CancellationToken ct = default) =>
         Results.Ok(ApiResponse<MovementDto[]>.Ok(await read.MovementsAsync(kind, search, limit, ct)));
 
+    [HttpGet("page")]
+    public async Task<IResult> Page(
+        [FromQuery] string? kind,
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default) =>
+        Results.Ok(ApiResponse<PagedResult<MovementDto>>.Ok(
+            await read.MovementsPageAsync(kind, search, page, pageSize, ct)));
+
     [HttpGet("file/{fileId:int}")]
+    [Authorize(Policy = "perm:files.view")]
     public async Task<IResult> ForFile(int fileId, CancellationToken ct) =>
         Results.Ok(ApiResponse<MovementDto[]>.Ok(await read.FileMovementsAsync(fileId, ct)));
 }
@@ -99,7 +125,7 @@ public class DashboardController(IReadService read) : ControllerBase
 /// </summary>
 [ApiController]
 [Route("api/audit")]
-[Authorize(Roles = "Admin,Supervisor")]
+[Authorize(Policy = "perm:audit.view")]
 [Produces("application/json")]
 [Tags("Audit")]
 public class AuditController(IReadService read) : ControllerBase
@@ -109,12 +135,26 @@ public class AuditController(IReadService read) : ControllerBase
         [FromQuery] string? action,
         [FromQuery] string? actor,
         [FromQuery] string? entity,
+        [FromQuery] string? group,
         [FromQuery] string? search,
         [FromQuery] int limit = 200,
         CancellationToken ct = default) =>
         Results.Ok(ApiResponse<object>.Ok(new
         {
-            entries = await read.AuditAsync(action, actor, entity, search, limit, ct),
+            entries = await read.AuditAsync(action, actor, entity, group, search, limit, ct),
+        }));
+
+    /// <summary>
+    /// The file-view trail: who opened which record, when. A separate
+    /// permission so the admin can hand just this view to a supervisor.
+    /// </summary>
+    [HttpGet("file-views")]
+    [Authorize(Policy = "perm:audit.fileViews")]
+    public async Task<IResult> FileViews(
+        [FromQuery] string? search, [FromQuery] int limit = 200, CancellationToken ct = default) =>
+        Results.Ok(ApiResponse<object>.Ok(new
+        {
+            entries = await read.FileViewsAsync(search, limit, ct),
         }));
 
     [HttpGet("login-history")]

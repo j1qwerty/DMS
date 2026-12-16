@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   ClockCounterClockwise,
@@ -8,15 +8,21 @@ import {
 } from '@phosphor-icons/react';
 import { Modal } from './ui/Modal';
 import { StatusBadge } from './ui/Flash';
-import { useQuery, useService } from '../hooks/useService';
-import { useFeatures } from '../lib/features';
+import { useQuery, useService, useSession } from '../hooks/useService';
+import { useFeatureLoadState, useFeatures } from '../lib/features';
+import {
+  isPaletteCommandAllowed,
+  visiblePaletteCommands,
+  type PaletteCommand,
+} from '../lib/paletteCommands';
 import {
   getRecentFiles,
   getRecentSearches,
   pushRecentSearch,
+  recentScope,
+  RECENT_PROFILE,
   type RecentFile,
 } from '../lib/recent';
-import type { Permission } from '../services/permissions';
 import type { RecordFile } from '../types';
 
 const EMPTY_PAGE = { items: [] as RecordFile[], total: 0, page: 1, pageSize: 8 };
@@ -24,31 +30,7 @@ const EMPTY_PAGE = { items: [] as RecordFile[], total: 0, page: 1, pageSize: 8 }
 type Item =
   | { key: string; kind: 'file'; file: RecordFile; context: string }
   | { key: string; kind: 'search'; term: string }
-  | { key: string; kind: 'nav'; label: string; to: string };
-
-/** Destinations the palette can jump to; filtered by role and features at render. */
-const COMMANDS: Array<{ label: string; to: string; permission?: Permission; feature?: 'barcode' }> =
-  [
-    { label: 'Registry', to: '/files' },
-    { label: 'Search the registry', to: '/search' },
-    { label: 'Overview dashboard', to: '/overview' },
-    { label: 'Issue desk', to: '/issue' },
-    { label: 'Return desk', to: '/return' },
-    { label: 'Movement log', to: '/movement' },
-    { label: 'Digitization queue', to: '/digitization' },
-    { label: 'Reports', to: '/reports' },
-    { label: 'Locations', to: '/rooms' },
-    { label: 'Barcodes', to: '/barcodes', feature: 'barcode' },
-    { label: 'Scan desk', to: '/scan', feature: 'barcode' },
-    { label: 'Maps', to: '/maps', permission: 'files.view' },
-    { label: 'Employees', to: '/admin/employees', permission: 'employees.view' },
-    { label: 'Locations designer', to: '/admin/locations', permission: 'locations.view' },
-    { label: 'Bulk import', to: '/admin/bulk-import', permission: 'files.bulkImport' },
-    { label: 'Logins', to: '/admin/users', permission: 'users.view' },
-    { label: 'Audit trail', to: '/admin/audit', permission: 'audit.view' },
-    { label: 'Settings', to: '/settings' },
-    { label: 'Support', to: '/support' },
-  ];
+  | { key: string; kind: 'nav'; command: PaletteCommand };
 
 /** Names every metadata field the query matched, so the row explains itself. */
 function matchContext(file: RecordFile, term: string): string {
@@ -75,8 +57,33 @@ function matchContext(file: RecordFile, term: string): string {
  */
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const service = useService();
-  const { barcode } = useFeatures();
+  const features = useFeatures();
+  const featureState = useFeatureLoadState();
+  const featuresReady = import.meta.env.VITE_API_MODE !== 'http' || featureState.status === 'ready';
+  const { allowed, capabilities, user } = useSession();
+  const capabilitiesReady =
+    import.meta.env.VITE_API_MODE !== 'http' ||
+    (!!user && capabilities.userId === user.id && capabilities.status === 'ready');
+  const canUseCommandPermission = useCallback(
+    (permission: Parameters<typeof allowed>[0]) => capabilitiesReady && allowed(permission),
+    [capabilitiesReady, allowed],
+  );
+  const canSearchFiles = allowed('files.view');
+  const accountId = user?.id;
+  const accountName = user?.userName;
+  const scope = useMemo(
+    () =>
+      recentScope(
+        accountId !== undefined && accountName !== undefined
+          ? { id: accountId, userName: accountName }
+          : null,
+        RECENT_PROFILE,
+      ),
+    [accountId, accountName],
+  );
   const [term, setTerm] = useState('');
   const [deferred, setDeferred] = useState('');
   const [active, setActive] = useState(0);
@@ -99,28 +106,37 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const searching = deferred.length >= 2;
   const { data: page } = useQuery(
     () =>
-      searching
+      searching && canSearchFiles
         ? service.files.list({ search: deferred, pageSize: 8 })
         : Promise.resolve(EMPTY_PAGE),
-    [deferred, searching],
+    [deferred, searching, canSearchFiles],
     EMPTY_PAGE,
   );
 
-  const recentFiles = useMemo(() => (open ? getRecentFiles() : []), [open]);
-  const recentSearches = useMemo(() => (open ? getRecentSearches() : []), [open]);
+  const recentFiles = useMemo(
+    () => (open && canSearchFiles ? getRecentFiles(scope) : []),
+    [open, scope, canSearchFiles],
+  );
+  const recentSearches = useMemo(
+    () => (open && canSearchFiles ? getRecentSearches(scope) : []),
+    [open, scope, canSearchFiles],
+  );
+  const commands = useMemo(
+    () =>
+      visiblePaletteCommands(
+        featuresReady ? features : { barcode: false, recordRoom: false, maps: false, support: false },
+        canUseCommandPermission,
+        searching ? deferred : '',
+      ).map((command) => ({
+        key: `nav:${command.to}`,
+        kind: 'nav' as const,
+        command,
+      })),
+    [features, featuresReady, canUseCommandPermission, deferred, searching],
+  );
 
   const items = useMemo<Item[]>(() => {
     const needle = deferred.toLowerCase();
-    const commands = COMMANDS.filter(
-      (command) =>
-        (!command.feature || (command.feature === 'barcode' && barcode)) &&
-        (!searching || command.label.toLowerCase().includes(needle)),
-    ).map((command) => ({
-      key: `nav:${command.to}`,
-      kind: 'nav' as const,
-      label: command.label,
-      to: command.to,
-    }));
     const files = page.items.map<Item>((file) => ({
       key: `file:${file.id}`,
       kind: 'file',
@@ -146,17 +162,26 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       context: 'Opened recently',
     }));
     return [...recents, ...searches, ...commands];
-  }, [page.items, recentSearches, recentFiles, deferred, searching, barcode]);
+  }, [page.items, recentSearches, recentFiles, deferred, searching, commands]);
 
   // Keep the highlight inside the list when results shrink under the cursor.
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
+
+  const openRegistrySearch = (search: string) => {
+    const params = location.pathname === '/files'
+      ? new URLSearchParams(searchParams)
+      : new URLSearchParams();
+    params.set('q', search);
+    params.delete('page');
+    navigate(`/files?${params.toString()}`);
+  };
 
   const run = (item: Item | undefined) => {
     if (!item) {
       // Nothing matched: the typed term still becomes a registry search.
       if (searching) {
-        pushRecentSearch(deferred);
-        navigate(`/files?q=${encodeURIComponent(deferred)}`);
+        pushRecentSearch(deferred, scope);
+        openRegistrySearch(deferred);
         onClose();
       }
       return;
@@ -164,10 +189,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     if (item.kind === 'file') {
       navigate(`/files/${item.file.id}`);
     } else if (item.kind === 'search') {
-      pushRecentSearch(item.term);
-      navigate(`/files?q=${encodeURIComponent(item.term)}`);
+      pushRecentSearch(item.term, scope);
+      openRegistrySearch(item.term);
     } else {
-      navigate(item.to);
+      const availableFeatures = featuresReady
+        ? features
+        : { barcode: false, recordRoom: false, maps: false, support: false };
+      if (!isPaletteCommandAllowed(item.command, availableFeatures, canUseCommandPermission)) return;
+      navigate(item.command.to);
     }
     onClose();
   };
@@ -201,7 +230,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs font-semibold text-accent">
-                  {barcode ? item.file.fileBarcode : item.file.fileNumber || item.file.rfId}
+                  {features.barcode
+                    ? item.file.fileBarcode
+                    : item.file.fileNumber || item.file.rfId}
                 </span>
                 <StatusBadge status={item.file.status} />
               </span>
@@ -219,7 +250,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         ) : (
           <button type="button" onClick={select} className={`${shell} ${tone}`}>
             <SquaresFour size={16} className="muted shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            <span className="min-w-0 flex-1 truncate">{item.command.label}</span>
             <span className="muted shrink-0 text-xs">Go to</span>
           </button>
         )}

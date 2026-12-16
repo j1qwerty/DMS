@@ -15,12 +15,15 @@ import {
   type IssueApi,
   type IssueInput,
   type IssueQuery,
+  type Page,
 } from '../contracts';
 import { newId, store, timestamp } from '../store';
 import type { IssueRecord, IssueStatus, RecordFile } from '../../types';
 import { log } from './audit';
 import { filesService } from './files';
 import { session } from './session';
+
+const issueCreateResults = new Map<string, { fingerprint: string; result: IssueRecord }>();
 
 const isOpen = (issue: IssueRecord) => issue.status !== 'Returned';
 
@@ -44,6 +47,13 @@ export const issuesService: IssueApi = {
     const filtered = state.issues.filter((issue) => {
       if (query.status && query.status !== 'All' && issue.status !== query.status) return false;
       if (query.open && !isOpen(issue)) return false;
+      if (
+        query.fileId &&
+        !issue.lines.some(
+          (line) => line.fileId === query.fileId && (!query.open || line.returnedAt === null),
+        )
+      )
+        return false;
       if (search) {
         const haystack =
           `${issue.borrowerName} ${issue.borrowerEmployeeCode} ${issue.receiptNumber} ${issue.purpose} ${issue.department} ${issue.lines
@@ -71,7 +81,7 @@ export const issuesService: IssueApi = {
     return store.getState().issues.find((issue) => issue.id === id) ?? null;
   },
 
-  async borrowers(): Promise<BorrowerRow[]> {
+  async borrowers(query = {}): Promise<Page<BorrowerRow>> {
     const rows: BorrowerRow[] = [];
     store
       .getState()
@@ -95,13 +105,39 @@ export const issuesService: IssueApi = {
           overdue: issue.status === 'Overdue',
         });
       });
-    return rows.sort((a, b) => {
+    const sorted = rows.sort((a, b) => {
       if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
-      return a.oldestDue.localeCompare(b.oldestDue);
+      return a.oldestDue.localeCompare(b.oldestDue) || a.employeeCode.localeCompare(b.employeeCode);
     });
+    const pageSize = Math.min(200, Math.max(1, query.pageSize ?? 25));
+    const page = Math.max(1, query.page ?? 1);
+    return {
+      items: sorted.slice((page - 1) * pageSize, page * pageSize),
+      total: sorted.length,
+      page,
+      pageSize,
+    };
   },
 
   async issueFiles(input: IssueInput) {
+    const operationKey = `${session.userName()}|${input.requestId}`;
+    const fingerprint = JSON.stringify({
+      borrowerType: input.borrowerType,
+      borrowerEmployeeCode: input.borrowerEmployeeCode,
+      borrowerName: input.borrowerName,
+      department: input.department,
+      purpose: input.purpose,
+      fileIds: input.fileIds,
+      dueAt: input.dueAt,
+      remark: input.remark,
+    });
+    const prior = issueCreateResults.get(operationKey);
+    if (prior) {
+      return prior.fingerprint === fingerprint
+        ? ok(structuredClone(prior.result))
+        : err('This issue request ID was already used with a different payload.', 'issueRequestConflict');
+    }
+    if (!input.requestId) return err('An issue request ID is required.', 'requestId');
     if (input.fileIds.length === 0) {
       return err('Scan at least one file before issuing.', 'fileIds');
     }
@@ -125,9 +161,18 @@ export const issuesService: IssueApi = {
     const present = targets as RecordFile[];
     const blocked = present.filter((file) => file.status !== 'Available');
     if (blocked.length > 0) {
+      const hasActiveIssue = store
+        .getState()
+        .issues.some((issue) =>
+          issue.lines.some(
+            (line) => line.returnedAt === null && blocked.some((file) => file.id === line.fileId),
+          ),
+        );
       return err(
-        `${blocked[0].fileBarcode} is ${blocked[0].status.toLowerCase()} and cannot be issued.`,
-        'fileIds',
+        hasActiveIssue
+          ? 'One or more files already have an active issue receipt.'
+          : `${blocked[0].fileBarcode} is ${blocked[0].status.toLowerCase()} and cannot be issued.`,
+        hasActiveIssue ? 'issueConflict' : 'fileIds',
       );
     }
 
@@ -195,11 +240,13 @@ export const issuesService: IssueApi = {
       });
     });
 
+    issueCreateResults.set(operationKey, { fingerprint, result: structuredClone(record) });
+
     return ok(record);
   },
 
   async returnFiles(issueId, fileIds, condition) {
-    const issue = await issuesService.get(issueId);
+    const issue = store.getState().issues.find((item) => item.id === issueId) ?? null;
     if (!issue) return err('Receipt not found.', 'issueId');
     if (!fileIds.length) return err('Select at least one file to return.', 'fileIds');
 
@@ -208,11 +255,18 @@ export const issuesService: IssueApi = {
     if (unknown.length > 0)
       return err('A selected file does not belong to this receipt.', 'fileIds');
 
+    const selected = new Set(fileIds);
+    const returningLines = issue.lines.filter(
+      (line) => selected.has(line.fileId) && line.returnedAt === null,
+    );
+    if (returningLines.length === 0) return ok(issue);
+
+    const returningIds = new Set(returningLines.map((line) => line.fileId));
     const now = timestamp();
     const updated: IssueRecord = {
       ...issue,
       lines: issue.lines.map((line) =>
-        fileIds.includes(line.fileId) ? { ...line, returnedAt: now } : line,
+        returningIds.has(line.fileId) ? { ...line, returnedAt: now } : line,
       ),
     };
     updated.status = deriveStatus(updated);
@@ -223,7 +277,7 @@ export const issuesService: IssueApi = {
       if (index < 0) return;
       draft.issues[index] = updated;
 
-      fileIds.forEach((fileId) => {
+      returningLines.forEach(({ fileId }) => {
         const fileIndex = draft.files.findIndex((item) => item.id === fileId);
         if (fileIndex < 0) return;
         const file = draft.files[fileIndex];
@@ -255,9 +309,9 @@ export const issuesService: IssueApi = {
         action: 'Return',
         entity: 'IssueRecord',
         entityId: issueId,
-        before: `status=${issue.status}, open=${issue.lines.filter((line) => !line.returnedAt).length}`,
+        before: `status=${issue.status}, open=${issue.lines.filter((line) => line.returnedAt === null).length}`,
         after: `status=${updated.status}, open=${updated.lines.filter((line) => !line.returnedAt).length}`,
-        summary: `${fileIds.length} file(s) returned against ${issue.receiptNumber}`,
+        summary: `${returningLines.length} file(s) returned against ${issue.receiptNumber}`,
       });
     });
 

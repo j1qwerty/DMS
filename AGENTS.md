@@ -12,7 +12,7 @@
 - Issue/return (single + multi-file): `application/controllers/Record.php`, `application/models/Record_model.php`
 - Location hierarchy room→section→almirah→shelf + active/inactive guards: `application/controllers/Store.php`, `application/models/Store_model.php`
 - Schema: `jhs_digitization-og-php-app/jhs_digitization_db (1).sql` (`file_tbl`, `issue_file_tbl`, `upload_file`, `room_tbl`, `section_tbl`, `almirah_tbl`, `shelf_tbl`, `activity_log_tbl`)
-- Full gap analysis: `docs/LEGACY-GAP-REPORT.md`
+- Current modern-app gap analysis: `docs/GAP-REPORT-FRONTEND.md` and `docs/GAP-REPORT-BACKEND.md`
 
 ## Ask-first rule
 
@@ -25,14 +25,18 @@ If an admin panel for contact/inquiry-type data was not explicitly requested, **
 - Requires Node.js 22+, pnpm 10.15.0: `corepack enable && corepack prepare pnpm@10.15.0 --activate`
 - `pnpm install`, `pnpm dev` (port 5173, `strictPort: true`)
 - All commands run from `record-room-frontend/`. pnpm is mandatory — no npm fallback locally.
-- Defaults to the in-memory adapter. To run against the API, copy `.env.example` to `.env.local` and set `VITE_API_MODE=http`.
+- `pnpm dev` talks to the real API: `.env.local` ships with `VITE_API_MODE=http` and
+  `VITE_API_BASE_URL=http://localhost:5199` (start the API first — see below). Delete the file or
+  set `local` there for the offline in-memory demo; the top bar shows which one is live (red dot =
+  demo, green dot = API). `pnpm test` pins `VITE_API_MODE=local` in `vitest.config.ts`, so the
+  suites never depend on a running backend.
 
 ## API setup (`dotnet-api/`)
 
 - Requires .NET 10 SDK and a reachable SQL Server. See `dotnet-api/README.md`.
 - `cd src/RecordRoom.Api && dotnet run --urls http://localhost:5199`
 - Applies EF migrations and seeds the demo dataset if the registry is empty.
-- Tests: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-api.ps1` (142 assertions, no browser). Plus `dotnet test` for the pure-logic unit tests.
+- Tests: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-api.ps1` (HTTP harness against SQL Server, no browser). Plus `dotnet test` for the unit tests **and the round-4 flow tests** (SQLite in-memory + a real document store directory — no SQL Server needed).
 
 ## Verify
 
@@ -49,7 +53,7 @@ pnpm build
 - `pnpm format <path>` formats one file/dir; bare `pnpm format` formats `src scripts docs public` + configs. Prettier: single-quote, semicolons, 100-col.
 - `pnpm test` = `vitest run` (node env); single test: `pnpm vitest run tests/utils.test.ts`. `pnpm clean` removes build output.
 - ESLint: `@typescript-eslint/no-explicit-any` is `error` — do not introduce `any`.
-- `tests/api-contract.test.ts` runs the frontend adapter against a live API and **skips itself when the API is not reachable**. Start the API first to get its 19 assertions.
+- `tests/api-contract.test.ts` defines 24 live API contract scenarios. They **skip with an explicit warning when the API is not reachable**, so an offline `pnpm test` pass does not mean the live contract was checked. Start the API and run `pnpm vitest run tests/api-contract.test.ts` from the frontend directory to execute those scenarios.
 
 ### API
 
@@ -77,6 +81,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-api.ps1
 
 1. Change the contract.
 2. Change both implementations in the same commit.
-3. `tests/api-contract.test.ts` and `dotnet-api/scripts/test-api.ps1` should both still pass.
+3. The frontend adapter contract scenarios (`pnpm vitest run tests/api-contract.test.ts`) and `dotnet-api/scripts/test-api.ps1` should both still pass when run against the configured API/database.
 
 Status strings cross the wire as words (`"Partially returned"`, `"Under Digitization"`), not enum names. `dotnet-api/src/RecordRoom.Api/Application/Display.cs` owns that mapping and must round-trip, since the UI filters by the same string it renders.

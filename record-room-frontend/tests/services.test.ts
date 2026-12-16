@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { store } from '../src/services/store';
+import { scansService } from '../src/services/impl/scans';
+import { filesService } from '../src/services/impl/files';
 import { service } from '../src/services';
 import type { FileCreateInput } from '../src/types';
 
@@ -49,6 +52,7 @@ const allShelves = async () => {
 
 const issue = (fileIds: string[], dueAt = '2030-01-01') =>
   service.issues.issueFiles({
+    requestId: crypto.randomUUID(),
     borrowerType: 'Employee',
     borrowerEmployeeCode: 'EMP0001',
     borrowerName: 'Ramesh Kumar',
@@ -234,6 +238,26 @@ describe('files.create', () => {
   });
 });
 
+describe('movements.page', () => {
+  it('returns a filtered total and only the requested stable newest-first page', async () => {
+    const all = await service.movements.list({ limit: 1_000 });
+    const matching = all.filter((event) => event.kind === 'Issue');
+    const first = await service.movements.page({ kind: 'Issue', page: 1, pageSize: 2 });
+    const second = await service.movements.page({ kind: 'Issue', page: 2, pageSize: 2 });
+
+    expect(first.total).toBe(matching.length);
+    expect(first.items).toEqual(matching.slice(0, 2));
+    expect(second.items).toEqual(matching.slice(2, 4));
+    expect(first.items.length).toBeLessThanOrEqual(2);
+  });
+
+  it('keeps list, file-specific reads, and recent helper returning arrays', async () => {
+    const latest = (await service.movements.list({ limit: 1 }))[0];
+    expect(Array.isArray(await service.movements.list({ fileId: latest.fileId }))).toBe(true);
+    expect(Array.isArray(await service.movements.recent(1))).toBe(true);
+  });
+});
+
 describe('issues.issueFiles', () => {
   const availableFiles = async (count: number) =>
     (await service.files.list({ status: 'Available', pageSize: 10 })).items.slice(0, count);
@@ -271,6 +295,42 @@ describe('issues.issueFiles', () => {
     }
   });
 
+  it('replays one issue request, conflicts on changed payload, and keeps distinct-key file conflicts', async () => {
+    const file = (await availableFiles(1))[0];
+    const requestId = crypto.randomUUID();
+    const payload = {
+      requestId,
+      borrowerType: 'Employee' as const,
+      borrowerEmployeeCode: 'EMP0001',
+      borrowerName: 'Ramesh Kumar',
+      department: 'Establishment',
+      purpose: 'Inspection',
+      fileIds: [file.id],
+      dueAt: '2030-01-01',
+      remark: '',
+    };
+
+    const first = await service.issues.issueFiles(payload);
+    const replay = await service.issues.issueFiles(payload);
+    expect(first.ok).toBe(true);
+    expect(replay.ok).toBe(true);
+    if (!first.ok || !replay.ok) return;
+    expect(replay.value.id).toBe(first.value.id);
+
+    const mismatch = await service.issues.issueFiles({ ...payload, purpose: 'Different' });
+    expect(mismatch.ok).toBe(false);
+    if (mismatch.ok) return;
+    expect(mismatch.field).toBe('issueRequestConflict');
+
+    const distinctRequest = await service.issues.issueFiles({
+      ...payload,
+      requestId: crypto.randomUUID(),
+    });
+    expect(distinctRequest.ok).toBe(false);
+    if (distinctRequest.ok) return;
+    expect(distinctRequest.field).toBe('issueConflict');
+  });
+
   it('supports partial return and settles the receipt', async () => {
     const targets = await availableFiles(2);
     const issued = await issue(targets.map((file) => file.id));
@@ -282,6 +342,17 @@ describe('issues.issueFiles', () => {
     expect(partial.value.status).toBe('Partially returned');
     expect((await service.files.get(targets[0].id))?.status).toBe('Available');
     expect((await service.files.get(targets[1].id))?.status).toBe('Issued');
+
+    expect(
+      (await service.issues.list({ fileId: targets[0].id, open: true, pageSize: 1 })).items,
+    ).toEqual([]);
+    const stillOut = await service.issues.list({
+      fileId: targets[1].id,
+      status: 'Partially returned',
+      open: true,
+      pageSize: 1,
+    });
+    expect(stillOut.items.map((receipt) => receipt.id)).toEqual([issued.value.id]);
 
     const rest = await service.issues.returnFiles(issued.value.id, [targets[1].id], 'Good');
     expect(rest.ok).toBe(true);
@@ -410,7 +481,15 @@ describe('digitization (scan pages)', () => {
     });
     if (!added.ok) throw new Error('add failed');
     expect((await service.digitization.review(added.value.id, 'Rejected', '  ')).ok).toBe(false);
-    const approved = await service.digitization.review(added.value.id, 'Approved', '');
+    const current = (await service.digitization.list(target.id)).find(
+      (row) => row.id === added.value.id,
+    );
+    const approved = await service.digitization.review(
+      added.value.id,
+      'Approved',
+      '',
+      current?.workspaceRevision ?? '',
+    );
     expect(approved.ok && approved.value.status === 'Approved').toBe(true);
   });
 
@@ -420,11 +499,107 @@ describe('digitization (scan pages)', () => {
     await service.digitization.add(target.id, { pageNo: 9, filename: '', documentSize: 'A4' });
     const queue = await service.digitization.pending({ search: target.fileBarcode });
     expect(queue.length).toBeGreaterThanOrEqual(2);
-    const moved = await service.digitization.reviewAll(target.id, 'Approved', '');
+    const current = (await service.digitization.list(target.id))[0];
+    const moved = await service.digitization.reviewAll(
+      target.id,
+      'Approved',
+      '',
+      current?.workspaceRevision ?? '',
+    );
     expect(moved.ok && moved.value >= 2).toBe(true);
     const after = await service.digitization.pending({ search: target.fileBarcode });
     expect(after.length).toBe(0);
     expect((await service.digitization.reviewAll(target.id, 'Approved', '')).ok).toBe(false);
+  });
+});
+
+describe('custody chain (intake register + return sign-off)', () => {
+  it('refuses an intake without a department, count or known direction', async () => {
+    const noDept = await service.custody.record({
+      direction: 'Intake',
+      department: '   ',
+      fileCount: 5,
+    });
+    expect(noDept.ok).toBe(false);
+    const noCount = await service.custody.record({
+      direction: 'Intake',
+      department: 'Audit',
+      fileCount: 0,
+    });
+    expect(noCount.ok).toBe(false);
+    const badDirection = await service.custody.record({
+      direction: 'Sideways' as 'Intake',
+      department: 'Audit',
+      fileCount: 5,
+    });
+    expect(badDirection.ok).toBe(false);
+  });
+
+  it('records an intake, reconciles it and shows the variance in the register', async () => {
+    const intake = await service.custody.record({
+      direction: 'Intake',
+      department: 'Smoke Dept',
+      fileCount: 10,
+      batchRef: 'DIG-TEST',
+      vendor: 'ScanServe',
+    });
+    if (!intake.ok) throw new Error('intake failed');
+    expect(intake.value.reconciledCount ?? null).toBeNull();
+
+    const reconciled = await service.custody.reconcile(intake.value.id, {
+      reconciledCount: 9,
+      remarks: 'One torn cover',
+      requestId: 'services-reconcile-1',
+    });
+    if (!reconciled.ok) throw new Error('reconcile failed');
+    expect(reconciled.value.reconciledCount).toBe(9);
+    expect(reconciled.value.remarks).toBe('One torn cover');
+
+    const register = await service.custody.list({ search: 'DIG-TEST' });
+    const row = register.items.find((event) => event.id === intake.value.id);
+    expect(row?.reconciledCount).toBe(9);
+    expect(row?.recordedBy.length).toBeGreaterThan(0);
+  });
+
+  it('refuses to count a return and closes events with sign-off', async () => {
+    const returned = await service.custody.record({
+      direction: 'Return',
+      department: 'Smoke Dept',
+      fileCount: 4,
+    });
+    if (!returned.ok) throw new Error('return failed');
+    expect(
+      (
+        await service.custody.reconcile(returned.value.id, {
+          reconciledCount: 4,
+          requestId: 'services-reconcile-invalid-1',
+        })
+      ).ok,
+    ).toBe(false);
+
+    const unsigned = (await service.custody.list({})).items.find((event) => !event.signedOffAt);
+    if (!unsigned) throw new Error('register seed has no open event');
+    expect((await service.custody.signOff(unsigned.id, 'Audit Officer')).ok).toBe(true);
+    expect((await service.custody.signOff(unsigned.id, '')).ok).toBe(false);
+    // A signed-off intake can no longer be counted either.
+    if (unsigned.direction === 'Intake') {
+      expect(
+        (
+          await service.custody.reconcile(unsigned.id, {
+            reconciledCount: 1,
+            requestId: 'services-reconcile-signed-1',
+          })
+        ).ok,
+      ).toBe(false);
+    }
+  });
+
+  it('filters the register by direction', async () => {
+    const intakes = await service.custody.list({ direction: 'Intake' });
+    expect(intakes.items.every((event) => event.direction === 'Intake')).toBe(true);
+    const returns = await service.custody.list({ direction: 'Return' });
+    expect(returns.items.length).toBeGreaterThan(0);
+    expect(returns.items.every((event) => event.direction === 'Return')).toBe(true);
   });
 });
 
@@ -443,7 +618,8 @@ describe('bulk import', () => {
     if (!job.ok) return;
     expect(job.value.accepted).toBe(1);
     expect(job.value.duplicates).toBe(1);
-    expect(job.value.rows[2].result).toBe('Unknown shelf');
+    const rows = await service.bulk.jobRows(job.value.id);
+    expect(rows?.items[2].result).toBe('Unknown shelf');
   });
 
   it('commits only the accepted rows', async () => {
@@ -526,5 +702,146 @@ describe('dashboard', () => {
     const activity = await service.dashboard.activity(3);
     expect(activity.length).toBeGreaterThan(0);
     expect(activity[0].label.length).toBeGreaterThan(0);
+  });
+});
+
+// ------------------------------------------------------------- scan studio (§3.4/§3.5)
+
+describe('scan studio: order, corrections, deliverable PDF', () => {
+  const firstFile = () => store.getState().files[0];
+
+  it('reorders pages and refuses foreign scan ids', async () => {
+    const file = firstFile();
+    const pages = await scansService.list(file.id);
+    if (pages.length === 0) return; // seed always has scan pages; guard keeps the test honest
+    const revision = pages[0].orderRevision ?? '';
+    const result = await scansService.reorder(file.id, pages.map((page) => page.id).reverse(), revision);
+    expect(result.ok).toBe(true);
+    const bad = await scansService.reorder(file.id, ['scan-does-not-exist'], revision);
+    expect(bad.ok).toBe(false);
+  });
+
+  it('rotates, enhances and reverts a page, keeping the label honest', async () => {
+    const file = firstFile();
+    const [page] = await scansService.list(file.id);
+    if (!page) return;
+    const rotated = await scansService.rotate(page.id, 90, page.sourceRevision ?? '');
+    expect(rotated.ok && rotated.value.enhancement).toBe('rotated 90\u00b0');
+    const enhanced = await scansService.enhance(
+      page.id,
+      'deskew',
+      rotated.ok ? rotated.value.sourceRevision ?? '' : '',
+    );
+    expect(enhanced.ok && enhanced.value.enhancement).toBe('deskewed');
+    const reverted = await scansService.revert(
+      page.id,
+      enhanced.ok ? enhanced.value.sourceRevision ?? '' : '',
+    );
+    expect(reverted.ok && reverted.value.hasProcessed).toBe(false);
+    const invalid = await scansService.rotate(page.id, 45);
+    expect(invalid.ok).toBe(false);
+  });
+
+  it('duplicates a page as its next version', async () => {
+    const file = firstFile();
+    const page = store.getState().scanPages.find((row) => row.fileBarcode === file.fileBarcode);
+    if (!page) return;
+    const copy = await scansService.duplicate(page.id);
+    expect(copy.ok && copy.value.version).toBe(page.version + 1);
+    expect(copy.ok && copy.value.status).toBe('Pending review');
+  });
+
+  it('builds a deliverable PDF from approved pages and serves real PDF bytes', async () => {
+    const file = firstFile();
+    const id = 'scan-studio-test';
+    store.update((draft) => {
+      draft.scanPages.push({
+        id,
+        fileId: file.id,
+        fileBarcode: file.fileBarcode,
+        filename: 'studio-test.pdf',
+        pageNo: 999,
+        version: 1,
+        documentSize: 'A4',
+        status: 'Approved',
+        note: '',
+        uploadedAt: new Date().toISOString(),
+        uploadedBy: 'test',
+        hasDocument: true,
+        ocrText: 'Zila Panchayat digitization deliverable test page',
+      });
+    });
+    const built = await scansService.buildPdf(file.id);
+    expect(built.ok).toBe(true);
+    if (built.ok) {
+      expect(built.value.pageCount).toBeGreaterThanOrEqual(1);
+      expect(built.value.includesOcrText).toBe(true);
+      const blob = await scansService.pdfBlob(built.value.id);
+      const text = await blob.text();
+      expect(text.startsWith('%PDF')).toBe(true);
+      const listed = await scansService.listPdfs(file.id);
+      expect(listed.some((row) => row.id === built.value.id)).toBe(true);
+    }
+    const empty = await scansService.buildPdf('file-none');
+    expect(empty.ok).toBe(false);
+  });
+});
+
+// ------------------------------------------------- registry search over OCR text (§3.1)
+
+describe('registry search covers the OCR text of digitized pages', () => {
+  it('returns an OCR-only match flagged matchedVia=ocr', async () => {
+    const result = await filesService.list({ search: 'record programme', pageSize: 50 });
+    expect(result.total).toBeGreaterThanOrEqual(1);
+    const ocrOnly = result.items.filter((file) => file.matchedVia === 'ocr');
+    expect(ocrOnly.length).toBeGreaterThanOrEqual(1);
+    // The token appears in no metadata field of the flagged rows.
+    for (const file of ocrOnly) {
+      const haystack =
+        `${file.subject} ${file.department} ${file.location} ${file.fileNumber}`.toLowerCase();
+      expect(haystack).not.toContain('record programme');
+    }
+  });
+
+  it('still matches metadata and leaves matchedVia unset for those rows', async () => {
+    const result = await filesService.list({ search: 'RF-0000199103', pageSize: 10 });
+    expect(result.total).toBeGreaterThanOrEqual(1);
+    expect(result.items.every((file) => file.matchedVia === undefined)).toBe(true);
+  });
+
+  it('loads and saves OCR text per page for stored documents', async () => {
+    const file = (await filesService.list({ pageSize: 1 })).items[0];
+    const pdf = (name: string) =>
+      new File(['%PDF-1.4\n/Type /Pages /Count 1\n%%EOF'], name, {
+        type: 'application/pdf',
+      });
+    const first = await filesService.uploadDocument(file.id, pdf('first.pdf'));
+    const second = await filesService.uploadDocument(file.id, pdf('second.pdf'));
+    if (!first.ok || !second.ok) throw new Error('Could not create the two document versions.');
+    expect(await filesService.documentOcr(file.id, first.value.id)).toEqual({});
+
+    const initial = await filesService.documentOcrSnapshot(file.id, first.value.id);
+    expect(initial).toEqual({ pages: {}, correctedPages: [], revision: 0 });
+    const saved = await filesService.saveDocumentOcr(
+      file.id,
+      first.value.id,
+      1,
+      '',
+      initial.revision,
+    );
+    expect(saved.ok).toBe(true);
+
+    const reloaded = await filesService.documentOcrSnapshot(file.id, first.value.id);
+    expect(reloaded).toEqual({ pages: { 1: '' }, correctedPages: [1], revision: 1 });
+    const stale = await filesService.saveDocumentOcr(
+      file.id,
+      first.value.id,
+      1,
+      'stale overwrite',
+      initial.revision,
+    );
+    expect(stale).toMatchObject({ ok: false, field: 'expectedRevision' });
+    expect(await filesService.documentOcr(file.id, first.value.id)).toEqual({ 1: '' });
+    expect(await filesService.documentOcr(file.id, second.value.id)).toEqual({});
   });
 });

@@ -5,10 +5,12 @@ export function Badge({
   children,
   tone = 'neutral',
   className,
+  title,
 }: {
   children: ReactNode;
   tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'info';
   className?: string;
+  title?: string;
 }) {
   const tones = {
     neutral: 'bg-[var(--rr-surface-2)] text-[var(--rr-text)]',
@@ -19,6 +21,7 @@ export function Badge({
   };
   return (
     <span
+      title={title}
       className={cn(
         'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold',
         tones[tone],

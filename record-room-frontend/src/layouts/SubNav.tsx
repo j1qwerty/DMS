@@ -1,15 +1,17 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import { useSession } from '../hooks/useService';
-import { useFeatures } from '../lib/features';
+import { useFeatureLoadState, useFeatures, type FeatureKey } from '../lib/features';
 import type { Permission } from '../services/permissions';
 
 interface Tab {
   label: string;
   to: string;
-  permission?: Permission;
+  permission?: Permission | Permission[];
   /** Shown only while barcode features are on. */
   barcode?: boolean;
+  /** Feature group this tab belongs to; hidden while the group is off. */
+  feature?: FeatureKey;
 }
 
 interface Group {
@@ -28,18 +30,26 @@ const GROUPS: Group[] = [
     title: 'Record room · Issue & return',
     match: ['/issue', '/return', '/movement', '/scan'],
     tabs: [
-      { label: 'Issue files', to: '/issue', permission: 'issue.issue' },
-      { label: 'Return files', to: '/return', permission: 'issue.return' },
-      { label: 'Movement log', to: '/movement' },
-      { label: 'Scan a barcode', to: '/scan', barcode: true },
+      {
+        label: 'issue and return',
+        to: '/issue',
+        permission: ['issue.issue', 'issue.return'],
+      },
+      { label: 'Movement log', to: '/movement', permission: ['issue.issue', 'issue.return'] },
+      { label: 'Scan a barcode', to: '/scan', permission: 'digitization.upload', barcode: true },
     ],
   },
   {
     title: 'Record room · Rooms & shelves',
     match: ['/rooms', '/barcodes'],
     tabs: [
-      { label: 'Rooms', to: '/rooms' },
-      { label: 'Barcode labels', to: '/barcodes', permission: 'barcodes.print', barcode: true },
+      { label: 'Rooms', to: '/rooms', permission: 'locations.view', feature: 'recordRoom' },
+      {
+        label: 'Barcode labels',
+        to: '/barcodes',
+        permission: ['barcodes.print', 'files.view'],
+        barcode: true,
+      },
     ],
   },
 ];
@@ -48,10 +58,18 @@ export function SubNav() {
   const { pathname } = useLocation();
   const { allowed } = useSession();
   const features = useFeatures();
+  const featureState = useFeatureLoadState();
+  const featuresReady = import.meta.env.VITE_API_MODE !== 'http' || featureState.status === 'ready';
   const group = GROUPS.find((item) => item.match.some((prefix) => pathname.startsWith(prefix)));
   if (!group) return null;
   const tabs = group.tabs.filter(
-    (tab) => (!tab.barcode || features.barcode) && (!tab.permission || allowed(tab.permission)),
+    (tab) =>
+      (!tab.barcode || (featuresReady && features.barcode)) &&
+      (!tab.feature || (featuresReady && features[tab.feature])) &&
+      (!tab.permission ||
+        (Array.isArray(tab.permission)
+          ? tab.permission.some((permission) => allowed(permission))
+          : allowed(tab.permission))),
   );
   if (tabs.length < 2) return null;
 

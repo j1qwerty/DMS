@@ -74,6 +74,10 @@ public enum AuditAction
     Approve = 8,
     Reject = 9,
     Export = 10,
+    /// <summary>A record was opened — the "who accessed" half of the audit scope.</summary>
+    View = 11,
+    /// <summary>Stored document bytes were opened or downloaded.</summary>
+    DocumentAccess = 12,
 }
 
 public enum PageStatus
@@ -83,6 +87,8 @@ public enum PageStatus
     Rejected = 2,
     Duplicate = 3,
     Active = 4,
+    /// <summary>Set while the background OCR pass runs; lands on the real status when it finishes.</summary>
+    Processing = 5,
 }
 
 public enum EmployeeStatus
@@ -90,6 +96,14 @@ public enum EmployeeStatus
     Active = 0,
     Inactive = 1,
     Retired = 2,
+}
+
+public enum CustodyDirection
+{
+    /// <summary>Intake — files received from a department for digitization.</summary>
+    In = 0,
+    /// <summary>Return — files handed back to a department with sign-off.</summary>
+    Out = 1,
 }
 
 public enum BarcodeSubject

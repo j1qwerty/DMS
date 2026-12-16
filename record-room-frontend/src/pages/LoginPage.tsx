@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -13,7 +13,9 @@ import { BrandMark } from '../layouts/Sidebar';
 import { DecorativeSpines } from '../components/ShelfSpines';
 import { APP_NAME } from '../lib/brand';
 import { useService } from '../hooks/useService';
+import { dataSource } from '../services';
 import { session } from '../services/impl/session';
+import { safeReturnPath } from '../layouts/returnPath';
 
 const DEMO_ACCOUNTS: Array<{ userName: string; role: string }> = [
   { userName: 'admin', role: 'Admin' },
@@ -21,6 +23,7 @@ const DEMO_ACCOUNTS: Array<{ userName: string; role: string }> = [
   { userName: 'operator', role: 'Operator' },
   { userName: 'employee', role: 'Employee' },
 ];
+const API_DEMO_PASSWORD = 'Demo@12345';
 
 /**
  * Web sign-in with a user name and password.
@@ -32,7 +35,27 @@ export function LoginPage() {
   const service = useService();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? '/';
+  const from = safeReturnPath((location.state as { from?: unknown } | null)?.from);
+  const [showDemoAccounts, setShowDemoAccounts] = useState(dataSource === 'local');
+  const demoPassword = dataSource === 'local' ? service.auth.demoPassword : API_DEMO_PASSWORD;
+
+  useEffect(() => {
+    if (dataSource === 'local') return;
+
+    let active = true;
+    void service.config
+      .info()
+      .then((info) => {
+        if (active) setShowDemoAccounts(info.demoMode);
+      })
+      .catch(() => {
+        if (active) setShowDemoAccounts(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [service]);
 
   const [userName, setUserName] = useState('');
   const [password, setPassword] = useState('');
@@ -43,13 +66,12 @@ export function LoginPage() {
 
   if (session.get()) return <Navigate to={from} replace />;
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const signIn = async (name: string, secret: string) => {
     if (pending) return;
     setError(null);
     setPending(true);
     try {
-      const result = await service.auth.signIn(userName.trim(), password);
+      const result = await service.auth.signIn(name.trim(), secret);
       if (result.ok) navigate(from, { replace: true });
       else setError(result.error);
     } catch (cause) {
@@ -59,10 +81,16 @@ export function LoginPage() {
     }
   };
 
-  const fillDemo = (name: string) => {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void signIn(userName, password);
+  };
+
+  const loginDemo = (name: string) => {
     setUserName(name);
-    setPassword(service.auth.demoPassword);
+    setPassword(demoPassword);
     setError(null);
+    void signIn(name, demoPassword);
   };
 
   return (
@@ -185,28 +213,29 @@ export function LoginPage() {
             Forgot your password? Ask a system administrator to reset it for you.
           </p>
 
-          <div className="mt-8 rounded-xl border border-dashed border-base p-4">
-            <p className="text-[13px] font-semibold">Demo accounts</p>
-            <p className="muted mt-1 text-xs leading-5">
-              Tap one to fill the form. Password:{' '}
-              <span className="mono font-medium text-[var(--rr-text)]">
-                {service.auth.demoPassword}
-              </span>
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {DEMO_ACCOUNTS.map((account) => (
-                <button
-                  key={account.userName}
-                  type="button"
-                  onClick={() => fillDemo(account.userName)}
-                  className="focus-ring min-h-10 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-left text-[13px] hover:bg-[var(--rr-surface-2)]"
-                >
-                  <span className="font-semibold">{account.userName}</span>
-                  <span className="muted ml-1.5 text-xs">{account.role}</span>
-                </button>
-              ))}
+          {showDemoAccounts && (
+            <div className="mt-8 rounded-xl border border-dashed border-base p-4">
+              <p className="text-[13px] font-semibold">Demo accounts</p>
+              <p className="muted mt-1 text-xs leading-5">
+                Choose a role to sign in with its demo account. Password:{' '}
+                <span className="mono font-medium text-[var(--rr-text)]">{demoPassword}</span>
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {DEMO_ACCOUNTS.map((account) => (
+                  <button
+                    key={account.userName}
+                    type="button"
+                    onClick={() => loginDemo(account.userName)}
+                    disabled={pending}
+                    className="focus-ring min-h-10 rounded-lg border border-base bg-[var(--rr-surface)] px-3 text-left text-[13px] hover:bg-[var(--rr-surface-2)]"
+                  >
+                    <span className="font-semibold">{account.userName}</span>
+                    <span className="muted ml-1.5 text-xs">{account.role}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </main>
     </div>

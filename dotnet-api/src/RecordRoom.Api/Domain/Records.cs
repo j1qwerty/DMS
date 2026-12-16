@@ -61,6 +61,8 @@ public class RecordFileDocument
     public long Id { get; set; }
     public int RecordFileId { get; set; }
     public int Version { get; set; }
+    /// <summary>Stable client operation key used to make one attachment upload retry safe.</summary>
+    public Guid? UploadOperationId { get; set; }
     public required string OriginalFileName { get; set; }
     public required string StorageKey { get; set; }
     public required string ContentType { get; set; }
@@ -68,9 +70,111 @@ public class RecordFileDocument
     public required string Sha256 { get; set; }
     /// <summary>Pages in the stored PDF; null for images or an unreadable page tree.</summary>
     public int? PageCount { get; set; }
+    public string? OcrPagesJson { get; set; }
+    public string? OcrCorrectedPagesJson { get; set; }
+    public string? OcrPageSourcesJson { get; set; }
+    public DateTime? OcrProcessedAt { get; set; }
+    public int OcrRevision { get; set; }
+    public bool ImportToStudio { get; set; }
     public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
     public required string UploadedBy { get; set; }
     public RecordFile? RecordFile { get; set; }
+}
+
+/// <summary>Durable lifecycle snapshot for a manual OCR pass over one immutable attachment version.</summary>
+public class DocumentOcrJob
+{
+    public Guid Id { get; set; }
+    public int RecordFileId { get; set; }
+    public long DocumentId { get; set; }
+    public int SourceVersion { get; set; }
+    public string? Engine { get; set; }
+    public string? Languages { get; set; }
+    public string? Model { get; set; }
+    public string Status { get; set; } = "Queued";
+    public string Stage { get; set; } = "Queued";
+    public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? HeartbeatAt { get; set; }
+    public DateTime? LastEnqueuedAt { get; set; }
+    public DateTime? NextAttemptAt { get; set; }
+    public int AttemptCount { get; set; }
+    public DateTime? FinishedAt { get; set; }
+    public int? TotalPages { get; set; }
+    public int PagesCompleted { get; set; }
+    public int PagesSucceeded { get; set; }
+    public int PagesBlank { get; set; }
+    public int PagesFailed { get; set; }
+    public int PagesSkippedCorrections { get; set; }
+    public int PagesPreservedLegacy { get; set; }
+    public string? PageOutcomesJson { get; set; }
+    public int? ResultRevision { get; set; }
+    public string? FailureCode { get; set; }
+}
+
+public sealed record DocumentOcrPageOutcome(int Page, string Outcome, string? FailureCode);
+
+/// <summary>Durable Studio PDF import request for one immutable attachment version.</summary>
+public class StudioPdfImportJob
+{
+    public Guid Id { get; set; }
+    public int RecordFileId { get; set; }
+    public long DocumentId { get; set; }
+    public int SourceVersion { get; set; }
+    public string SourceSha256 { get; set; } = string.Empty;
+    /// <summary>Append is the legacy behavior; Replace keeps its pages outside the live scan table until publication.</summary>
+    public string Mode { get; set; } = "Append";
+    public string? ExpectedWorkspaceRevision { get; set; }
+    /// <summary>Exact live scan membership captured when a replace was requested.</summary>
+    public string? CapturedScanIdsJson { get; set; }
+    public int? RequestedByUserId { get; set; }
+    public string RequestedBy { get; set; } = string.Empty;
+    public string Status { get; set; } = "Queued";
+    public string Stage { get; set; } = "Queued";
+    public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? HeartbeatAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+    public int? TotalPages { get; set; }
+    public int PagesImported { get; set; }
+    public string? FailureCode { get; set; }
+    /// <summary>Whether deterministic raster keys from a failed import still need cleanup.</summary>
+    public bool RasterCleanupPending { get; set; }
+    /// <summary>Count of completed cleanup passes that encountered a storage delete failure.</summary>
+    public int RasterCleanupAttempts { get; set; }
+    public DateTime? RasterCleanupNextAttemptAt { get; set; }
+    /// <summary>Short claim lease preventing concurrent cleanup passes for the same import.</summary>
+    public DateTime? RasterCleanupLeaseUntil { get; set; }
+}
+
+/// <summary>A durable private raster checkpoint for a replace import, invisible to all scan workspace readers.</summary>
+public class StudioPdfImportStagedPage
+{
+    public long Id { get; set; }
+    public Guid JobId { get; set; }
+    public int SourcePageIndex { get; set; }
+    public required string FileName { get; set; }
+    public string DocumentSize { get; set; } = "Other";
+    public string Note { get; set; } = string.Empty;
+    public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
+    public string UploadedBy { get; set; } = string.Empty;
+    public required string StorageKey { get; set; }
+    public required string ContentType { get; set; }
+    public long SizeBytes { get; set; }
+    public required string Sha256 { get; set; }
+    public string? OcrText { get; set; }
+    public string OcrTextSource { get; set; } = "legacy_unknown";
+}
+
+/// <summary>Durable ownership/cleanup intent recorded before a replacement raster blob is written.</summary>
+public class StudioPdfImportBlobKey
+{
+    public long Id { get; set; }
+    public Guid JobId { get; set; }
+    public int SourcePageIndex { get; set; }
+    public required string StorageKey { get; set; }
+    public int CleanupAttempts { get; set; }
+    public DateTime CleanupNextAttemptAt { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>
@@ -95,6 +199,16 @@ public class IssueReceipt
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public List<IssueLine> Lines { get; set; } = [];
+}
+
+/// <summary>Successful issue-create operation, scoped to its authenticated issuer.</summary>
+public class IssueCreateOperation
+{
+    public int IssuerUserId { get; set; }
+    public Guid RequestId { get; set; }
+    public required string RequestFingerprint { get; set; }
+    public long IssueReceiptId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public class IssueLine

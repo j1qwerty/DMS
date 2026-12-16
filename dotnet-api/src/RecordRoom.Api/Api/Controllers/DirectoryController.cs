@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
+using RecordRoom.Api.Infrastructure.Auth;
+using RecordRoom.Api.Infrastructure.Features;
 
 namespace RecordRoom.Api.Api.Controllers;
 
@@ -14,6 +16,7 @@ namespace RecordRoom.Api.Api.Controllers;
 public class EmployeesController(IEmployeesService employees) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = "perm:employees.view")]
     public async Task<IResult> List(
         [FromQuery] string? search,
         [FromQuery] string? department,
@@ -25,27 +28,29 @@ public class EmployeesController(IEmployeesService employees) : ControllerBase
             await employees.ListAsync(search, department, status, page, pageSize, ct)));
 
     [HttpGet("departments")]
+    [Authorize(Policy = "perm:employees.view")]
     public async Task<IResult> Departments(CancellationToken ct) =>
         Results.Ok(ApiResponse<string[]>.Ok(await employees.DepartmentsAsync(ct)));
 
     [HttpGet("{id:int}")]
+    [Authorize(Policy = "perm:employees.view")]
     public async Task<IResult> Get(int id, CancellationToken ct)
     {
         var employee = await employees.GetAsync(id, ct);
         return employee is null ? Results.NotFound() : Results.Ok(ApiResponse<EmployeeDto>.Ok(employee));
     }
 
-    [Authorize(Roles = "Admin,Supervisor")]
+    [Authorize(Policy = "perm:employees.edit")]
     [HttpPost]
     public async Task<IResult> Create(EmployeeInput input, CancellationToken ct) =>
         ApiResults.FromResult(await employees.CreateAsync(input, ct));
 
-    [Authorize(Roles = "Admin,Supervisor")]
+    [Authorize(Policy = "perm:employees.edit")]
     [HttpPut("{id:int}")]
     public async Task<IResult> Update(int id, EmployeeInput input, CancellationToken ct) =>
         ApiResults.FromResult(await employees.UpdateAsync(id, input, ct));
 
-    [Authorize(Roles = "Admin,Supervisor")]
+    [Authorize(Policy = "perm:employees.edit")]
     [HttpDelete("{id:int}")]
     public async Task<IResult> Delete(int id, CancellationToken ct) =>
         ApiResults.FromResult(await employees.DeleteAsync(id, ct));
@@ -53,7 +58,7 @@ public class EmployeesController(IEmployeesService employees) : ControllerBase
 
 [ApiController]
 [Route("api/users")]
-[Authorize(Roles = "Admin")]
+[Authorize(Policy = "perm:users.view")]
 [Produces("application/json")]
 [Tags("Users")]
 public class UsersController(IUsersService users) : ControllerBase
@@ -67,6 +72,7 @@ public class UsersController(IUsersService users) : ControllerBase
         }));
 
     [HttpPost]
+    [Authorize(Policy = "perm:users.edit")]
     public async Task<IResult> Create([FromBody] CreateUserRequest request, CancellationToken ct) =>
         ApiResults.FromResult(await users.CreateAsync(
             new UserInput(request.UserName, request.DisplayName, request.Role,
@@ -74,10 +80,12 @@ public class UsersController(IUsersService users) : ControllerBase
             request.Password, ct));
 
     [HttpPut("{id:int}")]
+    [Authorize(Policy = "perm:users.edit")]
     public async Task<IResult> Update(int id, UserInput input, CancellationToken ct) =>
         ApiResults.FromResult(await users.UpdateAsync(id, input, ct));
 
     [HttpDelete("{id:int}")]
+    [Authorize(Policy = "perm:users.edit")]
     public async Task<IResult> Delete(int id, CancellationToken ct) =>
         ApiResults.FromResult(await users.DeleteAsync(id, ct));
 }
@@ -93,6 +101,7 @@ public sealed record CreateUserRequest(
 
 [ApiController]
 [Route("api/inquiries")]
+[RequireFeature("support")]
 [Authorize]
 [Produces("application/json")]
 [Tags("Content")]

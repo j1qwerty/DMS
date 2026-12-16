@@ -1,0 +1,5 @@
+# Frontend implementation specification — current reference
+
+See [SRS §21](SRS.md#21-baseline-screen-and-action-inventory-revisit) for actual routes/actions/guards and [traceability](SRS-TRACEABILITY.md) for new scope. [Original specification](stale/FRONTEND-SPEC.md) retained for design history.
+
+The React application uses App.tsx routes, permission/feature guards, services/contracts.ts, HTTP adapter and local demo adapter. Documents is currently home; Overview route commented out. Keep current reader, OCR and Studio source/version selection, progress, correction protection and reuse of viewer. New UI must follow the same service boundary, enforce real backend permissions, avoid duplicate screens and preserve protected deep links. A0 only in Maps; other paper sizes are normal documents. Barcode off removes all barcode UI without breaking core flows. All new screen/action states, bilingual labels, responsive/keyboard and error handling are specified in SRS. See [design skills](skills/design.md) and [frontend gap report](GAP-REPORT-FRONTEND.md).

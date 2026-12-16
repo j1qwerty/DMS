@@ -16,7 +16,7 @@ export async function findFileByInput(
   const value = input.trim();
   if (!value) return null;
   if (barcodeOn) {
-    const byBarcode = await service.files.byBarcode(value).catch(() => null);
+    const byBarcode = await service.files.byBarcode(value);
     if (byBarcode) return byBarcode;
   }
   const result = await service.files.list({ search: value, pageSize: 10 });

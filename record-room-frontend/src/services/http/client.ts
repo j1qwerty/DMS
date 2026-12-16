@@ -13,7 +13,19 @@
  * here means no adapter above this file has to know it exists.
  */
 
-import { err, ok, type FieldIssue, type Result } from '../contracts';
+import {
+  err,
+  ok,
+  type ConflictAwareResult,
+  type FieldIssue,
+  type Result,
+  type ScanOcrRevisionConflict,
+  type ScanWorkspaceResetConflict,
+} from '../contracts';
+import { realtime } from '../realtime';
+import { session } from '../impl/session';
+import { permissionsStore } from '../permissionsStore';
+import { clearRecentData, recentScope } from '../../lib/recent';
 
 const BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5199').replace(/\/+$/, '');
 const TOKEN_KEY = 'rr-token';
@@ -77,10 +89,12 @@ const writeStored = (key: string, value: string | null): void => {
 };
 
 let token: string | null = readStored(TOKEN_KEY);
+realtime.setAccessToken(token);
 
 export function setToken(next: string | null): void {
   token = next;
   writeStored(TOKEN_KEY, next);
+  realtime.setAccessToken(next);
 }
 
 export function getToken(): string | null {
@@ -95,9 +109,63 @@ function authHeader(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** Clears all account-scoped browser state after a revoked or expired session. */
+export function invalidateAuthSession(): void {
+  const user = session.get();
+  setToken(null);
+  clearRecentData(recentScope(user));
+  permissionsStore.clearCaller();
+  session.set(null);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('rr-auth-invalidated'));
+}
+
+realtime.onSessionRevoked(invalidateAuthSession);
+
 /** An expired or revoked token must not leave the shell rendering as signed in. */
 function handleUnauthorized(): void {
-  setToken(null);
+  invalidateAuthSession();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === TOKEN_KEY) {
+      if (event.newValue === token) return;
+      const previous = session.get();
+      token = event.newValue;
+      realtime.setAccessToken(token);
+      clearRecentData(recentScope(previous));
+      permissionsStore.clearCaller();
+      if (token) {
+        // Verify the new bearer against /api/auth/me before exposing any actions.
+        window.dispatchEvent(new Event('rr-auth-token-change'));
+      } else {
+        session.set(null);
+      }
+      return;
+    }
+  });
+  window.addEventListener('rr-session-storage', (event) => {
+    const detail = (event as CustomEvent<{
+      previous: ReturnType<typeof session.get>;
+      current: ReturnType<typeof session.get>;
+    }>).detail;
+    if (!detail) return;
+    const previousScope = recentScope(detail.previous);
+    const currentScope = recentScope(detail.current);
+    const accountChanged =
+      previousScope?.account !== currentScope?.account ||
+      previousScope?.profile !== currentScope?.profile;
+    const sessionChanged =
+      detail.previous?.id !== detail.current?.id ||
+      detail.previous?.userName !== detail.current?.userName ||
+      detail.previous?.role !== detail.current?.role ||
+      detail.previous?.active !== detail.current?.active;
+    if (accountChanged) clearRecentData(previousScope);
+    if (sessionChanged) {
+      permissionsStore.clearCaller();
+      if (token && detail.current) window.dispatchEvent(new Event('rr-auth-token-change'));
+    }
+  });
 }
 
 async function parse(response: Response): Promise<Envelope<unknown>> {
@@ -152,6 +220,45 @@ export async function send<T>(
   body?: unknown,
 ): Promise<T> {
   return unwrap<T>(await raw(path, method, body));
+}
+
+/**
+ * Reads an endpoint that answers a bare DTO rather than the `{ success, data }`
+ * envelope.
+ *
+ * `/api/config` is the one public route that does this: the shell asks it for
+ * the product name and the feature flags before anyone signs in. Sending it
+ * through `get` made every call fail, because `unwrap` reads a missing
+ * `success` as a refusal — that is what broke the Settings switchboard.
+ */
+export async function getPlain<T>(path: string): Promise<T> {
+  const response = await raw(path, 'GET');
+
+  if (response.status === 401) {
+    handleUnauthorized();
+    throw new ApiError(401, 'Your session has expired. Sign in again.');
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      response.status === 403
+        ? 'Your role does not permit that action.'
+        : `Request failed (${response.status}).`,
+    );
+  }
+
+  const text = await response.text();
+  if (text.length === 0) return undefined as T;
+
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new ApiError(
+      response.status,
+      `The API returned a non-JSON response (${response.status}).`,
+    );
+  }
 }
 
 /**
@@ -220,6 +327,68 @@ export async function attempt<T>(
   return err(`Request failed (${response.status}).`);
 }
 
+/** Preserves the current scan OCR snapshot returned with an HTTP 409. */
+export async function attemptWithOcrConflict<T>(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<ConflictAwareResult<T, ScanOcrRevisionConflict>> {
+  const response = await raw(path, method, body);
+
+  if (response.status === 401) {
+    handleUnauthorized();
+    return err('Your session has expired. Sign in again.');
+  }
+
+  const envelope = await parse(response);
+  if (envelope.success && response.ok) return ok(envelope.data as T);
+
+  const first = envelope.errors?.[0];
+  if (response.status === 409 && envelope.data && typeof envelope.data === 'object') {
+    return {
+      ok: false,
+      error: first?.message ?? 'The scan changed while you were editing.',
+      field: first?.field ?? undefined,
+      conflict: envelope.data as ScanOcrRevisionConflict,
+    };
+  }
+  if (first) return err(first.message, first.field ?? undefined);
+  if (response.status === 403) return err('Your role does not permit that action.');
+  return err(`Request failed (${response.status}).`);
+}
+
+/** Preserves the latest Studio membership returned with a stale reset conflict. */
+export async function attemptWithWorkspaceConflict<T>(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<ConflictAwareResult<T, ScanWorkspaceResetConflict>> {
+  const response = await raw(path, method, body);
+  if (response.status === 401) {
+    handleUnauthorized();
+    return err('Your session has expired. Sign in again.');
+  }
+
+  const envelope = await parse(response);
+  if (envelope.success && response.ok) return ok(envelope.data as T);
+  const first = envelope.errors?.[0];
+  if (response.status === 409 && envelope.data && typeof envelope.data === 'object') {
+    const data = envelope.data as { currentRevision?: unknown; currentScanIds?: unknown };
+    return {
+      ok: false,
+      error: first?.message ?? 'The Studio workspace changed while it was being reset.',
+      field: first?.field ?? undefined,
+      conflict: {
+        currentRevision: typeof data.currentRevision === 'string' ? data.currentRevision : null,
+        currentScanIds: Array.isArray(data.currentScanIds) ? data.currentScanIds.map(String) : [],
+      },
+    };
+  }
+  if (first) return err(first.message, first.field ?? undefined);
+  if (response.status === 403) return err('Your role does not permit that action.');
+  return err(`Request failed (${response.status}).`);
+}
+
 /** Multipart writes must not set Content-Type manually; fetch supplies the boundary. */
 export async function attemptForm<T>(path: string, body: FormData): Promise<Result<T>> {
   let response: Response;
@@ -249,8 +418,8 @@ export async function attemptForm<T>(path: string, body: FormData): Promise<Resu
   return err<T>(`Upload failed (${response.status}).`);
 }
 
-/** Fetches private document bytes with the current bearer token. */
-export async function getBlob(path: string): Promise<Blob> {
+/** Fetches a private file response with the current bearer token. */
+export async function getBlobResponse(path: string): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${BASE}${path}`, { headers: authHeader() });
@@ -286,7 +455,12 @@ export async function getBlob(path: string): Promise<Blob> {
     }
     throw new ApiError(response.status, message);
   }
-  return response.blob();
+  return response;
+}
+
+/** Fetches private document bytes with the current bearer token. */
+export async function getBlob(path: string): Promise<Blob> {
+  return (await getBlobResponse(path)).blob();
 }
 
 /** Reads a `validate` endpoint that answers 200 with a body describing failures. */
@@ -332,7 +506,8 @@ export function toId(value: number | string): string {
 }
 
 export function toApiId(value: string, field: string): number {
-  const parsed = Number(value);
+  const stripped = value.replace(/^[a-zA-Z_-]+/, '');
+  const parsed = Number(stripped || value);
   if (!Number.isFinite(parsed)) {
     throw new ApiError(0, `"${value}" is not a valid ${field} id.`);
   }

@@ -146,6 +146,8 @@ export interface RecordFile {
   /** Legacy display alias kept because the UI and mock data reference RF ids. */
   rfId: string;
   fileNumber: string;
+  /** "ocr" when a search matched this file only through its pages' OCR text. */
+  matchedVia?: 'ocr';
   subject: string;
   department: string;
   year: number;
@@ -268,7 +270,8 @@ export type AuditAction =
   | 'Relocate'
   | 'Approve'
   | 'Reject'
-  | 'Export';
+  | 'Export'
+  | 'View';
 
 export interface AuditEntry {
   id: string;
@@ -286,7 +289,8 @@ export interface AuditEntry {
 
 // -------------------------------------------------------------- digitization
 
-export type PageStatus = 'Pending review' | 'Approved' | 'Rejected' | 'Duplicate' | 'Active';
+export type PageStatus =
+  'Pending review' | 'Approved' | 'Rejected' | 'Duplicate' | 'Active' | 'Processing';
 
 /**
  * One scanned page of a file (page-by-page digitization). Scans live on the
@@ -317,6 +321,175 @@ export interface FileScan {
   pageCount?: number;
   /** 1-based page inside a multi-page PDF that this row represents. */
   pageIndex?: number;
+  /** Immutable attachment that produced this page through a Studio PDF import. */
+  sourceAttachmentFileName?: string;
+  /** Attachment version selected for the Studio PDF import. */
+  sourceAttachmentVersion?: number;
+  /** Stable Studio import attempt that produced this page. */
+  studioPdfImportJobId?: string;
+  /** SHA-256 of the immutable source attachment selected for import. */
+  sourceSha256?: string;
+  /** Composition order inside the file; the studio reorders freely. */
+  orderIndex?: number;
+  /** Opaque precondition for saving a changed composition order; ignores status and source edits. */
+  orderRevision?: string;
+  /** Opaque precondition for other operations that depend on the full workspace state. */
+  workspaceRevision?: string;
+  /** Opaque precondition for editing this page's processed source. */
+  sourceRevision?: string;
+  /** Horizontal resolution read at upload; the DPI gate's evidence. */
+  dpi?: number;
+  /** Local adapter retry identity for the upload operation that created this scan version. */
+  uploadOperationId?: string;
+  /** Original scan row targeted by the upload; stable across rescan versions. */
+  uploadTargetScanId?: string;
+  /** Label of the applied enhancement, e.g. "deskewed" or "rotated 90°". */
+  enhancement?: string;
+  /** A processed (enhanced/rotated) copy exists; the original is kept. */
+  hasProcessed?: boolean;
+  /** Extracted OCR text of the page; searchable through the registry search. */
+  ocrText?: string;
+  ocrRevision?: number;
+  /** Provenance of saved scan text; `manual` may represent a deliberate blank. */
+  ocrTextSource?: string;
+  /** Who last corrected the OCR text by hand, and when. */
+  ocrEditedBy?: string;
+  ocrEditedAt?: string;
+}
+
+export type ScanOcrJobStatus = 'Queued' | 'Running' | 'Completed' | 'Failed';
+export type ScanOcrSourceVariant = 'original' | 'processed';
+
+/** Persisted OCR execution snapshot for one scan revision and source variant. */
+export interface ScanOcrJob {
+  id: string;
+  scanId: string;
+  sourceRevision: string;
+  sourceVariant: ScanOcrSourceVariant;
+  engine: string;
+  languages: string;
+  model: string;
+  status: ScanOcrJobStatus;
+  stage: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  totalPages: number | null;
+  pagesCompleted: number;
+  savedPages: number;
+  blankPages: number;
+  failedPages: number;
+  skippedCorrections: number;
+  resultRevision: number | null;
+  failureCode: string | null;
+}
+
+/** A generated PDF deliverable built from a file's approved scan pages. */
+export interface DocumentDerivative {
+  id: string;
+  fileId: string;
+  fileBarcode: string;
+  fileNumber?: string;
+  kind: string;
+  filename: string;
+  sizeBytes?: number;
+  sha256?: string;
+  pageCount: number;
+  /** Which scan versions the deliverable was built from, for provenance. */
+  sourceVersions: string;
+  includesOcrText: boolean;
+  /** Machine-readable text-layer outcome for newly generated PDFs; absent for legacy rows. */
+  textLayerOutcome?: string;
+  /** Exact source and per-output-page text provenance for newly generated PDFs. */
+  provenance?: PdfDerivativeProvenance;
+  /** Caller operation identity for replay-safe Studio builds. */
+  buildOperationId?: string;
+  /** Opaque request receipt used to reject operation ID reuse with changed inputs. */
+  buildRequestFingerprint?: string;
+  createdAt: string;
+  createdBy: string;
+  /**
+   * Round 4: a built PDF waits for reviewer sign-off before it counts as the
+   * file's deliverable. Old builds keep their place in the history either way.
+   */
+  status: 'Pending approval' | 'Approved' | 'Rejected';
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  /** Set when this build is a compressed copy of another stored version. */
+  compressedFrom?: string;
+  compressionLevel?: string;
+  savedPercent?: number;
+}
+
+export interface PdfDerivativeProvenance {
+  schemaVersion: number;
+  operation: string;
+  sourceKind: string;
+  sourceId?: number | string;
+  sourceVersion?: number;
+  sourceSha256?: string;
+  sourceOcrRevision?: number;
+  sourceVariant?: string;
+  parentDerivativeId?: number | string;
+  pages: PdfPageProvenance[];
+}
+
+export interface PdfPageProvenance {
+  outputPage: number;
+  scanId?: number | string;
+  scanPageNo?: number;
+  scanVersion?: number;
+  sourceVariant?: string;
+  sourceSha256?: string;
+  sourceSettings?: string;
+  ocrRevision?: number;
+  textSource: string;
+  textOutcome: string;
+}
+
+export type CustodyDirection = 'Intake' | 'Return';
+
+/**
+ * One handover in the digitization custody chain (work plan §3.8): an intake —
+ * a department's files received and counted for digitization — or a return,
+ * the handover sign-off back to the department. Rows are immutable;
+ * corrections are new events, never edits.
+ */
+export interface CustodyEvent {
+  id: string;
+  direction: CustodyDirection;
+  /** Free-text digitization batch / reference the handover is tied to. */
+  batchRef: string;
+  department: string;
+  vendor: string;
+  /** Files declared by the department (intake) or leaving the room (return). */
+  fileCount: number;
+  /** Files actually counted; null until the intake side is reconciled. */
+  reconciledCount?: number | null;
+  /** Who ran the reconciliation count, and when (intakes only). */
+  reconciledBy?: string | null;
+  reconciledAt?: string | null;
+  /** Files already returned against this intake (intakes only). */
+  returnedCount?: number;
+  /** The intake a return was recorded against, when it was. */
+  sourceCustodyId?: string | null;
+  recordedBy: string;
+  recordedAt: string;
+  signedOffBy?: string | null;
+  signedOffAt?: string | null;
+  remarks: string;
+}
+
+/** A managed department (round 3): names and codes maintained in one place. */
+export interface Department {
+  id: string;
+  name: string;
+  code: string;
+  remarks: string;
+  /** Employees currently filed under the department; blocks deletion when > 0. */
+  employeeCount: number;
+  createdAt: string;
 }
 
 /** `upload_map` — scanned room/area maps attached to a file. */
@@ -358,6 +531,79 @@ export interface RecordFileDocument {
   uploadedBy: string;
   /** Pages in a stored PDF; absent when the count is unknown. */
   pageCount?: number;
+  studioImportPending?: boolean;
+  /** Stable upload identity used to reconcile a retry with the server record. */
+  uploadOperationId?: string;
+}
+
+export type DocumentOcrJobStatus = 'Queued' | 'Running' | 'Completed' | 'Failed';
+
+export interface DocumentOcrPageOutcome {
+  page: number;
+  outcome: 'success' | 'blank' | 'failure' | 'skipped_correction' | 'preserved_legacy';
+  failureCode: string | null;
+}
+
+/** Persisted OCR rerun state for one exact, immutable attachment version. */
+export interface DocumentOcrJob {
+  id: string;
+  fileId: string;
+  documentId: string;
+  sourceVersion: number;
+  engine: string | null;
+  languages: string | null;
+  model: string | null;
+  status: DocumentOcrJobStatus;
+  stage: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  totalPages: number | null;
+  pagesCompleted: number;
+  pagesSucceeded: number;
+  pagesBlank: number;
+  pagesFailed: number;
+  pagesSkippedCorrections?: number;
+  pagesPreservedLegacy?: number;
+  pageOutcomes: DocumentOcrPageOutcome[];
+  resultRevision: number | null;
+  failureCode: string | null;
+}
+
+export type StudioPdfImportJobStatus = 'Requested' | 'Queued' | 'Running' | 'Completed' | 'Failed';
+
+/** Durable import state for one exact PDF attachment version selected for Studio. */
+export interface StudioPdfImportJob {
+  id: string;
+  fileId: string;
+  documentId: string;
+  sourceVersion: number;
+  sourceSha256: string;
+  mode: 'Append' | 'Replace';
+  expectedWorkspaceRevision: string | null;
+  status: StudioPdfImportJobStatus;
+  stage: string;
+  requestedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  totalPages: number | null;
+  pagesImported: number;
+  failureCode: string | null;
+}
+
+/** Latest failed durable Studio import for one exact PDF attachment. */
+export interface StudioPdfImportFailure {
+  documentId: string;
+  filename: string;
+  jobId: string;
+  sourceVersion: number;
+  status: 'Failed';
+  stage: string;
+  requestedAt: string;
+  finishedAt: string | null;
+  totalPages: number | null;
+  pagesImported: number;
+  failureCode: string | null;
 }
 
 // ------------------------------------------------------------------- barcodes
@@ -412,11 +658,17 @@ export interface BulkImportJob {
   createdAt: string;
   createdBy: string;
   status: 'Validated' | 'Committed' | 'Failed';
-  rows: BulkImportRow[];
   accepted: number;
   rejected: number;
   duplicates: number;
 }
+
+/** Local persisted job data keeps its rows; API job reads return the bounded summary above. */
+export interface BulkImportJobRecord extends BulkImportJob {
+  rows: BulkImportRow[];
+}
+
+export type BulkImportJobSummary = BulkImportJob;
 
 // ------------------------------------------------------------------- reports
 
@@ -440,6 +692,12 @@ export interface ReportDefinition {
 
 export interface DashboardStats {
   totalRecords: number;
+  /** True registry count in API mode; historical reference estimate in local demo mode. */
+  registryTotalKind?: 'measured' | 'demo-estimate';
+  registryCountAsOf?: string;
+  /** Records with a recorded physical shelf assignment and the denominator used. */
+  mappedRecords?: number;
+  mappingDenominator?: number;
   mappedPercent: number;
   issuedNow: number;
   dueToday: number;

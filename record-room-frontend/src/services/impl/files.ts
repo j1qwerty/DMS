@@ -6,21 +6,36 @@
  * exist and be active, and `getpincode` resolves the area → pincode lookup.
  */
 
-import { err, ok, type FieldIssue, type FileQuery, type FilesApi } from '../contracts';
+import {
+  err,
+  ok,
+  type Result,
+  type DocumentOcrSnapshot,
+  type FieldIssue,
+  type FileQuery,
+  type FilesApi,
+  type ShelfFileSummary,
+  type StudioPdfImportFailureList,
+} from '../contracts';
 import { newId, store, timestamp } from '../store';
 import type { FileCreateInput, RecordFile, Room, Section, Shelf, StorageUnit } from '../../types';
 import { log } from './audit';
 import { locationsService } from './locations';
 import { session } from './session';
+import { buildPayload } from '../../lib/barcode';
 import {
   addLocalRecordDocument,
   deleteLocalRecordDocument,
+  getLocalDocumentOcr,
+  getLocalDocumentOcrSnapshot,
   listLocalRecordDocuments,
   localRecordDocumentBlob,
+  setLocalDocumentOcrPage,
 } from './document-storage';
 
 const MAX_POSITION = 100;
 const RF_PREFIX = 'RF-';
+const DEMO_REGISTRY_ESTIMATE = 2_478_450;
 
 function matchSearch(file: RecordFile, needle: string): boolean {
   const haystack = [
@@ -64,8 +79,17 @@ export const filesService: FilesApi = {
   async list(query: FileQuery = {}) {
     const state = store.getState();
     const search = query.search?.trim().toLowerCase() ?? '';
+    // §3.1: the registry search also covers the OCR text of digitized pages.
+    // Barcodes matched only through OCR are flagged so the UI can say so.
+    const ocrBarcodes = new Set(
+      search
+        ? state.scanPages
+            .filter((row) => (row.ocrText ?? '').toLowerCase().includes(search))
+            .map((row) => row.fileBarcode)
+        : [],
+    );
     const filtered = state.files.filter((file) => {
-      if (search && !matchSearch(file, search)) return false;
+      if (search && !matchSearch(file, search) && !ocrBarcodes.has(file.fileBarcode)) return false;
       if (query.department && query.department !== 'All' && file.department !== query.department) {
         return false;
       }
@@ -97,16 +121,30 @@ export const filesService: FilesApi = {
     const pageSize = Math.max(1, query.pageSize ?? 10);
     const page = Math.max(1, query.page ?? 1);
     const start = (page - 1) * pageSize;
+    const items = filtered
+      .slice(start, start + pageSize)
+      .map((file) =>
+        search && !matchSearch(file, search) && ocrBarcodes.has(file.fileBarcode)
+          ? { ...file, matchedVia: 'ocr' as const }
+          : file,
+      );
     return {
-      items: filtered.slice(start, start + pageSize),
+      items,
       total: filtered.length,
       page,
       pageSize,
+      collectionTotal: DEMO_REGISTRY_ESTIMATE,
+      collectionTotalKind: 'demo-estimate',
     };
   },
 
   async get(id) {
     return store.getState().files.find((file) => file.id === id) ?? null;
+  },
+
+  async filePreview(fileId) {
+    const file = store.getState().files.find((item) => item.id === fileId);
+    return file ? buildPayload('File', file.fileBarcode, file.fileNumber) : null;
   },
 
   async byBarcode(barcode) {
@@ -119,6 +157,20 @@ export const filesService: FilesApi = {
     return store.getState().files.filter((file) => file.shelfId === shelfId);
   },
 
+  async shelfSummary(shelfId): Promise<ShelfFileSummary> {
+    const files = store.getState().files.filter((file) => file.shelfId === shelfId);
+    const positions = files.reduce(
+      (range, file) => ({
+        min: Math.min(range.min, file.position),
+        max: Math.max(range.max, file.position),
+      }),
+      { min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY },
+    );
+    return files.length
+      ? { total: files.length, minPosition: positions.min, maxPosition: positions.max }
+      : { total: 0, minPosition: null, maxPosition: null };
+  },
+
   async departments() {
     return [...new Set(store.getState().files.map((file) => file.department))].sort();
   },
@@ -128,19 +180,15 @@ export const filesService: FilesApi = {
     const state = store.getState();
 
     const barcode = input.fileBarcode.trim().toUpperCase();
-    if (!barcode) {
-      issues.push({
-        field: 'fileBarcode',
-        message: 'File barcode is required.',
-        severity: 'error',
-      });
-    } else if (!barcode.startsWith(RF_PREFIX)) {
+    // Empty means service-generated identity, matching the HTTP API when
+    // barcode entry is disabled; don't derive one from a truncated page.
+    if (barcode && !barcode.startsWith(RF_PREFIX)) {
       issues.push({
         field: 'fileBarcode',
         message: `Legacy barcodes start with ${RF_PREFIX}.`,
         severity: 'warning',
       });
-    } else if (state.files.some((file) => file.fileBarcode.toUpperCase() === barcode)) {
+    } else if (barcode && state.files.some((file) => file.fileBarcode.toUpperCase() === barcode)) {
       issues.push({
         field: 'fileBarcode',
         message: `${barcode} is already registered.`,
@@ -227,7 +275,7 @@ export const filesService: FilesApi = {
     // Placement is optional (user decision 2026-10-28): an empty shelf id
     // registers the file as "Not placed"; it can be shelved later via Move.
     const shelf = input.shelfId ? (await locationsService.findShelf(input.shelfId))! : null;
-    const fileBarcode = input.fileBarcode.trim().toUpperCase();
+    const fileBarcode = input.fileBarcode.trim().toUpperCase() || nextFileBarcode(state.files);
     const unit = shelf
       ? state.rooms.flatMap((room) => room.storageUnits).find((item) => item.id === shelf.almirahId)
       : undefined;
@@ -243,7 +291,8 @@ export const filesService: FilesApi = {
       id: newId('file'),
       fileBarcode,
       rfId: fileBarcode,
-      fileNumber: `${input.department.trim().toUpperCase()}/${input.year}/${fileBarcode.slice(-4)}`,
+      // Match the API: the complete, unique barcode is the stable public reference.
+      fileNumber: fileBarcode,
       subject: input.subject.trim(),
       department: input.department.trim(),
       year: input.year,
@@ -436,10 +485,10 @@ export const filesService: FilesApi = {
     return listLocalRecordDocuments(fileId);
   },
 
-  async uploadDocument(fileId, file) {
+  async uploadDocument(fileId, file, importToStudio, uploadOperationId) {
     const record = await filesService.get(fileId);
     if (!record) return err('File not found.', 'fileId');
-    const result = await addLocalRecordDocument(fileId, record.fileBarcode, file);
+    const result = await addLocalRecordDocument(fileId, record.fileBarcode, file, uploadOperationId);
     if (result.ok) {
       store.update((draft) =>
         log(draft, {
@@ -452,6 +501,11 @@ export const filesService: FilesApi = {
         }),
       );
     }
+    if (result.ok && importToStudio && typeof document !== 'undefined') {
+      void importLocalPdf(fileId, file, record.documentSize ?? 'A4').catch((error: unknown) => {
+        console.error('Could not import PDF pages into Studio.', error);
+      });
+    }
     return result;
   },
 
@@ -459,10 +513,64 @@ export const filesService: FilesApi = {
     return localRecordDocumentBlob(fileId, documentId);
   },
 
+  async documentOcr(fileId, documentId) {
+    const docs = await filesService.listDocuments(fileId);
+    return docs.some((doc) => doc.id === documentId) ? (getLocalDocumentOcr(documentId) ?? {}) : {};
+  },
+
+  async documentOcrSnapshot(fileId, documentId): Promise<DocumentOcrSnapshot> {
+    const docs = await filesService.listDocuments(fileId);
+    if (!docs.some((doc) => doc.id === documentId)) throw new Error('Document not found.');
+    return getLocalDocumentOcrSnapshot(documentId);
+  },
+
+  async rerunDocumentOcr() {
+    return err('OCR recognition requires the API.', 'ocr');
+  },
+
+  async requestDocumentOcrJob() {
+    return err('OCR job tracking requires the API.', 'ocr');
+  },
+
+  async latestDocumentOcrJob() {
+    throw new Error('OCR job tracking requires the API.');
+  },
+
+  async latestStudioPdfImportJob() {
+    // The local adapter does not persist Studio import requests. Null means
+    // unsupported here; the worklist labels the demo state explicitly.
+    return null;
+  },
+
+  async latestFailedStudioPdfImports(): Promise<Result<StudioPdfImportFailureList>> {
+    return ok({ supported: false, items: [] });
+  },
+
+  async requestStudioPdfImportJob() {
+    return err('Durable PDF import jobs require the API; local demo mode does not stage stored versions.');
+  },
+
+  async documentOcrJob() {
+    throw new Error('OCR job tracking requires the API.');
+  },
+
+  async saveDocumentOcr(fileId, documentId, pageNo, text, expectedRevision) {
+    const doc = (await filesService.listDocuments(fileId)).find((row) => row.id === documentId);
+    if (!doc) return err('Document not found.', 'documentId');
+    if (pageNo < 1 || (doc.pageCount && pageNo > doc.pageCount)) {
+      return err('Page is outside this document.', 'pageNo');
+    }
+    const saved = await setLocalDocumentOcrPage(documentId, pageNo, text, expectedRevision);
+    if (!saved)
+      return err('OCR text changed in another editor. Refresh before saving.', 'expectedRevision');
+    store.update(() => {});
+    return ok(true);
+  },
+
   async deleteDocument(fileId, documentId) {
     const file = await filesService.get(fileId);
     if (!file) return err('File not found.', 'fileId');
-    const removed = deleteLocalRecordDocument(fileId, documentId);
+    const removed = await deleteLocalRecordDocument(fileId, documentId);
     if (!removed) return err('Scan version not found.', 'documentId');
     store.update((draft) =>
       log(draft, {
@@ -525,3 +633,17 @@ export const filesService: FilesApi = {
     return ok(true);
   },
 };
+
+async function importLocalPdf(fileId: string, file: File, documentSize: string) {
+  const [{ extractPdfPagesToImages }, { scansService }] = await Promise.all([
+    import('../../lib/pdf-unpack'),
+    import('./scans'),
+  ]);
+  const pages = await extractPdfPagesToImages(file, file.name);
+  for (const image of pages) {
+    const scans = await scansService.list(fileId);
+    const pageNo = scans.reduce((max, row) => Math.max(max, row.pageNo), 0) + 1;
+    const row = await scansService.add(fileId, { pageNo, filename: image.name, documentSize });
+    if (row.ok) await scansService.addDocument(row.value.id, image);
+  }
+}

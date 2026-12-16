@@ -11,6 +11,7 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { Field, FormGrid, SelectInput, TextInput } from '../components/ui/Field';
+import { DepartmentSelect } from '../components/DepartmentSelect';
 import { StatusBadge } from '../components/ui/Flash';
 import { EmptyState } from '../components/ui/EmptyState';
 import { TableSkeleton } from '../components/ui/Skeletons';
@@ -81,7 +82,6 @@ export function EmployeesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker="Administration"
         title="Employees"
         description="The employee master that issue receipts and walk-in borrower codes all reference."
         actions={
@@ -246,14 +246,18 @@ export function EmployeesPage() {
           <EmployeeForm
             initial={editing}
             onSubmit={async (value) => {
-              const outcome = await service.employees.update(editing.id, value);
-              if (!outcome.ok) {
-                danger(outcome.error);
-                return;
+              try {
+                const outcome = await service.employees.update(editing.id, value);
+                if (!outcome.ok) {
+                  danger(outcome.error);
+                  return;
+                }
+                setEditing(null);
+                success(`${outcome.value.employeeCode} updated.`);
+                reload();
+              } catch (cause) {
+                danger(cause instanceof Error ? cause.message : String(cause));
               }
-              setEditing(null);
-              success(`${outcome.value.employeeCode} updated.`);
-              reload();
             }}
           />
         )}
@@ -286,9 +290,10 @@ function EmployeeForm({
   onSubmit,
 }: {
   initial?: Employee;
-  onSubmit: (value: FormValue) => void;
+  onSubmit: (value: FormValue) => Promise<void>;
 }) {
   const [value, setValue] = useState<FormValue>(initial ?? empty);
+  const [saving, setSaving] = useState(false);
   const set = <K extends keyof FormValue>(key: K, next: FormValue[K]) =>
     setValue((current) => ({ ...current, [key]: next }));
 
@@ -297,7 +302,8 @@ function EmployeeForm({
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit(value);
+        setSaving(true);
+        void Promise.resolve(onSubmit(value)).finally(() => setSaving(false));
       }}
     >
       <FormGrid>
@@ -355,13 +361,12 @@ function EmployeeForm({
             onChange={(event) => set('dateOfBirth', event.target.value)}
           />
         </Field>
-        <Field label="Department" htmlFor="emp-dept">
-          <TextInput
-            id="emp-dept"
-            value={value.department}
-            onChange={(event) => set('department', event.target.value)}
-          />
-        </Field>
+        <DepartmentSelect
+          id="emp-dept"
+          value={value.department}
+          onChange={(next) => set('department', next)}
+          required
+        />
         <Field label="Designation" htmlFor="emp-designation">
           <TextInput
             id="emp-designation"
@@ -426,7 +431,9 @@ function EmployeeForm({
           </SelectInput>
         </Field>
       </FormGrid>
-      <Button type="submit">Save employee</Button>
+      <Button type="submit" disabled={saving}>
+        {saving ? 'Saving…' : 'Save employee'}
+      </Button>
     </form>
   );
 }

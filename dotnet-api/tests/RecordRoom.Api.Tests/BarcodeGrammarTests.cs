@@ -1,8 +1,11 @@
 using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
+using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
+using RecordRoom.Api.Infrastructure.Cache;
 using RecordRoom.Api.Infrastructure.Data;
+using RecordRoom.Api.Infrastructure.Features;
 using RecordRoom.Api.Infrastructure.Realtime;
 
 namespace RecordRoom.Api.Tests;
@@ -130,6 +133,21 @@ public class BarcodeGrammarTests
 
 public class RealtimeGroupTests
 {
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    public void Map_upload_channel_requires_feature_and_file_read_grant(
+        bool mapsEnabled, bool hasFileReadGrant, bool expected)
+    {
+        var flags = new TestFeatureFlags(mapsEnabled);
+        var grants = hasFileReadGrant
+            ? new HashSet<string>(["files.view"], StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+
+        Assert.Equal(expected, RealtimeChannelCatalog.CanRead(RealtimeChannels.Uploads, grants, flags));
+    }
+
     [Fact]
     public void A_connection_is_placed_in_a_namespaced_group_per_channel()
     {
@@ -157,17 +175,131 @@ public class RealtimeGroupTests
     [Fact]
     public void Every_declared_channel_is_namespaced_when_subscribed_together()
     {
-        var all = new[]
-        {
-            RealtimeChannels.Files, RealtimeChannels.Locations, RealtimeChannels.Issues,
-            RealtimeChannels.Movements, RealtimeChannels.Digitization,
-            RealtimeChannels.Audit, RealtimeChannels.Dashboard, RealtimeChannels.Uploads,
-        };
+        var all = RealtimeChannels.All;
 
         var group = GroupNames.Of(all);
 
         foreach (var channel in all)
             Assert.Contains($"rr:{channel}", group);
+    }
+
+    [Fact]
+    public void Caller_tokens_are_limited_to_the_server_catalog()
+    {
+        var channels = RealtimeChannelCatalog.Valid(
+            [RealtimeChannels.Files, "unknown", "files|audit", "rr:audit", "FILES", "files"]);
+
+        Assert.Equal(new[] { RealtimeChannels.Files }, channels);
+    }
+
+    [Fact]
+    public void Null_channel_lists_are_treated_as_empty()
+    {
+        Assert.Empty(RealtimeChannelCatalog.Valid(null));
+    }
+
+    private sealed class TestFeatureFlags(bool mapsEnabled) : IFeatureFlags
+    {
+        public bool BarcodeEnabled => false;
+        public bool RecordRoomEnabled => false;
+        public bool MapsEnabled { get; } = mapsEnabled;
+        public bool SupportEnabled => false;
+
+        public bool IsEnabled(string featureKey) => featureKey == "maps" && MapsEnabled;
+
+        public IReadOnlyDictionary<string, bool> Snapshot() => new Dictionary<string, bool>
+        {
+            ["barcode"] = BarcodeEnabled,
+            ["recordRoom"] = RecordRoomEnabled,
+            ["maps"] = MapsEnabled,
+            ["support"] = SupportEnabled,
+        };
+
+        public void Apply(IReadOnlyDictionary<string, bool> overrides) { }
+    }
+
+    [Fact]
+    public void Document_notifications_drop_identifier_summary_and_actor()
+    {
+        var notification = new RealtimeNotification(
+            RealtimeChannels.Files, "file.document.uploaded", "document-7",
+            "sensitive-filename.pdf uploaded", "Sensitive User", DateTime.UtcNow);
+
+        var safe = RealtimePayloadSanitizer.Sanitize(notification);
+
+        Assert.Equal(notification.Channel, safe.Channel);
+        Assert.Equal(notification.Action, safe.Action);
+        Assert.Null(safe.EntityId);
+        Assert.Equal("A document was updated.", safe.Summary);
+        Assert.Empty(safe.Actor);
+    }
+
+    [Fact]
+    public void Digitization_scan_notifications_drop_scan_metadata_but_keep_invalidation_keys()
+    {
+        var notification = new RealtimeNotification(
+            RealtimeChannels.Digitization, "page.processed", "scan-7",
+            "Scan processed: restricted-name.pdf", "Sensitive User", DateTime.UtcNow);
+
+        var safe = RealtimePayloadSanitizer.Sanitize(notification);
+
+        Assert.Equal(notification.Channel, safe.Channel);
+        Assert.Equal(notification.Action, safe.Action);
+        Assert.Null(safe.EntityId);
+        Assert.Equal("A digitization record was updated.", safe.Summary);
+        Assert.Empty(safe.Actor);
+    }
+
+    [Fact]
+    public void Legacy_file_notifications_keep_their_actor_and_summary()
+    {
+        var notification = new RealtimeNotification(
+            RealtimeChannels.Files, "file.created", "file-7", "File created", "Operator", DateTime.UtcNow);
+
+        Assert.Equal(notification, RealtimePayloadSanitizer.Sanitize(notification));
+    }
+}
+
+public class AuditWriterDashboardMirrorTests
+{
+    private sealed class CurrentUserStub : ICurrentUserAccessor
+    {
+        public CurrentUser? User => new(1, "operator", "Operator", "Operator", null);
+        public string UserName => "operator";
+        public string Role => "Operator";
+        public string Ip => "127.0.0.1";
+        public bool IsInRole(Role role) => false;
+    }
+
+    private sealed class RecordingRealtime : IRealtimePublisher
+    {
+        public List<(string Channel, string Action, string? EntityId, string Summary, string Actor)> Calls { get; }
+            = [];
+
+        public Task PublishAsync(string channel, string action, string? entityId, string summary, string actor)
+        {
+            Calls.Add((channel, action, entityId, summary, actor));
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Dashboard_mirror_is_invalidation_only_while_origin_keeps_legacy_payload()
+    {
+        var realtime = new RecordingRealtime();
+        var cache = new MemoryCacheService(new Microsoft.Extensions.Caching.Memory.MemoryCache(
+            new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+        var writer = new AuditWriter(new CurrentUserStub(), realtime, cache);
+
+        await writer.AnnounceAsync(RealtimeChannels.Files, "file.created", "file-22", "File 22 created");
+
+        Assert.Equal(2, realtime.Calls.Count);
+        Assert.Equal(
+            (RealtimeChannels.Files, "file.created", "file-22", "File 22 created", "operator"),
+            realtime.Calls[0]);
+        Assert.Equal(
+            (RealtimeChannels.Dashboard, "file.created", null, "Data changed.", string.Empty),
+            realtime.Calls[1]);
     }
 }
 

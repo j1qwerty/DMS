@@ -1,16 +1,16 @@
 /**
  * Role → permission matrix.
  *
- * Legacy `drm_employee.role` is a 2-char code: 1 Supervisor, 2 Operator,
- * 3 Employee, and `User.php` maps the `admin` login to Admin. The frontend
- * keeps those four roles and adds the permission names the UI needs.
- *
- * This is UX gating only. `docs/SECURITY.md` requires the .NET 10 API to
- * re-check every one of these server-side — hiding a control is not
- * authorization.
+ * The matrix is editable at runtime (V2-EDITABLE-PERMISSIONS): reads go
+ * through `permissionsStore`, seeded from the v1 lists so first paint is
+ * byte-identical to the static build. The API enforces the same grants
+ * server-side through `perm:*` policies — hiding a control here is not the
+ * authorization boundary.
  */
 
 import type { Role } from '../types';
+import { MATRIX_V1, permissionsStore } from './permissionsStore';
+import { session } from './impl/session';
 
 export const PERMISSIONS = [
   'files.view',
@@ -24,11 +24,13 @@ export const PERMISSIONS = [
   'digitization.view',
   'digitization.upload',
   'digitization.review',
+  'studio.use',
   'employees.view',
   'employees.edit',
   'users.view',
   'users.edit',
   'audit.view',
+  'audit.fileViews',
   'reports.view',
   'reports.export',
   'barcodes.print',
@@ -36,50 +38,24 @@ export const PERMISSIONS = [
 
 export type Permission = (typeof PERMISSIONS)[number];
 
-const matrix: Record<Role, readonly Permission[]> = {
-  Admin: PERMISSIONS,
-  Supervisor: [
-    'files.view',
-    'files.create',
-    'files.edit',
-    'files.bulkImport',
-    'issue.issue',
-    'issue.return',
-    'locations.view',
-    'locations.edit',
-    'digitization.view',
-    'digitization.upload',
-    'digitization.review',
-    'employees.view',
-    'employees.edit',
-    'users.view',
-    'audit.view',
-    'reports.view',
-    'reports.export',
-    'barcodes.print',
-  ],
-  Operator: [
-    'files.view',
-    'files.create',
-    'issue.issue',
-    'issue.return',
-    'locations.view',
-    'digitization.view',
-    'digitization.upload',
-    'employees.view',
-    'reports.view',
-    'barcodes.print',
-  ],
-  Employee: ['files.view', 'digitization.view', 'reports.view'],
-};
+export { MATRIX_V1 };
 
 export function can(role: Role | undefined, permission: Permission): boolean {
   if (!role) return false;
-  return matrix[role].includes(permission);
+  if (import.meta.env.VITE_API_MODE === 'http') {
+    const user = session.get();
+    if (!user || user.role !== role) return false;
+    const caller = permissionsStore.getCaller();
+    if (caller.userId !== user.id || caller.status !== 'ready') return false;
+    return permissionsStore.hasCallerPermission(role, permission);
+  }
+  if (role === 'Admin') return true;
+  return permissionsStore.get()[role].includes(permission);
 }
 
 export function permissionsFor(role: Role): readonly Permission[] {
-  return matrix[role];
+  if (role === 'Admin') return PERMISSIONS;
+  return permissionsStore.get()[role];
 }
 
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {

@@ -17,9 +17,11 @@
     creates the RecordRoom database and recordroom_app login idempotently, and
     writes an nginx server block on the chosen web port that serves the SPA and
     proxies /api/ + /hubs/ to the API on localhost. The API applies EF
-    migrations and seeds the demo dataset on first boot.
+    migrations and initializes production permission, feature and reference
+    data. Demo auth and demo registry seeding stay disabled; the script does
+    not provision the first administrator.
 
-    Live URL (after deploy): http://147.93.155.185:8083/  (admin / Demo@12345)
+    Live URL (after deploy): http://147.93.155.185:8083/
 
 .PARAMETER Target
     What to deploy: 'api' (dotnet only), 'web' (React only), or 'both'.
@@ -262,6 +264,12 @@ if [ "$PROVISION" = "1" ]; then
   apt-get update -qq
   command -v nginx >/dev/null || apt-get install -y -qq nginx curl
   command -v openssl >/dev/null || apt-get install -y -qq openssl curl
+  # OCR engine: the API shells out to the tesseract CLI with the hin+eng models
+  # shipped in dotnet-api/tessdata (copied into the publish output). Without the
+  # binary, uploads succeed but pages carry no OCR text.
+  command -v tesseract >/dev/null || apt-get install -y -qq tesseract-ocr tesseract-ocr-hin tesseract-ocr-eng || echo "tesseract install failed; OCR will be unavailable (see .env.example)"
+  # deliverable PDF builder (QuestPDF/Skia): font config + fonts (including Devanagari for Hindi text)
+  dpkg -s libfontconfig1 >/dev/null 2>&1 || apt-get install -y -qq libfontconfig1 fonts-dejavu-core fonts-noto-devanagari || echo "font install failed"
   command -v dotnet >/dev/null || { echo "dotnet still missing after provisioning"; exit 1; }
 fi
 command -v nginx >/dev/null || { echo "nginx missing"; exit 1; }
@@ -292,13 +300,23 @@ if [ ! -f "$envfile" ]; then
     echo "Jwt__ExpiryMinutes=120"
     echo "Database__MigrateOnStartup=true"
     echo "Database__SeedOnStartup=true"
+    # Production defaults: no demo registry on a fresh install, and the feature
+    # switchboard locked to this env file (see .env.example; flip to re-enable).
+    echo "App__DemoMode=false"
+    echo "Settings__AllowFeatureEditing=false"
+    # OCR: binary on PATH, models from the publish output's tessdata folder.
+    echo "Ocr__Enabled=true"
+    echo "Ocr__TesseractPath=tesseract"
+    echo "Ocr__TessDataPath=tessdata"
+    echo "Ocr__Languages=hin+eng"
+    echo "Ocr__MaxPdfPages=10"
     echo "Redis__ConnectionString="
     # Barcode features of the record-room section. true (default) or false; edit the
     # env file later to change it, the deploy never overwrites an existing value.
     echo "Features__BarcodeEnabled=${BARCODE_ENABLED:-true}"
     echo "Hangfire__Storage=InMemory"
     echo "Hangfire__EnableScheduling=true"
-    echo "Swagger__Enabled=true"
+    echo "Swagger__Enabled=false"
     echo "Cors__AllowedOrigins__0=http://$SERVER_IP:$WEBPORT"
   } > "$envfile"
   chmod 640 "$envfile"
@@ -357,6 +375,8 @@ upsert_env FileStorage__MaxUploadBytes "50331648"
 # whether a Redis that is down at boot is retried in the background (good) or
 # demotes the process to the in-memory cache until the next restart (bad).
 upsert_env Redis__ConnectionString "127.0.0.1:6379,abortConnect=false"
+# Keep interactive API documentation disabled on the public production host.
+upsert_env Swagger__Enabled "false"
 # Barcode switch: add it (default true) on servers deployed before it existed, but never
 # overwrite a value an operator already chose.
 if ! grep -q "^Features__BarcodeEnabled=" "$envfile"; then
@@ -544,6 +564,8 @@ server {
     }
 
     location /hubs/ {
+        # Browser SignalR transports can include an access token in the URL.
+        access_log off;
         proxy_pass http://127.0.0.1:$APIPORT;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
@@ -691,7 +713,8 @@ echo "DOCROOT_OK `$root"
     Write-Host '  Deploy succeeded.' -ForegroundColor Green
     Write-Host "   Web live   $PublicUrl" -ForegroundColor Gray
     Write-Host "   API health $ApiHealthUrl" -ForegroundColor Gray
-    Write-Host '   Demo login admin / Demo@12345' -ForegroundColor Gray
+    Write-Host '   Production creates no demo login or bootstrap admin.' -ForegroundColor Yellow
+    Write-Host '   Clean install: configure one-time BootstrapAdmin__UserName, BootstrapAdmin__DisplayName, and BootstrapAdmin__Password in /etc/recordroom/recordroom.env, then restart recordroom-api. Remove the values after provisioning.' -ForegroundColor Yellow
     Write-Host '   Web root   /var/www/recordroom/html' -ForegroundColor Gray
     Write-Host '   API root   /var/www/recordroom/app (service recordroom-api)' -ForegroundColor Gray
 } finally {

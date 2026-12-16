@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { DotsThreeVertical } from '@phosphor-icons/react';
 import { cn } from '../../lib/utils';
@@ -24,9 +24,17 @@ export function RowMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; up: boolean } | null>(null);
+  const menuId = useId();
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const close = () => setOpen(false);
+  const close = (restoreFocus = true) => {
+    setOpen(false);
+    if (restoreFocus) button.current?.focus();
+  };
+  const items = () =>
+    Array.from(
+      panel.current?.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)') ?? [],
+    );
 
   useLayoutEffect(() => {
     if (!open || !button.current) return;
@@ -41,21 +49,29 @@ export function RowMenu({
   }, [open]);
 
   useEffect(() => {
+    if (open && pos) items()[0]?.focus();
+  }, [open, pos]);
+
+  useEffect(() => {
     if (!open) return;
     const away = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (!panel.current?.contains(target) && !button.current?.contains(target)) close();
+      if (!panel.current?.contains(target) && !button.current?.contains(target)) setOpen(false);
     };
-    const key = (event: KeyboardEvent) => event.key === 'Escape' && close();
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      close();
+    };
+    const closeOnViewportChange = () => setOpen(false);
     window.addEventListener('mousedown', away);
     window.addEventListener('keydown', key);
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('resize', close);
+    window.addEventListener('scroll', closeOnViewportChange, true);
+    window.addEventListener('resize', closeOnViewportChange);
     return () => {
       window.removeEventListener('mousedown', away);
       window.removeEventListener('keydown', key);
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', closeOnViewportChange, true);
+      window.removeEventListener('resize', closeOnViewportChange);
     };
   }, [open]);
 
@@ -67,11 +83,12 @@ export function RowMenu({
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={menuId}
         aria-label={label}
         title={label}
         className={cn(
           'focus-ring inline-flex items-center justify-center rounded-lg border border-base bg-[var(--rr-surface)] hover:bg-[var(--rr-surface-2)]',
-          trigger ? 'min-h-11 gap-2 px-3 text-[13px] font-semibold' : 'size-9',
+          trigger ? 'min-h-11 min-w-11 gap-2 px-3 text-[13px] font-semibold' : 'size-11 min-h-11 min-w-11',
           className,
         )}
       >
@@ -82,7 +99,27 @@ export function RowMenu({
         createPortal(
           <div
             ref={panel}
+            id={menuId}
             role="menu"
+            aria-label={label}
+            onBlur={(event) => {
+              const next = event.relatedTarget;
+              if (!event.currentTarget.contains(next) && !button.current?.contains(next))
+                close(false);
+            }}
+            onKeyDown={(event) => {
+              const controls = items();
+              const current = controls.indexOf(document.activeElement as HTMLElement);
+              if (!controls.length) return;
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const delta = event.key === 'ArrowDown' ? 1 : -1;
+                controls[(current + delta + controls.length) % controls.length]?.focus();
+              } else if (event.key === 'Home' || event.key === 'End') {
+                event.preventDefault();
+                controls[event.key === 'Home' ? 0 : controls.length - 1]?.focus();
+              }
+            }}
             style={{
               position: 'fixed',
               top: pos.top,

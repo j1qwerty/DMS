@@ -4,6 +4,7 @@ using RecordRoom.Api.Application;
 using RecordRoom.Api.Application.Contracts;
 using RecordRoom.Api.Application.Services;
 using RecordRoom.Api.Infrastructure.Features;
+using RecordRoom.Api.Infrastructure.Auth;
 
 namespace RecordRoom.Api.Api.Controllers;
 
@@ -18,6 +19,7 @@ public class FilesController(IFilesService files) : ControllerBase
     /// Server-side filtering, sorting and paging. <c>collectionTotal</c> reports
     /// the legacy registry size so the UI can label the window honestly.
     /// </summary>
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet]
     public async Task<IResult> List(
         [FromQuery] string? search,
@@ -56,14 +58,22 @@ public class FilesController(IFilesService files) : ControllerBase
         return Results.Ok(ApiResponse<PagedResult<FileDto>>.Ok(await files.ListAsync(query, ct)));
     }
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("departments")]
     public async Task<IResult> Departments(CancellationToken ct) =>
         Results.Ok(ApiResponse<string[]>.Ok(await files.DepartmentsAsync(ct)));
 
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("count")]
     public async Task<IResult> Count(CancellationToken ct) =>
         Results.Ok(ApiResponse<int>.Ok(await files.CountAsync(ct)));
 
+    [Authorize(Policy = "perm:files.view")]
+    [HttpGet("by-shelf/{shelfId:int}/summary")]
+    public async Task<IResult> ShelfSummary(int shelfId, CancellationToken ct) =>
+        Results.Ok(ApiResponse<ShelfFileSummary>.Ok(await files.ShelfSummaryAsync(shelfId, ct)));
+
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("{id:int}")]
     public async Task<IResult> Get(int id, CancellationToken ct)
     {
@@ -72,6 +82,7 @@ public class FilesController(IFilesService files) : ControllerBase
     }
 
     [RequireBarcodeFeature]
+    [Authorize(Policy = "perm:files.view")]
     [HttpGet("by-barcode/{barcode}")]
     public async Task<IResult> ByBarcode(string barcode, CancellationToken ct)
     {
@@ -80,7 +91,7 @@ public class FilesController(IFilesService files) : ControllerBase
     }
 
     /// <summary>Dry-run the legacy guards without writing anything.</summary>
-    [Authorize(Roles = "Admin,Supervisor,Operator")]
+    [Authorize(Policy = "perm:files.create")]
     [HttpPost("validate")]
     public async Task<IResult> Validate(FileCreateInput input, CancellationToken ct)
     {
@@ -88,22 +99,22 @@ public class FilesController(IFilesService files) : ControllerBase
         return Results.Ok(ApiResponse<bool>.Ok(errors.Count == 0) with { Errors = errors });
     }
 
-    [Authorize(Roles = "Admin,Supervisor,Operator")]
+    [Authorize(Policy = "perm:files.create")]
     [HttpPost]
     public async Task<IResult> Create(FileCreateInput input, CancellationToken ct) =>
         ApiResults.FromResult(await files.CreateAsync(input, ct));
 
-    [Authorize(Roles = "Admin,Supervisor")]
+    [Authorize(Policy = "perm:files.edit")]
     [HttpPost("{id:int}/relocate")]
     public async Task<IResult> Relocate(int id, RelocateInput input, CancellationToken ct) =>
         ApiResults.FromResult(await files.RelocateAsync(id, input, ct));
 
-    [Authorize(Roles = "Admin,Supervisor,Operator")]
+    [Authorize(Policy = "perm:files.edit")]
     [HttpPut("{id:int}/e-office-reference")]
     public async Task<IResult> UpdateEOfficeReference(int id, EOfficeReferenceInput input, CancellationToken ct) =>
         ApiResults.FromResult(await files.UpdateEOfficeReferenceAsync(id, input, ct));
 
-    [Authorize(Roles = "Admin,Supervisor")]
+    [Authorize(Policy = "perm:files.edit")]
     [HttpDelete("{id:int}")]
     public async Task<IResult> Delete(int id, CancellationToken ct) =>
         ApiResults.FromResult(await files.DeleteAsync(id, ct));

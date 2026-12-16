@@ -3,6 +3,7 @@ import {
   ArrowClockwise,
   CaretLeft,
   CaretRight,
+  DownloadSimple,
   MagnifyingGlass,
   MagnifyingGlassMinus,
   MagnifyingGlassPlus,
@@ -35,6 +36,7 @@ const PDF_OPTIONS = {
   cMapUrl: '/cmaps/',
   standardFontDataUrl: '/standard_fonts/',
   wasmUrl: '/wasm/',
+  verbosity: 0,
 } as const;
 
 const MIN_SCALE = 0.5;
@@ -55,7 +57,7 @@ export function PdfDocumentViewer({
   src,
   filename,
   initialPage = 1,
-  heightClassName = 'h-[60vh] min-h-[360px]',
+  heightClassName = 'h-[calc(100dvh-15rem)] min-h-[480px]',
 }: {
   src: string;
   filename: string;
@@ -91,20 +93,90 @@ function PdfViewerInner({
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(initialPage);
   const [scale, setScale] = useState(1);
-  const [fitWidth, setFitWidth] = useState(true);
+  const [fitMode, setFitMode] = useState<'page' | 'width' | 'manual'>('page');
   const [rotation, setRotation] = useState(0);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
-  const [matchPage, setMatchPage] = useState<number | null>(null);
+  const [searchProgress, setSearchProgress] = useState<{ completed: number; total: number } | null>(
+    null,
+  );
+  const [searchMessage, setSearchMessage] = useState<string | null>(null);
+  const searchRequest = useRef(0);
+  const [pageSizeName, setPageSizeName] = useState<string>('A4');
+  const [isLargeFormat, setIsLargeFormat] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState(0);
+  const [containerWidth, setContainerWidth] = useState(() =>
+    typeof window !== 'undefined' ? Math.max(window.innerWidth - 420, 600) : 800,
+  );
+  const [containerHeight, setContainerHeight] = useState(() =>
+    typeof window !== 'undefined' ? Math.max(window.innerHeight - 240, 600) : 800,
+  );
+  const [pageDim, setPageDim] = useState<{ width: number; height: number }>({
+    width: 595,
+    height: 842,
+  });
+
+  useEffect(() => () => {
+    searchRequest.current += 1;
+  }, []);
+
+  useEffect(() => {
+    if (!pdf || pageNumber < 1 || pageNumber > numPages) return;
+    let active = true;
+    pdf
+      .getPage(pageNumber)
+      .then((page) => {
+        if (!active) return;
+        const vp = page.getViewport({ scale: 1 });
+        const w = Math.round(vp.width);
+        const h = Math.round(vp.height);
+        setPageDim({ width: w, height: h });
+        const maxDim = Math.max(w, h);
+        const minDim = Math.min(w, h);
+
+        let name: string;
+        let large = false;
+        if (maxDim >= 2800 || minDim >= 2000) {
+          name = 'A0 (Map)';
+          large = true;
+        } else if (maxDim >= 2000 || minDim >= 1400) {
+          name = 'A1';
+          large = true;
+        } else if (maxDim >= 1400 || minDim >= 1000) {
+          name = 'A2';
+          large = true;
+        } else if (maxDim >= 1100) {
+          name = 'A3';
+          large = true;
+        } else if (maxDim >= 950 && minDim >= 580) {
+          name = 'Legal';
+        } else if (maxDim >= 750 && minDim >= 550) {
+          name = 'A4';
+        } else {
+          name = `${minDim}×${maxDim} pt`;
+        }
+        setPageSizeName(name);
+        setIsLargeFormat(large);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [pdf, pageNumber, numPages]);
 
   useEffect(() => {
     const element = containerRef.current;
-    if (!element || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      const width = element.clientWidth;
-      if (width > 0) setContainerWidth(width);
+    if (!element) return;
+    if (element.clientWidth > 0) setContainerWidth(element.clientWidth);
+    if (element.clientHeight > 0) setContainerHeight(element.clientHeight);
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        if (width > 0) setContainerWidth(width);
+        if (height > 0) setContainerHeight(height);
+      }
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -117,28 +189,53 @@ function PdfViewerInner({
   };
 
   const findNext = async (needle: string) => {
-    if (!pdf || !needle.trim()) return;
+    const normalizedNeedle = needle.trim();
+    if (!pdf || !normalizedNeedle || searching) return;
+    const request = ++searchRequest.current;
     setSearching(true);
-    setMatchPage(null);
+    setSearchProgress({ completed: 0, total: pdf.numPages });
+    setSearchMessage(null);
     try {
-      const target = needle.toLowerCase();
+      const target = normalizedNeedle.toLowerCase();
       const start = pageNumber;
+      const progressInterval = Math.max(1, Math.ceil(pdf.numPages / 20));
       for (let offset = 0; offset < pdf.numPages; offset++) {
         const candidate = ((start - 1 + offset) % pdf.numPages) + 1;
         const page = await pdf.getPage(candidate);
+        if (searchRequest.current !== request) return;
         const content = await page.getTextContent();
+        if (searchRequest.current !== request) return;
         const found = content.items.some(
           (item) => 'str' in item && item.str.toLowerCase().includes(target),
         );
+        if ((offset + 1) % progressInterval === 0 || offset + 1 === pdf.numPages) {
+          setSearchProgress({ completed: offset + 1, total: pdf.numPages });
+        }
         if (found) {
           setPageNumber(candidate);
-          setMatchPage(candidate);
+          setSearchMessage(`Found “${normalizedNeedle}” on page ${candidate}.`);
+          setSearchProgress(null);
           return;
         }
       }
+      if (searchRequest.current !== request) return;
+      setSearchMessage(`No match for “${normalizedNeedle}” in this document.`);
+      setSearchProgress(null);
+    } catch {
+      if (searchRequest.current === request) {
+        setSearchMessage('Could not search this document. Try again.');
+        setSearchProgress(null);
+      }
     } finally {
-      setSearching(false);
+      if (searchRequest.current === request) setSearching(false);
     }
+  };
+
+  const cancelFind = () => {
+    searchRequest.current += 1;
+    setSearching(false);
+    setSearchProgress(null);
+    setSearchMessage('Search cancelled.');
   };
 
   const file = useMemo(() => ({ url: src }), [src]);
@@ -147,13 +244,32 @@ function PdfViewerInner({
     [query],
   );
 
-  const width = fitWidth ? Math.max(containerWidth - 16, 0) || undefined : undefined;
-  const shownWidth = width ? width * scale : undefined;
+  let shownWidth: number | undefined;
+  if (containerWidth > 0 && pageDim.width > 0) {
+    const availW = Math.max(containerWidth - 32, 100);
+    const availH = Math.max(containerHeight - 32, 100);
+
+    if (fitMode === 'page') {
+      const scaleX = availW / pageDim.width;
+      const scaleY = containerHeight > 100 ? availH / pageDim.height : scaleX;
+      const autoFitScale = Math.min(scaleX, scaleY);
+      shownWidth = Math.round(pageDim.width * autoFitScale * scale);
+    } else if (fitMode === 'width') {
+      const widthScale = availW / pageDim.width;
+      shownWidth = Math.round(pageDim.width * widthScale * scale);
+    } else {
+      shownWidth = Math.round(pageDim.width * scale);
+    }
+  }
 
   return (
-    <div className={heightClassName}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-base px-3 py-2">
-        <div className="flex items-center rounded-lg border border-base bg-[var(--rr-surface)]">
+    <div className={`flex flex-col ${heightClassName}`}>
+      <div className="flex-shrink-0 flex flex-wrap items-center gap-2 border-b border-base px-3 py-2 bg-[var(--rr-surface)]">
+        <div
+          role="group"
+          aria-label="Page navigation"
+          className="flex items-center rounded-lg border border-base bg-[var(--rr-surface)]"
+        >
           <button
             type="button"
             onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
@@ -185,38 +301,85 @@ function PdfViewerInner({
         </div>
         <span className="muted text-xs font-semibold">of {numPages || '…'}</span>
 
-        <div className="flex items-center rounded-lg border border-base bg-[var(--rr-surface)]">
+        <div
+          role="group"
+          aria-label="Zoom and fit"
+          className="flex items-center rounded-lg border border-base bg-[var(--rr-surface)]"
+        >
           <button
             type="button"
             onClick={() => {
-              setFitWidth(false);
+              setFitMode('manual');
               setScale((value) => Math.max(MIN_SCALE, Math.round((value - 0.25) * 100) / 100));
             }}
             className="focus-ring grid size-9 place-items-center rounded-l-lg hover:bg-[var(--rr-surface-2)]"
             aria-label="Zoom out"
+            title="Zoom out"
           >
             <MagnifyingGlassMinus size={16} />
           </button>
           <button
             type="button"
-            onClick={() => setFitWidth(true)}
-            className={`focus-ring min-w-12 border-x border-base py-1.5 text-center text-xs font-semibold hover:bg-[var(--rr-surface-2)] ${fitWidth ? 'text-accent' : ''}`}
-            aria-label="Fit width"
+            onClick={() => {
+              setFitMode('page');
+              setScale(1);
+            }}
+            className={`focus-ring min-w-11 border-x border-base px-2 py-1.5 text-center text-xs font-semibold hover:bg-[var(--rr-surface-2)] ${fitMode === 'page' && scale === 1 ? 'text-accent font-bold bg-accent-soft/30' : ''}`}
+            aria-label="Fit page"
+            title="Fit whole page in view"
           >
-            {fitWidth ? 'Fit' : `${Math.round(scale * 100)}%`}
+            Fit
           </button>
           <button
             type="button"
             onClick={() => {
-              setFitWidth(false);
+              setFitMode('width');
+              setScale(1);
+            }}
+            className={`focus-ring min-w-12 border-r border-base px-2 py-1.5 text-center text-xs font-semibold hover:bg-[var(--rr-surface-2)] ${fitMode === 'width' && scale === 1 ? 'text-accent font-bold bg-accent-soft/30' : ''}`}
+            aria-label="Fit width"
+            title="Fit page width"
+          >
+            Width
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFitMode('manual');
+              setScale(1);
+            }}
+            className={`focus-ring min-w-12 border-r border-base px-2 py-1.5 text-center text-xs font-semibold hover:bg-[var(--rr-surface-2)] ${fitMode === 'manual' && scale === 1 ? 'text-accent font-bold bg-accent-soft/30' : ''}`}
+            aria-label="Set to 100% actual size"
+            title="100% actual size (1-click)"
+          >
+            100%
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFitMode('manual');
               setScale((value) => Math.min(MAX_SCALE, Math.round((value + 0.25) * 100) / 100));
             }}
             className="focus-ring grid size-9 place-items-center rounded-r-lg hover:bg-[var(--rr-surface-2)]"
             aria-label="Zoom in"
+            title="Zoom in"
           >
             <MagnifyingGlassPlus size={16} />
           </button>
         </div>
+        {scale !== 1 && (
+          <span className="muted text-xs font-semibold">{Math.round(scale * 100)}%</span>
+        )}
+        <span
+          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide ${
+            isLargeFormat
+              ? 'border border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200'
+              : 'border border-base bg-[var(--rr-surface-2)] muted'
+          }`}
+          title={`Detected sheet size: ${pageSizeName}`}
+        >
+          {pageSizeName}
+        </span>
 
         <button
           type="button"
@@ -227,46 +390,94 @@ function PdfViewerInner({
           <ArrowClockwise size={16} />
         </button>
 
-        <div className="ml-auto flex min-w-40 items-center gap-1 rounded-lg border border-base bg-[var(--rr-surface)] pl-2">
-          <MagnifyingGlass size={14} className="muted" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void findNext(query);
-              }
-            }}
-            placeholder="Search in document"
-            aria-label="Search in document"
-            className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--rr-muted)]"
-          />
-          <button
-            type="button"
-            onClick={() => void findNext(query)}
-            disabled={searching || !pdf || !query.trim()}
-            className="focus-ring m-1 rounded-md px-2 py-1 text-xs font-semibold hover:bg-[var(--rr-surface-2)] disabled:opacity-50"
+        <div className="ml-auto flex min-w-40 flex-wrap items-center gap-1">
+          <div
+            role="group"
+            aria-label="Find in document"
+            className="flex min-w-40 flex-1 items-center gap-1 rounded-lg border border-base bg-[var(--rr-surface)] pl-2"
           >
-            {searching ? '…' : 'Find'}
-          </button>
-          {(matchPage !== null || query.trim()) && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
-                setMatchPage(null);
+            <MagnifyingGlass size={14} className="muted" />
+            <input
+              value={query}
+              onChange={(event) => {
+                searchRequest.current += 1;
+                setQuery(event.target.value);
+                setSearching(false);
+                setSearchProgress(null);
+                setSearchMessage(null);
               }}
-              aria-label="Clear search"
-              className="focus-ring m-1 rounded-md p-1 hover:bg-[var(--rr-surface-2)]"
-            >
-              <X size={12} />
-            </button>
-          )}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void findNext(query);
+                }
+              }}
+              placeholder="Search in document"
+              aria-label="Search in document"
+              className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--rr-muted)]"
+            />
+            {searching ? (
+              <button
+                type="button"
+                onClick={cancelFind}
+                aria-label="Cancel document search"
+                className="focus-ring m-1 rounded-md px-2 py-1 text-xs font-semibold hover:bg-[var(--rr-surface-2)]"
+              >
+                Cancel
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void findNext(query)}
+                disabled={!pdf || !query.trim()}
+                className="focus-ring m-1 rounded-md px-2 py-1 text-xs font-semibold hover:bg-[var(--rr-surface-2)] disabled:opacity-50"
+              >
+                Find
+              </button>
+            )}
+            {query.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  searchRequest.current += 1;
+                  setQuery('');
+                  setSearching(false);
+                  setSearchProgress(null);
+                  setSearchMessage(null);
+                }}
+                aria-label="Clear search"
+                className="focus-ring m-1 rounded-md p-1 hover:bg-[var(--rr-surface-2)]"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+          <a
+            href={src}
+            download={filename}
+            className="focus-ring inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-base px-2.5 text-xs font-semibold hover:bg-[var(--rr-surface-2)]"
+            aria-label={`Download ${filename}`}
+          >
+            <DownloadSimple size={15} /> Download
+          </a>
         </div>
+        {searchMessage && (
+          <p role="status" className="basis-full px-1 text-xs muted">
+            {searchMessage}
+          </p>
+        )}
+        {searching && searchProgress && (
+          <p role="status" className="basis-full px-1 text-xs muted">
+            Searching document · {searchProgress.completed} of {searchProgress.total} pages
+            checked…
+          </p>
+        )}
       </div>
 
-      <div ref={containerRef} className="h-[calc(100%-3.25rem)] overflow-auto bg-surface-muted p-2">
+      <div
+        ref={containerRef}
+        className="flex-1 min-h-0 overflow-auto bg-surface-muted p-4 flex flex-col items-center justify-start"
+      >
         <Document
           file={file}
           options={PDF_OPTIONS}
@@ -286,15 +497,16 @@ function PdfViewerInner({
               <span className="muted text-sm">Loading {filename}…</span>
             </div>
           }
-          className="mx-auto w-fit"
+          className="mx-auto w-fit flex flex-col items-center"
         >
           <Page
             key={`${pageNumber}-${rotation}-${shownWidth ?? 'auto'}`}
             pageNumber={Math.min(Math.max(pageNumber, 1), Math.max(numPages, 1))}
             rotate={rotation}
             width={shownWidth}
-            scale={fitWidth ? 1 : scale}
+            scale={1}
             customTextRenderer={textRenderer}
+            className="shadow-md rounded bg-white overflow-hidden"
             loading={
               <div className="grid h-40 place-items-center">
                 <span className="muted text-sm">Rendering page {pageNumber}…</span>
@@ -305,11 +517,6 @@ function PdfViewerInner({
             }
           />
         </Document>
-        {matchPage !== null && (
-          <p role="status" className="muted px-2 py-1 text-center text-xs">
-            Found on page {matchPage}
-          </p>
-        )}
         {pdf && !query.trim() && numPages > 0 && (
           <p role="status" className="sr-only">
             Page {pageNumber} of {numPages}

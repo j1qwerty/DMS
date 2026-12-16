@@ -20,11 +20,12 @@ import { apiBase, getToken } from '../src/services/http/client';
  * and the id handling actually line up. A mismatch here is exactly the bug that
  * would otherwise surface as an empty page in the browser.
  *
- * Skipped when the API is not running, so `pnpm test` stays useful offline:
+ * Skipped when the API is not running, so `pnpm test` stays useful offline.
+ * The required command turns an unavailable API into a failed run:
  *
  *   cd dotnet-api/src/RecordRoom.Api
  *   dotnet run --urls http://localhost:5199
- *   cd ../../record-room-frontend && pnpm test
+ *   cd ../../record-room-frontend && pnpm test:api-contract:required
  */
 
 const PASSWORD = 'Demo@12345';
@@ -42,6 +43,10 @@ async function probe(): Promise<boolean> {
   }
 }
 
+const required = import.meta.env.VITE_REQUIRE_LIVE_API === 'true';
+if (!reachable && required) {
+  throw new Error(`[contract] Required API at ${apiBase()} is not reachable; refusing to skip.`);
+}
 if (!reachable) console.warn(`[contract] API not reachable at ${apiBase()}; skipping.`);
 
 const describeIfLive = reachable ? describe : describe.skip;
@@ -115,8 +120,9 @@ describeIfLive('files against the API', () => {
     expect(page.items.length).toBeGreaterThan(0);
     expect(page.items.length).toBeLessThanOrEqual(5);
     expect(page.pageSize).toBe(5);
-    // The registry is far larger than one page; the label must stay honest.
-    expect(page.collectionTotal).toBeGreaterThan(page.total);
+    // The API reports a measured collection size, which may equal the matching total.
+    expect(page.collectionTotalKind).toBe('measured');
+    expect(page.collectionTotal).toBeGreaterThanOrEqual(page.total);
   });
 
   it('filters and sorts on the server', async () => {
@@ -222,6 +228,7 @@ describeIfLive('issues against the API', () => {
     expect(targets.length).toBe(2);
 
     const issued = await httpIssuesService.issueFiles({
+      requestId: crypto.randomUUID(),
       borrowerType: 'Employee',
       borrowerEmployeeCode: 'EMP0001',
       borrowerName: 'Ramesh Kumar',
@@ -249,6 +256,23 @@ describeIfLive('issues against the API', () => {
     expect(partial.value.status).toBe('Partially returned');
     expect((await httpFilesService.get(targets[0].id))?.status).toBe('Available');
     expect((await httpFilesService.get(targets[1].id))?.status).toBe('Issued');
+
+    expect(
+      (await httpIssuesService.list({ fileId: targets[0].id, open: true, pageSize: 1 })).items,
+    ).toEqual([]);
+    const stillOut = await httpIssuesService.list({
+      fileId: targets[1].id,
+      status: 'Partially returned',
+      open: true,
+      pageSize: 1,
+    });
+    expect(stillOut.items.map((receipt) => receipt.id)).toEqual([issued.value.id]);
+    const mismatchedStatus = await httpIssuesService.list({
+      fileId: targets[1].id,
+      status: 'Issued',
+      open: true,
+    });
+    expect(mismatchedStatus.items).toEqual([]);
 
     const rest = await httpIssuesService.returnFiles(issued.value.id, [targets[1].id], 'Good');
     expect(rest.ok).toBe(true);
@@ -304,6 +328,17 @@ describeIfLive('dashboard, reports and barcodes against the API', () => {
     expect(await httpDigitizationService.pendingReviewCount()).toBeGreaterThanOrEqual(0);
   });
 
+  it('maps the operator worklist and filters it by file number', async () => {
+    const [file] = await httpDigitizationService.progress();
+    expect(file?.fileNumber).toBeTruthy();
+    if (!file?.fileNumber) return;
+    const matches = await httpDigitizationService.progress({ search: file.fileNumber });
+    expect(matches.some((row) => row.fileId === file.fileId)).toBe(true);
+    expect(file.pagesProcessing).toBeGreaterThanOrEqual(0);
+    expect(file.pagesDuplicate).toBeGreaterThanOrEqual(0);
+    expect(file.importsPending).toBeGreaterThanOrEqual(0);
+  });
+
   it('exposes scan pages per file and in the pending queue', async () => {
     const files = await httpFilesService.list({ pageSize: 5 });
     expect(files.items.length).toBeGreaterThan(0);
@@ -345,6 +380,46 @@ describeIfLive('role enforcement against the API', () => {
     );
 
     await httpAuthService.signIn('admin', PASSWORD);
+  });
+});
+
+describeIfLive('round-4 contract: split audit groups and deliverable review', () => {
+  it('serves the logins and issues audit groups separately', async () => {
+    const headers = { Authorization: `Bearer ${getToken()}` };
+
+    const logins = await fetch(`${apiBase()}/api/audit?group=logins&limit=50`, { headers });
+    expect(logins.status).toBe(200);
+    type AuditResponse = { data: { entries: { entity: string }[] } };
+    const loginRows = ((await logins.json()) as AuditResponse).data.entries;
+    expect(loginRows.length).toBeGreaterThan(0);
+    expect(loginRows.every((row) => row.entity === 'Session')).toBe(true);
+
+    const issues = await fetch(`${apiBase()}/api/audit?group=issues&limit=50`, { headers });
+    expect(issues.status).toBe(200);
+    const issueRows = ((await issues.json()) as AuditResponse).data.entries;
+    expect(issueRows.length).toBeGreaterThan(0);
+    expect(
+      issueRows.every((row) => row.entity === 'IssueRecord' || row.entity === 'MovementEvent'),
+    ).toBe(true);
+  });
+
+  it('maps the deliverable status fields through the adapter', async () => {
+    const files = await httpFilesService.list({ pageSize: 1 });
+    expect(files.items.length).toBeGreaterThan(0);
+
+    const pdfs = await httpDigitizationService.listPdfs(files.items[0].id);
+    expect(Array.isArray(pdfs)).toBe(true);
+    for (const pdf of pdfs) {
+      // The status spelling is the contract the studio's badges rely on.
+      expect(['Pending approval', 'Approved', 'Rejected']).toContain(pdf.status);
+      if (pdf.status === 'Pending approval') expect(pdf.reviewedBy).toBeUndefined();
+      else expect(pdf.reviewedBy).toBeTruthy();
+    }
+  });
+
+  it('refuses to review a deliverable from another file', async () => {
+    const result = await httpDigitizationService.reviewPdf('derivative-999999999', 'Approved');
+    expect(result.ok).toBe(false);
   });
 });
 

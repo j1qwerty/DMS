@@ -12,7 +12,10 @@ import {
   auditLog,
   barcodeJobs,
   bulkImportJobs,
+  custodyEvents,
+  departments,
   employees,
+  fileScans,
   files,
   issues,
   loginHistory,
@@ -20,14 +23,16 @@ import {
   movements,
   rooms,
   users,
-  fileScans,
 } from '../data/mock';
 import type {
   AppUser,
   Area,
   AuditEntry,
   BarcodeJob,
-  BulkImportJob,
+  BulkImportJobRecord,
+  CustodyEvent,
+  Department,
+  DocumentDerivative,
   Employee,
   FileScan,
   IssueRecord,
@@ -36,6 +41,7 @@ import type {
   MovementEvent,
   RecordFile,
   Room,
+  ScanOcrJob,
 } from '../types';
 import type { InquiryRecord, MediaLinkRecord } from './impl/inquiries';
 
@@ -46,6 +52,26 @@ export interface LayoutRevision {
   note: string;
   at: string;
   actor: string;
+}
+
+/** Local-mode receipt that makes an unchanged custody return retry idempotent. */
+export interface CustodyReturnOperation {
+  actorId: string;
+  intakeId: string;
+  requestId: string;
+  fileCount: number;
+  remarks: string;
+  returnEventId: string;
+}
+
+/** Local-mode receipt that makes an unchanged custody reconciliation retry idempotent. */
+export interface CustodyReconcileOperation {
+  actorId: string;
+  intakeId: string;
+  requestId: string;
+  reconciledCount: number;
+  remarks: string;
+  outcome: CustodyEvent;
 }
 
 export interface DbShape {
@@ -60,14 +86,26 @@ export interface DbShape {
   movements: MovementEvent[];
   audit: AuditEntry[];
   scanPages: FileScan[];
+  scanOcrJobs: ScanOcrJob[];
+  /**
+   * Round 4: locally built deliverable PDF rows. Their bytes live in the
+   * IndexedDB document store; the rows persist here so the studio's history
+   * survives a refresh.
+   */
+  derivatives: DocumentDerivative[];
   maps: MapUpload[];
+  custodyEvents: CustodyEvent[];
+  custodyReturnOperations: CustodyReturnOperation[];
+  custodyReconcileOperations: CustodyReconcileOperation[];
+  departments: Department[];
   barcodeJobs: BarcodeJob[];
-  bulkJobs: BulkImportJob[];
+  bulkJobs: BulkImportJobRecord[];
   inquiries: InquiryRecord[];
   mediaLinks: MediaLinkRecord[];
 }
 
-const STORAGE_KEY = 'rr-db-v1';
+// v2: the round-3 departments slice; older local snapshots reseed once.
+const STORAGE_KEY = 'rr-db-v2';
 
 export function createSeed(): DbShape {
   return {
@@ -82,7 +120,13 @@ export function createSeed(): DbShape {
     movements: structuredClone(movements),
     audit: structuredClone(auditLog),
     scanPages: structuredClone(fileScans),
+    scanOcrJobs: [],
+    derivatives: [],
     maps: structuredClone(mapUploads),
+    custodyEvents: structuredClone(custodyEvents),
+    custodyReturnOperations: [],
+    custodyReconcileOperations: [],
+    departments: structuredClone(departments),
     barcodeJobs: structuredClone(barcodeJobs),
     bulkJobs: structuredClone(bulkImportJobs),
     inquiries: [],

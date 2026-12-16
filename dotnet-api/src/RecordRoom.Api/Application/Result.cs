@@ -78,6 +78,7 @@ public interface ICurrentUserAccessor
     string UserName { get; }
     string Role { get; }
     string Ip { get; }
+    string SessionId => string.Empty;
     bool IsInRole(Domain.Role role);
 }
 
@@ -111,6 +112,8 @@ public sealed class CurrentUserAccessor(IHttpContextAccessor accessor) : ICurren
 
     public string Ip =>
         accessor.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+
+    public string SessionId => Principal?.FindFirst("jti")?.Value ?? string.Empty;
 
     public bool IsInRole(Domain.Role role) => User?.Role == role.ToString();
 }

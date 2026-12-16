@@ -11,7 +11,9 @@ import type {
   Area,
   AuditEntry,
   BarcodeJob,
-  BulkImportJob,
+  BulkImportJobRecord,
+  CustodyEvent,
+  Department,
   Employee,
   FileScan,
   GalleryItem,
@@ -165,6 +167,78 @@ rooms.forEach((room) => {
 const shelfAt = (shelfId: string) => shelfIndex.get(shelfId);
 
 // ------------------------------------------------------------------ employees
+
+/**
+ * The managed department list (round 3) — the same vocabulary the API seeds,
+ * so both modes offer the same pickers. Codes are what external systems
+ * exchange; names are what people read.
+ */
+export const departments: Department[] = [
+  {
+    id: 'department-1',
+    name: 'Audit',
+    code: 'AUD',
+    remarks: '',
+    employeeCount: 0,
+    createdAt: '2026-01-05 10:00',
+  },
+  {
+    id: 'department-2',
+    name: 'COMMERCIAL',
+    code: 'COM',
+    remarks: '',
+    employeeCount: 0,
+    createdAt: '2026-01-05 10:00',
+  },
+  {
+    id: 'department-3',
+    name: 'Education',
+    code: 'EDU',
+    remarks: '',
+    employeeCount: 0,
+    createdAt: '2026-01-05 10:00',
+  },
+  {
+    id: 'department-4',
+    name: 'Engineering',
+    code: 'ENG',
+    remarks: '',
+    employeeCount: 0,
+    createdAt: '2026-01-05 10:00',
+  },
+  {
+    id: 'department-5',
+    name: 'Establishment',
+    code: 'EST',
+    remarks: '',
+    employeeCount: 0,
+    createdAt: '2026-01-05 10:00',
+  },
+  {
+    id: 'department-6',
+    name: 'HR',
+    code: 'HR',
+    remarks: '',
+    employeeCount: 0,
+    createdAt: '2026-01-05 10:00',
+  },
+  {
+    id: 'department-7',
+    name: 'PERSONNEL',
+    code: 'PER',
+    remarks: '',
+    employeeCount: 0,
+    createdAt: '2026-01-05 10:00',
+  },
+  {
+    id: 'department-8',
+    name: 'Revenue',
+    code: 'REV',
+    remarks: '',
+    employeeCount: 0,
+    createdAt: '2026-01-05 10:00',
+  },
+];
 
 export const employees: Employee[] = [
   {
@@ -1255,6 +1329,7 @@ function page(
   status: FileScan['status'],
   uploadedDaysAgo: number,
   note = '',
+  ocrText = '',
 ): FileScan {
   return {
     id: `scan-${fileBarcodeValue}-${pageNo}-v${version}`,
@@ -1266,6 +1341,8 @@ function page(
     documentSize: files.find((f) => f.fileBarcode === fileBarcodeValue)?.documentSize ?? 'Other',
     status,
     note,
+    ocrText: ocrText || undefined,
+    orderIndex: pageNo,
     uploadedAt: iso(uploadedDaysAgo, 10, 30 + (pageNo % 30))
       .slice(0, 16)
       .replace('T', ' '),
@@ -1275,9 +1352,35 @@ function page(
 
 export const fileScans: FileScan[] = [
   // RF-0000199103: digitized and fully approved (page 1 was re-scanned once).
-  page('RF-0000199103', 1, 1, 'Approved', 5),
-  page('RF-0000199103', 1, 2, 'Approved', 4, 'Rescanned after OCR quality failure'),
-  page('RF-0000199103', 2, 1, 'Approved', 5),
+  // Sample OCR text mirrors the API seeder: a token none of the file's own
+  // metadata holds, so an OCR-only match is visible as matchedVia: 'ocr'.
+  page(
+    'RF-0000199103',
+    1,
+    1,
+    'Approved',
+    5,
+    '',
+    'Page 1. Digitized under the Zila Panchayat record programme. कार्यालय जिला पंचायत अभिलेख कक्ष।',
+  ),
+  page(
+    'RF-0000199103',
+    1,
+    2,
+    'Approved',
+    4,
+    'Rescanned after OCR quality failure',
+    'Page 1 (rescan). Digitized under the Zila Panchayat record programme.',
+  ),
+  page(
+    'RF-0000199103',
+    2,
+    1,
+    'Approved',
+    5,
+    '',
+    'Page 2. Digitized under the Zila Panchayat record programme.',
+  ),
   page('RF-0000199103', 3, 1, 'Approved', 4),
   // RF-0000111881: partially reviewed.
   page('RF-0000111881', 1, 1, 'Approved', 3),
@@ -1286,6 +1389,40 @@ export const fileScans: FileScan[] = [
   // RF-0000123144: freshly scanned, waiting for review.
   page('RF-0000123144', 1, 1, 'Pending review', 1),
   page('RF-0000123144', 2, 1, 'Pending review', 1),
+];
+
+// ------------------------------------------------------------- custody chain
+
+/**
+ * The digitization custody register (§3.8): one reconciled intake with a
+ * variance and one signed-off return, so both directions have an example.
+ */
+export const custodyEvents: CustodyEvent[] = [
+  {
+    id: 'custody-001',
+    direction: 'Intake',
+    batchRef: 'DIG-2026-04',
+    department: 'Establishment',
+    vendor: 'ScanServe',
+    fileCount: 40,
+    reconciledCount: 39,
+    recordedBy: 'Farida Begum',
+    recordedAt: iso(5, 9, 15).slice(0, 16).replace('T', ' '),
+    remarks: 'One file held back: cover page torn, sent for repair.',
+  },
+  {
+    id: 'custody-002',
+    direction: 'Return',
+    batchRef: 'DIG-2026-03',
+    department: 'Engineering',
+    vendor: 'ScanServe',
+    fileCount: 22,
+    recordedBy: 'Sneha Verma',
+    recordedAt: iso(2, 14, 40).slice(0, 16).replace('T', ' '),
+    signedOffBy: 'Seed Supervisor',
+    signedOffAt: iso(1, 11, 5).slice(0, 16).replace('T', ' '),
+    remarks: 'Digital copies handed over with the physical files.',
+  },
 ];
 
 // ------------------------------------------------------------ map uploads
@@ -1368,7 +1505,7 @@ export const barcodeJobs: BarcodeJob[] = [
 
 // ------------------------------------------------------------- bulk ingest
 
-export const bulkImportJobs: BulkImportJob[] = [
+export const bulkImportJobs: BulkImportJobRecord[] = [
   {
     id: 'bulk-001',
     filename: 'Temp00432-sheet.csv',
@@ -1425,8 +1562,8 @@ export const galleryItems: GalleryItem[] = [
   },
   {
     id: 'g3',
-    title: 'Scan review queue',
-    text: 'Operators can monitor page scans, quality checks and exceptions in one place.',
+    title: 'Review queue',
+    text: 'Page scans, resubmissions and builds wait for sign-off in one place, grouped per file.',
     height: 290,
   },
   {

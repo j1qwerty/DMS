@@ -47,6 +47,19 @@ function fillOf(room: Room) {
   return capacity > 0 ? used / capacity : 0;
 }
 
+function formatMeasurementTime(value?: string) {
+  if (!value) return 'measurement time unavailable';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? 'measurement time unavailable'
+    : `as of ${new Intl.DateTimeFormat('en-IN', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: 'UTC',
+        timeZoneName: 'short',
+      }).format(date)}`;
+}
+
 function Stat({
   label,
   value,
@@ -92,9 +105,6 @@ export function DashboardPage() {
     'locations',
     'files',
   ]);
-  const { data: registry } = useQuery(() => service.files.list({ pageSize: 1 }), [], EMPTY_FILES, [
-    'files',
-  ]);
   const { data: missing } = useQuery(
     () => service.files.list({ status: 'Missing', pageSize: 1 }),
     [],
@@ -103,6 +113,32 @@ export function DashboardPage() {
   );
 
   const todo: Array<{ key: string; icon: Icon; tone: string; text: string; to: string }> = [];
+  const registryIsMeasured = stats.registryTotalKind === 'measured';
+  const registryIsDemoEstimate = stats.registryTotalKind === 'demo-estimate';
+  const hasMappingCounts =
+    stats.mappedRecords !== undefined && stats.mappingDenominator !== undefined;
+  const measurementTime = formatMeasurementTime(stats.registryCountAsOf);
+  const registryLabel = registryIsMeasured
+    ? 'Measured registry total'
+    : registryIsDemoEstimate
+      ? 'Estimated demo registry size'
+      : 'Registry total status pending';
+  const registryNote = registryIsMeasured
+    ? `Measured API count · ${measurementTime}`
+    : registryIsDemoEstimate
+      ? 'Historical reference target only; not a count of local demo records'
+      : 'Waiting for a measured count';
+  const mappingLabel = registryIsDemoEstimate
+    ? 'Demo sample mapped'
+    : registryIsMeasured
+      ? 'Physically mapped'
+      : 'Mapping status pending';
+  const mappingNote = hasMappingCounts
+    ? registryIsDemoEstimate
+      ? `${formatNumber(stats.mappedRecords ?? 0)} of ${formatNumber(stats.mappingDenominator ?? 0)} local demo records have a shelf · sample only`
+      : `${formatNumber(stats.mappedRecords ?? 0)} of ${formatNumber(stats.mappingDenominator ?? 0)} records have a shelf · ${measurementTime}`
+    : 'Mapping counts are not available yet.';
+
   if (overdue.length > 0)
     todo.push({
       key: 'overdue',
@@ -133,7 +169,7 @@ export function DashboardPage() {
       icon: Archive,
       tone: 'text-accent',
       text: `${stats.pendingApprovals} scanned ${stats.pendingApprovals === 1 ? 'page' : 'pages'} waiting for review`,
-      to: '/digitization',
+      to: '/review',
     });
 
   return (
@@ -157,31 +193,40 @@ export function DashboardPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Stat
           icon={Files}
-          label="Files in registry"
-          value={formatNumber(registry.collectionTotal ?? registry.total ?? stats.totalRecords)}
-          note="All physical records"
+          label={registryLabel}
+          value={
+            registryIsMeasured || registryIsDemoEstimate ? formatNumber(stats.totalRecords) : '—'
+          }
+          note={registryNote}
           to="/files"
         />
         <Stat
+          icon={MapPin}
+          label={mappingLabel}
+          value={hasMappingCounts ? `${stats.mappedPercent}%` : '—'}
+          note={mappingNote}
+          to="/rooms"
+        />
+        <Stat
           icon={ClipboardText}
-          label="Issued right now"
+          label="Files issued"
           value={formatNumber(stats.issuedNow)}
           note={`${stats.activeBorrowers} borrower${stats.activeBorrowers === 1 ? '' : 's'}`}
           to="/files?status=Issued"
         />
         <Stat
-          icon={MapPin}
-          label="Placed on a shelf"
-          value={`${stats.mappedPercent}%`}
-          note={`${stats.roomCount} room${stats.roomCount === 1 ? '' : 's'}`}
-          to="/rooms"
+          icon={Clock}
+          label="Files due"
+          value={formatNumber(stats.dueToday)}
+          note={`${stats.overdueCount} overdu${stats.overdueCount === 1 ? 'e' : 'es'}`}
+          to="/files?status=Issued"
         />
         <Stat
           icon={Archive}
-          label="Scans approved"
+          label="Digitization"
           value={`${stats.digitizationPercent}%`}
           note={`${stats.pendingApprovals} waiting for review`}
           to="/digitization"

@@ -33,7 +33,12 @@ export function ScanPage() {
 
   // Validating a payload is two round trips: parse it, then resolve whatever it
   // points at. Both live in one query so the two stay consistent with each other.
-  const { data: outcome, loading } = useQuery(
+  const {
+    data: outcome,
+    loading,
+    error,
+    reload,
+  } = useQuery(
     async () => {
       if (!submitted) return null;
       const result = await service.barcodes.validate(submitted);
@@ -53,9 +58,8 @@ export function ScanPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker="Physical movement"
         title="Scan validation"
-        description="Resolve a scanned Code 128 payload or a QR sticker URL against the registry and the location tables."
+        description="Resolve a scanned barcode or QR sticker against the registry."
       />
 
       <div className="grid gap-5 xl:grid-cols-[.9fr_1.1fr]">
@@ -97,8 +101,8 @@ export function ScanPage() {
             <p className="muted mt-2 text-xs leading-6">
               A USB or Bluetooth scanner types into the field above and presses Enter, which is
               already handled. Browser camera decoding needs a WASM barcode reader and is
-              deliberately not shipped — see <span className="font-mono">docs/PHASED-SCOPE.md</span>
-              .
+              deliberately not shipped — see <span className="font-mono">docs/OVERVIEW.md</span>{' '}
+              (Phasing) .
             </p>
           </div>
         </Card>
@@ -111,10 +115,18 @@ export function ScanPage() {
                 Scan a file, shelf, almirah, section, room or area label to resolve it.
               </p>
             </div>
-          ) : loading && !outcome ? (
+          ) : (loading || (!outcome && !error)) && submitted ? (
             <div className="rounded-xl border border-dashed border-base p-10 text-center">
               <p className="text-sm font-semibold">Resolving payload</p>
               <p className="muted mt-2 text-xs">Parsing the payload and looking it up.</p>
+            </div>
+          ) : error ? (
+            <div className="space-y-3 rounded-xl border border-base p-5" role="alert">
+              <p className="text-sm font-semibold">Could not resolve this payload</p>
+              <p className="text-sm text-[var(--rr-danger)]">{error}</p>
+              <Button variant="secondary" onClick={reload}>
+                Retry
+              </Button>
             </div>
           ) : !result.ok || !payload ? (
             <Flash tone="danger" text={result.message} />
@@ -215,10 +227,9 @@ async function resolve(
   }
 
   if (subject === 'Shelf') {
-    // The files call needs the shelf id, so these two are necessarily sequential.
     const shelf = await service.locations.findShelfByBarcode(value);
     if (!shelf) return { kind: 'unknown' };
-    const files = await service.files.byShelf(shelf.id);
+    const summary = await service.files.shelfSummary(shelf.id);
     return {
       kind: 'resolved',
       links: [{ to: '/files', label: 'Registry' }],
@@ -235,18 +246,18 @@ async function resolve(
             <div>
               <dt className="muted">Occupancy</dt>
               <dd className="mt-0.5 font-semibold">
-                {shelf.occupied}/{shelf.capacity} approx.
+                {shelf.occupied}/{shelf.capacity}
               </dd>
             </div>
             <div>
-              <dt className="muted">Files on this shelf</dt>
-              <dd className="mt-0.5 font-semibold">{files.length}</dd>
+              <dt className="muted">Files assigned to this shelf</dt>
+              <dd className="mt-0.5 font-semibold">{shelf.occupied}</dd>
             </div>
             <div>
               <dt className="muted">Position range</dt>
               <dd className="mt-0.5 font-mono font-semibold">
-                {files.length
-                  ? `${Math.min(...files.map((f) => f.position))}–${Math.max(...files.map((f) => f.position))}`
+                {summary.total > 0 && summary.minPosition !== null && summary.maxPosition !== null
+                  ? `${summary.minPosition}–${summary.maxPosition}`
                   : '—'}
               </dd>
             </div>

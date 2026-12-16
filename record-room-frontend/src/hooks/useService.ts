@@ -10,21 +10,63 @@
  * them from a service instead.
  */
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { service, store, type RecordRoomService } from '../services';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { service, store, dataSource, type RecordRoomService } from '../services';
 import { session } from '../services/impl/session';
-import { realtime, type Channel } from '../services/realtime';
+import {
+  notificationMatchesChannels,
+  realtime,
+  realtimeGroupsForQuery,
+  type Channel,
+} from '../services/realtime';
 import { pushToast } from '../lib/toastStore';
 import type { DbShape } from '../services/store';
 import type { AppUser, Role } from '../types';
 import type { Permission } from '../services/permissions';
 import { can } from '../services/permissions';
+import { permissionsStore } from '../services/permissionsStore';
 
 export interface QueryState<T> {
   data: T;
   loading: boolean;
   error: string | null;
   reload: () => void;
+}
+
+interface StoredQueryState<T> {
+  scopeKey: string;
+  requestKey: string;
+  data: T;
+  error: string | null;
+}
+
+/** Selects cached rows only when they belong to the currently requested scope. */
+export function visibleQueryState<T>(
+  state: StoredQueryState<T>,
+  scopeKey: string,
+  initial: T,
+): Pick<QueryState<T>, 'data' | 'error'> {
+  const sameScope = state.scopeKey === scopeKey;
+  return {
+    data: sameScope ? state.data : initial,
+    error: sameScope ? state.error : null,
+  };
+}
+
+/** Retains cached rows after a failed refresh only when they match its scope. */
+export function queryFailureState<T>(
+  current: StoredQueryState<T>,
+  scopeKey: string,
+  requestKey: string,
+  initial: T,
+  error: string,
+): StoredQueryState<T> {
+  return {
+    scopeKey,
+    requestKey,
+    data: current.scopeKey === scopeKey ? current.data : initial,
+    error,
+  };
 }
 
 /**
@@ -49,15 +91,19 @@ export function useQuery<T>(
   deps: readonly unknown[],
   initial: T,
   channels: Channel[] = [],
+  entityIds?: readonly (string | number)[],
 ): QueryState<T> {
   const [nonce, setNonce] = useState(0);
 
-  // Identifies this request. Changing deps or bumping nonce starts a new one,
-  // which is what makes `loading` true without any setState in the effect body.
-  const key = useMemo(() => `${JSON.stringify(deps)}#${nonce}`, [deps, nonce]);
+  // Keep the requested data scope independent from refreshes. A nonce change
+  // starts another request for this scope, while a deps change must not expose
+  // rows cached for the previous scope (even if the new request fails).
+  const scopeKey = JSON.stringify(deps);
+  const requestKey = `${scopeKey}#${nonce}`;
 
-  const [state, setState] = useState<{ key: string; data: T; error: string | null }>({
-    key,
+  const [state, setState] = useState<StoredQueryState<T>>({
+    scopeKey,
+    requestKey,
     data: initial,
     error: null,
   });
@@ -70,27 +116,74 @@ export function useQuery<T>(
   // array identity changes every render and a `[channels]` dependency would
   // resubscribe in a loop.
   const channelKey = channels.join(',');
+  const entityKey = entityIds?.map(String).sort().join(',') ?? '';
+  const hasEntityScope = entityIds !== undefined;
 
   useEffect(() => {
     if (channelKey.length === 0) return;
     const list = channelKey.split(',') as Channel[];
-    void realtime.join(list);
-    return realtime.subscribe(() => setNonce((n) => n + 1));
-  }, [channelKey]);
+    const scopedEntityIds = hasEntityScope
+      ? new Set(entityKey ? entityKey.split(',').map((id) => String(Number(id))) : [])
+      : null;
+    const groups = realtimeGroupsForQuery(list, scopedEntityIds ? [...scopedEntityIds] : undefined);
+    const releaseGroups = realtime.retain(groups);
+    let notificationTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribeNotifications = realtime.subscribe((notification) => {
+      if (!notificationMatchesChannels(notification.channel, list)) return;
+      if (scopedEntityIds && (!notification.entityId || !scopedEntityIds.has(notification.entityId)))
+        return;
+      if (notificationTimer !== null) return;
+      notificationTimer = setTimeout(() => {
+        notificationTimer = null;
+        setNonce((n) => n + 1);
+      }, 100);
+    }, groups);
+    const unsubscribeReconnect = realtime.onReconnect(() => setNonce((n) => n + 1));
+    return () => {
+      if (notificationTimer !== null) clearTimeout(notificationTimer);
+      unsubscribeNotifications();
+      unsubscribeReconnect();
+      releaseGroups();
+    };
+  }, [channelKey, entityKey, hasEntityScope]);
+
+  // Local mode has no SignalR: the in-memory store publishes after every
+  // mutation, so refetch straight from it. Without this, a write on one screen
+  // (an admin edit, an issue desk receipt) leaves every other screen's queries
+  // stale until a manual refresh — exactly the "data arrives but the table
+  // stays as it is" symptom.
+  useEffect(() => {
+    if (dataSource !== 'local') return;
+    const unsubscribe = store.subscribe(() => setNonce((n) => n + 1));
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  // A generation counter on top of the unmount guard: two refetches can be in
+  // flight at once (deps change + reload, or a notification during a fetch),
+  // and without it the older response can land last and overwrite the newer
+  // rows — the other half of "the data is fetched but the UI shows the old
+  // state until I refresh".
+  const generation = useRef(0);
 
   useEffect(() => {
     let live = true;
+    const runGeneration = ++generation.current;
 
     run().then(
       (value) => {
-        if (live) setState({ key, data: value, error: null });
+        if (live && runGeneration === generation.current)
+          setState({ scopeKey, requestKey, data: value, error: null });
       },
       (cause: unknown) => {
-        if (!live) return;
+        if (!live || runGeneration !== generation.current) return;
         const error = cause instanceof Error ? cause.message : String(cause);
         // Keep the previous rows on failure: an empty table plus an error reads
-        // as "there is nothing here", which is a different claim.
-        setState((current) => ({ ...current, key, error }));
+        // as "there is nothing here", which is a different claim. Retain them
+        // only for a refresh of the same scope; a new filter must not inherit
+        // rows from its predecessor.
+        setState((current) => queryFailureState(current, scopeKey, requestKey, initial, error));
       },
     );
 
@@ -101,14 +194,14 @@ export function useQuery<T>(
     // decides when to refetch. Listing it would refetch on every render, since
     // call sites pass an inline arrow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [requestKey]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const visible = visibleQueryState(state, scopeKey, initial);
 
   return {
-    data: state.data,
-    loading: state.key !== key,
-    error: state.error,
+    ...visible,
+    loading: state.requestKey !== requestKey,
     reload,
   };
 }
@@ -130,6 +223,11 @@ export function useSession() {
   // a signed-in user.
   useDb();
   const user = useSyncExternalStore(session.subscribe, session.get, session.get);
+  const capabilities = useSyncExternalStore(
+    permissionsStore.subscribe,
+    permissionsStore.getCaller,
+    permissionsStore.getCaller,
+  );
 
   const signIn = useCallback((userName: string, password: string) => {
     return service.auth.signIn(userName, password);
@@ -141,14 +239,16 @@ export function useSession() {
 
   const allowed = useCallback(
     (permission: Permission) => can(user?.role, permission),
-    [user?.role],
+    [user?.role, capabilities],
   );
 
   return {
     user,
+    capabilities,
     signIn,
     signOut,
     allowed,
+    refreshCapabilities: () => service.auth.refreshCapabilities(),
     has: (role: Role | undefined, p: Permission) => can(role, p),
   };
 }

@@ -10,6 +10,7 @@ namespace RecordRoom.Api.Application.Services;
 public interface IFilesService
 {
     Task<PagedResult<FileDto>> ListAsync(FileQuery q, CancellationToken ct = default);
+    Task<ShelfFileSummary> ShelfSummaryAsync(int shelfId, CancellationToken ct = default);
     Task<FileDto?> GetAsync(int id, CancellationToken ct = default);
     Task<FileDto?> ByBarcodeAsync(string barcode, CancellationToken ct = default);
     Task<string[]> DepartmentsAsync(CancellationToken ct = default);
@@ -43,21 +44,70 @@ public sealed class FilesService(
     AppDbContext db,
     IAuditWriter audit,
     ICurrentUserAccessor current,
-    IPrivateDocumentStore documentStore,
     IFeatureFlags flags,
+    Microsoft.Extensions.Configuration.IConfiguration configuration,
     ILogger<FilesService> logger) : IFilesService
 {
     private const int MaxPosition = 100;
 
-    private static string Stamp(DateTime value) =>
-        value.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>
+    /// Cached per process: probing sys.fulltext_indexes on every search would
+    /// cost more than it saves. 0 = unknown, 1 = available, 2 = unavailable
+    /// (int so the write is atomic without a lock).
+    /// </summary>
+    private static int fullTextState;
+
+    public async Task<ShelfFileSummary> ShelfSummaryAsync(int shelfId, CancellationToken ct = default)
+    {
+        var aggregate = await db.Files.AsNoTracking()
+            .Where(file => file.ShelfId == shelfId)
+            .GroupBy(_ => 1)
+            .Select(group => new
+            {
+                Total = group.Count(),
+                MinPosition = group.Min(file => (int?)file.ApproxPosition),
+                MaxPosition = group.Max(file => (int?)file.ApproxPosition),
+            })
+            .SingleOrDefaultAsync(ct);
+
+        return aggregate is null
+            ? new ShelfFileSummary(0, null, null)
+            : new ShelfFileSummary(aggregate.Total, aggregate.MinPosition, aggregate.MaxPosition);
+    }
 
     /// <summary>
-    /// The legacy collection size. The API never pretends to hold it; this is
-    /// only reported as <c>collectionTotal</c> so the UI can say
-    /// "1-10 of 2,478,450" honestly.
+    /// Whether every full-text source used by registry search has an index. SQL
+    /// Server Express (without advanced services) cannot host one, so the search
+    /// must degrade to LIKE rather than error — the probe makes that decision once.
     /// </summary>
-    private const long RegistryTotal = 2_478_450;
+    private async Task<bool> FullTextAvailableAsync(CancellationToken ct)
+    {
+        // Search:UseFullText=false forces the LIKE path everywhere (a support escape hatch).
+        if (!FeatureFlags.Parse(configuration["Search:UseFullText"], fallback: true)) return false;
+        var cached = Interlocked.CompareExchange(ref fullTextState, 0, 0);
+        if (cached != 0) return cached == 1;
+        try
+        {
+            var probe = await db.Database.SqlQueryRaw<int>("""
+                SELECT CAST(CASE WHEN FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') > 0
+                                  AND (SELECT COUNT(DISTINCT o.name)
+                                       FROM sys.fulltext_indexes i
+                                       JOIN sys.objects o ON o.object_id = i.object_id
+                                       WHERE o.name IN ('Files', 'FileScanPages', 'RecordFileDocuments')) = 3
+                                 THEN 1 ELSE 0 END AS int) AS Value
+                """).FirstAsync(ct);
+            Interlocked.Exchange(ref fullTextState, probe == 1 ? 1 : 2);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Full-text probe failed; registry search uses the LIKE path.");
+            Interlocked.Exchange(ref fullTextState, 2);
+        }
+        return Interlocked.CompareExchange(ref fullTextState, 0, 0) == 1;
+    }
+
+    private static string Stamp(DateTime value) =>
+        value.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
     private static FileKind ParseKind(string? value) =>
         Enum.TryParse<FileKind>(value, true, out var kind) ? kind : FileKind.File;
@@ -89,26 +139,60 @@ public sealed class FilesService(
     public async Task<PagedResult<FileDto>> ListAsync(FileQuery q, CancellationToken ct = default)
     {
         var query = db.Files.AsNoTracking().Include(f => f.Shelf).AsQueryable();
+        var useFullText = false;
+        var searchNeedle = q.Search?.Trim();
 
-        if (!string.IsNullOrWhiteSpace(q.Search))
+        if (!string.IsNullOrWhiteSpace(searchNeedle))
         {
             // D1 (work plan §2.1): case-insensitivity comes from the database
             // collation, not from LOWER(column) — wrapping the column side in a
             // function disables every IX_Files_* seek. Identity tokens
-            // (barcode, file number, e-office reference) match as a prefix so
-            // the indexes can serve a seek; free-text columns (subject,
-            // department, location, area, holder) keep substring semantics
-            // until the full-text index takes them over (§3.1).
-            var needle = q.Search.Trim();
-            query = query.Where(f =>
-                f.Barcode.StartsWith(needle)
-                || f.FileNumber.StartsWith(needle)
-                || f.Subject.Contains(needle)
-                || f.Department.Contains(needle)
-                || f.LocationDisplay.Contains(needle)
-                || f.Area.Contains(needle)
-                || (f.EOfficeReference != null && f.EOfficeReference.StartsWith(needle))
-                || (f.Holder != null && f.Holder.Contains(needle)));
+            // (barcode, file number, e-office reference) always match as a
+            // prefix so the indexes can serve a seek. Free-text columns and the
+            // OCR text of digitized pages go through SQL Server full-text
+            // (§3.1) when the catalog exists, and fall back to LIKE substring
+            // matching when it does not — same results shape, slower plan.
+            var needle = searchNeedle;
+            useFullText = await FullTextAvailableAsync(ct);
+            if (useFullText)
+            {
+                // Prefix term inside double quotes: "needle*" — a valid
+                // full-text prefix search; quotes inside the needle are stripped.
+                var prefix = $"\"{needle.Replace("\"", " ").Trim()}*\"";
+                query = query.Where(f =>
+                    f.Barcode.StartsWith(needle)
+                    || f.FileNumber.StartsWith(needle)
+                    || (f.EOfficeReference != null && f.EOfficeReference.StartsWith(needle))
+                    || EF.Functions.Contains(f.Subject, prefix)
+                    || EF.Functions.Contains(f.Department, prefix)
+                    || EF.Functions.Contains(f.LocationDisplay, prefix)
+                    || EF.Functions.Contains(f.Area!, prefix)
+                    || EF.Functions.Contains(f.Holder!, prefix)
+                    || db.ScanPages.Any(p => p.Barcode == f.Barcode
+                        && p.OcrText != null && EF.Functions.Contains(p.OcrText, prefix))
+                    || db.FileDocuments.Any(d => d.RecordFileId == f.Id
+                        && d.Version == db.FileDocuments.Where(latest => latest.RecordFileId == f.Id)
+                            .Max(latest => latest.Version)
+                        && d.OcrPagesJson != null && EF.Functions.Contains(d.OcrPagesJson, prefix)));
+            }
+            else
+            {
+                query = query.Where(f =>
+                    f.Barcode.StartsWith(needle)
+                    || f.FileNumber.StartsWith(needle)
+                    || f.Subject.Contains(needle)
+                    || f.Department.Contains(needle)
+                    || f.LocationDisplay.Contains(needle)
+                    || f.Area.Contains(needle)
+                    || (f.EOfficeReference != null && f.EOfficeReference.StartsWith(needle))
+                    || (f.Holder != null && f.Holder.Contains(needle))
+                    || db.ScanPages.Any(p => p.Barcode == f.Barcode
+                        && p.OcrText != null && p.OcrText.Contains(needle))
+                    || db.FileDocuments.Any(d => d.RecordFileId == f.Id
+                        && d.Version == db.FileDocuments.Where(latest => latest.RecordFileId == f.Id)
+                            .Max(latest => latest.Version)
+                        && d.OcrPagesJson != null && d.OcrPagesJson.Contains(needle)));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(q.Department) && q.Department != "All")
@@ -139,16 +223,40 @@ public sealed class FilesService(
             query = query.Where(f => f.Area == q.Area);
 
         var descending = string.Equals(q.Direction, "desc", StringComparison.OrdinalIgnoreCase);
+        // Exact identity matches (barcode, file number, or e-office reference)
+        // lead a text search, then the requested sort and key keep page order stable.
+        var ranked = query.OrderByDescending(f => searchNeedle != null
+            && (f.Barcode == searchNeedle
+                || f.FileNumber == searchNeedle
+                || f.EOfficeReference == searchNeedle));
         query = (q.Sort?.ToLower()) switch
         {
-            "subject" => descending ? query.OrderByDescending(f => f.Subject) : query.OrderBy(f => f.Subject),
-            "filebarcode" => descending ? query.OrderByDescending(f => f.Barcode) : query.OrderBy(f => f.Barcode),
-            "year" => descending ? query.OrderByDescending(f => f.Year) : query.OrderBy(f => f.Year),
-            "department" => descending ? query.OrderByDescending(f => f.Department) : query.OrderBy(f => f.Department),
-            "lastmovement" => descending ? query.OrderByDescending(f => f.LastMovementAt) : query.OrderBy(f => f.LastMovementAt),
-            "shelf" => descending ? query.OrderByDescending(f => f.Shelf!.Code) : query.OrderBy(f => f.Shelf!.Code),
-            "status" => descending ? query.OrderByDescending(f => f.Status) : query.OrderBy(f => f.Status),
-            _ => descending ? query.OrderByDescending(f => f.FileNumber) : query.OrderBy(f => f.FileNumber),
+            // Include the primary key as a stable tie-break so rows cannot jump
+            // between pages when their selected sort value is identical.
+            "subject" => descending
+                ? ranked.ThenByDescending(f => f.Subject).ThenBy(f => f.Id)
+                : ranked.ThenBy(f => f.Subject).ThenBy(f => f.Id),
+            "filebarcode" => descending
+                ? ranked.ThenByDescending(f => f.Barcode).ThenBy(f => f.Id)
+                : ranked.ThenBy(f => f.Barcode).ThenBy(f => f.Id),
+            "year" => descending
+                ? ranked.ThenByDescending(f => f.Year).ThenBy(f => f.Id)
+                : ranked.ThenBy(f => f.Year).ThenBy(f => f.Id),
+            "department" => descending
+                ? ranked.ThenByDescending(f => f.Department).ThenBy(f => f.Id)
+                : ranked.ThenBy(f => f.Department).ThenBy(f => f.Id),
+            "lastmovement" => descending
+                ? ranked.ThenByDescending(f => f.LastMovementAt).ThenBy(f => f.Id)
+                : ranked.ThenBy(f => f.LastMovementAt).ThenBy(f => f.Id),
+            "shelf" => descending
+                ? ranked.ThenByDescending(f => f.Shelf!.Code).ThenBy(f => f.Id)
+                : ranked.ThenBy(f => f.Shelf!.Code).ThenBy(f => f.Id),
+            "status" => descending
+                ? ranked.ThenByDescending(f => f.Status).ThenBy(f => f.Id)
+                : ranked.ThenBy(f => f.Status).ThenBy(f => f.Id),
+            _ => descending
+                ? ranked.ThenByDescending(f => f.FileNumber).ThenBy(f => f.Id)
+                : ranked.ThenBy(f => f.FileNumber).ThenBy(f => f.Id),
         };
 
         var total = await query.CountAsync(ct);
@@ -173,13 +281,100 @@ public sealed class FilesService(
             })
             .ToArray();
 
-        return new PagedResult<FileDto>(items, total, page, pageSize, RegistryTotal);
+        // Use the same search engine and source visibility as the result
+        // predicate when reporting why a file matched. Search only the newest
+        // attachment version so replaced content cannot leave stale hits.
+        if (!string.IsNullOrWhiteSpace(q.Search))
+        {
+            var needle = q.Search.Trim();
+            var pageFileIds = rows.Select(r => r.Id).ToList();
+            var ocrMatches = db.Files.AsNoTracking().Where(f => pageFileIds.Contains(f.Id));
+            if (useFullText)
+            {
+                var prefix = $"\"{needle.Replace("\"", " ").Trim()}*\"";
+                ocrMatches = ocrMatches.Where(f =>
+                    db.ScanPages.Any(p => p.Barcode == f.Barcode
+                        && p.OcrText != null && EF.Functions.Contains(p.OcrText, prefix))
+                    || db.FileDocuments.Any(d => d.RecordFileId == f.Id
+                        && d.Version == db.FileDocuments.Where(latest => latest.RecordFileId == f.Id)
+                            .Max(latest => latest.Version)
+                        && d.OcrPagesJson != null && EF.Functions.Contains(d.OcrPagesJson, prefix)));
+            }
+            else
+            {
+                ocrMatches = ocrMatches.Where(f =>
+                    db.ScanPages.Any(p => p.Barcode == f.Barcode
+                        && p.OcrText != null && p.OcrText.Contains(needle))
+                    || db.FileDocuments.Any(d => d.RecordFileId == f.Id
+                        && d.Version == db.FileDocuments.Where(latest => latest.RecordFileId == f.Id)
+                            .Max(latest => latest.Version)
+                        && d.OcrPagesJson != null && d.OcrPagesJson.Contains(needle)));
+            }
+
+            var ocrFileIds = (await ocrMatches.Select(f => f.Id).ToListAsync(ct)).ToHashSet();
+            if (ocrFileIds.Count > 0)
+            {
+                items = items.Select(dto => ocrFileIds.Contains(dto.Id)
+                        && !MetadataMatches(rows.First(r => r.Id == dto.Id), needle)
+                    ? dto with { MatchedVia = "ocr" }
+                    : dto).ToArray();
+            }
+        }
+
+        var collectionTotal = await db.Files.LongCountAsync(ct);
+        return new PagedResult<FileDto>(items, total, page, pageSize, collectionTotal);
+    }
+
+    /// <summary>The same fields the search predicate matches on the file row itself.</summary>
+    private static bool MetadataMatches(RecordFile f, string needle)
+    {
+        var comparison = StringComparison.OrdinalIgnoreCase;
+        return f.Barcode.StartsWith(needle, comparison)
+            || f.FileNumber.StartsWith(needle, comparison)
+            || (f.EOfficeReference?.StartsWith(needle, comparison) ?? false)
+            || f.Subject.Contains(needle, comparison)
+            || f.Department.Contains(needle, comparison)
+            || f.LocationDisplay.Contains(needle, comparison)
+            || (f.Area?.Contains(needle, comparison) ?? false)
+            || (f.Holder?.Contains(needle, comparison) ?? false);
     }
 
     public async Task<FileDto?> GetAsync(int id, CancellationToken ct = default)
     {
         var file = await db.Files.AsNoTracking().FirstOrDefaultAsync(f => f.Id == id, ct);
-        return file is null ? null : await ProjectAsync(file, ct);
+        if (file is null) return null;
+        await RecordViewAsync(file, ct);
+        return await ProjectAsync(file, ct);
+    }
+
+    /// <summary>
+    /// The "who accessed" half of the audit scope (§1.1): opening a file's
+    /// detail page leaves a View row. The same person re-opening the same file
+    /// within five minutes counts once — registry refreshes must not flood the
+    /// trail. Best effort: a logging failure never breaks the read.
+    /// </summary>
+    private async Task RecordViewAsync(RecordFile file, CancellationToken ct)
+    {
+        try
+        {
+            var actor = current.UserName;
+            if (string.IsNullOrEmpty(actor)) return;
+
+            var since = DateTime.UtcNow.AddMinutes(-5);
+            var recent = await db.Audit.AsNoTracking().AnyAsync(e =>
+                e.Action == AuditAction.View && e.Entity == "RecordFile"
+                && e.EntityId == file.Id.ToString() && e.Actor == actor && e.At >= since, ct);
+            if (recent) return;
+
+            await audit.LogAsync(
+                db, AuditAction.View, "RecordFile", file.Id.ToString(), "-", "-",
+                $"{actor} opened {file.Barcode} — {file.Subject}.", ct);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not record the file view for {FileId}.", file.Id);
+        }
     }
 
     public async Task<FileDto?> ByBarcodeAsync(string barcode, CancellationToken ct = default)
@@ -234,7 +429,10 @@ public sealed class FilesService(
         // Only an explicitly chosen shelf is validated.
         if (input.ShelfId is int shelfId)
         {
-            var shelf = await db.Shelves.FirstOrDefaultAsync(s => s.Id == shelfId, ct);
+            var shelf = await db.Shelves
+                .Include(s => s.StorageUnit!).ThenInclude(unit => unit.Section!).ThenInclude(section => section.Room!)
+                .Include(s => s.StorageUnit!).ThenInclude(unit => unit.Room!)
+                .FirstOrDefaultAsync(s => s.Id == shelfId, ct);
             if (shelf is null)
             {
                 errors.Add(new FieldError("Select a shelf.", "shelfId"));
@@ -243,6 +441,24 @@ public sealed class FilesService(
             {
                 errors.Add(new FieldError(
                     $"{shelf.Code} is {Display.Storage(shelf.Status).ToLower()} and cannot accept new files.", "shelfId"));
+            }
+            else if (shelf.StorageUnit?.Status != StorageStatus.Active)
+            {
+                errors.Add(new FieldError(
+                    $"{shelf.StorageUnit?.Code} is {Display.Storage(shelf.StorageUnit!.Status).ToLower()} and cannot accept new files.",
+                    "shelfId"));
+            }
+            else if (shelf.StorageUnit?.Section?.Status != StorageStatus.Active)
+            {
+                errors.Add(new FieldError(
+                    $"{shelf.StorageUnit?.Section?.Code} is {Display.Storage(shelf.StorageUnit!.Section!.Status).ToLower()} and cannot accept new files.",
+                    "shelfId"));
+            }
+            else if (shelf.StorageUnit?.Room?.Status != RoomStatus.Operational)
+            {
+                errors.Add(new FieldError(
+                    $"{shelf.StorageUnit?.Room?.Code} is {shelf.StorageUnit?.Room?.Status.ToString().ToLower()} and cannot accept new files.",
+                    "shelfId"));
             }
             else if (shelf.Occupied >= shelf.Capacity)
             {
@@ -282,6 +498,12 @@ public sealed class FilesService(
 
     public async Task<Result<FileDto>> CreateAsync(FileCreateInput input, CancellationToken ct)
     {
+        await using var tx = input.ShelfId is not null
+            ? await LocationHierarchyLock.BeginAsync(db, ct)
+            : await db.Database.BeginTransactionAsync(ct);
+        if (input.ShelfId is not null && !await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<FileDto>.Fail("A location update is in progress. Retry file registration.", "shelfId");
+
         var errors = await ValidateCreateAsync(input, ct);
         if (errors.Count > 0) return Result<FileDto>.Fail(errors);
 
@@ -309,7 +531,10 @@ public sealed class FilesService(
         var file = new RecordFile
         {
             Barcode = barcode,
-            FileNumber = $"{input.Department.Trim().ToUpperInvariant()}/{input.Year}/{barcode[^4..]}",
+            // The complete barcode is already a stable, SQL-unique identity. Do not
+            // reduce it to the last four characters: that made new public references
+            // collide as the registry grew. Historical file numbers remain untouched.
+            FileNumber = barcode,
             Subject = input.Subject.Trim(),
             Department = input.Department.Trim(),
             Year = input.Year,
@@ -343,7 +568,6 @@ public sealed class FilesService(
 
         // One transaction: the file, the occupancy counter, the movement event
         // and the audit row either all land or none do.
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Files.Add(file);
         await db.SaveChangesAsync(ct);
 
@@ -368,25 +592,37 @@ public sealed class FilesService(
 
     public async Task<Result<FileDto>> RelocateAsync(int id, RelocateInput input, CancellationToken ct)
     {
+        if (input.Position is < 1 or > MaxPosition)
+            return Result<FileDto>.Fail($"Position must be between 1 and {MaxPosition}.", "position");
+
+        await using var tx = await LocationHierarchyLock.BeginAsync(db, ct);
+        if (!await LocationHierarchyLock.AcquireAsync(db, ct))
+            return Result<FileDto>.Fail("A location update is in progress. Retry the relocation.", "shelfId");
+
         var file = await db.Files.FirstOrDefaultAsync(f => f.Id == id, ct);
         if (file is null) return Result<FileDto>.Fail("File not found.", "id");
         if (file.Status == RecordStatus.Issued)
             return Result<FileDto>.Fail("Return the file before changing its shelf.", "shelfId");
 
-        var shelf = await db.Shelves.Include(s => s.StorageUnit!).ThenInclude(u => u.Section!)
+        var shelf = await db.Shelves
+            .Include(s => s.StorageUnit!).ThenInclude(u => u.Section!).ThenInclude(section => section.Room!)
+            .Include(s => s.StorageUnit!).ThenInclude(unit => unit.Room!)
             .FirstOrDefaultAsync(s => s.Id == input.ShelfId, ct);
         if (shelf is null) return Result<FileDto>.Fail("Shelf not found.", "shelfId");
         if (shelf.Status != StorageStatus.Active)
             return Result<FileDto>.Fail($"{shelf.Code} is {shelf.Status.ToString().ToLower()}.", "shelfId");
-        if (input.Position is < 1 or > MaxPosition)
-            return Result<FileDto>.Fail($"Position must be between 1 and {MaxPosition}.", "position");
 
         var unit = shelf.StorageUnit!;
-        var room = await db.Rooms.FirstAsync(r => r.Id == unit.RoomId, ct);
+        if (unit.Status != StorageStatus.Active)
+            return Result<FileDto>.Fail($"{unit.Code} is {unit.Status.ToString().ToLower()}.", "shelfId");
+        var section = unit.Section!;
+        if (section.Status != StorageStatus.Active)
+            return Result<FileDto>.Fail($"{section.Code} is {section.Status.ToString().ToLower()}.", "shelfId");
+        var room = unit.Room!;
+        if (room.Status != RoomStatus.Operational)
+            return Result<FileDto>.Fail($"{room.Code} is {room.Status.ToString().ToLower()}.", "shelfId");
         var from = file.LocationDisplay;
         var now = DateTime.UtcNow;
-
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         if (file.ShelfId != shelf.Id)
         {
@@ -480,13 +716,26 @@ public sealed class FilesService(
         if (maps > 0)
             return Result<bool>.Fail($"{maps} map/copy row(s) still belong to this file. Remove them first.", "id");
 
+        // Attachment upload takes the same per-record lock. Start a serializable
+        // transaction before reading child keys so a concurrently committed upload
+        // cannot be cascaded away without a matching cleanup intent.
+        await using var tx = await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, ct);
+        await FileDocumentUploadLock.AcquireAsync(db, id, ct);
         var documentKeys = await db.FileDocuments.AsNoTracking()
             .Where(document => document.RecordFileId == id)
             .Select(document => document.StorageKey)
             .ToArrayAsync(ct);
+        var cleanupKeys = documentKeys
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.Files.Remove(file);
+        // Keep exact blob cleanup intents atomic with the registry row and audit.
+        // The worker waits for any remaining durable references before deleting a shared key.
+        db.ProcessedScanBlobCleanups.AddRange(cleanupKeys.Select(key =>
+            new ProcessedScanBlobCleanup { StorageKey = key }));
         await db.SaveChangesAsync(ct);
 
         var shelf = await db.Shelves.FirstOrDefaultAsync(s => s.Id == file.ShelfId, ct);
@@ -497,15 +746,6 @@ public sealed class FilesService(
             $"Registry row removed for {file.Barcode}");
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-
-        foreach (var key in documentKeys)
-        {
-            try { await documentStore.DeleteAsync(key, CancellationToken.None); }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Could not remove attachment content {StorageKey} after record {FileId} deletion.", key, id);
-            }
-        }
 
         await audit.AnnounceAsync(RealtimeChannels.Files, "file.deleted", id.ToString(),
             $"{file.Barcode} removed from the registry");

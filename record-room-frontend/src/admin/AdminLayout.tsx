@@ -1,21 +1,28 @@
 import { NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { cn } from '../lib/utils';
 import { useSession } from '../hooks/useService';
+import { useFeatures } from '../lib/features';
 import { can, type Permission } from '../services/permissions';
 
 const adminNav: Array<{ to: string; label: string; permission: Permission }> = [
   { to: '/admin/users', label: 'Users & roles', permission: 'users.view' },
   { to: '/admin/employees', label: 'Employees', permission: 'employees.view' },
+  { to: '/admin/departments', label: 'Departments', permission: 'employees.view' },
   { to: '/admin/locations', label: 'Room layout', permission: 'locations.view' },
-  { to: '/admin/bulk-import', label: 'Bulk import', permission: 'files.bulkImport' },
+  // Round 4: bulk import is hidden from the UI everywhere. The route and page
+  // stay (direct URL, files.bulkImport permission still gates them).
   { to: '/admin/audit', label: 'Audit & logins', permission: 'audit.view' },
 ];
 
 /** Administration is one sidebar entry; its sections are tabs along the top. */
 export function AdminLayout() {
   const { user } = useSession();
+  const { recordRoom } = useFeatures();
   const { pathname } = useLocation();
-  const visible = adminNav.filter((item) => can(user?.role, item.permission));
+  const visible = adminNav.filter(
+    (item) =>
+      can(user?.role, item.permission) && (item.to !== '/admin/locations' || recordRoom),
+  );
 
   // /admin on its own lands on the first section this role may open.
   if (pathname === '/admin' && visible[0]) return <Navigate to={visible[0].to} replace />;

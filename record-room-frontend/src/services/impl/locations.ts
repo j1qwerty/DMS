@@ -42,6 +42,10 @@ export const locationsService: LocationsApi = {
     return store.getState().rooms;
   },
 
+  async selectionRooms() {
+    return store.getState().rooms.map(({ id, code, name }) => ({ id, code, name }));
+  },
+
   async room(id) {
     return store.getState().rooms.find((room) => room.id === id) ?? null;
   },

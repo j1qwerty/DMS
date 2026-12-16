@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using RecordRoom.Api.Application.Services;
 using RecordRoom.Api.Domain;
 using RecordRoom.Api.Infrastructure.Auth;
 
@@ -13,11 +14,183 @@ public static class DatabaseSeeder
 {
     public const string DemoPassword = "Demo@12345";
 
-    public static async Task SeedAsync(AppDbContext db, ILogger logger, CancellationToken ct = default)
+    public sealed class BootstrapAdminOptions
     {
+        public string? UserName { get; init; }
+        public string? DisplayName { get; init; }
+        public string? Password { get; init; }
+
+        public bool CanBootstrap(bool noBusinessData, bool hasUsers, bool demoAuthEnabled) =>
+            noBusinessData && !hasUsers && !demoAuthEnabled &&
+            !string.IsNullOrWhiteSpace(UserName) && UserName.Trim().Length <= 100 &&
+            !string.IsNullOrWhiteSpace(DisplayName) && DisplayName.Trim().Length <= 200 &&
+            !string.IsNullOrWhiteSpace(Password) && Password.Length >= 12 &&
+            !string.Equals(Password, DemoPassword, StringComparison.Ordinal);
+    }
+
+    public static async Task SeedAsync(
+        AppDbContext db, ILogger logger, bool demoMode = false, bool demoAuthEnabled = false,
+        BootstrapAdminOptions? bootstrapAdmin = null, CancellationToken ct = default)
+    {
+        var noBusinessData =
+            !await db.Users.AnyAsync(ct) &&
+            !await db.Files.AnyAsync(ct) &&
+            !await db.Employees.AnyAsync(ct) &&
+            !await db.Rooms.AnyAsync(ct) &&
+            !await db.Sections.AnyAsync(ct) &&
+            !await db.StorageUnits.AnyAsync(ct) &&
+            !await db.Shelves.AnyAsync(ct) &&
+            !await db.Areas.AnyAsync(ct) &&
+            !await db.LayoutRevisions.AnyAsync(ct) &&
+            !await db.Issues.AnyAsync(ct) &&
+            !await db.IssueLines.AnyAsync(ct) &&
+            !await db.Movements.AnyAsync(ct) &&
+            !await db.Audit.AnyAsync(ct) &&
+            !await db.LoginHistory.AnyAsync(ct) &&
+            !await db.ScanPages.AnyAsync(ct) &&
+            !await db.Maps.AnyAsync(ct) &&
+            !await db.Derivatives.AnyAsync(ct) &&
+            !await db.FileDocuments.AnyAsync(ct) &&
+            !await db.DocumentOcrJobs.AnyAsync(ct) &&
+            !await db.BulkJobs.AnyAsync(ct) &&
+            !await db.BulkRows.AnyAsync(ct) &&
+            !await db.BarcodeJobs.AnyAsync(ct) &&
+            !await db.Inquiries.AnyAsync(ct) &&
+            !await db.MediaLinks.AnyAsync(ct) &&
+            !await db.CustodyEvents.AnyAsync(ct);
+
+        // ---------------------------------------------------------------- switches
+        // The feature groups seed independently of the demo dataset: a
+        // deployment that has data but no rows yet should still get its Zila
+        // Panchayat defaults (all four groups hidden) written once. Rows are
+        // only added when absent, so an Admin's later choice is never undone.
+        var known = RecordRoom.Api.Infrastructure.Features.FeatureFlags.KnownKeys;
+        var existingFeatures = await db.FeatureSettings
+            .Select(s => s.FeatureKey)
+            .ToListAsync(ct);
+        foreach (var key in known.Where(k => !existingFeatures.Contains(k)))
+            db.FeatureSettings.Add(new FeatureSetting
+            {
+                FeatureKey = key,
+                Enabled = false,
+                UpdatedBy = "seed",
+                UpdatedAt = DateTime.UtcNow,
+            });
+        if (known.Any(k => !existingFeatures.Contains(k)))
+            await db.SaveChangesAsync(ct);
+
+        var hasUsers = await db.Users.AnyAsync(ct);
+        if (bootstrapAdmin?.CanBootstrap(noBusinessData, hasUsers, demoAuthEnabled) == true)
+        {
+            var (hash, salt) = PasswordHasher.Create(bootstrapAdmin.Password!);
+            db.Users.Add(new AppUser
+            {
+                UserName = bootstrapAdmin.UserName!.Trim(),
+                DisplayName = bootstrapAdmin.DisplayName!.Trim(),
+                Role = Role.Admin,
+                Active = true,
+                PasswordHash = hash,
+                PasswordSalt = salt,
+            });
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("Provisioned the initial administrator from one-time environment configuration.");
+        }
+
+        // ------------------------------------------------------------- permissions
+        // The capability matrix seeds the four v1 lists verbatim (behaviour-
+        // preserving), and only while the table is empty, so a restart never
+        // re-adds a grant an admin revoked.
+        if (!await db.RolePermissions.AnyAsync(ct))
+        {
+            foreach (var role in (Role[])Enum.GetValues(typeof(Role)))
+            foreach (var permission in AuthService.PermissionsForRole(role))
+                db.RolePermissions.Add(new RolePermission
+                {
+                    Role = role.ToString(),
+                    Permission = permission,
+                    GrantedBy = "seed",
+                    GrantedAt = DateTime.UtcNow,
+                });
+            var revisions = await db.RolePermissionRevisions.ToListAsync(ct);
+            foreach (var revision in revisions)
+                revision.Configured = true;
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("Seeded the role permission matrix from the v1 lists.");
+        }
+        else
+        {
+            // Admin is fixed and holds the full catalogue; ensure all catalogue permissions exist for Admin.
+            var existingAdminPerms = await db.RolePermissions
+                .Where(p => p.Role == Role.Admin.ToString())
+                .Select(p => p.Permission)
+                .ToListAsync(ct);
+            var missingAdminPerms = PermissionService.Catalogue
+                .Where(c => !existingAdminPerms.Contains(c, StringComparer.Ordinal))
+                .ToList();
+            if (missingAdminPerms.Count > 0)
+            {
+                foreach (var permission in missingAdminPerms)
+                {
+                    db.RolePermissions.Add(new RolePermission
+                    {
+                        Role = Role.Admin.ToString(),
+                        Permission = permission,
+                        GrantedBy = "seed",
+                        GrantedAt = DateTime.UtcNow,
+                    });
+                }
+                await db.SaveChangesAsync(ct);
+            }
+
+            // If studio.use is missing completely from the database (seeded before round 3/4), grant it by default to all four roles.
+            if (!await db.RolePermissions.AnyAsync(p => p.Permission == "studio.use", ct))
+            {
+                foreach (var role in (Role[])Enum.GetValues(typeof(Role)))
+                {
+                    db.RolePermissions.Add(new RolePermission
+                    {
+                        Role = role.ToString(),
+                        Permission = "studio.use",
+                        GrantedBy = "seed",
+                        GrantedAt = DateTime.UtcNow,
+                    });
+                }
+                await db.SaveChangesAsync(ct);
+            }
+        }
+
+        // The managed department list (round 3) starts as the vocabulary the
+        // registry seed itself uses; admins add, rename and remove from the
+        // Administration screen afterwards. Only while the table is empty, so
+        // a restart never re-adds a department an admin deleted.
+        if (!await db.Departments.AnyAsync(ct))
+        {
+            foreach (var (name, code) in new[]
+            {
+                ("Audit", "AUD"), ("COMMERCIAL", "COM"), ("Education", "EDU"),
+                ("Engineering", "ENG"), ("Establishment", "EST"), ("HR", "HR"),
+                ("PERSONNEL", "PER"), ("Revenue", "REV"),
+            })
+                db.Departments.Add(new Department { Name = name, Code = code });
+
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("Seeded the managed department list.");
+        }
+
         if (await db.Files.AnyAsync(ct))
         {
             logger.LogInformation("Seed skipped: the registry already has rows.");
+            return;
+        }
+
+        // ------------------------------------------------------------- no implicit bootstrap
+        // A production deployment must provision its first administrator via
+        // its controlled credential-issuance process. Never create accounts
+        // with a shared password as a startup side effect.
+        if (!demoMode)
+        {
+            if (!await db.Users.AnyAsync(ct))
+                logger.LogWarning("Demo mode is off and no users exist. Provision the first administrator through the controlled account-issuance process.");
             return;
         }
 
@@ -57,27 +230,32 @@ public static class DatabaseSeeder
         }
         await db.SaveChangesAsync(ct);
 
-        foreach (var (userName, display, role, empCode, active) in new[]
+        if (demoAuthEnabled)
         {
-            ("admin", "Farida Begum", Role.Admin, "EMP0006", true),
-            ("supervisor", "Sneha Verma", Role.Supervisor, "EMP0002", true),
-            ("operator", "Ramesh Kumar", Role.Operator, "EMP0001", true),
-            ("employee", "Imran Sheikh", Role.Employee, "EMP0003", true),
-            ("deputy.ceo", "Anil Yadav", Role.Supervisor, "EMP0005", false),
-        })
-        {
-            var (hash, salt) = PasswordHasher.Create(DemoPassword);
-            db.Users.Add(new AppUser
+            foreach (var (userName, display, role, empCode, active) in new[]
             {
-                UserName = userName,
-                DisplayName = display,
-                Role = role,
-                EmployeeCode = empCode,
-                Active = active,
-                PasswordHash = hash,
-                PasswordSalt = salt,
-            });
+                ("admin", "Farida Begum", Role.Admin, "EMP0006", true),
+                ("supervisor", "Sneha Verma", Role.Supervisor, "EMP0002", true),
+                ("operator", "Ramesh Kumar", Role.Operator, "EMP0001", true),
+                ("employee", "Imran Sheikh", Role.Employee, "EMP0003", true),
+                ("deputy.ceo", "Anil Yadav", Role.Supervisor, "EMP0005", false),
+            })
+            {
+                var (hash, salt) = PasswordHasher.Create(DemoPassword);
+                db.Users.Add(new AppUser
+                {
+                    UserName = userName,
+                    DisplayName = display,
+                    Role = role,
+                    EmployeeCode = empCode,
+                    Active = active,
+                    PasswordHash = hash,
+                    PasswordSalt = salt,
+                });
+            }
         }
+        else
+            logger.LogInformation("Demo registry seeded without demo accounts because demo auth is disabled.");
 
         foreach (var (name, pincode, active) in new[]
         {
@@ -301,6 +479,16 @@ public static class DatabaseSeeder
                         : string.Empty,
                     UploadedAt = DateTime.UtcNow.AddDays(-3),
                     UploadedBy = "seed",
+                    // Studio composition order follows the sheet order.
+                    OrderIndex = p + 1,
+                    // Sample OCR text on the first file's approved pages, so the
+                    // registry search demonstrates the OCR-text path (§3.1) and
+                    // the deliverable PDF builder has an invisible text layer to
+                    // lay down. The extraction pipeline itself is POC-gated (§3.3).
+                    OcrText = t == 0
+                        ? $"Page {p + 1} of {target.Subject}. {target.Department} department, file {target.FileNumber}. " +
+                          "Digitized under the Zila Panchayat record programme. कार्यालय जिला पंचायत अभिलेख कक्ष।"
+                        : null,
                 });
             }
         }
@@ -400,6 +588,35 @@ public static class DatabaseSeeder
             });
         }
 
+        await db.SaveChangesAsync(ct);
+
+        // Custody chain (§3.8): a reconciled intake and a signed-off return so
+        // the register has both directions to show on a fresh database.
+        db.CustodyEvents.Add(new CustodyEvent
+        {
+            Direction = CustodyDirection.In,
+            BatchRef = "DIG-2026-04",
+            Department = "Establishment",
+            Vendor = "ScanServe",
+            FileCount = 40,
+            ReconciledCount = 39,
+            RecordedBy = "seed",
+            RecordedAt = DateTime.UtcNow.AddDays(-5),
+            Remarks = "One file held back: cover page torn, sent for repair.",
+        });
+        db.CustodyEvents.Add(new CustodyEvent
+        {
+            Direction = CustodyDirection.Out,
+            BatchRef = "DIG-2026-03",
+            Department = "Engineering",
+            Vendor = "ScanServe",
+            FileCount = 22,
+            RecordedBy = "seed",
+            RecordedAt = DateTime.UtcNow.AddDays(-2),
+            SignedOffBy = "Seed Supervisor",
+            SignedOffAt = DateTime.UtcNow.AddDays(-1),
+            Remarks = "Digital copies handed over with the physical files.",
+        });
         await db.SaveChangesAsync(ct);
 
         // Ids are assigned now, so the display path can be built.

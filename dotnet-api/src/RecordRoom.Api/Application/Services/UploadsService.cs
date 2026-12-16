@@ -203,8 +203,9 @@ public sealed class UploadsService(AppDbContext db, IAuditWriter audit, ICurrent
 
 public interface IBulkService
 {
-    Task<BulkJobDto[]> JobsAsync(CancellationToken ct = default);
+    Task<PagedResult<BulkJobSummaryDto>> JobsAsync(int page = 1, int pageSize = 25, CancellationToken ct = default);
     Task<BulkJobDto?> JobAsync(long id, CancellationToken ct = default);
+    Task<PagedResult<BulkRowDto>?> JobRowsAsync(long id, int page = 1, int pageSize = 100, CancellationToken ct = default);
     Task<Result<BulkJobDto>> ValidateAsync(BulkValidateInput input, CancellationToken ct = default);
     Task<Result<BulkJobDto>> CommitAsync(long id, CancellationToken ct = default);
 }
@@ -218,19 +219,45 @@ public sealed class BulkService(AppDbContext db, IAuditWriter audit, ICurrentUse
 {
     private static BulkJobDto ToDto(BulkImportJob j) => new(
         j.Id, j.FileName, j.Folder, j.CreatedAt, j.CreatedBy, j.Status,
-        j.Rows.Select(r => new BulkRowDto(r.RowNo, r.Barcode, r.Subject, r.ShelfBarcode, r.Result, r.Detail)).ToArray(),
         j.Accepted, j.Rejected, j.Duplicates);
 
-    public async Task<BulkJobDto[]> JobsAsync(CancellationToken ct = default) =>
-        (await db.BulkJobs.AsNoTracking().Include(j => j.Rows)
-            .OrderByDescending(j => j.CreatedAt).ToListAsync(ct))
-        .Select(ToDto).ToArray();
+    public async Task<PagedResult<BulkJobSummaryDto>> JobsAsync(int page = 1, int pageSize = 25, CancellationToken ct = default)
+    {
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var query = db.BulkJobs.AsNoTracking();
+        var total = await query.CountAsync(ct);
+        var pageCount = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, pageCount);
+        var items = await query
+            .OrderByDescending(j => j.CreatedAt).ThenByDescending(j => j.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(j => new BulkJobSummaryDto(
+                j.Id, j.FileName, j.Folder, j.CreatedAt, j.CreatedBy, j.Status,
+                j.Accepted, j.Rejected, j.Duplicates))
+            .ToArrayAsync(ct);
+        return new PagedResult<BulkJobSummaryDto>(items, total, page, pageSize, total);
+    }
 
     public async Task<BulkJobDto?> JobAsync(long id, CancellationToken ct)
     {
-        var job = await db.BulkJobs.AsNoTracking().Include(j => j.Rows)
-            .FirstOrDefaultAsync(j => j.Id == id, ct);
+        var job = await db.BulkJobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == id, ct);
         return job is null ? null : ToDto(job);
+    }
+
+    public async Task<PagedResult<BulkRowDto>?> JobRowsAsync(long id, int page = 1, int pageSize = 100, CancellationToken ct = default)
+    {
+        if (!await db.BulkJobs.AsNoTracking().AnyAsync(j => j.Id == id, ct)) return null;
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var query = db.Set<BulkImportRow>().AsNoTracking().Where(row => row.JobId == id);
+        var total = await query.CountAsync(ct);
+        var pageCount = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, pageCount);
+        var items = await query
+            .OrderBy(row => row.RowNo).ThenBy(row => row.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(row => new BulkRowDto(row.RowNo, row.Barcode, row.Subject, row.ShelfBarcode, row.Result, row.Detail))
+            .ToArrayAsync(ct);
+        return new PagedResult<BulkRowDto>(items, total, page, pageSize, total);
     }
 
     private static List<string> SplitCsvLine(string line)
@@ -410,11 +437,14 @@ public sealed class BulkService(AppDbContext db, IAuditWriter audit, ICurrentUse
             var unit = shelf.StorageUnit!;
             var room = await db.Rooms.FirstOrDefaultAsync(r => r.Id == unit.RoomId, ct);
             var barcode = row.Barcode.Trim().ToUpperInvariant();
+            // Keep bulk-created public references aligned with manual registration.
+            // The entire barcode is backed by the unique Files.Barcode index.
+            var fileNumber = barcode;
 
             db.Files.Add(new RecordFile
             {
                 Barcode = barcode,
-                FileNumber = $"BULK/{now.Year}/{barcode[^4..]}",
+                FileNumber = fileNumber,
                 Subject = row.Subject.Trim(),
                 Department = "Unverified",
                 Year = now.Year,
@@ -441,7 +471,7 @@ public sealed class BulkService(AppDbContext db, IAuditWriter audit, ICurrentUse
                 new RecordFile
                 {
                     Barcode = barcode,
-                    FileNumber = $"BULK/{now.Year}/{barcode[^4..]}",
+                    FileNumber = fileNumber,
                     Subject = row.Subject.Trim(),
                     LocationDisplay = shelf.Code,
                 },

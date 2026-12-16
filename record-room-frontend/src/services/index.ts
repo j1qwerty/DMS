@@ -17,11 +17,14 @@
 import type { RecordRoomService } from './contracts';
 import { store } from './store';
 import { auditService } from './impl/audit';
+import { departmentsService } from './impl/departments';
 import { authService } from './impl/auth';
 import { barcodesService } from './impl/barcodes';
 import { bulkService } from './impl/bulk';
 import { dashboardService } from './impl/dashboard';
 import { scansService } from './impl/scans';
+import { custodyService } from './impl/custody';
+import { configService } from './impl/config';
 import { employeesService } from './impl/employees';
 import { filesService } from './impl/files';
 import { issuesService } from './impl/issues';
@@ -40,9 +43,11 @@ import {
   httpDashboardService,
   httpDigitizationService,
   httpEmployeesService,
+  httpDepartmentsService,
   httpFilesService,
   httpInquiriesService,
   httpIssuesService,
+  httpCustodyService,
   httpLocationsService,
   httpMediaService,
   httpMovementsService,
@@ -51,17 +56,21 @@ import {
   httpUsersService,
 } from './http';
 import { apiBase } from './http/client';
+import { httpConfigService } from './http';
 
 const useHttp = import.meta.env.VITE_API_MODE === 'http';
 
 const localService: RecordRoomService = {
+  config: configService,
   auth: authService,
   locations: locationsService,
   files: filesService,
   issues: issuesService,
   movements: movementsService,
   employees: employeesService,
+  departments: departmentsService,
   digitization: scansService,
+  custody: custodyService,
   uploads: uploadsService,
   bulk: bulkService,
   audit: auditService,
@@ -73,18 +82,21 @@ const localService: RecordRoomService = {
   media: mediaService,
   async reset() {
     store.reset();
-    clearLocalDocumentStorage();
+    await clearLocalDocumentStorage();
   },
 };
 
 const httpService: RecordRoomService = {
+  config: httpConfigService,
   auth: httpAuthService,
   locations: httpLocationsService,
   files: httpFilesService,
   issues: httpIssuesService,
   movements: httpMovementsService,
   employees: httpEmployeesService,
+  departments: httpDepartmentsService,
   digitization: httpDigitizationService,
+  custody: httpCustodyService,
   uploads: httpUploadsService,
   bulk: httpBulkService,
   audit: httpAuditService,
@@ -114,5 +126,4 @@ export type { Permission } from './permissions';
 export { store } from './store';
 export type { DbShape } from './store';
 export { session } from './impl/session';
-export { exportReport } from './impl/reports';
 export { AUDIT_ACTIONS, auditRowsToCsv } from './impl/audit';

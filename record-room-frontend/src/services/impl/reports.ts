@@ -10,7 +10,7 @@
 import { getFeatures } from '../../lib/features';
 import { toCsv, downloadCsv, slugify } from '../../lib/csv';
 import { type ReportDefinition, type ReportKey } from '../../types';
-import type { ReportResult, ReportsApi } from '../contracts';
+import type { ReportExportResult, ReportsApi } from '../contracts';
 import { store, timestamp } from '../store';
 import { log } from './audit';
 
@@ -294,28 +294,42 @@ export const reportsService: ReportsApi = {
         columns: definition.columns.filter((_, index) => keep[index]),
         rows: rows.map((row) => row.filter((_, index) => keep[index])),
         generatedAt: timestamp(),
+        rowCount: rows.length,
+        totalRowCount: rows.length,
+        isTruncated: false,
       };
     }
-    return { definition, columns: definition.columns, rows, generatedAt: timestamp() };
+    return {
+      definition,
+      columns: definition.columns,
+      rows,
+      generatedAt: timestamp(),
+      rowCount: rows.length,
+      totalRowCount: rows.length,
+      isTruncated: false,
+    };
+  },
+
+  async exportCsv(key: ReportKey): Promise<ReportExportResult> {
+    const result = await this.build(key);
+    const csv = toCsv(result.columns, result.rows);
+    downloadCsv(`${slugify(result.definition.title)}-${result.generatedAt.slice(0, 10)}.csv`, csv);
+    store.update((draft) => {
+      log(draft, {
+        action: 'Export',
+        entity: 'Report',
+        entityId: key,
+        before: 'format=csv',
+        after: `rows=${result.rows.length}`,
+        summary: `${result.definition.title} exported (${result.rows.length} rows)`,
+      });
+    });
+    return {
+      rowCount: result.rowCount ?? result.rows.length,
+      totalRowCount: result.totalRowCount ?? result.rows.length,
+      isTruncated: result.isTruncated ?? false,
+    };
   },
 };
-
-/** CSV export that also writes the export itself to the audit trail. */
-export async function exportReport(key: ReportKey): Promise<ReportResult> {
-  const result = await reportsService.build(key);
-  const csv = toCsv(result.columns, result.rows);
-  downloadCsv(`${slugify(result.definition.title)}-${result.generatedAt.slice(0, 10)}.csv`, csv);
-  store.update((draft) => {
-    log(draft, {
-      action: 'Export',
-      entity: 'Report',
-      entityId: key,
-      before: 'format=csv',
-      after: `rows=${result.rows.length}`,
-      summary: `${result.definition.title} exported (${result.rows.length} rows)`,
-    });
-  });
-  return result;
-}
 
 export type { ReportDefinition, ReportKey };

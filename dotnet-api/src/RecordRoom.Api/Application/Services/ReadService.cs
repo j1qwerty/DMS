@@ -16,8 +16,12 @@ namespace RecordRoom.Api.Application.Services;
 public interface IReadService
 {
     Task<MovementDto[]> MovementsAsync(string? kind, string? search, int limit, CancellationToken ct = default);
+    Task<PagedResult<MovementDto>> MovementsPageAsync(
+        string? kind, string? search, int page, int pageSize, CancellationToken ct = default);
     Task<MovementDto[]> FileMovementsAsync(int fileId, CancellationToken ct = default);
-    Task<AuditEntry[]> AuditAsync(string? action, string? actor, string? entity, string? search, int limit, CancellationToken ct = default);
+    Task<AuditEntry[]> AuditAsync(string? action, string? actor, string? entity, string? group, string? search, int limit, CancellationToken ct = default);
+    /// <summary>The "who opened which file" trail (§ round 3); gated by audit.fileViews.</summary>
+    Task<AuditEntry[]> FileViewsAsync(string? search, int limit, CancellationToken ct = default);
     Task<LoginHistoryEntry[]> LoginHistoryAsync(string? outcome, string? search, CancellationToken ct = default);
     Task<string[]> AuditActorsAsync(CancellationToken ct = default);
     Task<DashboardStatsDto> DashboardStatsAsync(CancellationToken ct = default);
@@ -59,22 +63,81 @@ public sealed class ReadService(AppDbContext db, ICacheService cache, IFileRefs 
                 || m.Detail.ToLower().Contains(needle));
         }
 
-        var rows = (await query.OrderByDescending(m => m.At)
+        var rows = (await query.OrderByDescending(m => m.At).ThenByDescending(m => m.Id)
             .Take(Math.Clamp(limit, 1, 1000)).ToListAsync(ct)).ToArray();
         return await fileRefs.EnrichAsync(rows.Select(ToMovement).ToArray(), ct);
+    }
+
+    public async Task<PagedResult<MovementDto>> MovementsPageAsync(
+        string? kind, string? search, int page, int pageSize, CancellationToken ct)
+    {
+        var query = db.Movements.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(kind) && kind != "All")
+        {
+            var parsed = Display.ParseMovement(kind);
+            if (parsed is not null)
+            {
+                var target = parsed.Value;
+                query = query.Where(m => m.Kind == target);
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var needle = search.Trim().ToLower();
+            var byNumber = db.Files.Where(f => f.FileNumber.ToLower().Contains(needle)).Select(f => f.Id);
+            query = query.Where(m =>
+                m.Barcode.ToLower().Contains(needle)
+                || byNumber.Contains(m.RecordFileId)
+                || m.Subject.ToLower().Contains(needle)
+                || m.Actor.ToLower().Contains(needle)
+                || m.From.ToLower().Contains(needle)
+                || m.To.ToLower().Contains(needle)
+                || m.Detail.ToLower().Contains(needle));
+        }
+
+        var total = await query.CountAsync(ct);
+        var size = Math.Clamp(pageSize, 1, 100);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)size));
+        var p = Math.Clamp(page, 1, lastPage);
+        var rows = await query.OrderByDescending(m => m.At).ThenByDescending(m => m.Id)
+            .Skip((p - 1) * size).Take(size).ToListAsync(ct);
+        var items = await fileRefs.EnrichAsync(rows.Select(ToMovement).ToArray(), ct);
+        var collectionTotal = await db.Movements.CountAsync(ct);
+        return new PagedResult<MovementDto>(items, total, p, size, collectionTotal);
     }
 
     public async Task<MovementDto[]> FileMovementsAsync(int fileId, CancellationToken ct)
     {
         var rows = await db.Movements.AsNoTracking().Where(m => m.RecordFileId == fileId)
-            .OrderByDescending(m => m.At).ToListAsync(ct);
+            .OrderByDescending(m => m.At).ThenByDescending(m => m.Id).ToListAsync(ct);
         return await fileRefs.EnrichAsync(rows.Select(ToMovement).ToArray(), ct);
     }
 
+    /// <summary>
+    /// The audit groups; the entity names are the ones the services actually
+    /// write, so the grouping follows the trail instead of a parallel taxonomy.
+    /// Round 4 splits the round-3 "logins-issues" group so the admin page has
+    /// separate Logins and Issues tabs (the combined key keeps resolving for
+    /// older links).
+    /// </summary>
+    private static readonly Dictionary<string, string[]> AuditGroups = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["documents"] = ["RecordFile", "MapUpload", "BulkImportJob", "BarcodeJob", "Department"],
+        ["digitization"] = ["FileScanPage", "CustodyEvent", "DocumentDerivative"],
+        ["logins-issues"] = ["Session", "IssueRecord", "MovementEvent"],
+        ["logins"] = ["Session"],
+        ["issues"] = ["IssueRecord", "MovementEvent"],
+    };
+
     public async Task<AuditEntry[]> AuditAsync(
-        string? action, string? actor, string? entity, string? search, int limit, CancellationToken ct)
+        string? action, string? actor, string? entity, string? group, string? search, int limit, CancellationToken ct)
     {
         var query = db.Audit.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(group) && AuditGroups.TryGetValue(group.Trim(), out var entities))
+        {
+            var targets = entities;
+            query = query.Where(e => targets.Contains(e.Entity));
+        }
         if (!string.IsNullOrWhiteSpace(action) && action != "All")
         {
             var parsed = Enum.TryParse<AuditAction>(action, true, out var a) ? a : (AuditAction?)null;
@@ -97,6 +160,22 @@ public sealed class ReadService(AppDbContext db, ICacheService cache, IFileRefs 
                 || e.Ip.ToLower().Contains(needle));
         }
 
+        return (await query.OrderByDescending(e => e.At)
+            .Take(Math.Clamp(limit, 1, 1000)).ToListAsync(ct)).ToArray();
+    }
+
+    public async Task<AuditEntry[]> FileViewsAsync(string? search, int limit, CancellationToken ct)
+    {
+        var query = db.Audit.AsNoTracking()
+            .Where(e => e.Action == AuditAction.View && e.Entity == "RecordFile");
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var needle = search.Trim().ToLower();
+            query = query.Where(e =>
+                e.Summary.ToLower().Contains(needle)
+                || e.Actor.ToLower().Contains(needle)
+                || e.EntityId.ToLower().Contains(needle));
+        }
         return (await query.OrderByDescending(e => e.At)
             .Take(Math.Clamp(limit, 1, 1000)).ToListAsync(ct)).ToArray();
     }
@@ -149,15 +228,17 @@ public sealed class ReadService(AppDbContext db, ICacheService cache, IFileRefs 
             var pageCount = await db.ScanPages.CountAsync(ct);
             var approved = await db.ScanPages.CountAsync(p => p.Status == PageStatus.Approved, ct);
 
-            // Mirrors the frontend's honesty rule: the registry total is the
-            // legacy collection size, never the loaded page count.
-            const long total = 2_478_450;
-            var loaded = await db.Files.CountAsync(ct);
-            var mapped = Math.Round((double)loaded / total * 100, 1);
+            var total = await db.Files.LongCountAsync(ct);
+            var mapped = await db.Files.LongCountAsync(f => f.ShelfId != null, ct);
+            var mappedPercent = total == 0 ? 0 : Math.Round((double)mapped / total * 100, 1);
 
             return new DashboardStatsDto(
                 total,
+                "measured",
+                DateTime.UtcNow,
                 mapped,
+                total,
+                mappedPercent,
                 issued,
                 dueToday,
                 pageCount == 0 ? 0 : Math.Round((double)approved / pageCount * 100, 1),

@@ -7,6 +7,7 @@ import { Button } from '../components/ui/Button';
 import { SelectInput, TextInput } from '../components/ui/Field';
 import { StatusBadge } from '../components/ui/Flash';
 import { EmptyState } from '../components/ui/EmptyState';
+import { Pagination } from '../components/ui/Pagination';
 import { useFlash, useQuery, useService, useSession } from '../hooks/useService';
 import { cn } from '../lib/utils';
 import type { IssueRecord, RecordFile } from '../types';
@@ -14,7 +15,8 @@ import type { Page } from '../services/contracts';
 
 const CONDITIONS = ['Good', 'Minor damage', 'Torn pages', 'Missing pages', 'Needs repair'];
 
-const EMPTY_OPEN: Page<IssueRecord> = { items: [], total: 0, page: 1, pageSize: 50 };
+const OPEN_PAGE_SIZE = 25;
+const EMPTY_OPEN: Page<IssueRecord> = { items: [], total: 0, page: 1, pageSize: OPEN_PAGE_SIZE };
 const EMPTY_FILES: Array<RecordFile | null> = [];
 
 /** A receipt plus the file behind each of its lines, resolved in one read. */
@@ -37,6 +39,7 @@ export function ReturnPage() {
 
   const [receiptId, setReceiptId] = useState('');
   const [receiptSearch, setReceiptSearch] = useState('');
+  const [receiptPage, setReceiptPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [condition, setCondition] = useState(CONDITIONS[0]);
   const { success, danger } = useFlash();
@@ -45,9 +48,16 @@ export function ReturnPage() {
   // The open list and the chosen receipt are two separate asks; both are refetched
   // after a write, because returning files changes both answers.
   const { data: openPage, reload: reloadOpen } = useQuery(
-    () => service.issues.list({ open: true, borrower: receiptSearch.trim(), pageSize: 100 }),
-    [receiptSearch],
+    () =>
+      service.issues.list({
+        open: true,
+        borrower: receiptSearch.trim(),
+        page: receiptPage,
+        pageSize: OPEN_PAGE_SIZE,
+      }),
+    [receiptSearch, receiptPage],
     EMPTY_OPEN,
+    ['issues'],
   );
   const open = openPage.items;
 
@@ -56,6 +66,7 @@ export function ReturnPage() {
   const {
     data: view,
     loading: receiptLoading,
+    error: receiptError,
     reload: reloadReceipt,
   } = useQuery<ReceiptView | null>(
     async () => {
@@ -67,6 +78,7 @@ export function ReturnPage() {
     },
     [receiptId],
     null,
+    ['issues'],
   );
 
   const receipt = view?.record ?? null;
@@ -101,9 +113,8 @@ export function ReturnPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker="Physical movement"
         title="Return desk"
-        description="Close all or part of a receipt. Each returned file goes back to Available, the shelf position is retained, and the movement log records the condition."
+        description="Close all or part of a receipt; returned files go back to Available."
       />
 
       <div className="grid gap-5 xl:grid-cols-[.8fr_1.2fr]">
@@ -140,6 +151,7 @@ export function ReturnPage() {
                 value={receiptSearch}
                 onChange={(event) => {
                   setReceiptSearch(event.target.value);
+                  setReceiptPage(1);
                   setReceiptId('');
                   setSelected([]);
                 }}
@@ -159,15 +171,27 @@ export function ReturnPage() {
             </p>
           </div>
 
+          {openPage.total > OPEN_PAGE_SIZE && (
+            <div className="mt-3">
+              <Pagination
+                page={receiptPage}
+                pageSize={OPEN_PAGE_SIZE}
+                total={openPage.total}
+                onPage={setReceiptPage}
+                label="open receipts"
+              />
+            </div>
+          )}
+
           <div className="mt-6 rounded-xl bg-[var(--rr-bg)] p-4">
             <p className="text-xs font-bold uppercase tracking-[0.14em] muted">Open receipts</p>
-            <p className="mt-2 text-3xl font-semibold tracking-[-0.04em]">{open.length}</p>
+            <p className="mt-2 text-3xl font-semibold tracking-[-0.04em]">{openPage.total}</p>
             <p className="muted mt-1 text-xs">
               {open.reduce(
                 (sum, issue) => sum + issue.lines.filter((line) => !line.returnedAt).length,
                 0,
               )}{' '}
-              file(s) currently out with borrowers.
+              file(s) currently out across the displayed receipt page.
             </p>
           </div>
         </Card>
@@ -188,11 +212,26 @@ export function ReturnPage() {
           {!receipt ? (
             <div className="mt-6">
               <EmptyState
-                title={receiptLoading ? 'Loading receipt' : 'Waiting for a receipt'}
+                title={
+                  receiptError && !receiptLoading
+                    ? 'Could not load this receipt'
+                    : receiptLoading
+                      ? 'Loading receipt'
+                      : 'Waiting for a receipt'
+                }
                 description={
-                  receiptLoading
-                    ? 'Asking the API which files were issued on that receipt.'
-                    : 'Search by employee or file details, then choose a matching open receipt.'
+                  receiptError && !receiptLoading
+                    ? receiptError
+                    : receiptLoading
+                      ? 'Asking the API which files were issued on that receipt.'
+                      : 'Search by employee or file details, then choose a matching open receipt.'
+                }
+                action={
+                  receiptError && !receiptLoading ? (
+                    <Button variant="secondary" onClick={reloadReceipt}>
+                      Retry
+                    </Button>
+                  ) : undefined
                 }
               />
             </div>

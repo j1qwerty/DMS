@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.12"/>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12"/>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.11"/>
+    <PackageReference Include="Scalar.AspNetCore" Version="2.16.18"/>
+    <PackageReference Include="Microsoft.Playwright" Version="1.56.0"/>
+    <PackageReference Include="ClosedXML" Version="0.105.0"/>
+    <PackageReference Include="PDFsharp" Version="[6.2.4]"/>
+    <PackageReference Include="PdfPig" Version="0.1.16"/>
+    <PackageReference Include="PDFtoImage" Version="6.0.0"/>
+    <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.2"/>
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16"/>
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16"/>
+    <PackageReference Include="SSH.NET" Version="2026.0.1"/>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="tests/**/*.cs"/>
+    <None Update="tessdata/*.traineddata" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+</Project>

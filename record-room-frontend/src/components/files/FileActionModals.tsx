@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { ArrowRight, Info, MapPinPlus, UploadSimple, WarningCircle } from '@phosphor-icons/react';
+import {
+  ArrowRight,
+  CheckCircle,
+  Info,
+  MapPinPlus,
+  Trash,
+  UploadSimple,
+  WarningCircle,
+} from '@phosphor-icons/react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Field, SelectInput, TextInput } from '../ui/Field';
@@ -7,8 +15,8 @@ import { StatusBadge } from '../ui/Flash';
 import { DropZone } from './DropZone';
 import { useQuery, useService } from '../../hooks/useService';
 import { useFeatures } from '../../lib/features';
-import { validateDocumentFile } from '../../lib/document';
-import type { MapUpload, RecordFile, Room } from '../../types';
+import { pdfAcceptAttribute, validateDocumentFile, validatePdfFile } from '../../lib/document';
+import type { MapUpload, RecordFile, RecordFileDocument, Room } from '../../types';
 
 export type FileActionKind = 'upload' | 'move' | 'mapUpload';
 
@@ -16,7 +24,7 @@ export interface ActionContext {
   file: RecordFile;
   onClose: () => void;
   /** Called after a successful write so the caller refetches and shows a notice. */
-  onDone: (message: string) => void;
+  onDone: (message: string, latestUpload?: RecordFileDocument) => void;
 }
 
 const EMPTY_MAPS: MapUpload[] = [];
@@ -62,65 +70,159 @@ function Notice({ tone, children }: { tone: 'danger' | 'info'; children: React.R
 
 // ---------------------------------------------------------------- upload file
 
+/**
+ * The file-detail scan upload. Whole-PDF scans only — loose images are studio
+ * material (the studio accepts them page by page and enhances them there), so
+ * this picker refuses them with a pointed message instead of letting one
+ * image land as the file's only "version". Several PDFs can be attached in
+ * one go; each becomes its own version, reported line by line.
+ */
 export function UploadFileModal({ file, onClose, onDone }: ActionContext) {
   const service = useService();
-  const [scan, setScan] = useState<File | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [queue, setQueue] = useState<File[]>([]);
+  const [results, setResults] = useState<{ name: string; ok: boolean; message: string }[]>([]);
   const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+
+  const issue = queue.length === 0 ? null : queue.map(validatePdfFile).find((error) => error);
 
   const submit = async () => {
-    const issue = validateDocumentFile(scan);
-    if (issue || !scan) {
-      setError(issue ?? 'Choose a PDF or image first.');
+    const rejected = queue.map((item) => ({ item, error: validatePdfFile(item) }));
+    if (rejected.some((row) => row.error)) {
+      setResults(
+        rejected
+          .filter((row) => row.error)
+          .map((row) => ({ name: row.item.name, ok: false, message: row.error! })),
+      );
+      setQueue(rejected.filter((row) => !row.error).map((row) => row.item));
       return;
     }
     setBusy(true);
-    setError(null);
+    setResults([]);
+    const done: { name: string; ok: boolean; message: string }[] = [];
+    const failed: File[] = [];
+    const uploaded: RecordFileDocument[] = [];
     try {
-      const result = await service.files.uploadDocument(file.id, scan);
-      if (!result.ok) {
-        setError(result.error);
-        return;
+      for (const scan of queue) {
+        try {
+          setStatusMsg(`Uploading ${scan.name}…`);
+          const result = await service.files.uploadDocument(file.id, scan);
+          if (result.ok) {
+            uploaded.push(result.value);
+            done.push({
+              name: scan.name,
+              ok: true,
+              message: 'PDF stored. OCR runs in the background.',
+            });
+          } else {
+            failed.push(scan);
+            done.push({ name: scan.name, ok: false, message: result.error });
+          }
+        } catch (cause) {
+          failed.push(scan);
+          done.push({
+            name: scan.name,
+            ok: false,
+            message: cause instanceof Error ? cause.message : 'Upload failed.',
+          });
+        }
+        setResults([...done]);
       }
-      onDone(`Scan uploaded to ${file.fileNumber} as version ${result.value.version}.`);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Upload failed. Try again.');
+      const count = uploaded.length;
+      if (count > 0) {
+        onDone(
+          count === 1
+            ? `PDF uploaded to ${file.fileNumber}.`
+            : `${count} PDFs uploaded to ${file.fileNumber}.`,
+          uploaded.at(-1),
+        );
+      }
+      setQueue(failed);
+      if (failed.length === 0) onClose();
     } finally {
       setBusy(false);
+      setStatusMsg('');
     }
   };
 
   return (
     <Modal
       open
-      onClose={onClose}
-      title="Upload file scan"
-      description="Attach the scanned copy of this file. An existing scan is kept as an earlier version."
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      title="Upload PDF"
+      description="Attach the scanned copy of this file as PDF. An existing scan is kept as an earlier version."
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
+            Close
           </Button>
-          <Button onClick={submit} disabled={!scan || busy} icon={<UploadSimple size={17} />}>
-            {busy ? 'Uploading…' : 'Upload scan'}
+          <Button
+            onClick={submit}
+            disabled={queue.length === 0 || busy}
+            icon={<UploadSimple size={17} />}
+          >
+            {busy
+              ? statusMsg || `Uploading ${results.length + 1} of ${queue.length}…`
+              : queue.length > 1
+                ? `Upload ${queue.length} PDFs`
+                : 'Upload PDF'}
           </Button>
         </>
       }
     >
       <FileSummary file={file} />
+
       <DropZone
-        file={scan}
-        onFile={(next) => {
-          setScan(next);
-          setError(null);
-        }}
+        file={queue.length === 1 ? queue[0] : null}
+        onFile={(next) => setQueue(next ? [next] : [])}
+        onFiles={(files) => setQueue(files)}
+        multiple
+        accept={pdfAcceptAttribute()}
+        label="Choose PDF scan(s) or drop them here"
+        hint="PDF only · several files allowed · up to 48 MiB each · images go to the studio"
         disabled={busy}
       />
-      {error && (
+      {queue.length > 1 && (
+        <p className="muted mt-3 text-xs">
+          {queue.length} PDFs queued — each is uploaded as its own version.
+        </p>
+      )}
+      {issue && (
         <div className="mt-4">
-          <Notice tone="danger">{error}</Notice>
+          <Notice tone="danger">{issue}</Notice>
         </div>
       )}
+      {results.length > 0 && (
+        <ul className="mt-4 space-y-2">
+          {results.map((row) => (
+            <li
+              key={row.name}
+              className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs leading-5 ${
+                row.ok
+                  ? 'border-[color-mix(in_srgb,var(--rr-success)_40%,transparent)] bg-[color-mix(in_srgb,var(--rr-success)_8%,transparent)]'
+                  : 'border-[color-mix(in_srgb,var(--rr-danger)_45%,transparent)] bg-[color-mix(in_srgb,var(--rr-danger)_8%,transparent)]'
+              }`}
+            >
+              {row.ok ? (
+                <CheckCircle size={15} weight="fill" className="mt-0.5 text-[var(--rr-success)]" />
+              ) : (
+                <WarningCircle size={15} weight="fill" className="mt-0.5 text-[var(--rr-danger)]" />
+              )}
+              <span className="min-w-0 break-all">
+                <strong>{row.name}</strong> — {row.message}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-4">
+        <Notice tone="info">
+          Only PDFs can be attached here. To scan or add single images page by page, use{' '}
+          <strong>Edit in studio</strong> on the file page.
+        </Notice>
+      </div>
     </Modal>
   );
 }
@@ -420,6 +522,67 @@ export function UploadMapModal({ file, onClose, onDone }: ActionContext) {
         </Field>
         {error && <Notice tone="danger">{error}</Notice>}
       </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- delete file
+
+/**
+ * Removing a registry row entirely. The API blocks the delete with readable
+ * reasons when the file is issued, has scan pages, maps or issue history —
+ * those messages surface here so the operator knows exactly what to clear.
+ */
+export function DeleteFileModal({ file, onClose, onDone }: ActionContext) {
+  const service = useService();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await service.files.remove(file.id);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      onDone(`${file.fileNumber} was deleted from the registry.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Delete failed. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={busy ? () => undefined : onClose}
+      title="Delete this file?"
+      description="The registry row and any stored attachments are removed. This cannot be undone."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Keep the file
+          </Button>
+          <Button variant="danger" onClick={submit} disabled={busy} icon={<Trash size={16} />}>
+            {busy ? 'Deleting…' : 'Delete file'}
+          </Button>
+        </>
+      }
+    >
+      <FileSummary file={file} />
+      <Notice tone="danger">
+        {file.fileNumber} will be deleted together with its stored scan versions. Files that are
+        issued, or still have scan pages, maps or issue receipts attached, are refused with the
+        reason — nothing is deleted behind your back.
+      </Notice>
+      {error && (
+        <div className="mt-4">
+          <Notice tone="danger">{error}</Notice>
+        </div>
+      )}
     </Modal>
   );
 }
