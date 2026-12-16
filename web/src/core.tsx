@@ -75,6 +75,40 @@ export const cache = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 12000, refetchOnWindowFocus: false } },
 });
 export let token = '';
+const endpointKey = 'fresh-api-endpoint';
+const sessionHint = 'fresh.session';
+const apiMode = import.meta.env.VITE_API_MODE || 'default';
+export const localApi = import.meta.env.VITE_LOCAL_API_URL || 'http://localhost:5299';
+export const vpsApi = import.meta.env.VITE_VPS_API_URL || 'https://147.93.155.185:8443';
+export let apiBase = localStorage.getItem(endpointKey) || (apiMode === 'vps' ? vpsApi : localApi);
+export function apiRequestBase() {
+  return import.meta.env.DEV && apiBase === localApi ? '' : apiBase;
+}
+export function setApiBase(value: string) {
+  apiBase = value.replace(/\/+$/, '');
+  localStorage.setItem(endpointKey, apiBase);
+  token = '';
+  localStorage.removeItem(sessionHint);
+  void cache.clear();
+}
+export async function selectDefaultApi() {
+  if (localStorage.getItem(endpointKey) || apiMode === 'local' || apiMode === 'vps') return;
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(apiRequestBase() + '/health', { cache: 'no-store' });
+      if (localStorage.getItem(endpointKey)) return;
+      if (response.ok) {
+        apiBase = localApi;
+        return;
+      }
+    } catch {
+      /* try local again until the five-second window ends */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  if (!localStorage.getItem(endpointKey)) apiBase = vpsApi;
+}
 export function setToken(value: string) {
   token = value;
 }
@@ -99,7 +133,7 @@ export async function request<T = void>(
   binary = false,
 ): Promise<T> {
   const raw = body instanceof Blob;
-  const response = await fetch('/api' + path, {
+  const response = await fetch(apiRequestBase() + '/api' + path, {
     method,
     headers: {
       'X-Dms': '1',
@@ -110,6 +144,7 @@ export async function request<T = void>(
         : {}),
     },
     body: raw ? body : JSON.stringify(body),
+    credentials: 'include',
   });
   if (response.status === 401 && retry && token) {
     try {

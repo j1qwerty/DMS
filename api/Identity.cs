@@ -80,7 +80,17 @@ public static class Identity
         token.Spent = true; w.Session.Version++;
         return Issue(w, ctx);
     }
-    static CookieOptions Cookie(HttpContext ctx) => new() { HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = ctx.Request.IsHttps || !ctx.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment(), Path = "/api" };
+    static CookieOptions Cookie(HttpContext ctx)
+    {
+        var development = ctx.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment();
+        return new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = development ? SameSiteMode.Strict : SameSiteMode.None,
+            Secure = ctx.Request.IsHttps || !development,
+            Path = "/api"
+        };
+    }
     static IResult Issue(Work w, HttpContext ctx)
     {
         var raw = Convert.ToHexString(RandomNumberGenerator.GetBytes(48));

@@ -61,6 +61,12 @@ import {
   request,
   save,
   setToken,
+  apiBase,
+  apiRequestBase,
+  localApi,
+  vpsApi,
+  setApiBase,
+  selectDefaultApi,
   t,
   token,
   useApp,
@@ -175,6 +181,73 @@ function Password({ user, logout }: { user: Profile; logout: () => void }) {
     </Form>
   );
 }
+function ApiEndpointPicker() {
+  const [current, setCurrent] = useState(apiBase);
+  const [custom, setCustom] = useState(apiBase !== localApi && apiBase !== vpsApi ? apiBase : '');
+  const [checking, setChecking] = useState(!localStorage.getItem('fresh-api-endpoint'));
+  useEffect(() => {
+    if (localStorage.getItem('fresh-api-endpoint')) return;
+    void selectDefaultApi().then(() => {
+      setCurrent(apiBase);
+      setChecking(false);
+    });
+  }, []);
+  const choose = (endpoint: string) => {
+    setApiBase(endpoint);
+    setCurrent(endpoint);
+  };
+  return (
+    <div className="stack">
+      <Field label={t('API connection', 'API कनेक्शन')}>
+        <select
+          value={current === localApi ? 'local' : current === vpsApi ? 'vps' : 'custom'}
+          onChange={(event) => {
+            if (event.target.value === 'local') choose(localApi);
+            if (event.target.value === 'vps') choose(vpsApi);
+          }}
+        >
+          <option value="local">Local · {localApi}</option>
+          <option value="vps">VPS · {vpsApi}</option>
+          {current !== localApi && current !== vpsApi && (
+            <option value="custom">Custom endpoint</option>
+          )}
+        </select>
+      </Field>
+      <div className="row">
+        <input
+          aria-label={t('Custom API endpoint', 'कस्टम API endpoint')}
+          type="url"
+          placeholder="https://api.example.com"
+          value={custom}
+          onChange={(event) => setCustom(event.target.value)}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={
+            !/^https:\/\//i.test(custom) &&
+            !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(custom)
+          }
+          onClick={() => choose(custom)}
+        >
+          {t('Use endpoint', 'उपयोग करें')}
+        </Button>
+      </div>
+      <small role="status">
+        {checking
+          ? t(
+              'Trying the local API for up to 5 seconds, then the VPS.',
+              'पहले 5 सेकंड स्थानीय API, फिर VPS से जुड़ रहे हैं।',
+            )
+          : t(
+              'API requests use HTTPS where available and signed JWT sessions.',
+              'API अनुरोध HTTPS और हस्ताक्षरित JWT सत्र उपयोग करते हैं।',
+            )}
+      </small>
+    </div>
+  );
+}
+
 const sessionHint = 'fresh.session';
 
 function App() {
@@ -244,6 +317,7 @@ function App() {
               </>
             ) : (
               <>
+                <ApiEndpointPicker />
                 <p>
                   {t(
                     'Use your staff account to open the register.',
@@ -285,7 +359,7 @@ function DemoSignIn({ signed }: { signed: (value: Session) => void }) {
   const [attempt, retry] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
-    void fetch('/api/demo-accounts', { signal: abort.signal, cache: 'no-store' })
+    void fetch(apiRequestBase() + '/api/demo-accounts', { signal: abort.signal, cache: 'no-store' })
       .then(async (response) => {
         if (response.status === 404) return [];
         if (!response.ok)
@@ -403,7 +477,7 @@ function Workspace({
       } else warn(left < 60000);
     }, 5000);
     const hub = new HubConnectionBuilder()
-      .withUrl('/pulse', {
+      .withUrl(apiRequestBase() + '/pulse', {
         transport: HttpTransportType.LongPolling,
         accessTokenFactory: () => token,
       })

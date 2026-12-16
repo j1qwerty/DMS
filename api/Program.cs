@@ -5,6 +5,7 @@ using Scalar.AspNetCore;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.HttpOverrides;
 
 LoadLocalEnvironment();
 if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")) &&
@@ -12,12 +13,23 @@ if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_ENV
     Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownProxies.Add(System.Net.IPAddress.Loopback);
+});
 builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
 var cs = builder.Configuration.GetConnectionString("Dms") ?? @"Server=localhost;Database=FreshDms;Integrated Security=true;TrustServerCertificate=true";
 builder.Services.AddDbContext<Db>(o => o.UseSqlServer(cs));
 builder.Services.AddScoped<Work>();
 builder.Services.AddSingleton<DemoAccess>();
 builder.Services.AddSignalR();
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+builder.Services.AddCors(options => options.AddPolicy("web", policy =>
+{
+    if (allowedOrigins.Length > 0)
+        policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+}));
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
@@ -67,6 +79,7 @@ builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
 builder.Services.AddHostedService<ReaderWorker>();
 builder.Services.AddHostedService<Retention>();
 var app = builder.Build();
+app.UseForwardedHeaders();
 if (OperatingSystem.IsWindows()) PdfSharp.Fonts.GlobalFontSettings.UseWindowsFontsUnderWindows = true;
 if (args.Contains("--init"))
 {
@@ -96,6 +109,7 @@ app.Use(async (ctx, next) =>
 });
 app.UseDefaultFiles(); app.UseStaticFiles();
 app.UseRouting();
+app.UseCors("web");
 app.Use(async (ctx, next) =>
 {
     try { await next(); }

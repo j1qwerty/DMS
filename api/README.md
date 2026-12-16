@@ -1,5 +1,31 @@
 # Fresh DMS API
 
+## Contabo v2 production
+
+The production API is deployed separately from v1 by the repository-root
+deploy-v2.ps1 script. Public endpoint: https://147.93.155.185:8443/api.
+Health is https://147.93.155.185:8443/health. Nginx terminates HTTPS on
+8443 and proxies to the API bound to 127.0.0.1:5299. The app and data paths
+are /var/www/recordroom-v2/app and /var/lib/recordroom-v2/vault; the systemd
+unit is recordroom-v2-api.
+
+The server uses the isolated FreshDmsV2 catalog and freshdms_v2_app SQL login.
+Production configuration is in /etc/recordroom-v2/recordroom.env. It has
+Production environment, a persistent SigningKey, EnableDemoAccounts=false,
+the private Vault path and Cors__AllowedOrigins__N allowlist entries. The
+first generated superadmin password is stored in the root-only file
+/root/recordroom-v2-first-login.txt. Change it after the first sign-in.
+
+The IP certificate is short-lived. HTTP port 80 must stay reachable for its
+Let's Encrypt HTTP-01 renewal; recordroom-v2-cert-renew.timer checks daily.
+Permit public HTTPS port 8443 in UFW and the Contabo firewall. The API port
+5299 must remain loopback-only. Login and refresh traffic require HTTPS;
+access tokens are signed JWTs, and the refresh cookie is Secure and HttpOnly.
+X-Dms: 1 is a required write marker, not an API secret. Configure exact CORS
+origins in the server env when another web origin needs browser access.
+Public health is unauthenticated; application data routes use normal API
+authorization.
+
 ASP.NET Core 10, SQL Server and private storage. This is an independent greenfield application. Use [the implementation ledger](../docs/FRESH-IMPLEMENTATION.md) for scope and verification.
 
 ## Local installation
