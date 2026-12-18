@@ -40,6 +40,7 @@ import {
 import PageStrip from './PageStrip';
 import type { Detail, Asset } from './records';
 type Sheet = { key: string; file: number; page: number; turn: number; mode: string };
+type FitMode = 'none' | 'width' | 'height';
 type Draft = { pages: Sheet[]; version: number; dirty: boolean; undo: boolean; redo: boolean };
 type Operation = {
   action: string;
@@ -71,7 +72,7 @@ function Image({
   paperCode,
   compare = false,
   zoom = 1,
-  fitWidth = false,
+  fitMode = 'none',
 }: {
   sheet: Sheet;
   large?: boolean;
@@ -79,7 +80,7 @@ function Image({
   paperCode?: string;
   compare?: boolean;
   zoom?: number;
-  fitWidth?: boolean;
+  fitMode?: FitMode;
 }) {
   const ref = useRef<HTMLSpanElement>(null),
     [visible, set] = useState(large);
@@ -126,11 +127,19 @@ function Image({
         ? 1 / naturalRatio
         : naturalRatio
       : paperRatio(paperCode, turns);
+  const fitClass =
+    fitMode === 'width'
+      ? ' fit-width'
+      : fitMode === 'height'
+        ? ' fit-height'
+        : zoom > 1
+          ? ' zoomed'
+          : '';
   const stageClass = large
     ? 'stage-image' +
       (effectiveRatio < 1 ? ' portrait' : ' landscape') +
       (compare ? ' comparing' : '') +
-      (fitWidth ? ' fit-width' : zoom > 1 ? ' zoomed' : '')
+      fitClass
     : 'thumbnail';
   const box = (
     <span
@@ -169,7 +178,7 @@ function Image({
       className={
         'stage-well' +
         (compare ? ' comparing' : '') +
-        (fitWidth ? ' fit-width' : zoom > 1 ? ' zoomed' : '')
+        fitClass
       }
     >
       {box}
@@ -253,7 +262,7 @@ function Layout({
     [error, fail] = useState(''),
     [compare, toggle] = useState(false),
     [zoom, setZoom] = useState(1),
-    [fitWidth, setFitWidth] = useState(false);
+    [fitMode, setFitMode] = useState<FitMode>('none');
   const [src, choose] = useState(''),
     [upload, pick] = useState<File>(),
     [requestId, reset] = useState(() => crypto.randomUUID());
@@ -479,43 +488,57 @@ function Layout({
               <Button
                 variant="outline"
                 className="icon"
-                disabled={!fitWidth && zoom <= 0.5}
+                disabled={fitMode === 'none' && zoom <= 0.5}
                 aria-label={t('Zoom out', 'छोटा करें')}
                 title={t('Zoom out', 'छोटा करें')}
                 onClick={() => {
-                  setFitWidth(false);
+                  setFitMode('none');
                   setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))));
                 }}
               >
                 <ZoomOut size={15} />
               </Button>
               <span className="studio-zoom-label">
-                {fitWidth ? t('Fit', 'फ़िट') : `${Math.round(zoom * 100)}%`}
+                {fitMode === 'width'
+                  ? t('Fit W', 'चौड़ाई')
+                  : fitMode === 'height'
+                    ? t('Fit H', 'ऊँचाई')
+                    : `${Math.round(zoom * 100)}%`}
               </span>
               <Button
                 variant="outline"
                 className="icon"
-                disabled={!fitWidth && zoom >= 3}
+                disabled={fitMode === 'none' && zoom >= 3}
                 aria-label={t('Zoom in', 'बड़ा करें')}
                 title={t('Zoom in', 'बड़ा करें')}
                 onClick={() => {
-                  setFitWidth(false);
+                  setFitMode('none');
                   setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))));
                 }}
               >
                 <ZoomIn size={15} />
               </Button>
               <Button
-                variant={fitWidth ? 'primary' : 'outline'}
-                aria-pressed={fitWidth}
-                title={t('Fit full width of preview box', 'पूरी चौड़ाई फ़िट करें')}
+                variant={fitMode !== 'none' ? 'primary' : 'outline'}
+                aria-pressed={fitMode !== 'none'}
+                title={
+                  fitMode === 'none'
+                    ? t('Fit width', 'पूरी चौड़ाई फ़िट करें')
+                    : fitMode === 'width'
+                      ? t('Fit height', 'पूरी ऊँचाई फ़िट करें')
+                      : t('Reset to default size', 'सामान्य आकार पर लौटें')
+                }
                 onClick={() => {
-                  setFitWidth((f) => !f);
+                  setFitMode((m) => (m === 'none' ? 'width' : m === 'width' ? 'height' : 'none'));
                   setZoom(1);
                 }}
               >
                 <Maximize2 size={14} />
-                {t('Fit', 'फ़िट')}
+                {fitMode === 'width'
+                  ? t('Fit width', 'चौड़ाई फ़िट')
+                  : fitMode === 'height'
+                    ? t('Fit height', 'ऊँचाई फ़िट')
+                    : t('Fit', 'फ़िट')}
               </Button>
             </div>
             <label className="row">
@@ -545,7 +568,7 @@ function Layout({
               original
               compare
               zoom={zoom}
-              fitWidth={fitWidth}
+              fitMode={fitMode}
               paperCode={activePaperCode}
             />
           )}
@@ -555,7 +578,7 @@ function Layout({
             large
             compare={compare}
             zoom={zoom}
-            fitWidth={fitWidth}
+            fitMode={fitMode}
             paperCode={activePaperCode}
           />
         </div>

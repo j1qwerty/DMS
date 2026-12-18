@@ -1351,7 +1351,7 @@ td .btn {
   .stage-image,
   .stage-image.portrait,
   .stage-image.comparing {
-    --stage-base: clamp(360px, 64vh, 640px);
+    --stage-base: clamp(600px, 95vh, 1020px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1655,12 +1655,18 @@ fieldset label {
   object-fit: contain;
   pointer-events: none;
 }
-.tile img.rotated-side,
-.stage-image img.rotated-side {
+.tile img.rotated-side {
   width: 100cqh;
   height: 100cqw;
   max-width: 100cqh;
   max-height: 100cqw;
+  object-fit: contain;
+}
+.stage-image img.rotated-side {
+  width: calc(100cqw / var(--page-ratio, 0.707));
+  height: 100cqw;
+  max-width: none;
+  max-height: none;
   object-fit: contain;
 }
 .grip {
@@ -1688,25 +1694,29 @@ fieldset label {
   overflow: auto;
 }
 .stage-well.zoomed {
-  max-height: 82vh;
+  max-height: 94vh;
+}
+.stage-well.fit-height {
+  max-height: 90dvh;
 }
 .stage-image {
-  --stage-base: clamp(500px, 76vh, 900px);
+  --stage-base: clamp(940px, 135vh, 1600px);
   width: min(100%, calc(var(--stage-base) * var(--page-ratio, 0.707) * var(--stage-zoom, 1)));
-  height: calc(var(--stage-base) * var(--stage-zoom, 1));
+  height: auto;
   max-height: none;
+  aspect-ratio: var(--page-ratio, 0.707);
   margin: auto;
   flex: none;
   border-radius: 6px;
   background: white;
   box-shadow: 0 6px 24px #09262822;
-  container-type: size;
+  container-type: inline-size;
 }
 .stage-image.portrait {
-  --stage-base: clamp(560px, 82vh, 960px);
+  --stage-base: clamp(1120px, 160vh, 1900px);
 }
 .stage-image.comparing {
-  --stage-base: clamp(440px, 70vh, 820px);
+  --stage-base: clamp(780px, 118vh, 1420px);
 }
 .stage-image.zoomed {
   width: calc(var(--stage-base) * var(--page-ratio, 0.707) * var(--stage-zoom, 1));
@@ -1720,11 +1730,12 @@ fieldset label {
   aspect-ratio: var(--page-ratio, 0.707);
   container-type: inline-size;
 }
-.stage-image.fit-width img.rotated-side {
-  width: calc(100cqw / var(--page-ratio, 0.707));
-  height: 100cqw;
-  max-width: none;
-  max-height: none;
+.stage-image.fit-height {
+  width: min(100%, calc(86dvh * var(--page-ratio, 0.707)));
+  height: auto;
+  max-height: 86dvh;
+  aspect-ratio: var(--page-ratio, 0.707);
+  container-type: inline-size;
 }
 .studio-zoom {
   gap: 6px;

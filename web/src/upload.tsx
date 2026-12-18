@@ -256,7 +256,8 @@ export function Upload({ record }: { record: Detail }) {
           label={
             <span className="row">
               <CloudUpload />
-              {t('Attach a file', 'फ़ाइल जोड़ें')} · {user.maxBytes / 1e6} MB
+              {t('Attach a file', 'फ़ाइल जोड़ें')} 
+              {/* · {user.maxBytes / 1e6} MB */}
             </span>
           }
         >
