@@ -1,4 +1,4 @@
 # V2 
-1. new version file upload reprocesses all pages again, instead track all edited pages and reprocess those after saving
-2. edit pages preview height 
-3. paddleOCR not working 
+1. app wise notifications are mnot working properly we get some notifications and do not get some for all roles based on role , like once file is verified its queue for e-office but there is no notification , also when file is for review then reviewer gets no notifications , similarly do proper app wise notifications for all kinds of actions .
+also the notification drawer removes the notifications marked as red completely instead show on list with read and unread as separate bg or border and ticks and when more than 10 notifications click more and open a notifications page with all notifications and sorts and tabs and search and filters etc
+2. paddleOCR not working 

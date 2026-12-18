@@ -108,7 +108,7 @@ public static class Documents
             var (a, r) = await Get(w, id); Match(r, b.RecordVersion); Match(a, b.Version); await Registry.Editable(w, r, true);
             Check((a.Current || a.SourceOnly) && a.State is "Completed" or "Failed" && !await w.Db.Set<Leaf>().AnyAsync(p => p.AssetId == id && (b.Page == null || p.Page == b.Page) && p.Review == "Approved"));
             Check(b.Page == null || (a.State == "Completed" || a.Progress == a.Count) && b.Page >= 1 && b.Page <= a.Count);
-            a.RetryPage = b.Page; a.RequestedBy = w.User.Id;
+            a.RetryPage = b.Page; if (b.Page == null) a.PendingPages = ""; a.RequestedBy = w.User.Id;
             a.State = "Queued"; a.Progress = 0; a.Version++; a.Error = "";
             w.EventName = b.Page == null ? "ocr.retry-file" : "ocr.retry-page"; w.Detail = Pack(new { r.Number, a.Id, a.Edition, b.Page, result = "queued" });
             r.Version++;

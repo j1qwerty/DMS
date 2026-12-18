@@ -59,6 +59,8 @@ public static class Setup
                 ALTER TABLE dbo.Lot ADD EmployeeId int NULL, Holder nvarchar(160) NOT NULL DEFAULT N'';
                 ALTER TABLE dbo.Lot ADD CONSTRAINT FK_Lot_Employee_EmployeeId FOREIGN KEY (EmployeeId) REFERENCES dbo.Employee(Id);
             END
+            IF COL_LENGTH('dbo.Assets','PendingPages') IS NULL
+                ALTER TABLE dbo.Assets ADD PendingPages nvarchar(max) NOT NULL DEFAULT N'';
             UPDATE dbo.Masters SET En = 'e-Office upload pending', Hi = N'ई-ऑफिस अपलोड लंबित', Version = Version + 1
                 WHERE [Group] = 'Status' AND Code = 'Upload Pending' AND En = 'Upload Pending' AND Hi = N'अपलोड लंबित';
             """);

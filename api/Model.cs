@@ -214,6 +214,7 @@ public class Asset : Versioned
     public int Size { get; set; }
     public bool SourceOnly { get; set; }
     public int? RetryPage { get; set; }
+    public string PendingPages { get; set; } = "";
     public int? RequestedBy { get; set; }
     public string Review { get; set; } = "Original";
     public bool Current { get; set; } = true;

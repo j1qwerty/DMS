@@ -71,6 +71,80 @@ public sealed class BackgroundJobApiTests
 
         Assert.False(await fixture.RunOneAsync());
     }
+
+    [RequiresJobSqlFact]
+    public async Task ReaderWorkerProcessesOnlyPendingPagesAndPreservesInheritedLeaves()
+    {
+        await using var fixture = await WorkerFixture.CreateAsync();
+        int assetId;
+        var bytes = TwoPagePdfWithText();
+        await using (var db = fixture.CreateDb())
+        {
+            var asset = await db.Assets.Include(a => a.Pages).OrderBy(a => a.Id).FirstAsync();
+            db.Set<Leaf>().RemoveRange(asset.Pages);
+            asset.Pages.Clear();
+            var path = "jobs/selective-pending.pdf";
+            var destination = Documents.PathOf(fixture.Env, new Asset { Path = path });
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            await File.WriteAllBytesAsync(destination, bytes);
+            asset.Path = path;
+            asset.Bytes = bytes.Length;
+            asset.Sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            asset.Count = 2;
+            asset.Mime = "application/pdf";
+            asset.Pages.Add(new Leaf { Page = 1, Native = "Preserved page 1 text", Machine = "Preserved OCR 1" });
+            asset.PendingPages = "[2]";
+            asset.Progress = 1;
+            asset.State = "Queued";
+            asset.Error = "";
+            await db.SaveChangesAsync();
+            assetId = asset.Id;
+        }
+
+        Assert.True(await fixture.RunOneAsync());
+        await using (var db = fixture.CreateDb())
+        {
+            var result = await db.Assets.Include(a => a.Pages).SingleAsync(a => a.Id == assetId);
+            Assert.Equal(2, result.Progress);
+            Assert.Equal("", result.PendingPages);
+            var p1 = result.Pages.Single(p => p.Page == 1);
+            var p2 = result.Pages.Single(p => p.Page == 2);
+            Assert.Equal("Preserved page 1 text", p1.Native);
+            Assert.Equal("Preserved OCR 1", p1.Machine);
+            Assert.Contains("Edited second page text", p2.Native);
+            var ocrLogs = await db.Logs.Where(l => l.Target.StartsWith($"/files/{assetId}/pages/") && l.Action.StartsWith("ocr."))
+                .Select(l => l.Target).ToListAsync();
+            Assert.Equal([$"/files/{assetId}/pages/2"], ocrLogs);
+        }
+    }
+
+    private static byte[] TwoPagePdfWithText()
+    {
+        const string p1 = "BT /F1 18 Tf 40 700 Td (First page text) Tj ET\n";
+        const string p2 = "BT /F1 18 Tf 40 700 Td (Edited second page text) Tj ET\n";
+        var objects = new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            $"<< /Length {p1.Length} >>\nstream\n{p1}endstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>",
+            $"<< /Length {p2.Length} >>\nstream\n{p2}endstream"
+        };
+        var pdf = new System.Text.StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objects.Length; i++)
+        {
+            offsets.Add(pdf.Length);
+            pdf.Append($"{i + 1} 0 obj\n{objects[i]}\nendobj\n");
+        }
+        var start = pdf.Length;
+        pdf.Append($"xref\n0 {objects.Length + 1}\n0000000000 65535 f \n");
+        foreach (var offset in offsets) pdf.Append(offset.ToString("D10")).Append(" 00000 n \n");
+        pdf.Append($"trailer\n<< /Size {objects.Length + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n");
+        return System.Text.Encoding.ASCII.GetBytes(pdf.ToString());
+    }
 }
 
 public sealed class RequiresJobSqlFactAttribute : FactAttribute

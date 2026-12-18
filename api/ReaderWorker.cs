@@ -41,7 +41,15 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
             var preview = await PdfOcr.Preview(w, a);
             using var pdf = a.Mime == "application/pdf" ? PdfDocument.Open(path) : null;
             using var frames = pdf == null ? new MagickImageCollection(path) : null;
-            for (int i = a.RetryPage ?? (a.Progress + 1); i <= (a.RetryPage ?? a.Count); i++)
+            var pending = a.RetryPage == null && !string.IsNullOrEmpty(a.PendingPages)
+                ? (JsonSerializer.Deserialize<List<int>>(a.PendingPages, Json) ?? []).Where(p => p >= 1 && p <= (a.Count ?? 0)).Distinct().OrderBy(p => p).ToList()
+                : null;
+            var targets = a.RetryPage is int retryPage
+                ? new List<int> { retryPage }
+                : pending != null
+                    ? pending.ToList()
+                    : Enumerable.Range(a.Progress + 1, Math.Max(0, (a.Count ?? 0) - a.Progress)).ToList();
+            foreach (var i in targets)
             {
                 stop.ThrowIfCancellationRequested();
                 var leaf = await db.Set<Leaf>().FirstOrDefaultAsync(p => p.AssetId == a.Id && p.Page == i, stop);
@@ -96,7 +104,17 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
                     if (isRetry && changed && leaf.Correction == null) leaf.Review = "Pending";
                     w.Log("ocr." + outcome, $"/files/{a.Id}/pages/{i}", outcome.StartsWith("failed") ? 500 : 200, a.Request.ToString(),
                         Pack(new { entry.Number, a.Edition, page = i, leaf.Version, source = w.C.Engine }));
-                    a.Progress = i; a.Heartbeat = Now; a.Version++; await db.SaveChangesAsync(stop);
+                    if (pending != null)
+                    {
+                        pending.Remove(i);
+                        a.PendingPages = pending.Count > 0 ? Pack(pending) : "";
+                        a.Progress = (a.Count ?? 0) - pending.Count;
+                    }
+                    else
+                    {
+                        a.Progress = i;
+                    }
+                    a.Heartbeat = Now; a.Version++; await db.SaveChangesAsync(stop);
                 }
                 finally { File.Delete(tmp); }
                 // Keep the worker's tracked graph bounded on long files.
@@ -111,7 +129,7 @@ public sealed class ReaderWorker(IServiceScopeFactory factory, ILogger<ReaderWor
             a.State = "Failed"; a.Error = e is Problem p ? p.Message : "Recognition failed. Check the OCR service and retry.";
             log.LogWarning("Index file {Id} failed: {Kind}", a.Id, e.GetType().Name);
         }
-        a.RetryPage = null; a.RequestedBy = null; a.Version++; w.Log("index." + a.State, "/files/" + a.Id, a.State == "Completed" ? 200 : 500, a.Request.ToString());
+        a.RetryPage = null; a.PendingPages = ""; a.RequestedBy = null; a.Version++; w.Log("index." + a.State, "/files/" + a.Id, a.State == "Completed" ? 200 : 500, a.Request.ToString());
         await db.SaveChangesAsync(stop); await w.Notify(); return true;
     }
     static async Task<(Word[], double, string)> Recognize(Work w, string image, CancellationToken stop)

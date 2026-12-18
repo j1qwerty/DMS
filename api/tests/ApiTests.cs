@@ -320,4 +320,133 @@ public sealed class ApiTests(TestRecordAdmin admin)
         }
         Assert.Fail("The previous second page was not indexed in the published PDF.");
     }
+
+    [Fact]
+    public async Task StudioReorderSkipsReprocessingWhileAddedAndReplacedPagesReprocessOnlyEditedPages()
+    {
+        using var client = NewClient();
+        using var auditor = NewClient();
+        await SignIn(client, "maker", "Maker@123");
+        await SignIn(auditor, "auditor", "Auditor@123");
+        await using var draft = await admin.CreateAsync(client);
+        var recordUrl = $"/api/records/{draft.Id}";
+
+        var seed = await draft.SamplePdfAsync();
+        var key = Guid.NewGuid();
+        var upload = recordUrl + "/uploads/" + key;
+        var empty = await Read(await client.GetAsync(recordUrl));
+        await TestRecord.PutChunk(client, upload, 0, seed);
+        var uploaded = await Read(await client.PostAsJsonAsync(upload + "/finish",
+            TestRecord.FinishBody(empty, key, seed)));
+        var original = Int(uploaded);
+        var row = await draft.WaitForProcessingAsync(original);
+
+        var origP1 = await Read(await client.GetAsync($"/api/files/{original}/pages/1"));
+        var origP2 = await Read(await client.GetAsync($"/api/files/{original}/pages/2"));
+        Assert.Contains("Cedar Index", Regex.Replace(origP2.GetProperty("native").GetString()!, @"\s+", " "));
+
+        // 1. Reorder only: move page 1 (index 0) to index 1. No page content changed.
+        var studioUrl = $"/api/files/{original}/studio";
+        var initial = await Read(await client.GetAsync(studioUrl));
+        var moved = await Read(await client.PutAsJsonAsync(studioUrl, new
+        {
+            version = Int(initial, "version"),
+            recordVersion = Int(row, "version"),
+            action = "move",
+            index = 0,
+            to = 1
+        }));
+        var movedPages = moved.GetProperty("pages").EnumerateArray().ToArray();
+        Assert.Equal(2, movedPages.Length);
+        Assert.All(movedPages, p => Assert.False(p.GetProperty("edited").GetBoolean()));
+
+        row = await Read(await client.GetAsync(recordUrl));
+        var reordered = await Read(await client.PostAsJsonAsync($"/api/files/{original}/publish", new
+        {
+            version = Int(moved, "version"),
+            recordVersion = Int(row, "version"),
+            request = Guid.NewGuid(),
+            compress = false,
+            reason = "Reorder pages only"
+        }));
+        var edition2Id = Int(reordered);
+
+        // Reordered edition completes immediately without reprocessing OCR on either page.
+        var afterReorder = await Read(await client.GetAsync(recordUrl));
+        var edition2File = Assert.Single(afterReorder.GetProperty("files").EnumerateArray(), f => Int(f) == edition2Id);
+        Assert.Equal("Completed", edition2File.GetProperty("state").GetString());
+        Assert.Equal(2, Int(edition2File, "progress"));
+
+        var ed2P1 = await Read(await client.GetAsync($"/api/files/{edition2Id}/pages/1"));
+        var ed2P2 = await Read(await client.GetAsync($"/api/files/{edition2Id}/pages/2"));
+        Assert.Equal(origP2.GetProperty("native").GetString(), ed2P1.GetProperty("native").GetString());
+        Assert.Equal(origP1.GetProperty("native").GetString(), ed2P2.GetProperty("native").GetString());
+
+        var reorderAudit = await Read(await auditor.GetAsync($"/api/audit?record={draft.Id}&tab=ocr&take=100"));
+        Assert.DoesNotContain(reorderAudit.GetProperty("items").EnumerateArray(), e =>
+            e.GetProperty("target").GetString()!.StartsWith($"/files/{edition2Id}", StringComparison.Ordinal));
+
+        // 2. Replace page 1 (index 0) and append a new page (index 2) from a new upload, keeping page 2 unedited.
+        var image = await client.GetByteArrayAsync($"/api/files/{edition2Id}/render/1?width=700");
+        async Task<JsonElement> ImportImage(string action, int index, JsonElement layoutRow, JsonElement recRow)
+        {
+            var path = recordUrl + "/uploads/" + Guid.NewGuid();
+            using var content = new ByteArrayContent(image);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            await Read(await client.PutAsync(path + "?offset=0", content));
+            return await Read(await client.PostAsJsonAsync(path + "/finish", new
+            {
+                name = $"{action}.jpg",
+                mime = "image/jpeg",
+                bytes = image.Length,
+                sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)),
+                version = Int(recRow, "version"),
+                batchId = recRow.GetProperty("batchId"),
+                sourceOnly = true,
+                studioFile = edition2Id,
+                edit = new { action, index, first = 1, last = 1, version = Int(layoutRow, "version"), recordVersion = Int(recRow, "version") }
+            }));
+        }
+
+        var ed2Studio = await Read(await client.GetAsync($"/api/files/{edition2Id}/studio"));
+        var replaced = await ImportImage("replace", 0, ed2Studio, afterReorder);
+        var recAfterReplace = await Read(await client.GetAsync(recordUrl));
+        var appended = await ImportImage("append", 0, replaced, recAfterReplace);
+
+        var finalPages = appended.GetProperty("pages").EnumerateArray().ToArray();
+        Assert.Equal(3, finalPages.Length);
+        Assert.True(finalPages[0].GetProperty("edited").GetBoolean());
+        Assert.False(finalPages[1].GetProperty("edited").GetBoolean());
+        Assert.True(finalPages[2].GetProperty("edited").GetBoolean());
+
+        // Wait for sourceOnly imports to finish indexing before publishing.
+        var srcIds = finalPages.Select(p => Int(p, "file")).Where(fid => fid != edition2Id).Distinct().ToArray();
+        foreach (var srcId in srcIds)
+            await draft.WaitForProcessingAsync(srcId);
+
+        var recBeforePublish3 = await Read(await client.GetAsync(recordUrl));
+        var published3 = await Read(await client.PostAsJsonAsync($"/api/files/{edition2Id}/publish", new
+        {
+            version = Int(appended, "version"),
+            recordVersion = Int(recBeforePublish3, "version"),
+            request = Guid.NewGuid(),
+            compress = false,
+            reason = "Replace page 1 and append page 3"
+        }));
+        var edition3Id = Int(published3);
+        await draft.WaitForProcessingAsync(edition3Id);
+
+        // Unchanged page 2 retains inherited native text; only edited pages 1 and 3 were reprocessed.
+        var ed3P2 = await Read(await client.GetAsync($"/api/files/{edition3Id}/pages/2"));
+        Assert.Equal(ed2P2.GetProperty("native").GetString(), ed3P2.GetProperty("native").GetString());
+
+        var ed3Audit = await Read(await auditor.GetAsync($"/api/audit?record={draft.Id}&tab=ocr&take=100"));
+        var ocrTargets = ed3Audit.GetProperty("items").EnumerateArray()
+            .Where(e => e.GetProperty("action").GetString()!.StartsWith("ocr.", StringComparison.Ordinal)
+                && e.GetProperty("target").GetString()!.StartsWith($"/files/{edition3Id}/pages/", StringComparison.Ordinal))
+            .Select(e => e.GetProperty("target").GetString()!)
+            .OrderBy(t => t, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal([$"/files/{edition3Id}/pages/1", $"/files/{edition3Id}/pages/3"], ocrTargets);
+    }
 }

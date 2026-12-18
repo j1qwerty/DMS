@@ -6,7 +6,9 @@ using PDFtoImage;
 
 public static class Studio
 {
-    public record Sheet(string Key, int File, int Page, int Turn = 0, string Mode = "original");
+    public record Sheet(string Key, int File, int Page, int Turn = 0, string Mode = "original", bool Edited = false);
+    static bool IsEdited(int baseAssetId, int fileId, int turn, string mode) =>
+        fileId != baseAssetId || turn != 0 || mode != "original";
     public record Edit(int Version, int RecordVersion, string Action, int Index = 0, int To = 0,
         int? Source = null, int First = 1, int? Last = null, string? Mode = null);
     public record Publish(int Version, int RecordVersion, Guid Request, bool Compress, string Reason);
@@ -66,9 +68,13 @@ public static class Studio
             case "duplicate":
                 pages.Insert(e.Index + 1, current with { Key = Guid.NewGuid().ToString("N") }); break;
             case "rotate":
-                pages[e.Index] = current with { Turn = (current.Turn + 90) % 360 }; break;
+                var turn = (current.Turn + 90) % 360;
+                pages[e.Index] = current with { Turn = turn, Edited = IsEdited(a.Id, current.File, turn, current.Mode) };
+                break;
             case "enhance":
-                Check(e.Mode is "original" or "contrast" or "gray" or "bw"); pages[e.Index] = current with { Mode = e.Mode! }; break;
+                Check(e.Mode is "original" or "contrast" or "gray" or "bw");
+                pages[e.Index] = current with { Mode = e.Mode!, Edited = IsEdited(a.Id, current.File, current.Turn, e.Mode!) };
+                break;
             case "remove":
                 Check(pages.Count > 1, "Keep at least one page"); pages.RemoveAt(e.Index); break;
             case "insert" or "append" or "replace":
@@ -78,7 +84,8 @@ public static class Studio
                 var end = e.Last ?? src.Count ?? 0; Check(e.First > 0 && end >= e.First && end <= src.Count);
                 if (e.Action == "replace") pages.RemoveAt(e.Index);
                 var pos = e.Action == "append" ? pages.Count : e.Index;
-                pages.InsertRange(pos, Enumerable.Range(e.First, end - e.First + 1).Select(p => new Sheet(Guid.NewGuid().ToString("N"), src.Id, p)));
+                pages.InsertRange(pos, Enumerable.Range(e.First, end - e.First + 1).Select(p =>
+                    new Sheet(Guid.NewGuid().ToString("N"), src.Id, p, Edited: src.Id != a.Id)));
                 break;
             case "reset": pages = Initial(a); break;
             case "undo" or "redo":
@@ -153,6 +160,7 @@ public static class Studio
         w.AfterRollback = () => File.Delete(path);
         var imports = new Dictionary<int, PdfDocument>();
         var previews = new Dictionary<int, byte[]?>();
+        var pendingPages = new List<int>();
         try
         {
             using var output = new PdfDocument();
@@ -184,8 +192,29 @@ public static class Studio
                     TextLayer(page, leaf);
                 }
                 page.Rotate = (page.Rotate + sheet.Turn) % 360;
-                // Corrections follow their source page identity, independent of its new ordinal.
-                if (leaf.Correction != null) file.Pages.Add(new Leaf { Page = output.PageCount, Correction = leaf.Correction });
+                bool needsReprocess = sheet.Edited || IsEdited(original.Id, sheet.File, sheet.Turn, sheet.Mode);
+                if (needsReprocess)
+                {
+                    pendingPages.Add(output.PageCount);
+                    // Corrections follow their source page identity, independent of its new ordinal.
+                    if (leaf.Correction != null) file.Pages.Add(new Leaf { Page = output.PageCount, Correction = leaf.Correction });
+                }
+                else
+                {
+                    file.Pages.Add(new Leaf
+                    {
+                        Page = output.PageCount,
+                        Native = leaf.Native,
+                        NativeBoxes = leaf.NativeBoxes,
+                        Machine = leaf.Machine,
+                        Boxes = leaf.Boxes,
+                        Confidence = leaf.Confidence,
+                        Correction = leaf.Correction,
+                        CorrectionBoxes = leaf.CorrectionBoxes,
+                        RecognitionFailed = leaf.RecognitionFailed,
+                        Review = "Pending"
+                    });
+                }
             }
             output.Save(path);
         }
@@ -195,14 +224,32 @@ public static class Studio
             Check(check.NumberOfPages == pages.Count, "The saved PDF is incomplete. Your previous edition is unchanged.", 409);
         file.Sha = await Documents.Hash(path);
         Check(file.Sha != original.Sha, "Identical edition", 409);
+        if (pendingPages.Count > 0)
+        {
+            file.PendingPages = Pack(pendingPages);
+            file.Progress = pages.Count - pendingPages.Count;
+            file.State = "Queued";
+        }
+        else
+        {
+            file.PendingPages = "";
+            file.Progress = pages.Count;
+            var missing = file.Pages.Any(p => p.RecognitionFailed && p.Native == "" && p.Machine == "" && p.Correction == null);
+            file.State = missing ? "Failed" : "Completed";
+        }
         original.Current = false; original.Version++;
         w.Db.Add(file);
         Registry.Track(w, r, "publish", "In Progress", b.Reason, true);
         await w.Db.SaveChangesAsync();
-        foreach (var p in file.Pages) Documents.Remember(w, file, p, "Inherited", p.Correction!, "[]");
+        foreach (var p in file.Pages)
+        {
+            if (p.Correction != null) Documents.Remember(w, file, p, "Inherited", p.Correction, p.CorrectionBoxes ?? "[]");
+            if (p.Native.Length > 0) Documents.Remember(w, file, p, "Inherited PDF", p.Native, p.NativeBoxes);
+            if (p.Machine.Length > 0) Documents.Remember(w, file, p, "Inherited OCR", p.Machine, p.Boxes);
+        }
         await Operations.Progress(w, r);
         w.Edition = file.Edition; w.EventName = "studio.publish";
-        w.Detail = Pack(new { r.Number, r.Revision, previous = id, file.Id, file.Edition, file.Count, file.Sha, b.Compress, b.Reason });
+        w.Detail = Pack(new { r.Number, r.Revision, previous = id, file.Id, file.Edition, file.Count, file.Sha, b.Compress, b.Reason, reprocessedPages = pendingPages });
         return new { file.Id, file.Edition };
     }
     static void TextLayer(PdfPage page, Leaf leaf)
